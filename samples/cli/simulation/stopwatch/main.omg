@@ -45,7 +45,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("stopwatch: replays tick/lap/split commands against a stopwatch machine");
     send(main, Command::Tick { n: 10 as + |numeric_policy|::Saturating });
     send(main, Command::Split);
@@ -61,52 +61,52 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? bad_total(main)
     }
 
-    machine check_split(main: @mutable Main) blocks? {
+    machine check_split(main: @mutable Main) terminates? blocks? {
         transition main.watch.last_split == 40 {
             true -> blocks? check_lap(main),
             _ -> blocks? bad_split(main)
         }
     }
 
-    machine check_lap(main: @mutable Main) blocks? {
+    machine check_lap(main: @mutable Main) terminates? blocks? {
         transition main.watch.last_lap == 30 {
             true -> blocks? check_elapsed(main),
             _ -> blocks? bad_lap(main)
         }
     }
 
-    machine check_elapsed(main: @mutable Main) blocks? {
+    machine check_elapsed(main: @mutable Main) terminates? blocks? {
         transition main.watch.elapsed == 40 {
             true -> blocks? good(main),
             _ -> blocks? bad_elapsed(main)
         }
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: total=70, split=40, lap=30, elapsed=40 all verified (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine bad_total(main: @mutable Main) blocks? {
+    machine bad_total(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: total was not 70 after the command script (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
-    machine bad_split(main: @mutable Main) blocks? {
+    machine bad_split(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: last split was not 40 (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
-    machine bad_lap(main: @mutable Main) blocks? {
+    machine bad_lap(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: last lap was not 30 (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
-    machine bad_elapsed(main: @mutable Main) blocks? {
+    machine bad_elapsed(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: elapsed was not 40 (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -141,7 +141,7 @@ machine send(main: @mutable Main, cmd: Command) {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

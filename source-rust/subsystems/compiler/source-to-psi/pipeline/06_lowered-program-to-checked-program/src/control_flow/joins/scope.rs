@@ -349,3 +349,25 @@ pub(super) fn rename(proposition: &Proposition, renaming: &[(ValueId, ValueId)])
     });
     renamed
 }
+
+/// Rename `proposition` only when it actually names a value that `renaming`
+/// maps to a different value. Avoids cloning, comparing, and dropping the
+/// majority of dominating knowledge rows that do not mention any arrival argument.
+pub(super) fn rename_if_changed(
+    proposition: &Proposition,
+    renaming: &[(ValueId, ValueId)],
+) -> Option<Proposition> {
+    if renaming.is_empty() {
+        return None;
+    }
+    let hits = proposition.any_value_id(|value| {
+        renaming
+            .iter()
+            .any(|&(from, to)| from == value && from != to)
+    });
+    if !hits {
+        return None;
+    }
+    let renamed = rename(proposition, renaming);
+    (renamed != *proposition).then_some(renamed)
+}

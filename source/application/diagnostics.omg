@@ -290,6 +290,8 @@ public machine chk_message(code: u8) -> @[u8] terminates? {
         188 -> "retired module header is not valid; use exact file imports",
         189 -> "unsupported optimization pass requested",
         190 -> "post-optimization IR failed Pass 3 recheck",
+        233 -> "cannot prove progress for the private atomic retry",
+        234 -> "synchronization deadlock: the private atomic flag cannot change while this worker retries",
         191 -> "lock acquired while already held (self-loop)",
         192 -> "cyclic lock acquisition order detected",
         193 -> "completion signal reset after publication",

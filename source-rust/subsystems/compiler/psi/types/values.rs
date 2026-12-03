@@ -392,7 +392,9 @@ pub(crate) mod places {
                             crate::RecordFieldValue::Structural(value) => {
                                 value.place = map(value.place, value.access);
                             }
-                            crate::RecordFieldValue::Scalar { .. } => {}
+                            crate::RecordFieldValue::Uninitialized
+                            | crate::RecordFieldValue::Scalar { .. }
+                            | crate::RecordFieldValue::PendingScalar { .. } => {}
                         }
                     }
                 }
@@ -950,7 +952,9 @@ pub(crate) mod places {
                             .iter_mut()
                             .filter_map(|field| match &mut field.value {
                                 crate::RecordFieldValue::Structural(value) => Some(&mut value.path),
-                                crate::RecordFieldValue::Scalar { .. } => None,
+                                crate::RecordFieldValue::Uninitialized
+                                | crate::RecordFieldValue::Scalar { .. }
+                                | crate::RecordFieldValue::PendingScalar { .. } => None,
                             }),
                     );
                 }

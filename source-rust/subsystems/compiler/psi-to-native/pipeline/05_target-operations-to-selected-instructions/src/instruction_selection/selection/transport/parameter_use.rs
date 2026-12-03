@@ -38,7 +38,10 @@ pub(crate) fn referent_used(
                 | LegalizedScalarInstructionKind::UpgradeMutability { source, .. }
                 | LegalizedScalarInstructionKind::EstablishAccessReference { source, .. } => source.place == place,
                 LegalizedScalarInstructionKind::AtomicAccess { location, .. }
-                | LegalizedScalarInstructionKind::AccessorScalarAccess { location, .. } => location.place == place,
+                => location.place == place,
+                LegalizedScalarInstructionKind::AccessorScalarAccess { location, transfer, .. } => {
+                    location.place == place || matches!(transfer, target_vocabulary::storage::AccessorTransfer::Structural { replacement: Some((argument, _)), .. } if argument.place == place)
+                }
                 LegalizedScalarInstructionKind::StaticInterrupt { token, .. } => token.place == place,
                 LegalizedScalarInstructionKind::InstallStaticInterrupt { arguments, .. } =>
                     arguments.iter().any(|argument| argument.place == place),

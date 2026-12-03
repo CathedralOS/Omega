@@ -11,10 +11,28 @@ impl<'t> Program<'t> {
         requirement: &StateSignature,
         arguments: &[semantic_vocabulary::ScalarTerm],
     ) -> Checked<(Signature, MachineNames)> {
+        self.declared_record_requirement_signature(id, requirement, arguments, &[])
+    }
+
+    pub(in crate::read) fn declared_record_requirement_signature(
+        &mut self,
+        id: MachineId,
+        requirement: &StateSignature,
+        arguments: &[semantic_vocabulary::ScalarTerm],
+        enclosing: &[ValueBinder],
+    ) -> Checked<(Signature, MachineNames)> {
+        let values = if enclosing.is_empty() {
+            RequirementValues::Bound(arguments)
+        } else {
+            RequirementValues::BoundWithEnclosing {
+                arguments,
+                enclosing,
+            }
+        };
         self.callable_signature(
             id,
             requirement,
-            RequirementValues::Bound(arguments),
+            values,
             Declarer::Requirement {
                 declares_no_crash_route: requirement.contract_axes.declares_no_crash_route(),
             },
@@ -356,6 +374,28 @@ impl<'t> Program<'t> {
                         .collect::<Vec<_>>(),
                 )
             }
+            RequirementValues::BoundWithEnclosing {
+                arguments,
+                enclosing,
+            } => {
+                let binders = self.requirement_binders(id, requirement)?;
+                if binders.len() != arguments.len()
+                    || binders
+                        .iter()
+                        .zip(arguments)
+                        .any(|((_, scalar_type), value)| value.scalar_type() != *scalar_type)
+                {
+                    return unserved("value arguments that are not the requirement's parameters");
+                }
+                (
+                    enclosing.to_vec(),
+                    binders
+                        .iter()
+                        .map(|(symbol, _)| *symbol)
+                        .zip(arguments.iter().cloned())
+                        .collect::<Vec<_>>(),
+                )
+            }
             RequirementValues::Rigid => {
                 (self.rigid_requirement_binders(id, requirement)?, Vec::new())
             }
@@ -411,6 +451,26 @@ impl<'t> Program<'t> {
             }
             _ => requirement.symbol,
         };
+        let mut rigid = rigid;
+        if let Some(view_owner) = self.signature_view_owner {
+            let enclosing_conformance = self
+                .typed
+                .enclosing_source_conformance(view_owner)
+                .map(|conformance| conformance.symbol);
+            for binding in &self.const_scope {
+                let parent = self.typed.symbols.get(binding.symbol).parent;
+                if (parent == view_owner || enclosing_conformance == Some(parent))
+                    && !rigid.iter().any(|b| b.symbol == binding.symbol)
+                    && !bound.iter().any(|(symbol, _)| *symbol == binding.symbol)
+                {
+                    rigid.push(ValueBinder {
+                        symbol: binding.symbol,
+                        name: self.typed.symbols.name(binding.symbol).to_owned(),
+                        value_type: ValueType::plain(binding.scalar_type),
+                    });
+                }
+            }
+        }
         let outer = std::mem::replace(&mut self.const_scope, inputs);
         let outer_source = if rigid.is_empty() {
             None

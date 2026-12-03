@@ -5,11 +5,11 @@ Contracts: [fact validity](../../../../../../../wiki/spec/terminal-psi/fact_vali
 and [mathematical proof values](../../../../../../../wiki/spec/terminal-psi/mathematical_values.md).
 
 [bounded.rs](bounded.rs) exposes kernel judgments, proof checking, recursion,
-normalization and witness checks a producer can call. [proof.rs](proof.rs)
+normalization and witness checks a producer can call. [proof.rs](proof/proof.rs)
 admits certificates, walking them with an explicit work list rather than the
-host call stack.
+host call stack. The [integer order rules](proof/integer_order/) check the arithmetic premises used in these proofs. The [integration suite](tests/suite.rs) lists the corresponding tests by subject.
 
-Admission re-decides each judgment from the supplied mathematical evidence
+[Obligation admission](admission/admission.rs) re-decides each judgment from the supplied mathematical evidence
 and runs no proof search of its own. These checks serve source proof obligations; the
 Terminal artifact carries no certificate of the compiler's translation.
 
@@ -17,14 +17,14 @@ The checker and the interpreter evaluate closed signed mathematical integers
 with the same [bounded integer evaluator](../../closed-predicates/integer.rs).
 It preserves arbitrary precision and returns an unknown relation for open values
 and undefined negative shifts. Resource exhaustion reports an incomplete
-evaluation. The [integer proof rules](integer_rules.rs) also check relationships
+evaluation. The [integer proof rules](integer_rules/integer_rules.rs) also check relationships
 between open terms. A false closed relation can establish
 `relation => Falsehood`. Contradiction search retains that certificate and
 the exact value equalities that closed its operands.
 
 A raw `Identity<f32>` or `Identity<f64>` of two float literals denotes
 equality of their exact bits, in admission and in the
-[closed guard](../../closed-predicates/guard.rs) alike: one NaN encoding is
+[closed guard](../../closed-predicates/closed_predicates.rs) alike: one NaN encoding is
 identical to itself, while other NaN payloads or signs and the two zeros are
 not ([float equality and source identity](../../../../../../../wiki/spec/terminal-psi/mathematical_values.md#float-equality-and-source-identity)).
 IEEE comparison and `FloatMeaning` identity keep their own rules.
@@ -82,10 +82,10 @@ requires this in both directions.
 
 ## Normalization is not authority
 
-[integer_affine.rs](integer_affine.rs),
-[integer_cast](integer_rules.rs),
-[integer_shift](integer_rules.rs), and
-[integer_forbidden_root](integer_rules.rs) each replay the exact witness
+[affine integer rules](integer_rules/affine/affine.rs),
+[integer_cast](integer_rules/integer_rules.rs),
+[integer_shift](integer_rules/integer_rules.rs), and
+[integer_forbidden_root](integer_rules/integer_rules.rs) each replay the exact witness
 coordinates themselves. A checked normalization result is not a bound to
 assume. Only its specified proof rule, checked child evidence and accepted
 premises establish the conclusion.

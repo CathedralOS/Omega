@@ -217,6 +217,11 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vpshufb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vpcmpeqb {
         destination_xmm: u8,
         left_xmm: u8,
@@ -256,6 +261,11 @@ pub enum Instruction {
         source_xmm: u8,
         count: u8,
     },
+    VpsradImm {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count: u8,
+    },
     VpsrldImm {
         destination_xmm: u8,
         source_xmm: u8,
@@ -291,9 +301,33 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vpmovsxwd {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     Vpmovzxbw {
         destination_xmm: u8,
         source_xmm: u8,
+    },
+    Vpmaddwd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmulld {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vphaddd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpackssdw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
     },
     Vpackuswb {
         destination_xmm: u8,
@@ -318,6 +352,12 @@ pub enum Instruction {
     VmovapsReg {
         destination_xmm: u8,
         source_xmm: u8,
+    },
+    Vpclmulqdq {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+        high: bool,
     },
     Vfmadd231ps {
         destination_xmm: u8,
@@ -468,6 +508,21 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0x65, destination_xmm, left_xmm, right_xmm),
+            Self::Vpshufb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::Vpcmpeqb {
                 destination_xmm,
                 left_xmm,
@@ -537,6 +592,21 @@ impl Instruction {
                 mem_disp: None,
                 imm8: Some(count),
             }),
+            Self::VpsradImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x72,
+                reg: 4,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
             Self::VpsrldImm {
                 destination_xmm,
                 source_xmm,
@@ -582,6 +652,20 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0x6d, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmovsxwd {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x23,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::Vpmovzxbw {
                 destination_xmm,
                 source_xmm,
@@ -596,6 +680,46 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::Vpmaddwd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xf5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmulld {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x40,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vphaddd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x02,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpackssdw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x6b, destination_xmm, left_xmm, right_xmm),
             Self::Vpackuswb {
                 destination_xmm,
                 left_xmm,
@@ -629,6 +753,22 @@ impl Instruction {
                 rm: source_xmm,
                 mem_disp: None,
                 imm8: None,
+            }),
+            Self::Vpclmulqdq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+                high,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x44,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: Some(if high { 0x11 } else { 0 }),
             }),
             Self::Vfmadd231ps {
                 destination_xmm,
@@ -755,6 +895,23 @@ impl Instruction {
         let low_rm = rm & 7;
         if mode == 3 {
             let (instruction, tail) = match (map, pp, w, opcode) {
+                (3, 1, false, 0x44) => {
+                    let (&halves, tail) = after_modrm.split_first()?;
+                    let high = match halves {
+                        0x00 => false,
+                        0x11 => true,
+                        _ => return None,
+                    };
+                    (
+                        Self::Vpclmulqdq {
+                            destination_xmm: reg,
+                            left_xmm: vvvv,
+                            right_xmm: rm,
+                            high,
+                        },
+                        tail,
+                    )
+                }
                 (1, 1, false, 0xef) => (
                     Self::Vpxor {
                         destination_xmm: reg,
@@ -858,6 +1015,14 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (2, 1, false, 0x00) => (
+                    Self::Vpshufb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0x74) => (
                     Self::Vpcmpeqb {
                         destination_xmm: reg,
@@ -953,6 +1118,38 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0xf5) => (
+                    Self::Vpmaddwd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x40) => (
+                    Self::Vpmulld {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x02) => (
+                    Self::Vphaddd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x6b) => (
+                    Self::Vpackssdw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0x67) => (
                     Self::Vpackuswb {
                         destination_xmm: reg,
@@ -989,6 +1186,20 @@ impl Instruction {
                         tail,
                     )
                 }
+                (1, 1, false, 0x72) if reg == 4 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::VpsradImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
                 (1, 1, false, 0x72) if reg == 2 => {
                     let (&count, tail) = after_modrm.split_first()?;
                     if count >= 32 {
@@ -1003,6 +1214,13 @@ impl Instruction {
                         tail,
                     )
                 }
+                (2, 1, false, 0x23) if vvvv == 0 => (
+                    Self::Vpmovsxwd {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (2, 1, false, 0x30) if vvvv == 0 => (
                     Self::Vpmovzxbw {
                         destination_xmm: reg,
@@ -2058,6 +2276,45 @@ mod tests {
                 assert!(!bytes_target.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn widening_packing_and_signed_shift_match_gnu_assembler() {
+        assert_eq!(
+            encode_check(Vpmovsxwd {
+                destination_xmm: 9,
+                source_xmm: 10
+            }),
+            [0xc4, 0x42, 0x79, 0x23, 0xca]
+        );
+        assert_eq!(
+            encode_check(Vpackssdw {
+                destination_xmm: 8,
+                left_xmm: 9,
+                right_xmm: 10
+            }),
+            [0xc4, 0x41, 0x31, 0x6b, 0xc2]
+        );
+        assert_eq!(
+            encode_check(VpsradImm {
+                destination_xmm: 9,
+                source_xmm: 10,
+                count: 31
+            }),
+            [0xc4, 0xc1, 0x31, 0x72, 0xe2, 0x1f]
+        );
+    }
+
+    #[test]
+    fn byte_shuffle_registers_match_the_vex_encoding() {
+        assert_eq!(
+            encode_check(Vpshufb {
+                destination_xmm: 8,
+                left_xmm: 9,
+                right_xmm: 10
+            }),
+            [0xc4, 0x42, 0x31, 0x00, 0xc2]
+        );
     }
 
     #[test]

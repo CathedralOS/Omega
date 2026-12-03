@@ -385,6 +385,14 @@ public data CaseInfo<'text> {
     has_stable_number: bool;
     stable_number: u64;
 }
+// Select a case declaration of an exact type application without an instance.
+public machine case_of(declaration: ()) -> CaseInfo
+reaches none
+crashes? Trap
+{
+    crash Trap;
+}
+
 public machine visit_active_fields<T, const CaseVisitor: ActiveCaseVisitor<Context>, const FieldVisitor: RuntimeFieldVisitor<Context>, Context>(value: @T, context: @mutable Context)
 {}
 public machine visit_active_fields_mut<T, const CaseVisitor: ActiveCaseVisitor<Context>, const FieldVisitor: RuntimeFieldVisitorMut<Context>, Context>(value: @mutable T, context: @mutable Context)

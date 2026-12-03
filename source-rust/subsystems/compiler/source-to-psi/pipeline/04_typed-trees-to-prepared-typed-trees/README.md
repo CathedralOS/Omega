@@ -1,7 +1,7 @@
 # Typed preparation (Psi 04)
 
 Every program's typed trees cross this stage on their way to the checker, by
-one path: [`prepare_typed_trees`](src/lib.rs) runs an explicit, ordered
+one path: [`prepare_typed_trees`](src/preparation.rs) runs an explicit, ordered
 list of passes over the typed trees, then returns
 [`PreparedTypedTrees`](../../representations/prepared-source/lib.rs). That
 representation checks that computation inputs belong to this source and retain
@@ -23,7 +23,7 @@ the selected core operation; they do not look for a provider for it.
 
 | Pass | What it writes | Who reads it |
 | --- | --- | --- |
-| [specialization](src/passes/specialization.rs) | For a call that applies static arguments (`relay::<u8>(..)`, `advance::<Hold>(..)`): which parameter each argument is for, on the call's application; and, when the arguments are closed, the machine the application selects, generated from the generic machine with each parameter replaced, which the call then enters | Structural elaboration: an open application in a generic machine is read from its bindings (`read/invocations/calls.rs`, `type_arguments`), a generated machine as any closed machine, and its declaration states the generic machine and the application (`declare.rs`, `application`) |
+| [specialization](src/passes/specialization/specialization.rs) | For a call that applies static arguments (`relay::<u8>(..)`, `advance::<Hold>(..)`): which parameter each argument is for, on the call's application; and, when the arguments are closed, the machine the application selects, generated from the generic machine with each parameter replaced, which the call then enters | Structural elaboration: an open application in a generic machine is read from its bindings (`read/invocations/calls.rs`, `type_arguments`), a generated machine as any closed machine, and its declaration states the generic machine and the application (`declare.rs`, `application`) |
 | [conformance headers](src/passes/conformance_headers.rs) | Closed signatures for concrete provider requirements, including those without a source call | Lowering reads the required inputs and result from each closed signature |
 | [domain applications](src/passes/domain_applications.rs) | The declaration’s carrier, proof facts and cleanup selection with its retained type and value arguments substituted, or a refusal on that application | Structural elaboration reads the theory for the exact declaration and semantic domain identity |
 
@@ -93,7 +93,7 @@ parameters remain available for its own calls. Runtime values pass through
 ordinary arguments.
 
 A fully applied named map with a default type-only telescope uses the same
-[copier](src/passes/specialization/named_conformances.rs). The call identifies
+[copier](src/passes/specialization/conformances/named_conformances.rs). The call identifies
 the public requirement. One `CapturedMachineApplication` retains the map's
 constructor bindings, complete argument tuple and supplying owner. It names
 the selected member as its root and records the source and entry of each
@@ -156,7 +156,7 @@ stores its length directly.
 The Product driver forms Build-selected operands against the authored typed
 declarations before specializing the program. Source calls and applied Product
 requirements share the same static argument binding and closed requirement header.
-[Product policy](../../driver/compile_product/product_policy.rs) · [Static operand binding](../../representations/typed-trees/callables/static_operand_binding/mod.rs)
+[Product policy](../../driver/compile_product/policy/product_policy.rs) · [Static operand binding](../../representations/typed-trees/callables/static_operand_binding/static_operand_binding.rs)
 
 This stage sees the program together with the whole bundled library and
 does not know what an entry needs. So a pass that refuses refuses every

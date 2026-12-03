@@ -13,15 +13,9 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: 30
 
-domain [u8]::Utf8
-requires
-    valid_utf8(self);
-domain [u8; 21]::Utf8
-requires
-    valid_utf8(self);
 data Main {
-    header: [u8; 21] in Utf8;
-    line: [u8; 21] in Utf8;
+    header: [u8; 21];
+    line: [u8; 21];
     col: i32 in |numeric_policy|::Wrapping;  // 0=Sun .. 6=Sat
     d: i32 in |numeric_policy|::Wrapping;    // date 1..30
     o: i32 in |numeric_policy|::Wrapping;    // col * 3
@@ -34,19 +28,19 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("calendar: render a 30-day month starting on Wednesday as a 7-column grid");
     main.header = "Su Mo Tu We Th Fr Sa ";
     main.line = "                     ";
-    main.col = 3; // the month starts on Wednesday
-    main.d = 1;
-    |console|::Console::write_line(main.header);
+    main.col = 3 as + |numeric_policy|::Wrapping; // the month starts on Wednesday
+    main.d = 1 as + |numeric_policy|::Wrapping;
+    |console|::Console::write_line(@main.header[..]);
     transition { _ -> blocks? day_loop(main) }
 
-    machine day_loop(main: @mutable Main) blocks? {
+    machine day_loop(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition main.d >= 1 && main.d <= 30 { true -> blocks? place(main), _ -> blocks? flush(main) }
     }
-    machine place(main: @mutable Main) blocks? {
+    machine place(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.o = main.col * 3;
         main.o1 = main.o + 1;
         main.tens = main.d / 10;
@@ -54,65 +48,72 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.oc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.ones + 48) as - |numeric_policy|::Wrapping);
         transition main.tens > 0 { true -> blocks? place_tens(main), _ -> blocks? place_space(main) }
     }
-    machine place_tens(main: @mutable Main) blocks? {
+    machine place_tens(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.tc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.tens + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> blocks? place_guard(main) }
     }
-    machine place_space(main: @mutable Main) blocks? {
+    machine place_space(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.tc = 32;
         transition { _ -> blocks? place_guard(main) }
     }
-    machine place_guard(main: @mutable Main) blocks? {
-        transition main.o >= 0 && main.o < 21 && main.o1 >= 0 && main.o1 < 21 {
-            true -> blocks? place_write(main),
+    machine place_guard(main: @mutable Main) terminates? blocks? crashes? Trap {
+        let o: i32 = main.o as - |numeric_policy|::Wrapping;
+        let o1: i32 = main.o1 as - |numeric_policy|::Wrapping;
+        transition o >= 0 && o < 21 && o1 >= 0 && o1 < 21 {
+            true -> blocks? place_write(main, o, o1),
             _ -> blocks? bad(main)
         }
     }
-    machine place_write(main: @mutable Main) blocks? {
-        main.line[main.o] = main.tc;
-        main.line[main.o1] = main.oc;
+    machine place_write(main: @mutable Main, o: i32, o1: i32) terminates? blocks? crashes? Trap
+        requires 0 <= o && o < 21 && 0 <= o1 && o1 < 21
+    {
+        main.line[o] = main.tc;
+        main.line[o1] = main.oc;
         main.col = main.col + 1;
         transition { _ -> blocks? advance(main) }
     }
-    machine advance(main: @mutable Main) blocks? {
+    machine advance(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition main.col >= 7 { true -> blocks? emit_week(main), _ -> blocks? next_d(main) }
     }
-    machine emit_week(main: @mutable Main) blocks? {
-        |console|::Console::write_line(main.line);
-        main.k = 0;
+    machine emit_week(main: @mutable Main) terminates? blocks? crashes? Trap {
+        |console|::Console::write_line(@main.line[..]);
+        main.k = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? clear_loop(main) }
     }
-    machine clear_loop(main: @mutable Main) blocks? {
-        transition main.k >= 0 && main.k < 21 { true -> blocks? clear_cell(main), _ -> blocks? reset_col(main) }
+    machine clear_loop(main: @mutable Main) terminates? blocks? crashes? Trap {
+        let k: i32 = main.k as - |numeric_policy|::Wrapping;
+        transition k >= 0 && k < 21 { true -> blocks? clear_cell(main, k), _ -> blocks? reset_col(main) }
     }
-    machine clear_cell(main: @mutable Main) blocks? {
-        main.line[main.k] = 32;
+    machine clear_cell(main: @mutable Main, k: i32) terminates? blocks? crashes? Trap
+        requires 0 <= k && k < 21
+    {
+        main.line[k] = 32;
         main.k = main.k + 1;
         transition { _ -> blocks? clear_loop(main) }
     }
-    machine reset_col(main: @mutable Main) blocks? {
-        main.col = 0;
+    machine reset_col(main: @mutable Main) terminates? blocks? crashes? Trap {
+        main.col = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? next_d(main) }
     }
-    machine next_d(main: @mutable Main) blocks? {
+    machine next_d(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.d = main.d + 1;
         transition { _ -> blocks? day_loop(main) }
     }
 
-    machine flush(main: @mutable Main) {
-        transition main.col > 0 { true -> emit_partial(main), _ -> finish(main) }
+    machine flush(main: @mutable Main) terminates? blocks? {
+        transition main.col > 0 { true -> blocks? emit_partial(main), _ -> blocks? finish(main) }
     }
-    machine emit_partial(main: @mutable Main) {
-        |console|::Console::write_line(main.line);
-        transition { _ -> finish(main) }
+    machine emit_partial(main: @mutable Main) terminates? blocks? {
+        |console|::Console::write_line(@main.line[..]);
+        transition { _ -> blocks? finish(main) }
     }
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("done: all 30 dates laid out and flushed (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: a column offset left the 21-byte line (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -121,7 +122,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

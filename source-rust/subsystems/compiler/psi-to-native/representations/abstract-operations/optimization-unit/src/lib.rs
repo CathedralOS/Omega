@@ -48,6 +48,7 @@ use terminal_psi::{
 mod construction;
 mod dominance;
 mod graph;
+#[path = "identity/identity.rs"]
 mod identity;
 #[cfg(test)]
 mod machine_references_tests;

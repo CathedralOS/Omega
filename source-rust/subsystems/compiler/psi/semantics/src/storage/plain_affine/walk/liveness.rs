@@ -1,0 +1,544 @@
+use super::*;
+
+/// The inline array whose established contents a retained runtime selector
+/// needs. It covers any element the operation could select, so it grants no
+/// exact extraction or vacant initialization.
+pub(crate) fn runtime_array_region(
+    types: &[StructuralTypeDeclaration],
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<Vec<Segment>> {
+    let indexed = path
+        .iter()
+        .position(|segment| segment.runtime_index().is_some())?;
+    let (array, indexed_type) =
+        crate::canonical_static_projection(types.iter(), root, &path[..indexed])?;
+    // An element view's elements are outside the storage that holds the
+    // view. Only a fixed inline array's region covers its elements.
+    (matches!(indexed_type.shape, StructuralTypeShape::FixedArray { .. })
+        && matches!(
+            crate::runtime_read_projection_tip(types.iter(), root, path),
+            Some(crate::Position::Declared(_) | crate::Position::ScalarField(_))
+        ))
+    .then_some(array)
+}
+
+pub(super) fn index(raw: u64) -> Result<usize, Error> {
+    usize::try_from(raw)
+        .ok()
+        .and_then(|raw| raw.checked_sub(1))
+        .ok_or(Error::malformed("zero or oversized dense identity"))
+}
+
+/// A carrier's use also keeps its original storage alive. Descriptor homes
+/// and their backing are different owners: disposing the latter just because
+/// its authored name is dead invalidates a still-live reference.
+pub(super) fn reference_backing_uses(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    graph: &crate::descriptor_results::DescriptorMachine,
+    references: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
+    candidates: Option<&crate::reference_ends::Candidates>,
+) -> Result<
+    std::collections::BTreeMap<crate::descriptor_lifetimes::DescriptorPosition, Vec<PlaceId>>,
+    Error,
+> {
+    use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
+    use crate::descriptor_results::{
+        DescriptorCallOrigin, DescriptorSlotKind, DescriptorSourceOrigin, FlowFeasibility,
+    };
+    // A placed view has a distinct access origin even when interpreting local
+    // RAM. A use of that descriptor also observes its original lender.
+    let mut local_formations = std::collections::BTreeMap::new();
+    for block in &machine.blocks {
+        for (ordinal, operation) in block.operations.iter().enumerate() {
+            if let terminal_psi::OperationKind::EstablishAccessReference {
+                source,
+                resident: None,
+            } = &operation.kind
+            {
+                let position = (
+                    block.id,
+                    u32::try_from(ordinal)
+                        .map_err(|_| Error::malformed("access formation position overflows"))?,
+                );
+                // Residence only needs a lender root. Use the same capture
+                // vocabulary as loan formation, including a runtime index's
+                // enclosing array, and keep the source home for opaque origins.
+                let lender = machine
+                    .structural_place_type(source.place)
+                    .and_then(|ty| {
+                        crate::descriptor_results::terminal_flow::captured_storage_source(
+                            types,
+                            source.place,
+                            &source.path,
+                            ty,
+                            position,
+                        )
+                    })
+                    .and_then(|(location, _, _)| {
+                        references.location(machine.id, position, &location)
+                    })
+                    .map_or(source.place, |resolved| resolved.root);
+                local_formations.insert(operation.id, lender);
+            }
+        }
+    }
+    let mut uses = std::collections::BTreeMap::new();
+    for (at, step) in &graph.flow {
+        let mut inputs: Vec<_> = step.observed_inputs().cloned().collect();
+        for candidate in candidates
+            .and_then(|candidates| candidates.get(at))
+            .into_iter()
+            .flatten()
+        {
+            let argument = &candidate.argument;
+            let ty = *graph
+                .place_types
+                .get(&argument.place)
+                .ok_or(Error::malformed(
+                    "reference disposition lost its source type",
+                ))?;
+            inputs.push(
+                crate::descriptor_lifetimes::descriptor_location(
+                    types,
+                    argument.place,
+                    ty,
+                    &argument.path,
+                    None,
+                )
+                .ok_or(Error::unsupported(
+                    "reference disposition has no exact source path",
+                ))?,
+            );
+        }
+        for input in inputs {
+            let inventory = DescriptorSlotKind::BorrowedStorage
+                .entry_inventory(types, graph, input.root)
+                .ok_or(Error::unsupported(
+                    "reference observation has no owned contents inventory",
+                ))?;
+            for unknown in inventory.unknown_contents {
+                let mut carrier = unknown.location;
+                if carrier.path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+                    carrier.path.pop();
+                }
+                if input.contains(&carrier) || carrier.contains(&input) {
+                    // An unknown packet has no address we can resolve. Keep
+                    // its entire carrier live; this supplies no access to its
+                    // hidden referents and does not authorize their release.
+                    uses.entry(*at).or_insert_with(Vec::new).push(input.root);
+                }
+            }
+            'slots: for mut slot in inventory.slots {
+                if !input.contains(&slot) && !slot.contains(&input) {
+                    continue;
+                }
+                for (position, segment) in slot.path.iter().enumerate() {
+                    let DescriptorPathSegment::Case(case) = segment else {
+                        continue;
+                    };
+                    let predicate = crate::descriptor_results::DescriptorCasePredicate {
+                        subject: DescriptorLocation {
+                            root: slot.root,
+                            path: slot.path[..position].to_vec(),
+                        }
+                        .into(),
+                        case: *case,
+                    };
+                    if references.case_feasibility(graph.id, *at, &predicate)
+                        == FlowFeasibility::ProvedImpossible
+                    {
+                        continue 'slots;
+                    }
+                }
+                let roots = uses.entry(*at).or_insert_with(Vec::new);
+                if let Some(mut origins) = references.symbolic_source_origins(graph.id, *at, &slot)
+                {
+                    // The descriptor may name provider storage. Its declared input
+                    // loans still keep each actual lender alive until this use.
+                    while let Some(origin) = origins.pop() {
+                        match origin {
+                            DescriptorSourceOrigin::Provider(provider) => {
+                                origins.extend(
+                                    provider
+                                        .lifetime_dependencies
+                                        .into_iter()
+                                        .map(|debt| debt.origin),
+                                );
+                            }
+                            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                                source,
+                                ..
+                            }) => roots.push(source),
+                            DescriptorSourceOrigin::OwnerBacking(held) => origins.push(*held.owner),
+                            DescriptorSourceOrigin::IncomingSlot(source) => roots.push(source.root),
+                            DescriptorSourceOrigin::IncomingContents { query, .. } => {
+                                roots.push(query.root)
+                            }
+                            DescriptorSourceOrigin::Backing(
+                                DescriptorCallOrigin::AccessFormation {
+                                    machine,
+                                    operation,
+                                    place,
+                                    ..
+                                },
+                            ) if machine == graph.id => {
+                                roots.push(place);
+                                if let Some(lender) = local_formations.get(&operation) {
+                                    roots.push(*lender);
+                                }
+                            }
+                            DescriptorSourceOrigin::Backing(_) => {}
+                        }
+                    }
+                    continue;
+                }
+                slot.path.push(DescriptorPathSegment::Referent);
+                if let Some(source) = references.location(graph.id, *at, &slot) {
+                    if !graph.place_types.contains_key(&source.root) {
+                        return Err(Error::malformed("reference backing is outside its machine"));
+                    }
+                    roots.push(source.root);
+                    continue;
+                }
+                // Liveness must keep every address the reference can select.
+                // The loan checker separately judges access to its referent.
+                let family = references
+                    .captured_storage_family(graph.id, *at, &slot)
+                    .map_err(|_| {
+                        Error::unsupported("reference observation has no exact live backing")
+                    })?;
+                for origin in family {
+                    let crate::descriptor_results::DescriptorCallOrigin::Argument {
+                        source, ..
+                    } = origin
+                    else {
+                        return Err(Error::unsupported(
+                            "reference observation has no exact live backing",
+                        ));
+                    };
+                    roots.push(source);
+                }
+            }
+        }
+    }
+    for roots in uses.values_mut() {
+        roots.sort_unstable();
+        roots.dedup();
+    }
+    Ok(uses)
+}
+
+pub(super) fn live_entries(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    reference_candidates: Option<&crate::reference_ends::Candidates>,
+    reference_backing: &std::collections::BTreeMap<
+        crate::descriptor_lifetimes::DescriptorPosition,
+        Vec<PlaceId>,
+    >,
+) -> Result<Vec<IdSet<PlaceId>>, Error> {
+    let valid = |place: PlaceId| -> Result<PlaceId, Error> {
+        if index(place.get())? < machine.structural_places.len() {
+            Ok(place)
+        } else {
+            Err(Error::malformed("live place is outside the machine"))
+        }
+    };
+    let mut header_backing = std::collections::BTreeMap::new();
+    for block in &machine.blocks {
+        for parameter in &block.structural_parameters {
+            if parameter.access == StructuralAccess::Owned
+                || crate::descriptor_results::is_descriptor(types.iter(), parameter.structural_type)
+            {
+                continue;
+            }
+            header_backing.insert(parameter.place, (block.id, None));
+        }
+    }
+    // A borrowed header observes its captured backing in any block that
+    // uses it. Add those dependencies at each use, so preceding definitions
+    // still stop the backward walk at their establishment points.
+    let mut predecessors = None;
+    let mut observe = |before: &mut IdSet<PlaceId>, place| -> Result<(), Error> {
+        before.insert(valid(place)?);
+        if let Some((block, backing)) = header_backing.get_mut(&place) {
+            let roots = backing.get_or_insert_with(|| {
+                let incoming = predecessors.get_or_insert_with(|| {
+                    crate::storage::arrival_storage::StoragePredecessors::new(machine)
+                });
+                let names = incoming.storage_names(*block, place);
+                let mut roots: Vec<_> = names.captured_roots().collect();
+                roots.sort_unstable();
+                roots.dedup();
+                roots
+            });
+            for &root in roots.iter() {
+                before.insert(valid(root)?);
+            }
+        }
+        Ok(())
+    };
+    // Walking backwards folds instruction order into one transfer per block:
+    // entry = local uses before a definition, plus successor liveness minus definitions.
+    #[derive(Default)]
+    struct BlockTransfer {
+        uses: IdSet<PlaceId>,
+        definitions: Vec<PlaceId>,
+        successors: Vec<usize>,
+    }
+    let block_count = machine.blocks.len();
+    let mut transfers = Vec::with_capacity(block_count);
+    transfers.resize_with(block_count, BlockTransfer::default);
+    let mut incoming = vec![Vec::new(); block_count];
+    let mut queued = vec![false; block_count];
+    let mut work = std::collections::VecDeque::with_capacity(block_count);
+    for block in machine.blocks.iter().rev() {
+        let mut transfer = BlockTransfer::default();
+        for target in block.terminator.successor_targets() {
+            let target = index(target.get())?;
+            if target >= block_count {
+                return Err(Error::malformed("edge target is outside the machine"));
+            }
+            transfer.successors.push(target);
+        }
+        let before = &mut transfer.uses;
+        // Cleanup is output of this analysis, never an input that keeps its
+        // own root alive. Use the shared execution-input reader so forwarded
+        // case-arm arguments are counted alongside every other terminator use.
+        for projection in block.terminator.execution_storage_uses() {
+            observe(before, projection.root)?;
+        }
+        let end = u32::try_from(block.operations.len())
+            .map_err(|_| Error::malformed("reference observation position overflows"))?;
+        for &root in reference_backing
+            .get(&(block.id, end))
+            .into_iter()
+            .flatten()
+        {
+            observe(before, root)?;
+        }
+        for (position, operation) in block.operations.iter().enumerate().rev() {
+            if let Some(result) = operation.result.as_structural() {
+                let place = valid(result.place)?;
+                before.remove(place);
+                transfer.definitions.push(place);
+            }
+            for used in operation
+                .kind
+                .storage_uses()
+                .into_iter()
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
+            {
+                observe(before, used)?;
+            }
+            // A planned release is a real future use of its owned
+            // descriptor home. Keep that home until the planner can emit
+            // it; otherwise edge cleanup could close a parent while its
+            // child still runs. The final verifier reads emitted uses.
+            let position = u32::try_from(position)
+                .map_err(|_| Error::malformed("reference end position overflows"))?;
+            for &root in reference_backing
+                .get(&(block.id, position))
+                .into_iter()
+                .flatten()
+            {
+                observe(before, root)?;
+            }
+            for candidate in reference_candidates
+                .and_then(|candidates| candidates.get(&(block.id, position)))
+                .into_iter()
+                .flatten()
+            {
+                observe(before, candidate.argument.place)?;
+            }
+        }
+        // A borrowed header receives an already captured address. Its
+        // backing must survive the incoming edge's cleanup even when
+        // the destination never reads its formal.
+        for parameter in &block.structural_parameters {
+            if parameter.access != StructuralAccess::Owned {
+                observe(before, parameter.place)?;
+            }
+            let place = valid(parameter.place)?;
+            before.remove(place);
+            transfer.definitions.push(place);
+        }
+        let block_index = index(block.id.get())?;
+        let slot = transfers
+            .get_mut(block_index)
+            .ok_or(Error::malformed("block is outside the machine"))?;
+        if queued[block_index] {
+            return Err(Error::malformed("block is not at its identity"));
+        }
+        for &target in &transfer.successors {
+            incoming[target].push(block_index);
+        }
+        *slot = transfer;
+        queued[block_index] = true;
+        work.push_back(block_index);
+    }
+    let mut live = vec![IdSet::new(); block_count];
+    while let Some(block) = work.pop_front() {
+        queued[block] = false;
+        let transfer = &transfers[block];
+        let mut before = IdSet::new();
+        for &target in &transfer.successors {
+            before.union_with(&live[target]);
+        }
+        for &place in &transfer.definitions {
+            before.remove(place);
+        }
+        before.union_with(&transfer.uses);
+        if live[block] != before {
+            live[block] = before;
+            for &predecessor in &incoming[block] {
+                if !queued[predecessor] {
+                    queued[predecessor] = true;
+                    work.push_back(predecessor);
+                }
+            }
+        }
+    }
+    Ok(live)
+}
+
+/// Future uses of a non-owning header, independently of loans held in its contents.
+/// Each block retains the last actual use, rather than a set at every operation.
+pub struct BorrowedAddressLiveness {
+    headers: IdSet<PlaceId>,
+    blocks: Vec<Option<BorrowedAddressUses>>,
+}
+
+pub(super) struct BorrowedAddressUses {
+    end: u32,
+    last_uses: Vec<(PlaceId, u32)>,
+}
+
+impl BorrowedAddressLiveness {
+    pub fn is_address_header(&self, place: PlaceId) -> bool {
+        self.headers.contains(place)
+    }
+
+    pub fn is_live(
+        &self,
+        place: PlaceId,
+        at: crate::descriptor_lifetimes::DescriptorPosition,
+    ) -> Option<bool> {
+        let block = self.blocks.get(index(at.0.get()).ok()?)?.as_ref()?;
+        if at.1 > block.end {
+            return None;
+        }
+        Some(
+            block
+                .last_uses
+                .binary_search_by_key(&place, |(place, _)| *place)
+                .is_ok_and(|position| at.1 <= block.last_uses[position].1),
+        )
+    }
+}
+
+pub fn borrowed_address_liveness(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+) -> Result<BorrowedAddressLiveness, Error> {
+    let mut headers = IdSet::new();
+    let mut header_places = Vec::new();
+    for block in &machine.blocks {
+        for parameter in &block.structural_parameters {
+            if parameter.access == StructuralAccess::Owned {
+                continue;
+            }
+            let place = machine
+                .structural_places
+                .get(index(parameter.place.get())?)
+                .ok_or(Error::malformed(
+                    "borrowed address header is outside the place domain",
+                ))?;
+            if place.id != parameter.place
+                || !matches!(place.kind,
+                semantic_vocabulary::StructuralPlaceKind::BlockParameter { block: owner, position }
+                if owner == block.id && position == parameter.position)
+            {
+                return Err(Error::malformed(
+                    "borrowed address header has another block owner",
+                ));
+            }
+            crate::structural_declaration(types.iter(), parameter.structural_type).ok_or(
+                Error::malformed("borrowed address header lost its declared carrier"),
+            )?;
+            if crate::descriptor_results::DescriptorSlotKind::BorrowedStorage
+                .borrows_inline_storage(types, parameter.place, parameter.structural_type)
+                && headers.insert(parameter.place)
+            {
+                header_places.push(parameter.place);
+            }
+        }
+    }
+    let mut result = BorrowedAddressLiveness {
+        headers,
+        blocks: (0..machine.blocks.len()).map(|_| None).collect(),
+    };
+    if header_places.is_empty() {
+        return Ok(result);
+    }
+    let backing = Default::default();
+    let live = live_entries(machine, types, None, &backing)?;
+    for block in &machine.blocks {
+        let end = u32::try_from(block.operations.len())
+            .map_err(|_| Error::malformed("reference observation position overflows"))?;
+        let mut last_uses = Vec::new();
+        let mut retain = |place, at| {
+            if result.headers.contains(place) {
+                last_uses.push((place, at));
+            }
+        };
+        for target in block.terminator.successor_targets() {
+            let target_live = live
+                .get(index(target.get())?)
+                .ok_or(Error::malformed("edge target is outside the machine"))?;
+            for &place in &header_places {
+                if target_live.contains(place) {
+                    retain(place, end);
+                }
+            }
+        }
+        for projection in block.terminator.execution_storage_uses() {
+            retain(projection.root, end);
+        }
+        for (position, operation) in block.operations.iter().enumerate() {
+            // A block parameter cannot be defined again by an operation.
+            if operation
+                .result
+                .as_structural()
+                .is_some_and(|result_place| result.headers.contains(result_place.place))
+            {
+                return Err(Error::malformed(
+                    "borrowed address header is redefined inside its block",
+                ));
+            }
+            let position = u32::try_from(position)
+                .map_err(|_| Error::malformed("reference observation position overflows"))?;
+            for place in operation
+                .kind
+                .storage_uses()
+                .into_iter()
+                .filter_map(|(storage, _)| crate::storage::storage_use_root(storage))
+            {
+                retain(place, position);
+            }
+        }
+        last_uses.sort_unstable_by_key(|(place, position)| (*place, std::cmp::Reverse(*position)));
+        last_uses.dedup_by_key(|(place, _)| *place);
+        let row = result
+            .blocks
+            .get_mut(index(block.id.get())?)
+            .ok_or(Error::malformed("block is outside the machine"))?;
+        if row.is_some() {
+            return Err(Error::malformed("borrowed address block is repeated"));
+        }
+        *row = Some(BorrowedAddressUses { end, last_uses });
+    }
+    Ok(result)
+}

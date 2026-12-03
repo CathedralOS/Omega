@@ -314,8 +314,22 @@ impl<'t> Program<'t> {
                     ));
                 }
                 for (parameter, &reference) in parameters.iter().zip(written) {
-                    enclosing.push(self.value_type(caller, reference)?);
-                    bindings.push((parameter.symbol, reference));
+                    match parameter.kind {
+                        crate::source_state::data::TypeParameterKind::Type => {
+                            enclosing.push(self.value_type(caller, reference)?);
+                            bindings.push((parameter.symbol, reference));
+                        }
+                        crate::source_state::data::TypeParameterKind::Const { type_reference }
+                        | crate::source_state::data::TypeParameterKind::Value { type_reference }
+                            if self
+                                .typed
+                                .static_record_schema(type_reference, map.symbol)
+                                .is_some() =>
+                        {
+                            bindings.push((parameter.symbol, reference));
+                        }
+                        _ => {}
+                    }
                 }
             } else {
                 let scope = self

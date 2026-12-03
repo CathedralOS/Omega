@@ -51,7 +51,7 @@ impl<'t> Program<'t> {
         refusal
     }
 
-    pub(super) fn unapplied_map_body(&self, symbol: SymbolHandle) -> bool {
+    pub(in crate::read) fn unapplied_map_body(&self, symbol: SymbolHandle) -> bool {
         self.typed
             .owned_conformance_realization(symbol)
             .is_some_and(|(owner, _)| {

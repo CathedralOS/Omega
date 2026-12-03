@@ -1,33 +1,33 @@
 # Resolving names in parsed Omega source
 
-Start at [lib.rs](src/lib.rs) (`resolve`) and [resolver.rs](src/resolver.rs). A spelling such as `kit::pick` becomes a reference to a specific declaration. The source compiler can index declarations now and request a machine's implementation later.
+Start at [resolve.rs](resolve.rs). Its `resolve` entry accepts requests to index declarations, complete entry files, or extend a previously resolved forest. A spelling such as `kit::pick` becomes a reference to a specific declaration. The source compiler can index declarations now and request a machine's implementation later.
 
 Each dependent arrow declares a local symbol whose scope is its codomain. Mathematical application arguments and result types see the symbols bound earlier in their telescope.
 
 | If you want to know… | Start here |
 | --- | --- |
-| Which targets admit a machine’s inline assembly? | [Assembly preparation](src/declarations/assembly/mod.rs) intersects the instruction catalog targets for each body. The resolved machine keeps that requirement when place instructions become ordinary assignments. |
+| Which targets admit a machine’s inline assembly? | [Assembly preparation](src/declarations/assembly/assembly.rs) intersects the instruction catalog targets for each body. The resolved machine keeps that requirement when place instructions become ordinary assignments. |
 | Where does a transition block acquire branches? | [Dispatch preparation](src/declarations/dispatches.rs) saves each runtime subject once and lowers the ordered arms. A complete Boolean pattern table can end with an unconditional branch. |
-| What does a domain head test? | A qualified path retains its carrier and domain declarations. [Match resolution](src/names/bodies/expressions.rs) and [transition resolution](src/names/bodies/statements.rs) attach the same membership test to the saved subject before evaluating field tests or an authored guard. |
-| Why does this resolved body contain an extra local? | [Statement lowering](src/lowering/bodies/statement.rs) saves evaluations that source order requires to run once. Typing derives the type of each compiler-created temporary from the expression it stores. |
+| What does a domain head test? | A qualified path retains its carrier and domain declarations. [Match resolution](src/names/bodies/expressions/expressions.rs) and [transition resolution](src/names/bodies/statements/statements.rs) attach the same membership test to the saved subject before evaluating field tests or an authored guard. |
+| Why does this resolved body contain an extra local? | [Statement lowering](src/lowering/bodies/statement/statement.rs) saves evaluations that source order requires to run once. Typing derives the type of each compiler-created temporary from the expression it stores. |
 | Who can supply this bodyless machine? | [Machine supply](src/lowering/machines/machine_supply.rs) authenticates compiler-provided signatures. [Machine token bindings](src/selections/machine_token_bindings.rs) checks the resolved operand shapes for token-bearing declarations. |
 | What runs, and in what order? | [`resolve`](src/lib.rs) indexes declarations (accepting `ResolutionRequest`, `EntryFileResolution`, or `ExtensionRequest`), then [complete the requested machine bodies](src/deferred_bodies.rs). An appended source forest follows the same two operations. |
 | What does a build pay for up front? | [`resolve`](src/lib.rs) indexes declarations. [`complete_machine_bodies`](src/deferred_bodies.rs) completes the requested owners and the dependencies they need. |
-| When does resolution run more than once? | Only when a call omits arguments that the callee's `requires` equations recover, such as `CompactBinary::packed_field` without `Element` and `N`. Both operations above go through [`resolve_completing_calls`](src/declarations/machine_equations.rs): the ordinary pass runs first and is kept when completion has nothing to rewrite or refuse. Otherwise the provisional loop resolves leniently, writes the recovered arguments into the syntax, and resolves again. |
+| When does resolution run more than once? | Only when a call omits arguments that the callee's `requires` equations recover, such as `CompactBinary::packed_field` without `Element` and `N`. Both operations above go through [`resolve_completing_calls`](src/declarations/machine_equations/machine_equations.rs): the ordinary pass runs first and is kept when completion has nothing to rewrite or refuse. Otherwise the provisional loop resolves leniently, writes the recovered arguments into the syntax, and resolves again. |
 | Which declarations come from the toolchain library? | The [bundled declaration catalog](../../representations/source-files/bundled-declarations/src/lib.rs) supplies exact library bytes to the resolver after source admission establishes ownership. |
 | Which names are visible at this use? | [Lexical scopes](src/names/namespaces/scopes.rs), [qualified paths](src/names/namespaces/paths.rs), and [name resolution](src/names/namespaces/lookup.rs) query the [source symbol table](../../representations/symbol-resolved-trees/symbol-table/source_symbols.rs) against the captured package and file. |
-| How do an alias, generic, or trait default become ordinary declarations? | [Declaration preparation](src/declarations/mod.rs) rewrites the parsed forest before assigning symbols. |
-| Where do mnemonics acquire targets, clobbers and flag effects? | [Assembly preparation](src/declarations/assembly/mod.rs) reads authored instructions and builds the block graph consumed by [statement lowering](src/lowering/bodies/statement/assembly.rs). Packed integer instructions pass each written input to a shared parameter, so the same instruction can read an owned array or an existing reference to one. |
-| Where does a syntax node become a resolved node? | [Lowering](src/lowering.rs) dispatches by item, expression, statement, or type reference. |
-| Which call or operator did an expression select? | [Selections](src/selections/mod.rs), including [operator homes](src/selections/domain_operator_homes.rs) and [authored selections](src/selections/authored_selections.rs). |
-| Where does a constant initializer go? | [Constants](src/constants/mod.rs) owns the initializer, dependencies and substitution across phases. |
+| How do an alias, generic, or trait default become ordinary declarations? | [Declaration preparation](src/declarations/declarations.rs) rewrites the parsed forest before assigning symbols. |
+| Where do mnemonics acquire targets, clobbers and flag effects? | [Assembly preparation](src/declarations/assembly/assembly.rs) reads authored instructions and builds the block graph consumed by [statement lowering](src/lowering/bodies/statement/assembly.rs). Packed integer instructions pass each written input to a shared parameter, so the same instruction can read an owned array or an existing reference to one. |
+| Where does a syntax node become a resolved node? | [Lowering](src/lowering/lowering.rs) dispatches by item, expression, statement, or type reference. |
+| Which call or operator did an expression select? | [Selections](src/selections/selections.rs), including [operator homes](src/selections/domain_operator_homes.rs) and [authored selections](src/selections/authored_selections/authored_selections.rs). |
+| Where does a constant initializer go? | [Constants](src/constants/constants.rs) owns the initializer, dependencies and substitution across phases. |
 | A build generated another source file. How does it see existing declarations? | [Generated source](src/generated_source.rs) extends the retained base and joins the new selections to its existing identities. |
 
 When a product names an imported proof declaration, the resolver follows
 the parameter types and the definition to find the machine bodies typing
 will need. A stored condition can be the only reference to one of those
 bodies. For a quotient the resolver follows its relation and selected
-equivalence conformance. [Declaration dependencies](src/constants/initializer_dependencies.rs)
+equivalence conformance. [Declaration dependencies](src/constants/initializer_dependencies/initializer_dependencies.rs)
 
 A binder such as `A: |proof|::Type<u>` names a type in the rest of a
 mathematical definition or machine signature. The resolver records the

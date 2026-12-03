@@ -451,6 +451,24 @@ pub struct MachineTables {
     pub collection_contracts:
         CheckingRows<CollectionContractId, contracts::CollectionOperationContract>,
     pub erased_field_terms: Vec<ErasedFieldTerm>,
+    /// A literal whose omitted defaults initialize mutable storage. Its
+    /// constructor owes every default predicate until that storage is consumed.
+    pub mutable_omission_constructions: Vec<OperationId>,
+    /// Direct assignments associate the literal with the store into its
+    /// destination. Copying a local containing such a literal is a normal use.
+    pub mutable_omission_stores: Vec<(OperationId, OperationId)>,
+    /// A synthesized structural zero initializes this field of its enclosing
+    /// mutable literal. Any unproved predicate belongs to that field once
+    /// construction has completed. Authored operands are consumed normally.
+    pub omitted_field_initializations: Vec<(
+        OperationId,
+        OperationId,
+        semantic_vocabulary::StructuralFieldId,
+    )>,
+    /// A normal arm exit ends a locally bound home even when its copyable
+    /// type requires no executable cleanup. The checker fences pending
+    /// initialization on that home at the exit's jump.
+    pub omission_scope_exits: Vec<(BlockId, PlaceId)>,
     /// Each Identity of two classes this machine's contracts state over a
     /// quotient of data that has storage, with what relates them.
     pub quotient_soundness: Vec<QuotientSoundness>,

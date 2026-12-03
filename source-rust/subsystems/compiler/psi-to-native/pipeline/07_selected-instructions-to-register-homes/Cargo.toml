@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+path = "allocate_registers.rs"
+
 [dependencies]
 rayon = "1.11"
 worker-budget = { path = "../../../foundation/worker-budget" }
@@ -21,3 +24,6 @@ target = { path = "../../targets/target" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 terminal-psi = { path = "../../../psi" }
 selected-instruction-analyses = { path = "../../representations/selected-instructions/analyses" }
+
+[dev-dependencies]
+operation-operands = { path = "../../representations/operation-operands" }

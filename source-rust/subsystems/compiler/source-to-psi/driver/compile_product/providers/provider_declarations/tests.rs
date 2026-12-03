@@ -690,13 +690,12 @@ fn a_local_build_selection_owns_every_exact_boundary_operator_coordinate() {
     use retained_product_selections::{RetainedOperatorFamily, RetainedProviderSubject};
 
     let build = "machine build(builder: @mutable Build) {
-        Build::select_provider::<|app|::Buffer::index, |app|::First>(builder, linux_x86_64);
+        Build::select_provider::<|app|::Indexing::index, |app|::First>(builder, linux_x86_64);
     }";
-    let first = "public boundary operator [] Buffer::index(items: @Buffer, index: u32) -> u8;";
-    let second =
-        "public boundary operator [] Buffer::index<'view>(items: @'view Buffer, index: u64) -> u8;";
+    let first = "public boundary machine [] Indexing::index(items: @Buffer, index: u32) -> u8;";
+    let second = "public boundary machine [] Indexing::index<'view>(items: @'view Buffer, index: u64) -> u8;";
     let dependency = "public data Buffer {}
-        public boundary operator [] Buffer::index(items: @Buffer, index: u16) -> u8;";
+        public boundary machine [] Indexing::index(items: @Buffer, index: u16) -> u8;";
     let mut orders = Vec::new();
     for (left, right) in [(first, second), (second, first)] {
         let product = format!("{PRODUCT}\npublic data Buffer {{}}\n{left}\n{right}");
@@ -761,19 +760,19 @@ fn a_local_build_selection_owns_every_exact_boundary_operator_coordinate() {
 #[test]
 fn a_provider_for_an_operator_must_include_the_exact_overload_in_its_record() {
     let build = "machine build(builder: @mutable Build) {
-        Build::select_provider::<|app|::Buffer::index, |app|::Narrow>(builder, linux_x86_64);
-        Build::select_provider::<|app|::Buffer::index, |app|::Both>(builder, macos_arm64);
+        Build::select_provider::<|app|::Indexing::index, |app|::Narrow>(builder, linux_x86_64);
+        Build::select_provider::<|app|::Indexing::index, |app|::Both>(builder, macos_arm64);
     }";
     let product = "public data Buffer {}
-        public boundary operator [] Buffer::index(items: @Buffer, index: u32) -> u8;
-        public boundary operator [] Buffer::index(items: @Buffer, index: u64) -> u8;
+        public boundary machine [] Indexing::index(items: @Buffer, index: u32) -> u8;
+        public boundary machine [] Indexing::index(items: @Buffer, index: u64) -> u8;
         public trait One { machine narrow(items: @Buffer, index: u32) -> u8; }
         public trait Two {
             machine narrow(items: @Buffer, index: u32) -> u8;
             machine wide(items: @Buffer, index: u64) -> u8;
         }
-        machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies Buffer::index { 1u8 }
-        machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies Buffer::index { 2u8 }
+        machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies Indexing::index { 1u8 }
+        machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies Indexing::index { 2u8 }
         public Narrow satisfies One { One::narrow = narrow_impl; }
         public Both satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl; }";
     let fixture = Fixture::new(build, product, None);

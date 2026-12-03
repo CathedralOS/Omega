@@ -12,7 +12,7 @@ use terminal_check_tables::{
 };
 use terminal_psi::TerminalMachine;
 
-use super::scope::{available_value, connective, in_scope, project, rename};
+use super::scope::{available_value, connective, in_scope, project, rename, rename_if_changed};
 use crate::graph::Graph;
 use crate::refusal;
 
@@ -326,13 +326,12 @@ pub(super) fn describe(
         .ok()
     });
     let names_fixed = |proposition: &Proposition| {
-        let mut named = false;
-        proposition.visit_value_ids(|value| {
-            named |= fixed.iter().any(|equation| {
-                matches!(equation, Proposition::Equal(ScalarTerm::Value { id, .. }, _) if *id == value)
-            });
-        });
-        named
+        !fixed.is_empty()
+            && proposition.any_value_id(|value| {
+                fixed.iter().any(|equation| {
+                    matches!(equation, Proposition::Equal(ScalarTerm::Value { id, .. }, _) if *id == value)
+                })
+            })
     };
     let mut parts = bounds;
     parts.retain(|part| *part != Proposition::Falsehood && in_scope(part));
@@ -392,17 +391,16 @@ pub(super) fn describe(
         // supplied by operation semantics). Every arrival still proves the
         // inferred predicate; no storage observation is re-read here.
         let mut renamed_pushed = false;
-        let stated = if renaming.is_empty() {
-            None
-        } else {
-            let stated = rename(proposition, &renaming);
-            if stated != *proposition && in_scope(&stated) {
+        let stated = if let Some(stated) = rename_if_changed(proposition, &renaming) {
+            if in_scope(&stated) {
                 parts.push(stated);
                 renamed_pushed = true;
                 None
             } else {
                 Some(stated)
             }
+        } else {
+            None
         };
         if matches!(justification, Justification::OperationSemantics(_)) {
             continue;

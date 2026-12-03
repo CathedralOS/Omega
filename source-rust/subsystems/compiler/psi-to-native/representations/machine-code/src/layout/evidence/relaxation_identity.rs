@@ -44,7 +44,7 @@ pub fn artifact_identity(
     let mut hasher = crate::digest_encoder::DomainDigestEncoder::new(RELAXATION_SCHEMA);
     encode_roots(&mut hasher, roots);
     hasher.byte(match policy {
-        X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8V1 => 0,
+        X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8 => 0,
     });
     hasher.raw(&budget.encode());
     hasher.raw(&usage.encode());

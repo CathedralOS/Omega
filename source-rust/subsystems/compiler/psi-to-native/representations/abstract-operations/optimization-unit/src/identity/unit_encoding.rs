@@ -333,6 +333,7 @@ fn encode_access_view_plans(
                     terminal_psi::TerminalAccessorKind::Read => 0,
                     terminal_psi::TerminalAccessorKind::Take => 1,
                     terminal_psi::TerminalAccessorKind::Write => 2,
+                    terminal_psi::TerminalAccessorKind::Swap => 3,
                 });
             });
         });

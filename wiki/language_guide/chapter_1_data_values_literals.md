@@ -86,13 +86,17 @@ let forgotten: Options = Options { timeout_ms: 1000 }; // Rejected.
 ```
 
 When `Options` gains a field, `exact` stops compiling until you supply it, and
-`defaults` takes the zero. There are no per-field default values: a
-constructor machine supplies anything other than zero.
+`defaults` takes the zero. A zeroed sum starts in its first case. If zero is not
+valid for an omitted field, an immutable `let` rejects `..`; on a `let mutable`,
+`..` opens an invariant window (or an initialization hole for fields with no
+zero value, like a borrow) that later writes must fill before the value is read.
+There are no per-field default values: a constructor machine supplies anything
+other than zero.
 
 ## Sums
 
 A sum is a set of cases. A value is in exactly one of them, and a case may
-carry a payload:
+carry extra data (a payload):
 
 ```omega
 data Direction {
@@ -148,8 +152,11 @@ establishes.
 
 ## Equality and membership
 
-`==` compares values. `in` asks which case, or which
-[domain](chapter_8_domains.md), a value is in:
+`==` compares two complete values. `in` tests whether a value is an element of a
+subset — either a case or a [domain](chapter_8_domains.md). Here `Command::Move`
+names the subset of commands in the `Move` case, so `command in Command::Move`
+asks whether `command` is an element of that subset regardless of its
+`direction` payload:
 
 ```omega
 let quit: bool = command == Command::Quit;
@@ -191,8 +198,11 @@ data Value<T>
 }
 ```
 
-Matching `Integer` shows `T == i32` in that arm, so the payload can be used as
-a `T` without a cast. A record tests a sum it holds through the field:
+Each `&&` branch pairs one case with the `T` it allows: `Value<i32>` can only
+hold `Integer` and `Value<bool>` can only hold `Boolean`, so
+`let bad: Value<bool> = Value::Integer { value: 1 };` is rejected. Matching
+`Integer` then proves `T == i32` in that arm, so the payload can be used as a
+`T` without a cast. A record tests a sum it holds through the field:
 `self.found in RoomEvent::Found::Treasure`. See
 [case constraints](../spec/language/data_and_literals.md#case-constraints).
 

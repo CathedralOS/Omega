@@ -108,24 +108,6 @@ fn check_prepared_machine(
     for (index, verdict) in membership_tests::judge(analyses, id, prepared.graph, tables)? {
         decided[index] = Some(verdict);
     }
-    // Loans are judged by structure, not proved (`places::loans`).
-    let (lent, conflicts) =
-        prepared
-            .storage
-            .loans(prepared.references, analyses, tables, borrow_ends)?;
-    for (obligation, verdict) in lent {
-        let slot = decided
-            .get_mut(usize::try_from(obligation.get() - 1).unwrap_or(usize::MAX))
-            .ok_or_else(|| {
-                refusal(
-                    RefusalReason::ForeignIdentity,
-                    id,
-                    Construct::Obligation(obligation),
-                    "a loan row past the end of this machine",
-                )
-            })?;
-        *slot = Some(verdict.map(|()| Discharged::Lent));
-    }
     // Declared block invariants (a loop head's, the `requires` of the
     // machine lowered beneath it) and inferred join predicates are one kind
     // of row: each is known from its block's entry on and is proved on every
@@ -193,6 +175,61 @@ fn check_prepared_machine(
             ),
         })?;
     let mut knowledge = KnowledgeIndex::new(graph, tables)?;
+    // Compatibility may use the same checked index facts as other
+    // obligations. Lifetime, access and backing remain structural checks.
+    let (lent, conflicts) = storage.loans_with_index_proof(
+        references,
+        analyses,
+        tables,
+        borrow_ends,
+        &mut |point, relation, left, right| {
+            let statement = match relation {
+                places::IndexRelation::Distinct => {
+                    let Some(a) = super::goals::captured_index_term(tables, graph, left)? else {
+                        return Ok(false);
+                    };
+                    let Some(b) = super::goals::captured_index_term(tables, graph, right)? else {
+                        return Ok(false);
+                    };
+                    Proposition::Disjunction(vec![
+                        Proposition::LessThan(a.clone(), b.clone()),
+                        Proposition::LessThan(b, a),
+                    ])
+                }
+                places::IndexRelation::Equal => {
+                    let Some(equal) = super::goals::equal_index_proposition(tables, left, right)
+                    else {
+                        return Ok(false);
+                    };
+                    equal
+                }
+            };
+            super::goals::decide_storage_predicate(
+                context,
+                graph,
+                tables,
+                &mut knowledge,
+                id,
+                Construct::Machine,
+                point,
+                &statement,
+                activity,
+            )
+        },
+    )?;
+    for (obligation, verdict) in lent {
+        let slot = decided
+            .get_mut(usize::try_from(obligation.get() - 1).unwrap_or(usize::MAX))
+            .ok_or_else(|| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    Construct::Obligation(obligation),
+                    "a loan row past the end of this machine",
+                )
+            })?;
+        *slot = Some(verdict.map(|()| Discharged::Lent));
+    }
     let has_call_congruence = tables
         .knowledge
         .iter()
@@ -733,8 +770,9 @@ fn check_prepared_machine(
     // A store or a zero establishment that was not shown to keep a clause
     // does not fail: it opens an invariant window, and the clause is owed
     // at the consumption points the window reaches (dependent_values.md,
-    // "Invariant windows"). A construction makes a value and must prove its
-    // clauses where it stands, so its unproved clause stays a refusal.
+    // "Invariant windows"). A mutable literal initializes its destination in
+    // the same way. An immediately consumed literal owes its clauses here.
+    let omission_transfers = storage.omission_transfers(tables)?;
     let mut windows: Vec<places::Window> = Vec::new();
     let mut restoring: Vec<(places::Owner, OperationId)> = Vec::new();
     let mut settled = IdTable::default();
@@ -753,37 +791,44 @@ fn check_prepared_machine(
         };
         let concerns = Construct::Obligation(obligation);
         let stores = storage.store(operation)?;
-        let initial = storage.zero_establishment(operation)?
-            || storage.deferred_recast_establishment(operation)?;
+        use places::WindowOrigin;
+        let origin = if omission_transfers.starts(tables, operation) {
+            WindowOrigin::MutableLiteral
+        } else if storage.zero_establishment(operation)?
+            || storage.deferred_recast_establishment(operation)?
+        {
+            WindowOrigin::RawStorage
+        } else {
+            WindowOrigin::Mutation
+        };
         settled.push(match verdict {
             // data_and_literals.md: "Construction and every restoring write
             // prove the owning default-domain clauses."
             Ok(Discharged::Certificate(evidence)) if stores => {
                 let owner = storage.owner(operation, clause, concerns)?;
                 restoring.push((
-                    storage
-                        .capture_owner(references, operation, owner, concerns)?
-                        .owner,
+                    storage.capture_owner(references, operation, owner, concerns)?,
                     operation,
                 ));
                 Ok(Discharged::Certificate(evidence))
             }
             Err(unproved)
-                if matches!(unproved.reason, RefusalReason::Unproved(_)) && (stores || initial) =>
+                if matches!(unproved.reason, RefusalReason::Unproved(_))
+                    && (stores || origin != WindowOrigin::Mutation) =>
             {
                 let owner = storage.owner(operation, clause, concerns)?;
                 if stores && storage.untouched(references, operation, &owner, concerns)? {
                     Ok(Discharged::Preserved)
                 } else {
-                    let captured = storage.capture_owner(references, operation, owner, concerns)?;
-                    windows.push(places::Window {
+                    storage.open_domain_window(
+                        references,
+                        &omission_transfers,
+                        &mut windows,
                         obligation,
-                        opened_by: operation,
-                        owner: captured.owner,
-                        backing: captured.backing,
-                        initial,
-                        restored: Vec::new(),
-                    });
+                        operation,
+                        owner,
+                        origin,
+                    )?;
                     Ok(Discharged::Window(Box::new(unproved)))
                 }
             }
@@ -809,7 +854,7 @@ fn check_prepared_machine(
     for window in windows {
         let mut within = false;
         for earlier in &opened {
-            if !earlier.initial
+            if earlier.origin == places::WindowOrigin::Mutation
                 && earlier.owner == window.owner
                 && storage.open_before(references, tables, earlier, window.opened_by)?
                 && storage.open_after(references, tables, earlier, window.opened_by)?
@@ -823,7 +868,13 @@ fn check_prepared_machine(
         }
     }
     let windows = opened;
-    let (mut uses, case_goals) = storage.uses(references, tables, empty_contracts, inhabitation)?;
+    let (mut uses, case_goals) = storage.uses(
+        references,
+        tables,
+        &omission_transfers,
+        empty_contracts,
+        inhabitation,
+    )?;
     for goal in case_goals {
         let proved = decide_case_goal(context, graph, tables, &mut knowledge, id, &goal, activity)?;
         if !proved
@@ -874,7 +925,8 @@ fn check_prepared_machine(
             // is unestablished, which is the initialization judgment's
             // verdict on it.
             Err(unproved)
-                if window.initial && matches!(unproved.reason, RefusalReason::Unproved(_)) =>
+                if window.origin == places::WindowOrigin::RawStorage
+                    && matches!(unproved.reason, RefusalReason::Unproved(_)) =>
             {
                 let unestablished = Refusal {
                     reason: RefusalReason::Unestablished,
@@ -886,19 +938,13 @@ fn check_prepared_machine(
                     ),
                     obligation: None,
                 };
-                let used = uses
-                    .iter_mut()
-                    .find(|used| used.at == consumption.at)
-                    .ok_or_else(|| {
-                        refusal(
-                            RefusalReason::ForeignIdentity,
-                            id,
-                            consumption.at,
-                            "a consumption point is no use of storage",
-                        )
-                    })?;
-                if used.verdict.is_ok() {
-                    used.verdict = Err(unestablished.clone());
+                match uses.iter_mut().find(|used| used.at == consumption.at) {
+                    Some(used) if used.verdict.is_ok() => used.verdict = Err(unestablished.clone()),
+                    Some(_) => {}
+                    None => uses.push(crate::StorageUse {
+                        at: consumption.at,
+                        verdict: Err(unestablished.clone()),
+                    }),
                 }
                 Err(unestablished)
             }

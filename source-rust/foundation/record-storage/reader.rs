@@ -1,0 +1,274 @@
+use crate::{Record, RecordError, RecordLimits};
+use std::any::{Any, TypeId};
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+/// Several framed records can draw from one allocation and element budget.
+/// Each frame gets its own byte and depth limits. We debit the shared budget
+/// after decoding the complete frame, including the check for trailing bytes.
+pub fn decode_with_budget<T: Record>(
+    bytes: &[u8],
+    limits: &mut RecordLimits,
+) -> Result<T, RecordError> {
+    let mut input = RecordReader::<()>::new(bytes, *limits)?;
+    let value = T::read(&mut input)?;
+    let allocation = input.remaining_allocation;
+    let elements = input.remaining_elements;
+    input.finish()?;
+    limits.allocation = allocation;
+    limits.elements = elements;
+    Ok(value)
+}
+pub fn decode_beside<T: Record, External: Send + Sync + 'static>(
+    bytes: &[u8],
+    external: std::sync::Arc<External>,
+    limits: RecordLimits,
+) -> Result<T, RecordError> {
+    let mut input = RecordReader::<()>::new(bytes, limits)?;
+    input.shared_values.push(Some(Box::new(external)));
+    let value = T::read(&mut input)?;
+    input.finish()?;
+    Ok(value)
+}
+
+struct RemappedGeneration {
+    restored: u32,
+    payload: Box<dyn Any>,
+}
+
+struct GenerationRemappingDomain {
+    value_type: TypeId,
+    generations: HashMap<u32, RemappedGeneration>,
+}
+
+pub struct RecordReader<'bytes, Context = ()> {
+    bytes: &'bytes [u8],
+    position: usize,
+    remaining_allocation: usize,
+    remaining_elements: usize,
+    remaining_depth: usize,
+    pub context: Context,
+    shared_values: Vec<Option<Box<dyn Any>>>,
+    generation_remappings: Vec<GenerationRemappingDomain>, // Registered per remapped domain so ordinary handles skip TypeId hashing.
+}
+
+impl<'bytes, Context> RecordReader<'bytes, Context> {
+    pub fn with_context(
+        bytes: &'bytes [u8],
+        limits: RecordLimits,
+        context: Context,
+    ) -> Result<Self, RecordError> {
+        if bytes.len() > limits.bytes {
+            return Err(RecordError {
+                position: 0,
+                reason: "encoded byte limit exceeded".into(),
+            });
+        }
+        Ok(Self {
+            bytes,
+            position: 0,
+            remaining_allocation: limits.allocation,
+            remaining_elements: limits.elements,
+            remaining_depth: limits.depth,
+            context,
+            shared_values: Vec::new(),
+            generation_remappings: Vec::new(),
+        })
+    }
+
+    pub fn take(&mut self, length: usize) -> Result<&'bytes [u8], RecordError> {
+        let end = self
+            .position
+            .checked_add(length)
+            .ok_or_else(|| self.error("byte length overflow"))?;
+        let bytes = self
+            .bytes
+            .get(self.position..end)
+            .ok_or_else(|| self.error("truncated value"))?;
+        self.position = end;
+        Ok(bytes)
+    }
+
+    pub fn allocate(&mut self, bytes: usize) -> Result<(), RecordError> {
+        self.remaining_allocation = self
+            .remaining_allocation
+            .checked_sub(bytes)
+            .ok_or_else(|| self.error("decoded allocation limit exceeded"))?;
+        Ok(())
+    }
+
+    pub fn sequence<T>(&mut self) -> Result<usize, RecordError> {
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(self.take(8)?);
+        let length = usize::try_from(u64::from_le_bytes(bytes))
+            .map_err(|_| self.error("sequence length exceeds this host"))?;
+        self.remaining_elements = self
+            .remaining_elements
+            .checked_sub(length)
+            .ok_or_else(|| self.error("sequence element limit exceeded"))?;
+        self.allocate(
+            length
+                .checked_mul(std::mem::size_of::<T>())
+                .ok_or_else(|| self.error("sequence allocation overflow"))?,
+        )?;
+        Ok(length)
+    }
+
+    pub fn record<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T, RecordError>,
+    ) -> Result<T, RecordError> {
+        self.remaining_depth = self
+            .remaining_depth
+            .checked_sub(1)
+            .ok_or_else(|| self.error("record nesting limit exceeded"))?;
+        let result = read(self);
+        self.remaining_depth += 1;
+        result
+    }
+
+    pub fn finish(self) -> Result<(), RecordError> {
+        if self.position == self.bytes.len() {
+            Ok(())
+        } else {
+            Err(self.error("trailing bytes"))
+        }
+    }
+
+    pub fn error(&self, reason: impl Into<Cow<'static, str>>) -> RecordError {
+        RecordError {
+            position: self.position,
+            reason: reason.into(),
+        }
+    }
+
+    pub fn begin_shared(&mut self, identity: u64) -> Result<(), RecordError> {
+        if identity != self.shared_values.len() as u64 + 1 {
+            return Err(self.error("shared object definitions are not in publication order"));
+        }
+        self.remaining_elements = self
+            .remaining_elements
+            .checked_sub(1)
+            .ok_or_else(|| self.error("shared object limit exceeded"))?;
+        self.allocate(std::mem::size_of::<Option<Box<dyn Any>>>())?;
+        self.shared_values.push(None);
+        Ok(())
+    }
+
+    pub fn finish_shared<T: Clone + 'static>(
+        &mut self,
+        identity: u64,
+        value: T,
+    ) -> Result<T, RecordError> {
+        let position = usize::try_from(identity)
+            .ok()
+            .and_then(|identity| identity.checked_sub(1))
+            .ok_or_else(|| self.error("invalid shared object identity"))?;
+        if self.shared_values.get(position).is_none_or(Option::is_some) {
+            return Err(self.error("shared object was not reserved exactly once"));
+        }
+        self.allocate(std::mem::size_of::<T>())?;
+        self.shared_values[position] = Some(Box::new(value.clone()));
+        Ok(value)
+    }
+
+    pub fn shared<T: Clone + 'static>(&self, identity: u64) -> Result<T, RecordError> {
+        let position = usize::try_from(identity)
+            .ok()
+            .and_then(|identity| identity.checked_sub(1))
+            .ok_or_else(|| self.error("invalid shared object identity"))?;
+        self.shared_values
+            .get(position)
+            .and_then(Option::as_ref)
+            .and_then(|value| value.downcast_ref::<T>())
+            .cloned()
+            .ok_or_else(|| self.error("shared object is forward, cyclic, or has another type"))
+    }
+
+    pub fn remap_generations<T: 'static>(&mut self) {
+        let value_type = TypeId::of::<T>();
+        if !self
+            .generation_remappings
+            .iter()
+            .any(|domain| domain.value_type == value_type)
+        {
+            self.generation_remappings.push(GenerationRemappingDomain {
+                value_type,
+                generations: HashMap::new(),
+            });
+        }
+    }
+
+    pub fn define_generation<T: 'static, Payload: Clone + PartialEq + 'static>(
+        &mut self,
+        original: u32,
+        payload: &Payload,
+        allocate: impl FnOnce() -> Result<u32, &'static str>,
+    ) -> Result<u32, RecordError> {
+        let value_type = TypeId::of::<T>();
+        let domain_index = self
+            .generation_remappings
+            .iter()
+            .position(|domain| domain.value_type == value_type);
+        if let Some(restored) = domain_index.and_then(|domain_index| {
+            self.generation_remappings[domain_index]
+                .generations
+                .get(&original)
+        }) {
+            if restored.payload.downcast_ref::<Payload>() != Some(payload) {
+                return Err(self.error("storage generation names conflicting retained payloads"));
+            }
+            return Ok(restored.restored);
+        }
+        self.allocate(
+            2 * std::mem::size_of::<(u32, RemappedGeneration)>() + std::mem::size_of::<Payload>(),
+        )?;
+        self.remaining_elements = self
+            .remaining_elements
+            .checked_sub(1)
+            .ok_or_else(|| self.error("generation correspondence limit exceeded"))?;
+        let restored = allocate().map_err(|reason| self.error(reason))?;
+        let domain_index = match domain_index {
+            Some(domain_index) => domain_index,
+            None => {
+                let domain_index = self.generation_remappings.len();
+                self.generation_remappings.push(GenerationRemappingDomain {
+                    value_type,
+                    generations: HashMap::new(),
+                });
+                domain_index
+            }
+        };
+        self.generation_remappings[domain_index].generations.insert(
+            original,
+            RemappedGeneration {
+                restored,
+                payload: Box::new(payload.clone()),
+            },
+        );
+        Ok(restored)
+    }
+
+    pub fn generation<T: 'static>(&self, original: u32) -> Result<u32, RecordError> {
+        match self
+            .generation_remappings
+            .iter()
+            .find(|domain| domain.value_type == TypeId::of::<T>())
+        {
+            None => Ok(original),
+            Some(domain) => domain
+                .generations
+                .get(&original)
+                .map(|entry| entry.restored)
+                .ok_or_else(|| {
+                    self.error("storage generation has no retained payload correspondence")
+                }),
+        }
+    }
+}
+
+impl<'bytes, Context: Default> RecordReader<'bytes, Context> {
+    pub fn new(bytes: &'bytes [u8], limits: RecordLimits) -> Result<Self, RecordError> {
+        Self::with_context(bytes, limits, Context::default())
+    }
+}

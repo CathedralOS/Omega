@@ -390,8 +390,7 @@ impl<'a> Storage<'a> {
                         && row.backing.single_place().is_some()
                         && row.destination != row.backing.place
                     {
-                        let mut displayed = row.destination.clone();
-                        displayed.segments.extend_from_slice(beneath);
+                        let displayed = row.destination.beneath(beneath);
                         named = lookup(&displayed)?;
                     }
                     if let Some(named) = named {
@@ -449,8 +448,7 @@ impl<'a> Storage<'a> {
                                 Segment::Field(_) | Segment::Case(_) | Segment::FixedIndex(_)
                             )
                         });
-                    let mut leaf = source.clone();
-                    leaf.segments.extend_from_slice(beneath);
+                    let leaf = source.beneath(beneath);
                     let asked = match asked {
                         Asked::Contents(_) => Asked::Contents(&leaf),
                         Asked::Case(_, excluded) => Asked::Case(&leaf, excluded),

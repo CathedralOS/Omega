@@ -173,7 +173,25 @@ pub(super) fn declaration(
                 right_pointer_operand: 1,
                 destination_pointer_operand: 2,
             },
-            crate::encoder_resolved(15, Some(22)),
+            // The byte lookup normalizes indices before the shuffle. Each of
+            // its three memory operands can also need a longer VEX or address.
+            if semantic == Semantic::PackedTblU8x16 {
+                crate::encoder_resolved(42, Some(48))
+            } else if semantic == Semantic::PackedMulI32x4 {
+                crate::encoder_resolved(17, Some(23))
+            } else if semantic == Semantic::PackedUdotU8x16ToU32x4 {
+                crate::encoder_resolved(53, Some(59))
+            } else if semantic == Semantic::PackedClmulStepU64x2 {
+                crate::encoder_resolved(28, Some(34))
+            } else if matches!(
+                semantic,
+                Semantic::PackedPackI32x4PairToI16x8Saturating
+                    | Semantic::PackedNarrowPairI16x8ToU8x16Saturating
+            ) {
+                crate::encoder_resolved(16, Some(22))
+            } else {
+                crate::encoder_resolved(15, Some(22))
+            },
         ),
         Semantic::PackedFmaF32x4 => (
             MachineMemoryEffect::PackedTernary16BytesV1,
@@ -233,7 +251,13 @@ pub(super) fn declaration(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
-            crate::encoder_resolved(13, Some(17)),
+            match semantic {
+                Semantic::PackedWidenHighI16x8ToI32x4 => crate::encoder_resolved(17, Some(21)),
+                Semantic::PackedRoundingShiftRightArithmeticI32x4 => {
+                    crate::encoder_resolved(12, Some(31))
+                }
+                _ => crate::encoder_resolved(13, Some(17)),
+            },
         ),
         Semantic::PackedWidenU8x8ToI16x8 | Semantic::PackedWidenI16x4ToI32x4 => (
             MachineMemoryEffect::PackedUnary8To16BytesV1,
@@ -244,7 +268,11 @@ pub(super) fn declaration(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
-            crate::encoder_resolved(16, Some(20)),
+            if semantic == Semantic::PackedWidenI16x4ToI32x4 {
+                crate::encoder_resolved(13, Some(17))
+            } else {
+                crate::encoder_resolved(16, Some(20))
+            },
         ),
         Semantic::PackedNarrowI16x8ToU8x8Saturating
         | Semantic::PackedNarrowI32x4ToI16x4Saturating => (
@@ -278,7 +306,11 @@ pub(super) fn declaration(
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
             },
-            crate::encoder_resolved(16, Some(20)),
+            if semantic == Semantic::PackedWidenDupU8x4ToI16x8 {
+                crate::encoder_resolved(17, Some(21))
+            } else {
+                crate::encoder_resolved(16, Some(20))
+            },
         ),
         Semantic::PackedNarrowI16x8ToU8x4Saturating => (
             MachineMemoryEffect::PackedUnary16To4BytesV1,

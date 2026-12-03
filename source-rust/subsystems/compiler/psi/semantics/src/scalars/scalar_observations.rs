@@ -318,6 +318,7 @@ fn descriptor_place_is_immutable(
                         AccessOperation::Write
                             | AccessOperation::CompoundMutation
                             | AccessOperation::Take
+                            | AccessOperation::Swap
                     )
                 )
             {

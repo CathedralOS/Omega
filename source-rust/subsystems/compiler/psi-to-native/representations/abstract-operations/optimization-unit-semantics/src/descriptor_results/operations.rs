@@ -1122,7 +1122,9 @@ where
                 }
                 _ => self.location(result.place, &[], Some(field.field))?,
             };
-            if let terminal_psi::RecordFieldValue::Scalar { value, .. } = &field.value {
+            if let terminal_psi::RecordFieldValue::Scalar { value, .. }
+            | terminal_psi::RecordFieldValue::PendingScalar { value } = &field.value
+            {
                 self.record_scalar(position, step, destination.clone(), *value);
             }
             if let terminal_psi::RecordFieldValue::Structural(source) = &field.value {

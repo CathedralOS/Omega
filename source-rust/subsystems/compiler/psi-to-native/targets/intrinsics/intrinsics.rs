@@ -47,6 +47,7 @@ pub enum CompilerAccessorScalarOperation {
     Read,
     Take,
     Write,
+    Swap,
 }
 
 impl From<numerics::intrinsics::NumericIntrinsic> for CompilerIntrinsicExecutionIdentity {
@@ -175,6 +176,7 @@ pub fn compiler_accessor_scalar_contract_identity(
         CompilerAccessorScalarOperation::Read => 0,
         CompilerAccessorScalarOperation::Take => 1,
         CompilerAccessorScalarOperation::Write => 2,
+        CompilerAccessorScalarOperation::Swap => 3,
     }]);
     hash.finalize().into()
 }
@@ -279,6 +281,7 @@ pub fn compiler_intrinsic_execution_identity_bytes(
                 CompilerAccessorScalarOperation::Read => 0,
                 CompilerAccessorScalarOperation::Take => 1,
                 CompilerAccessorScalarOperation::Write => 2,
+                CompilerAccessorScalarOperation::Swap => 3,
             };
             bytes.extend_from_slice(&contract);
             bytes.extend_from_slice(&placement_commitment);

@@ -5,8 +5,10 @@ use {omega}/language/core/wait_wake.omg as core_wait;
 //
 // Every worker thread receives a shared borrow `@WorkerPoolState` and claims a
 // unique index `0..worker_count` via `next_worker_id.fetch_add(1, ReceivePublish)`.
-// Each worker owns one 64-byte cache-line-padded `WorkerSlot` so per-worker
-// counters never false-share across CPU cores.
+// Each worker owns one 128-byte cache-line-padded `WorkerSlot` and each hot
+// shared atomic counter sits on its own 128-byte cache line so per-worker and
+// coordinator counters never false-share on either 64-byte (x86-64 / Linux ARM64)
+// or 128-byte (Apple Silicon M1-M4) cache lines.
 //
 // Dispatch protocol (zero busy-spin, zero lost wakeups):
 //   1. Coordinator waits until `active_workers == 0` (previous batch drained).
@@ -23,7 +25,8 @@ use {omega}/language/core/wait_wake.omg as core_wait;
 //      each worker exits cleanly so the coordinator's OS thread joins complete
 //      deterministically.
 
-// 64-byte cache-line-padded per-worker slot (8 x 8-byte fields).
+// 128-byte cache-line-padded per-worker slot (16 x 8-byte fields).
+// Safe against false sharing on both 64B (x86-64) and 128B (Apple Silicon).
 public data WorkerSlot {
     completed: AtomicU64;
     state: AtomicU64;
@@ -33,31 +36,92 @@ public data WorkerSlot {
     pad2: u64;
     pad3: u64;
     pad4: u64;
+    pad5: u64;
+    pad6: u64;
+    pad7: u64;
+    pad8: u64;
+    pad9: u64;
+    pad10: u64;
+    pad11: u64;
+    pad12: u64;
 }
 
 // Shared atomic state for a fixed-size pool of up to 64 OS worker threads.
+// Each hot contended atomic counter occupies its own 128-byte cache line.
 public data WorkerPoolState {
-    // Cache line 0: ticket dispatch and park/wake coordination.
+    // Cache line 0 (128B): read-mostly batch dispatch config and startup barrier.
     next_worker_id: AtomicU64;
     epoch: AtomicU64;
-    next_ticket: AtomicU64;
     ticket_limit: AtomicU64;
-    active_workers: AtomicU64;
     shutdown: AtomicU64;
     task_kind: AtomicU64;
     task_arg: AtomicU64;
-
-    // Cache line 1: shared reduction accumulator and startup barrier.
-    shared_accumulator: AtomicU64;
     started_workers: AtomicU64;
-    hdr_pad0: u64;
-    hdr_pad1: u64;
-    hdr_pad2: u64;
-    hdr_pad3: u64;
-    hdr_pad4: u64;
-    hdr_pad5: u64;
+    cfg_pad0: u64;
+    cfg_pad1: u64;
+    cfg_pad2: u64;
+    cfg_pad3: u64;
+    cfg_pad4: u64;
+    cfg_pad5: u64;
+    cfg_pad6: u64;
+    cfg_pad7: u64;
+    cfg_pad8: u64;
 
-    // Per-worker cache-line-padded slots.
+    // Cache line 1 (128B): hot lock-free ticket claim counter.
+    next_ticket: AtomicU64;
+    ticket_pad0: u64;
+    ticket_pad1: u64;
+    ticket_pad2: u64;
+    ticket_pad3: u64;
+    ticket_pad4: u64;
+    ticket_pad5: u64;
+    ticket_pad6: u64;
+    ticket_pad7: u64;
+    ticket_pad8: u64;
+    ticket_pad9: u64;
+    ticket_pad10: u64;
+    ticket_pad11: u64;
+    ticket_pad12: u64;
+    ticket_pad13: u64;
+    ticket_pad14: u64;
+
+    // Cache line 2 (128B): batch completion barrier counter.
+    active_workers: AtomicU64;
+    active_pad0: u64;
+    active_pad1: u64;
+    active_pad2: u64;
+    active_pad3: u64;
+    active_pad4: u64;
+    active_pad5: u64;
+    active_pad6: u64;
+    active_pad7: u64;
+    active_pad8: u64;
+    active_pad9: u64;
+    active_pad10: u64;
+    active_pad11: u64;
+    active_pad12: u64;
+    active_pad13: u64;
+    active_pad14: u64;
+
+    // Cache line 3 (128B): shared reduction accumulator.
+    shared_accumulator: AtomicU64;
+    accum_pad0: u64;
+    accum_pad1: u64;
+    accum_pad2: u64;
+    accum_pad3: u64;
+    accum_pad4: u64;
+    accum_pad5: u64;
+    accum_pad6: u64;
+    accum_pad7: u64;
+    accum_pad8: u64;
+    accum_pad9: u64;
+    accum_pad10: u64;
+    accum_pad11: u64;
+    accum_pad12: u64;
+    accum_pad13: u64;
+    accum_pad14: u64;
+
+    // Per-worker 128-byte cache-line-padded slots.
     slots: [WorkerSlot; 64];
 }
 

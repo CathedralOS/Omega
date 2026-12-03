@@ -6,7 +6,7 @@
 
 ## Issuing a fresh package review
 
-The [package review contract](../../../../../wiki/spec/packages/review.md) requires one complete review tied to the same source, Build, target and execution. The [candidate pass](../candidate/passes/occurrences.rs) consumes the in-memory project handoff. The fields it receives have distinct issuers.
+The [package review contract](../../../../../wiki/spec/packages/review.md) requires one complete review tied to the same source, Build, target and execution. The [candidate pass](../candidate/occurrences.rs) consumes the in-memory project handoff. The fields it receives have distinct issuers.
 
 | Review fields | Required source |
 | --- | --- |
@@ -16,11 +16,11 @@ The [package review contract](../../../../../wiki/spec/packages/review.md) requi
 | Service and hosted-exit candidates | An accepted semantic binding must carry the exact supplier's declaration, compiled source and checked service schema. A nomination is independent of the consumer's later decision. |
 | Whole-package policy and its canonical byte count | The source publication must cover the complete declared inventory, including unused public declarations. Native selection must match the same source and target for provider and permission rows. The encoder measures the completed baseline against the caller's budget. |
 
-An explicit package review opens the Product from the Build that resolved that package occurrence. The compiler checks the full declaration inventory and selects providers for the requested target. The candidate pass joins the resulting policy to the source commitment, purpose, execution profile and Build handoff before retaining it. Entryless libraries follow the same path. [Product policy projection](../../../compiler/build/planning/package_review/mod.rs)
+An explicit package review opens the Product from the Build that resolved that package occurrence. The compiler checks the full declaration inventory and selects providers for the requested target. The candidate pass joins the resulting policy to the source commitment, purpose, execution profile and Build handoff before retaining it. Entryless libraries follow the same path. [Product policy projection](../../../compiler/build/planning/package_review/package_review.rs)
 
 ### Target-entry proposals
 
-A fresh nomination carries the supplier's checked declaration, role and service schema. Discovery passes it to consumers through their package compilation inputs. Within the same invocation, the package manager can reuse an earlier review when its inputs and permissions still match. [Review passes](../candidate/passes/occurrences.rs)
+A fresh nomination carries the supplier's checked declaration, role and service schema. Discovery passes it to consumers through their package compilation inputs. Within the same invocation, the package manager can reuse an earlier review when its inputs and permissions still match. [Review passes](../candidate/occurrences.rs)
 
 ## Encoding
 

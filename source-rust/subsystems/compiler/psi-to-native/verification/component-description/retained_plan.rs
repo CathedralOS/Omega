@@ -14,7 +14,8 @@ use service_surface::{
 
 const PROVIDER_PLAN_DOMAIN: &[u8] = b"omega.provider-plan.sha256.v8\0";
 
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+// Matches `MAX_COMPONENT_DESCRIPTION_BYTES` and `terminal-wire`'s 64 MiB load budget.
+const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ROWS: usize = 4096;
 
 #[derive(Debug)]

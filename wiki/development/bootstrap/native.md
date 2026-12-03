@@ -121,10 +121,16 @@ both operands are still on the tagged value stack. When the area fills, the
 runtime walks that stack and copies reachable young pairs into the rest of
 the area. It then visits the children of each copy. A forwarding address
 preserves shared children. Older pairs are immutable, so they cannot point
-back into a later allocation batch. Each full batch counts toward the same
-lifetime allocation limit as before. The seed-construction test holds a
-shared tree across three refills and checks the last admitted allocation and
-the adjacent refusal using a smaller private limit.
+back into a later allocation batch.
+
+When the promoted region has grown by at least 64 MiB and doubled its
+surviving size since the last full scan, the Linux runtime traces it as well.
+It copies live pairs into the unused upper half of the arena, then copies
+them back to the old base. Once the promoted region reaches the midpoint,
+the runtime uses the whole remaining capacity for nursery survivors. The
+lifetime allocation limit counts each full nursery once. The seed-construction
+test keeps a shared tree alive while discarding successive 290,000-pair
+lists, and checks the last permitted allocation against its adjacent refusal.
 
 On the same 25,733,081-byte Gamma source for the Epsilon-written Omega
 compiler at `bcf71f0bbfc`, peak resident memory for native code generation

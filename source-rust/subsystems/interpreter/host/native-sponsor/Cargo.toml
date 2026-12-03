@@ -9,7 +9,7 @@ publish = false
 test-support = ["dep:native-compiler", "native-compiler/test-support", "dep:target"]
 
 [lib]
-path = "sponsor.rs"
+path = "native_sponsor.rs"
 
 [dependencies]
 native-compiler = { path = "../../../compiler/psi-to-native", optional = true }

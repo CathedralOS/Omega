@@ -201,7 +201,8 @@ impl PolicySource<'_> {
             .map(|term| term.canonical.as_str())
             != choice.subject_application.as_deref()
             || signatures.len() != plan.schema.declaration.methods.len()
-            || signatures.len() != plan.method_count
+            || plan.method_count == 0
+            || plan.method_count > signatures.len()
             || !owned
             || (!local_service && !service.is_public)
         {
@@ -277,13 +278,65 @@ impl PolicySource<'_> {
         {
             return Err(unavailable("one selected row for the exact service method"));
         }
+        let module = declarations.accepted.module();
         let mut projected_methods = Vec::new();
         let mut rows = Vec::new();
         for method in &plan.schema.declaration.methods {
             let canonical = plan.schema.identity_text(method.requirement_identity);
-            let index = provider_rows
+            let index = match provider_rows
                 .binary_search_by(|row| row.requirement.as_str().cmp(canonical))
-                .map_err(|_| unavailable("one selected row for the exact service method"))?;
+            {
+                Ok(index) => index,
+                Err(_) => {
+                    // Unreached generic boundary requirements (such as an uncalled
+                    // generic method on a selected provider) have no monomorphized
+                    // realization in Terminal Psi and are omitted from closed
+                    // provider plans by `logical_providers`. Verify the omitted
+                    // entry is genuinely an uninstantiated generic template with no
+                    // required instances or checked candidates for this provider.
+                    if !canonical.contains("$T") {
+                        return Err(unavailable("one selected row for the exact service method"));
+                    }
+                    let omitted_symbol = signatures
+                        .iter()
+                        .find_map(|(&symbol, (declaring, signature))| {
+                            let owner = declaring.declaration;
+                            (source.trait_requirement_callable_identity_text(owner, signature)
+                                == canonical
+                                && source.trait_declaration_path(owner) == method.requirement_owner
+                                && source.symbols.symbol_package_identity(owner.symbol)
+                                    == method.requirement_owner_package_identity)
+                                .then_some(symbol)
+                        })
+                        .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                    let (_, signature) = signatures
+                        .remove(&omitted_symbol)
+                        .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                    let has_required_instance = module
+                        .interfaces
+                        .provider_instance_requirements
+                        .iter()
+                        .any(|obligations| {
+                            obligations.package == method.requirement_owner_package_identity
+                                && module.identities.text(obligations.template) == Some(canonical)
+                                && !obligations.required_instances.is_empty()
+                        });
+                    let has_candidate = module.interfaces.provider_candidates.iter().any(|row| {
+                        module.identities.text(row.source_requirement_identity) == Some(canonical)
+                            && module.identities.text(row.provider_identity)
+                                == Some(choice.provider_identity.as_str())
+                    });
+                    if !may_omit_unreached_generic_method(
+                        canonical,
+                        !source.state_signature_type_parameters(signature).is_empty(),
+                        has_required_instance,
+                        has_candidate,
+                    ) {
+                        return Err(unavailable("one selected row for the exact service method"));
+                    }
+                    continue;
+                }
+            };
             let selected = &provider_rows[index];
             let &[(boundary_id, candidate)] = selected.candidates.as_slice() else {
                 return Err(unavailable(
@@ -307,11 +360,16 @@ impl PolicySource<'_> {
                 .remove(&template)
                 .ok_or_else(|| unavailable("one exact authored service requirement"))?;
             let owner = declaring.declaration;
+            let expected_service = if owner.is_boundary {
+                self.effect_identity(declaring)?
+            } else {
+                receiver_identity.clone()
+            };
             if source.trait_requirement_callable_identity_text(owner, signature) != canonical
                 || source.trait_declaration_path(owner) != method.requirement_owner
                 || source.symbols.symbol_package_identity(owner.symbol)
                     != method.requirement_owner_package_identity
-                || declarations.service(service_id)?.identity != self.effect_identity(declaring)?
+                || declarations.service(service_id)?.identity != expected_service
             {
                 return Err(unavailable(
                     "the selected method's exact declaring receiver",
@@ -319,17 +377,13 @@ impl PolicySource<'_> {
             }
             let checked_signature = if let Some(closed) = application {
                 let local_parameters = source.state_signature_type_parameters(signature);
-                let only_machine_local_arguments = closed.local_arguments.len()
-                    == local_parameters.len()
-                    && local_parameters.iter().all(|parameter| {
-                        matches!(
-                            parameter.kind,
-                            source_compiler::representations::source_state::data::TypeParameterKind::Machine { .. }
-                        )
-                    });
+                let retained_local_arguments = all_local_arguments_retained(
+                    closed.local_arguments.len(),
+                    local_parameters.iter(),
+                );
                 if closed.declaring_trait != owner.symbol
                     || !source.requirement_application_matches_contract_scope(*original, declaring)
-                    || (!closed.local_arguments.is_empty() && !only_machine_local_arguments)
+                    || (!closed.local_arguments.is_empty() && !retained_local_arguments)
                 {
                     return Err(unavailable("the selected provider's exact applied method"));
                 }
@@ -357,6 +411,7 @@ impl PolicySource<'_> {
                 &plan.schema,
                 requirement,
                 self.nominal(owner.symbol)?,
+                Some(&expected_service),
                 declarations,
             )?;
             projected_methods.push(projected);
@@ -367,6 +422,9 @@ impl PolicySource<'_> {
             review
                 .services
                 .extend(&boundary.published_synchronous_entries);
+        }
+        if !signatures.is_empty() || projected_methods.len() != provider_rows.len() {
+            return Err(unavailable("one selected row for the exact service method"));
         }
         Ok(PreparedProvider {
             schema: receiver_identity,
@@ -473,5 +531,74 @@ impl PolicySource<'_> {
             installation_bound,
             upper_bound: boundary.published_service_ceiling.clone(),
         })
+    }
+}
+
+fn may_omit_unreached_generic_method(
+    canonical: &str,
+    has_type_parameters: bool,
+    has_required_instance: bool,
+    has_candidate: bool,
+) -> bool {
+    canonical.contains("$T") && has_type_parameters && !has_required_instance && !has_candidate
+}
+
+fn all_local_arguments_retained<'a>(
+    local_argument_count: usize,
+    mut local_parameters: impl ExactSizeIterator<
+        Item = &'a source_compiler::representations::source_state::data::TypeParameter,
+    >,
+) -> bool {
+    use source_compiler::representations::source_state::data::TypeParameterKind;
+    local_argument_count == local_parameters.len()
+        && local_parameters.all(|parameter| {
+            matches!(
+                parameter.kind,
+                TypeParameterKind::Type
+                    | TypeParameterKind::Const { .. }
+                    | TypeParameterKind::Value { .. }
+                    | TypeParameterKind::Machine { .. }
+                    | TypeParameterKind::Implementation
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn omitted_provider_method_requires_unreached_generic_template_without_instances_or_candidates()
+    {
+        assert!(may_omit_unreached_generic_method(
+            "system::ObjectiveC::send_byte_string<$T0>",
+            true,
+            false,
+            false,
+        ));
+        assert!(!may_omit_unreached_generic_method(
+            "system::ObjectiveC::send",
+            false,
+            false,
+            false,
+        ));
+        assert!(!may_omit_unreached_generic_method(
+            "system::ObjectiveC::send_byte_string<$T0>",
+            false,
+            false,
+            false,
+        ));
+        assert!(!may_omit_unreached_generic_method(
+            "system::ObjectiveC::send_byte_string<$T0>",
+            true,
+            true,
+            false,
+        ));
+        assert!(!may_omit_unreached_generic_method(
+            "system::ObjectiveC::send_byte_string<$T0>",
+            true,
+            false,
+            true,
+        ));
     }
 }

@@ -73,6 +73,7 @@ pub(in crate::encoding::recovery) fn execution(
                     0 => Operation::Read,
                     1 => Operation::Take,
                     2 => Operation::Write,
+                    3 => Operation::Swap,
                 }),
             }
         }

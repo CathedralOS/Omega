@@ -1,5 +1,63 @@
 use super::super::*;
 
+/// A dispatch observes the discriminator and the selected payload fields together.
+struct DispatchPayloads<'a> {
+    edge: &'a terminal_psi::StructuralCaseSuccessorEdge,
+    parameters: &'a [ValueDeclaration],
+}
+
+impl crate::Bindings for DispatchPayloads<'_> {
+    type Error = crate::Unbound;
+
+    fn value(&mut self, _: ValueId, _: ScalarType) -> Result<ScalarTerm, Self::Error> {
+        Err(crate::Unbound::Unproved(
+            "the dispatch does not observe this value",
+        ))
+    }
+
+    fn field(
+        &mut self,
+        version: semantic_vocabulary::ContentPlaceVersion,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        scalar_type: ScalarType,
+    ) -> Result<ScalarTerm, Self::Error> {
+        use CanonicalStructuralPathSegment::{Case, Field};
+        if version == semantic_vocabulary::ContentPlaceVersion::Current
+            && Some(root) == terminal_check_tables::program::self_place()
+            && let [Case(case), Field(field)] = path
+            && *case == self.edge.case
+            && let Some(position) = self
+                .edge
+                .payload_fields
+                .iter()
+                .position(|bound| bound == field)
+            && let Some(parameter) = self.parameters.get(position)
+            && parameter.scalar_type == scalar_type
+        {
+            return Ok(ScalarTerm::value(parameter.id, scalar_type));
+        }
+        Err(crate::Unbound::Unproved(
+            "the dispatch does not bind this payload field",
+        ))
+    }
+
+    fn case(
+        &mut self,
+        root: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        case: StructuralCaseId,
+    ) -> Result<crate::CaseAnswer, Self::Error> {
+        if Some(root) == terminal_check_tables::program::self_place() && path.is_empty() {
+            Ok(crate::CaseAnswer::Holds(case == self.edge.case))
+        } else {
+            Err(crate::Unbound::Unproved(
+                "the dispatch does not select this subject",
+            ))
+        }
+    }
+}
+
 impl<'a> Storage<'a> {
     /// A locally constructed package can retain the original concrete callable
     /// SSA value. Its checked projection transports that exact initializer into
@@ -36,7 +94,7 @@ impl<'a> Storage<'a> {
                         member.field == field
                             && matches!(
                                 member.value,
-                                terminal_psi::RecordFieldValue::Scalar { value, .. } if value == *id
+                                terminal_psi::RecordFieldValue::Scalar { value, .. } | terminal_psi::RecordFieldValue::PendingScalar { value } if value == *id
                             )
                     })
             })
@@ -1109,6 +1167,21 @@ impl<'a> Storage<'a> {
                         continue;
                     };
                     let edge_concerns = Construct::Edge(edge.edge);
+                    // Bind couplings to the arm's simultaneous observations. Recording the
+                    // subject makes this dispatch consume any open invariant window
+                    // before its edge can use the resulting premise.
+                    let mut bindings = DispatchPayloads {
+                        edge,
+                        parameters: &self.block(edge.target)?.parameters,
+                    };
+                    for clause in self.clauses_of(sum_type, edge_concerns)? {
+                        match crate::substitute_observed_premise(clause, &mut bindings) {
+                            Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                            Ok(premise) => premises.push((edge.edge, subject.clone(), premise)),
+                            Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                            Err(crate::Unbound::Refused(refused)) => return Err(refused),
+                        }
+                    }
                     let mut stack = Vec::new();
                     for field in &case_decl.fields {
                         if field.relevance.is_erased() {

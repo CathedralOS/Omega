@@ -245,6 +245,76 @@ fn validate_transfers(module: &TerminalModule) -> Result<(), ScalarQualification
     Ok(())
 }
 
+/// A raw field default has no qualified SSA value. Its declared predicates
+/// belong to the owner (verified by `validate_field_types`), but its scalar
+/// representation and every route needed to issue the membership are immediate.
+fn validate_pending_scalar(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    field: semantic_vocabulary::StructuralFieldId,
+    operand: &ValueDeclaration,
+    zero_values: &[ValueId],
+) -> Result<(), ScalarQualificationError> {
+    let set = field_qualifications(module, field);
+    let domains = qualification_domains(module, set).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
+            "raw zero field has an absent domain set",
+        ),
+    )?;
+    if domains.is_empty()
+        || !operand.qualifications.is_empty()
+        || zero_values.binary_search(&operand.id).is_err()
+    {
+        return malformed("a qualified mutable default must store an unqualified zero");
+    }
+    let destination = ValueDeclaration {
+        qualifications: set,
+        ..*operand
+    };
+    check_successor_prerequisites(module, operand, &destination, |_| false)?;
+    for id in domains {
+        let domain = scalar_domain(module, *id).ok_or(
+            ScalarQualificationError::MalformedStructuralFoundation(
+                "raw zero field has an absent scalar domain",
+            ),
+        )?;
+        if domain
+            .establishment_routes
+            .as_deref()
+            .is_some_and(|routes| {
+                !machine.declaration.as_ref().is_some_and(|declaration| {
+                    routes
+                        .iter()
+                        .any(|route| issuer_route_authorizes(module, machine, declaration, route))
+                })
+            })
+        {
+            return malformed("a qualified mutable default has no authorized establishment route");
+        }
+    }
+    Ok(())
+}
+
+fn scalar_zero_values(machine: &TerminalMachine) -> Vec<ValueId> {
+    use semantic_vocabulary::{IeeeFloatValue, IntegerValue};
+    use terminal_psi::OperationKind;
+    let mut zeros: Vec<_> = machine
+        .operations()
+        .filter_map(|operation| match operation.kind {
+            OperationKind::BooleanConstant { value: false }
+            | OperationKind::IntegerConstant {
+                value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+            }
+            | OperationKind::IeeeFloatConstant {
+                value: IeeeFloatValue::Binary32(0) | IeeeFloatValue::Binary64(0),
+            } => operation.result.scalar_ref().map(|result| result.id),
+            _ => None,
+        })
+        .collect();
+    zeros.sort_unstable();
+    zeros
+}
+
 /// The scalar declarations, payload bindings, returns, arguments and
 /// stores of one lowered machine.
 fn validate_machine_transfers(
@@ -253,6 +323,7 @@ fn validate_machine_transfers(
 ) -> Result<(), ScalarQualificationError> {
     use terminal_psi::{OperationKind, TargetMachineCallable};
     let declared = ScalarValues::new(machine)?;
+    let zero_values = std::cell::OnceCell::new();
     for declaration in values(machine)
         .chain(machine.result.scalar_ref())
         .chain(&machine.erased_scalar_formals)
@@ -512,8 +583,20 @@ fn validate_machine_transfers(
                 OperationKind::EstablishRecord { fields }
                 | OperationKind::EstablishStructuralCase { fields, .. } => {
                     for field in fields {
-                        if let terminal_psi::RecordFieldValue::Scalar { value, .. } = field.value {
-                            check_write(field.field, value)?;
+                        match field.value {
+                            terminal_psi::RecordFieldValue::Scalar { value, .. } => {
+                                check_write(field.field, value)?
+                            }
+                            terminal_psi::RecordFieldValue::PendingScalar { value } => {
+                                validate_pending_scalar(
+                                    module,
+                                    machine,
+                                    field.field,
+                                    declared.get(value)?,
+                                    zero_values.get_or_init(|| scalar_zero_values(machine)),
+                                )?
+                            }
+                            _ => {}
                         }
                     }
                 }

@@ -745,7 +745,36 @@ pub(crate) fn decide_case_goal(
     goal: &places::CaseGoal,
     activity: &mut ProofSearchActivity,
 ) -> Checked<bool> {
-    let mut accepted = |hypotheses: &Hypotheses, statement: &Proposition| {
+    for name in &goal.names {
+        let statement = Proposition::Equal(
+            ScalarTerm::value(*name, ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        );
+        let proved = decide_storage_predicate(
+            context, graph, tables, knowledge, id, goal.at, goal.point, &statement, activity,
+        )?;
+        if !proved {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A storage judgment may rely on a logical relation only after the kernel
+/// checks its certificate against the facts available at that operation.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn decide_storage_predicate(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    knowledge: &mut KnowledgeIndex<'_>,
+    id: MachineId,
+    at: Construct,
+    point: ProgramPoint,
+    statement: &Proposition,
+    activity: &mut ProofSearchActivity,
+) -> Checked<bool> {
+    let mut accepted = |hypotheses: &Hypotheses| {
         prove::Prover::new(
             context,
             &hypotheses.assumptions,
@@ -765,24 +794,113 @@ pub(crate) fn decide_case_goal(
             .is_ok()
         })
     };
-    for name in &goal.names {
-        let statement = Proposition::Equal(
-            ScalarTerm::value(*name, ScalarType::Boolean),
-            ScalarTerm::Boolean(true),
-        );
-        let proved =
-            match knowledge.narrowed_or_full(graph, tables, id, goal.at, goal.point, &statement)? {
-                NarrowedKnowledge::Narrowed(narrowed) => {
-                    accepted(&narrowed, &statement) || {
-                        let full = knowledge.full(graph, tables, id, goal.at, goal.point)?;
-                        accepted(&full, &statement)
-                    }
+    Ok(
+        match knowledge.narrowed_or_full(graph, tables, id, at, point, statement)? {
+            NarrowedKnowledge::Narrowed(narrowed) => {
+                accepted(&narrowed) || {
+                    let full = knowledge.full(graph, tables, id, at, point)?;
+                    accepted(&full)
                 }
-                NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses, &statement),
-            };
-        if !proved {
-            return Ok(false);
+            }
+            NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses),
+        },
+    )
+}
+
+/// An index names the same captured value at another use only if its
+/// definition cannot execute again. Invocation parameters and fixed indices
+/// retain their values across every block of the machine.
+pub(super) fn captured_index_term(
+    tables: &MachineTables,
+    graph: &Graph,
+    selector: terminal_semantics::plain_affine::IndexSelector,
+) -> Checked<Option<ScalarTerm>> {
+    use terminal_check_tables::values::ValueOrigin;
+    use terminal_semantics::plain_affine::IndexSelector;
+    let value = match selector {
+        IndexSelector::Fixed(index) => {
+            let ty = semantic_vocabulary::IntegerType::new(
+                semantic_vocabulary::IntegerSign::Unsigned,
+                64,
+            )
+            .expect("u64 is a supported carrier");
+            return Ok(ScalarTerm::integer(
+                ty,
+                semantic_vocabulary::IntegerValue::Unsigned(u128::from(index)),
+            )
+            .ok());
         }
+        IndexSelector::Runtime(value) => value,
+    };
+    let Some(row) = tables.values.get(value) else {
+        return Ok(None);
+    };
+    if row.rigid.is_some() || !matches!(row.scalar_type, ScalarType::Integer(_)) {
+        return Ok(None);
     }
-    Ok(true)
+    let definition = match row.origin {
+        ValueOrigin::MachineParameter { .. } => None,
+        ValueOrigin::BlockParameter { block, .. } => Some(block),
+        ValueOrigin::Operation(op) => Some(graph.locate(ProgramPoint::AfterOperation(op))?.0),
+        _ => return Ok(None),
+    };
+    if let Some(block) = definition
+        && graph.in_cycle(block)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(ScalarTerm::value(value, row.scalar_type)))
+}
+
+/// Build `left == right` over the exact SSA values evaluated at the current
+/// operation's prestate. Unlike `captured_index_term`, this is evaluated at
+/// the point that directly uses `left` and `right`, so values defined in a
+/// cycle remain usable when their equality holds at that cut.
+pub(super) fn equal_index_proposition(
+    tables: &MachineTables,
+    left: terminal_semantics::plain_affine::IndexSelector,
+    right: terminal_semantics::plain_affine::IndexSelector,
+) -> Option<Proposition> {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+    use terminal_semantics::plain_affine::IndexSelector;
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a supported carrier");
+    let fixed_term = |ty: IntegerType, index: u64| {
+        let value = match ty.sign() {
+            IntegerSign::Unsigned => IntegerValue::Unsigned(u128::from(index)),
+            IntegerSign::Signed => IntegerValue::Signed(i128::from(index)),
+        };
+        ScalarTerm::integer(ty, value).ok()
+    };
+    let runtime_term = |value: ValueId| {
+        let row = tables.values.get(value)?;
+        if row.rigid.is_some() {
+            return None;
+        }
+        let ScalarType::Integer(ty) = row.scalar_type else {
+            return None;
+        };
+        Some((ty, ScalarTerm::value(value, row.scalar_type)))
+    };
+    let (a, b) = match (left, right) {
+        (IndexSelector::Fixed(a), IndexSelector::Fixed(b)) => {
+            (fixed_term(u64_ty, a)?, fixed_term(u64_ty, b)?)
+        }
+        (IndexSelector::Runtime(v), IndexSelector::Fixed(k)) => {
+            let (ty, a) = runtime_term(v)?;
+            (a, fixed_term(ty, k)?)
+        }
+        (IndexSelector::Fixed(k), IndexSelector::Runtime(v)) => {
+            let (ty, b) = runtime_term(v)?;
+            (fixed_term(ty, k)?, b)
+        }
+        (IndexSelector::Runtime(l), IndexSelector::Runtime(r)) => {
+            let (lty, a) = runtime_term(l)?;
+            let (rty, b) = runtime_term(r)?;
+            if lty != rty {
+                return None;
+            }
+            (a, b)
+        }
+    };
+    Some(Proposition::Equal(a, b))
 }

@@ -63,56 +63,7 @@ impl<'a> Prover<'a> {
         {
             return None;
         }
-        let mut pending = Vec::new();
-        collect_proposition_values(goal, &mut pending);
-        let mut visited: Vec<ValueId> = Vec::new();
-        let mut equalities: Vec<Arc<ProofNode>> = Vec::new();
-        let mut landed = false;
-        while let Some(value) = pending.pop() {
-            if visited.contains(&value) {
-                continue;
-            }
-            visited.push(value);
-            let definition = self.definitions.get(value).copied().flatten();
-            let defined_by_literal = definition.is_some_and(|definition| {
-                matches!(
-                    self.facts[self.equations[definition]].proposition(),
-                    Proposition::Equal(_, term) if term.integer_value().is_some()
-                )
-            });
-            if !defined_by_literal
-                && let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value)
-                && let Some(equality) = self.landing_equality(value, integer)
-            {
-                equalities.push(Arc::new(equality));
-                landed = true;
-                continue;
-            }
-            let Some(definition) = definition else {
-                continue;
-            };
-            let fact = &self.facts[self.equations[definition]];
-            let Proposition::Equal(subject, term) = fact.proposition() else {
-                continue;
-            };
-            if !matches!(subject, ScalarTerm::Value { id, .. } if *id == value) {
-                continue;
-            }
-            collect_term_values(term, &mut pending);
-            equalities.push(fact.proof_arc(&self.facts));
-        }
-        if (!landed && !closed_only) || equalities.is_empty() {
-            return None;
-        }
-        let target = check_value_equality_denotation(
-            self.context,
-            goal,
-            equalities.iter().map(|equality| &equality.conclusion),
-        )
-        .ok()?;
-        if target == *goal {
-            return None;
-        }
+        let (target, equalities) = self.landed_denotation(goal, closed_only)?;
         let premise = if target == Proposition::Truth {
             Arc::new(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
         } else if let Some(index) = self.exact_fact(&target) {
@@ -135,6 +86,79 @@ impl<'a> Prover<'a> {
                 equalities,
             },
         ))
+    }
+
+    /// Resolve a value through its checked definition or an incoming equality
+    /// when no local definition exists. Keep the bound and equality proofs
+    /// that justify the resulting denotation.
+    pub(in crate::proofs::prove) fn landed_denotation(
+        &mut self,
+        goal: &Proposition,
+        closed_only: bool,
+    ) -> Option<(Proposition, Vec<Arc<ProofNode>>)> {
+        let mut pending = Vec::new();
+        collect_proposition_values(goal, &mut pending);
+        let mut visited: Vec<ValueId> = Vec::new();
+        let mut equalities: Vec<Arc<ProofNode>> = Vec::new();
+        let mut landed = false;
+        while let Some(value) = pending.pop() {
+            if visited.contains(&value) {
+                continue;
+            }
+            visited.push(value);
+            let definition = self
+                .definitions
+                .get(value)
+                .copied()
+                .flatten()
+                .map(|pos| self.equations[pos])
+                .or_else(|| {
+                    self.arrival_definitions
+                        .get(value)
+                        .copied()
+                        .flatten()
+                        .map(|pos| self.arrival_equations[pos])
+                });
+            let defined_by_literal = definition.is_some_and(|definition| {
+                matches!(
+                    self.facts[definition].proposition(),
+                    Proposition::Equal(_, term) if term.integer_value().is_some()
+                )
+            });
+            if !defined_by_literal
+                && let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value)
+                && let Some(equality) = self.landing_equality(value, integer)
+            {
+                equalities.push(Arc::new(equality));
+                landed = true;
+                continue;
+            }
+            let Some(definition) = definition else {
+                continue;
+            };
+            let fact = &self.facts[definition];
+            let Proposition::Equal(subject, term) = fact.proposition() else {
+                continue;
+            };
+            if !matches!(subject, ScalarTerm::Value { id, .. } if *id == value) {
+                continue;
+            }
+            collect_term_values(term, &mut pending);
+            equalities.push(fact.proof_arc(&self.facts));
+        }
+        if (!landed && !closed_only) || equalities.is_empty() {
+            return None;
+        }
+        let target = check_value_equality_denotation(
+            self.context,
+            goal,
+            equalities.iter().map(|equality| &equality.conclusion),
+        )
+        .ok()?;
+        if target == *goal {
+            return None;
+        }
+        Some((target, equalities))
     }
 
     /// `value == k` when order reasoning bounds `value` by `k` on both

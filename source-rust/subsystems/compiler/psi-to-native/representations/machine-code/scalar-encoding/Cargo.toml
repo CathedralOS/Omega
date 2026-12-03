@@ -6,7 +6,7 @@ version.workspace = true
 
 [lib]
 name = "encoded_scalar_plan"
-path = "src/lib.rs"
+path = "src/plan_scalar_encoding.rs"
 
 [features]
 test-support = ["dep:register-model", "dep:selected-instructions"]

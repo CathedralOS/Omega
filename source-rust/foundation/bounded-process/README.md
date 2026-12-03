@@ -4,7 +4,7 @@ The CLI, interpreter host, Git resolver and repository tools share this crate
 for operating-system process control. Each caller chooses the executable,
 streams and resource limits. The crate owns child lifetime and output capture.
 
-Start at [bounded_process.rs](src/bounded_process.rs). `run_bounded_process`
+Start at [bounded_process.rs](src/bounded_process/bounded_process.rs). `run_bounded_process`
 checks the capture limits, launches a prepared child, starts threads that write
 its input and read its output, collects them under one deadline, and closes
 the process container before returning output. On failure it closes and reaps
@@ -14,12 +14,12 @@ Two files handle the child:
 
 - [preparation.rs](src/preparation.rs) builds the command, resource limits,
   and null or piped streams.
-- [process_child.rs](src/process_child.rs) launches, terminates, reaps and
+- [process_child.rs](src/process_child/process_child.rs) launches, terminates, reaps and
   completes the child. Its submodules hold native limits, descriptor handling,
   completion records and Windows Job Object support.
 
-[capture_contract.rs](src/capture_contract.rs) defines the run loop's input,
-output, limits and errors; [budget.rs](src/budget.rs) counts total retained
+[capture_contract.rs](src/bounded_process/capture_contract.rs) defines the run loop's input,
+output, limits and errors; [budget.rs](src/bounded_process/budget.rs) counts total retained
 output. `lib.rs` only wires and exports these. Callers can use the prepared
 child without capture.
 

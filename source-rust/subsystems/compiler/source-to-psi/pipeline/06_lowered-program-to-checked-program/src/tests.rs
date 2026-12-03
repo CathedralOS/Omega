@@ -1432,6 +1432,7 @@ fn read(base: Expression, field: usize) -> Expression {
 fn point_of(x: Expression, y: Expression) -> Expression {
     of_type(
         ExpressionKind::Record {
+            mutable_omission: None,
             package_witnesses: Vec::new(),
             erased: Vec::new(),
             fields: vec![(0, x), (1, y)],
@@ -2829,6 +2830,7 @@ fn a_whole_assignment_replaces_every_leaf_after_constructing_its_operands() {
                 2,
                 of_type(
                     ExpressionKind::Record {
+                        mutable_omission: None,
                         package_witnesses: Vec::new(),
                         erased: Vec::new(),
                         fields: vec![(0, place(1, point())), (1, place(1, point()))],
@@ -3451,6 +3453,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
 fn case_of(case: usize, fields: Vec<(usize, Expression)>) -> Expression {
     of_type(
         ExpressionKind::Case {
+            mutable_omission: None,
             case,
             fields,
             erased: Vec::new(),
@@ -3819,6 +3822,7 @@ fn a_membership_test_establishes_its_case_on_its_true_edge_and_a_write_to_the_su
         0,
         of_type(
             ExpressionKind::Record {
+                mutable_omission: None,
                 package_witnesses: Vec::new(),
                 erased: Vec::new(),
                 fields: vec![(0, case_of(DOT, vec![(0, unsigned(3))]))],
@@ -4199,6 +4203,7 @@ fn domains<'a>(
 fn literal_of(record: u64, fields: Vec<Expression>) -> Expression {
     of_type(
         ExpressionKind::Record {
+            mutable_omission: None,
             package_witnesses: Vec::new(),
             erased: Vec::new(),
             fields: fields.into_iter().enumerate().collect(),
@@ -4495,6 +4500,7 @@ fn a_clause_that_tests_a_case_is_decided_by_the_constructed_case() {
     let byte = |operand: Expression| {
         of_type(
             ExpressionKind::Case {
+                mutable_omission: None,
                 erased: Vec::new(),
                 case: 1,
                 fields: vec![(0, operand)],
@@ -4518,6 +4524,7 @@ fn a_clause_that_tests_a_case_is_decided_by_the_constructed_case() {
         Vec::new(),
         of_type(
             ExpressionKind::Case {
+                mutable_omission: None,
                 erased: Vec::new(),
                 case: 0,
                 fields: Vec::new(),
@@ -4658,6 +4665,7 @@ fn every_data_domain_obligation_has_exactly_one_verdict() {
             declare(1, data(GATED)),
             returns(of_type(
                 ExpressionKind::Case {
+                    mutable_omission: None,
                     erased: Vec::new(),
                     case: 0,
                     fields: Vec::new(),
@@ -4887,6 +4895,7 @@ fn a_dispatched_payload_this_machine_built_lends_no_clause() {
                     1,
                     of_type(
                         ExpressionKind::Case {
+                            mutable_omission: None,
                             erased: Vec::new(),
                             case: 1,
                             fields: vec![(0, slot(0, u32_type()))],

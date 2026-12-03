@@ -3,21 +3,21 @@
 Psi has eight stage directories, from file lexing through publication. The
 lexer, parser, resolver, type checker, typed preparation and lowering each
 have a Cargo entry point. The source compilation coordinator owns the
-resolution and typing loop for deferred bodies. [Source driver](../source_to_psi.rs)
+resolution and typing loop for deferred bodies. [Source driver](../driver/driver.rs)
 
 ## Follow the compilation route
 
 | Operation | Input and output |
 | --- | --- |
-| [Lex and parse one file](../driver/parse_source_batch.rs) | The [lexer](00_source-files-to-tokens/src/lib.rs) produces tokens. The [parser](01_tokens-to-syntax-trees/src/lib.rs) consumes that file's tokens and returns a syntax page before the worker reuses its scratch space. |
-| [Resolve names](02_syntax-trees-to-symbol-resolved-trees/src/resolver.rs) | Syntax pages become source-owned [resolved trees](../representations/symbol-resolved-trees/symbol_resolved_trees.rs). |
-| [Type declarations and bodies](03_symbol-resolved-trees-to-typed-trees/src/lowerer.rs) | The resolved program becomes [typed source](../representations/typed-trees/typed_trees.rs). |
-| [Prepare typed source](04_typed-trees-to-prepared-typed-trees/src/lib.rs) | After [compile-time evaluation](../driver/compile_time_invocations.rs), the ordered passes produce the prepared trees that stage 05 accepts. |
-| [Lower to Terminal](05_prepared-typed-trees-to-lowered-program/src/compilation.rs) | Typed source becomes the [complete checker input](../representations/lowered-program/lowered_program.rs), including demanded generic bodies and witnesses. |
-| [Check the program](06_lowered-program-to-checked-program/src/verdict.rs) | The checker issues its verdict and evidence over the lowered input. The [accepted-source factory](07_checked-program-to-psi/src/production/accepted.rs) binds that judgment to its source. |
-| [Close logical provider demand](07_checked-program-to-psi/src/provider_supply/mod.rs) | The source owner records the reached requirements and selected checked bodies for the requested roots. [The source compiler](../source_to_psi.rs) binds those choices to the published artifact and deployment for [native admission](../../psi-to-native/driver/inputs/published_application.rs). |
+| [Lex and parse one file](../driver/parse_source_batch/parse_source_batch.rs) | The [lexer](00_source-files-to-tokens/src/lexer.rs) produces tokens. The [parser](01_tokens-to-syntax-trees/src/parser.rs) consumes that file's tokens and returns a syntax page before the worker reuses its scratch space. |
+| [Resolve names](02_syntax-trees-to-symbol-resolved-trees/resolve.rs) | Syntax pages become source-owned [resolved trees](../representations/symbol-resolved-trees/symbol_resolved_trees.rs). |
+| [Type declarations and bodies](03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) | The resolved program becomes [typed source](../representations/typed-trees/typed_trees.rs). |
+| [Prepare typed source](04_typed-trees-to-prepared-typed-trees/src/preparation.rs) | After [compile-time evaluation](../compile_time_invocations/compile_time_invocations.rs), the ordered passes produce the prepared trees that stage 05 accepts. |
+| [Lower to Terminal](05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) | Typed source becomes the [complete checker input](../representations/lowered-program/lowered_program.rs), including demanded generic bodies and witnesses. |
+| [Check the program](06_lowered-program-to-checked-program/src/verdict/verdict.rs) | The checker issues its verdict and evidence over the lowered input. The [accepted-source factory](07_checked-program-to-psi/src/production/accepted.rs) binds that judgment to its source. |
+| [Close logical provider demand](07_checked-program-to-psi/src/provider_supply/provider_supply.rs) | The source owner records the reached requirements and selected checked bodies for the requested roots. [The source compiler](../source_to_psi.rs) binds those choices to the published artifact and deployment for [native admission](../../psi-to-native/driver/inputs/published_application.rs). |
 
-The [Product driver](../driver/compile_product.rs) coordinates the numbered stages. Its [constant evaluation](../driver/compile_time_invocations/constants.rs) and [call evaluation](../driver/compile_time_invocations/calls.rs) answer requests from source preparation and return to the waiting stage.
+The [Product driver](../driver/compile_product/compile_product.rs) coordinates the numbered stages. Its [constant evaluation](../compile_time_invocations/constants/constants.rs) and [call evaluation](../compile_time_invocations/calls/calls.rs) answer requests from source preparation and return to the waiting stage.
 
 The Psi 03 trace identifies typing. The following
 notes describe these operations and their semantic contracts. Fixture names starting with `pass/` or `fail/` without a
@@ -163,7 +163,7 @@ from the former corpus. A floating result does not authorize integer equality on
 a floating subject, and a domain-carried floating subject still needs a
 pattern vocabulary for its constraint surface.
 
-The [lexer](00_source-files-to-tokens/src/lib.rs) reads loaded source records
+The [lexer](00_source-files-to-tokens/src/lexer.rs) reads loaded source records
 and keeps each token's source identity and byte span. Numeric metadata and
 decoded literal bytes describe spelling only; they are not typed values or
 proof facts. The lexer accepts a fixed set of characters: explicit whitespace,
@@ -173,7 +173,7 @@ escapes; it does not pick a Unicode encoding from the host.
 The Rust lexer has its own behavior tests; the product lexer does not need a
 mirrored serialization format for tokens.
 
-The [parser](01_tokens-to-syntax-trees/src/lib.rs) builds syntax roots and
+The [parser](01_tokens-to-syntax-trees/src/parser.rs) builds syntax roots and
 arena tables. Its source loop calls [declarations/items.rs](01_tokens-to-syntax-trees/src/declarations/items.rs),
 which dispatches to the grammar domains. It preserves spelling, spans and literal
 structure; later stages choose symbols, types, effects and proof evidence.
@@ -595,7 +595,7 @@ Closed ordinary integer/Boolean machine calls also evaluate in these leaves;
 scalar `f32`/`f64` declarations additionally support ordinary nested helper calls
 and Boolean-selected results while preserving format and exact bits. These
 floating values remain ineligible as generic/domain indices. The
-[initializer admission owner](../driver/compile_time_invocations/constants/initializers.rs)
+[initializer admission owner](../compile_time_invocations/constants/initializers.rs)
 checks concrete crash discharge before execution and repeats it during receiving
 replay. Closed type- and const-generic helper applications use ordinary checked
 specialization, including nested calls with integer, Boolean and floating results.
@@ -684,7 +684,7 @@ rejects undefined rational values even in unselected comparisons; typed operands
 still require ordinary peer landing. The former two-file
 `pass/modules/rational_boolean_indices` fixture covered fractional and decimal comparisons with their canonical Boolean results.
 Scalar `match` indices retain their complete source trees for the
-[typed evaluation owner](../driver/compile_time_invocations.rs), including
+[typed evaluation owner](../compile_time_invocations/compile_time_invocations.rs), including
 coverage and unselected-arm admission. The former
 `pass/modules/match_constant_indices` fixture was their source check.
 Open templates, machine-computed nominal aggregate indices, constrained destinations, authored operators
@@ -716,10 +716,10 @@ also inspected with `--machine combat::damage`), `qualified_constant_indices`,
 `comparison_machine_indices`, `boolean_equality_indices` and
 `aggregate_machine_indices`.
 
-[Resolution](02_syntax-trees-to-symbol-resolved-trees/src/resolver.rs) owns declaration
+[Resolution](02_syntax-trees-to-symbol-resolved-trees/resolve.rs) owns declaration
 identity and exact lexical lookup, not type compatibility, borrow legality,
 proof discharge or runtime support. Its private
-[generic-data normalization](02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/mod.rs)
+[generic-data normalization](02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/generic_data.rs)
 closes eligible data applications before stamping names. Templates, pending
 substitutions and evaluation scratch are not new public representations.
 Known-builtin anonymous remainder formation is checked before reduction; an
@@ -730,7 +730,7 @@ Each rewritten application retains its original base/arguments at the exact use.
 Copies remap these origins; they are not new authored declarations or roots.
 Cloned attached methods retain the exact authored template and closed owner.
 Missing or ambiguous templates cannot acquire derivation custody.
-[Build-time evaluation](../driver/compile_time_invocations.rs) owns the
+[Build-time evaluation](../compile_time_invocations/compile_time_invocations.rs) owns the
 single-use pre/post-typing continuation and its ordered const/layout/wire work;
 orchestration cannot recombine its retained rows or exchange its authority.
 
@@ -763,7 +763,7 @@ bodylessness, reach or catalog membership cannot synthesize that declaration.
 
 ## Typing and source custody
 
-[Typing](03_symbol-resolved-trees-to-typed-trees/src/lowerer.rs) decides type
+[Typing](03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) decides type
 identity and compatibility and builds typed signatures and contracts. Its roots
 and tables keep enough information that checking never has to reconstruct
 syntax. A typed reference is not an active loan, and the cleanup a type
@@ -800,7 +800,7 @@ that separation. Nested evidence applications retain every non-lifetime slot;
 an expected binder supplies a compatibility target, not omitted arguments.
 Erased arrival/bundle subjects do not acquire runtime storage.
 
-[Stage 04](04_typed-trees-to-prepared-typed-trees/src/lib.rs) specializes static
+[Stage 04](04_typed-trees-to-prepared-typed-trees/src/preparation.rs) specializes static
 calls before preparing domains. Record patterns already carry typing's record
 and field selections; specialization preserves or remaps those exact identities.
 A specialized body keeps the template's lexical owner, its selected conformance

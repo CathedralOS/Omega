@@ -5,11 +5,11 @@ came from. Compilation, build evaluation, realization and the package commands
 share it; it does not install packages or run the compiler. Neither this package nor its sibling input
 packages depend on the `package-manager` application or the `compiler` crate.
 
-Start at [package.rs](package.rs): it builds the
+Start at [package/package.rs](package/package.rs): it builds the
 package graph, checks source roots and dependency bindings, and separates
 shared source from target-specific attachments.
 
-[Source assembly](source/assembly/mod.rs) builds a parsed forest from captured files, scoped imports and generated sources. [Scoped source selection](source/assembly/scoped_sources.rs) adds the invoker's supplied libraries before the compiler checks the Build. It also selects the source needed to describe a Product's declarations. [The checkpoint](source/assembly/checkpoint.rs) keeps Product roots deferred until the Build settles. A dependency wait resumes the same [checked Build program](../../../../../wiki/spec/build/scoped_execution.md#checked-build-stages).
+[Source assembly](source/assembly/assembly.rs) builds a parsed forest from captured files, scoped imports and generated sources. [Scoped source selection](source/assembly/scoped_sources.rs) adds the invoker's supplied libraries before the compiler checks the Build. It also selects the source needed to describe a Product's declarations. [The checkpoint](source/assembly/checkpoint.rs) keeps Product roots deferred until the Build settles. A dependency wait resumes the same [checked Build program](../../../../../wiki/spec/build/scoped_execution.md#checked-build-stages).
 
 [build_execution/build_admission.rs](build_execution/build_admission.rs)
 selects the Build machine the source declares, rejects reach into runtime
@@ -18,7 +18,7 @@ captured package scope. The compiler runs Psi preparation and reach inference
 first and keeps the prepared program with its entry token; this module does
 not run it.
 
-[build_execution/build_value.rs](build_execution/build_value.rs) handles
+[build_execution/build_value/build_value.rs](build_execution/build_value/build_value.rs) handles
 the Build value: it checks the vocabulary, initializes the activation's
 facets, and decodes normalized settings after interpretation. `initial`
 builds the private facets, `vocabulary` checks declarations exactly,
@@ -27,7 +27,7 @@ application, deployment, optimization and privileged-service settings. The
 compiler keeps this result whole, apart from provider, root and trust
 receipts; the interpreter runs elsewhere.
 
-[source_imports.rs](source/source_imports.rs) resolves imports by logical
+[source_imports.rs](source/source_imports/source_imports.rs) resolves imports by logical
 declaration and module identity. `package_selection` checks requester-local
 aliases and Build/Product dependency permissions. The [inventory](source/source_imports/logical.rs)
 groups each package’s captured files by their parent directory relative to
@@ -52,7 +52,7 @@ file-local exposure. Pulling in a module group does not import all its names.
 An authored `use` never falls back to a filename; direct source inputs the
 compiler issues are tracked separately.
 
-[Entry-contract seeds](source/source_imports/entry_contract_seed.rs) load each
+[Entry-contract seeds](source/source_imports/package_selection/entry_contract_seed.rs) load each
 bound target profile's exact file into Product scope. Declaration queries and
 products with no entry use their own source closures. An implicit main keeps
 every profile available until its deployments are chosen. When a resolved
@@ -64,7 +64,7 @@ without requiring an installed `system` directory on disk. The source, its
 checked schema and its content commitment identify the entry through
 publication and native planning.
 
-[Build prelude preparation](source/source_imports/build_prelude.rs) selects
+[Build prelude preparation](source/source_imports/build_library/build_prelude.rs) selects
 the toolchain Build source and its scoped aliases. An authored Build in the
 selected build source turns off injection; an unrelated product-local Build
 keeps its own identity. The declarations come from `build-declarations`;
@@ -76,7 +76,7 @@ package's `build.rs` records along with the development root. Import discovery
 never replaces those bundled toolchain sources with requester-local
 content.
 
-[source_snapshot.rs](source/source_snapshot.rs) captures complete physical
+[source_snapshot.rs](source/source_snapshot/source_snapshot.rs) captures complete physical
 roots and serves retained Build inventories through Psi's neutral
 snapshot-read protocol: metadata rows, canonical modes, bounded traversal and
 byte-content commitments. Retained acquisition storage supplies package
@@ -84,7 +84,7 @@ source bytes without reopening the root; otherwise a physical adapter captures
 sealed roots. A matching file length is not a
 matching snapshot.
 
-[source_consumption.rs](source/source_consumption.rs) records which
+[source_consumption.rs](source/source_consumption/source_consumption.rs) records which
 package sources were consumed and tracks generated source. Exact source-unit
 identity and canonical encoding live in the shared
 [source foundation](../../foundation/source-provenance/source_provenance.rs), so
@@ -96,7 +96,7 @@ source positions, checked source counts, and the record of generated output.
 Empty output needs no package context; a rejection changes nothing. The
 compiler then schedules parsing, resolution and typing and
 returns the program for source sealing.
-[Source-consumption accounting](source/source_consumption.rs) joins that source record to
+[Source-consumption accounting](source/source_consumption/source_consumption.rs) joins that source record to
 the selected Build identity, validated execution accounting, exact observation,
 and target. It owns their canonical byte order; compiler reports bind the
 result to an artifact under their versioned manifest domain. No artifact
@@ -104,14 +104,14 @@ producer or compiler report type enters this package.
 [Provider acceptance](../providers/acceptance.rs) holds accepted nominal
 identities for receiving-policy services.
 
-[Build execution](build_execution.rs) prepares immutable input roots, records
+[Build execution](build_execution/build_execution.rs) prepares immutable input roots, records
 filesystem observations and settles required files after the Build returns.
 Product imports read regular Omega files from the selected, frozen source
 directory. A completed artifact outside that directory stays an export.
 [Product source views](../../../../../wiki/spec/build/execution.md#generated-source-boundary)
 describe the source handoff.
 The filesystem scope checks physical output roots for overlap.
-The [completed output module](build_execution/completed_outputs.rs)
+The [completed output module](build_execution/completed_outputs/completed_outputs.rs)
 selects only settled required files, commits their manifest, and publishes or
 verifies their content-addressed set. Publication is recorded only once the
 files and manifest succeed; compiler reports cannot claim a directory for

@@ -239,11 +239,17 @@ impl<'t> Program<'t> {
                     let outer = std::mem::replace(&mut program.signature_view_owner, owner);
                     let read =
                         program.with_method_parameters(id, machine, requirement, |program| {
-                            program.applied_requirement_signature(
-                                id,
-                                requirement,
-                                RequirementValues::Rigid,
-                            )
+                            let enclosing = program.value_binders(id, machine)?;
+                            let own = program.requirement_value_sources(id, requirement)?;
+                            let values = if own.is_empty() && !enclosing.is_empty() {
+                                RequirementValues::BoundWithEnclosing {
+                                    arguments: &[],
+                                    enclosing: &enclosing,
+                                }
+                            } else {
+                                RequirementValues::Rigid
+                            };
+                            program.applied_requirement_signature(id, requirement, values)
                         });
                     program.signature_view_owner = outer;
                     read

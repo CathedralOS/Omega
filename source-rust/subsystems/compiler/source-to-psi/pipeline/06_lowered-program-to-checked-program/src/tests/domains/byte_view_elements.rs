@@ -317,16 +317,45 @@ machine use(byte: u8) { }",
     assert_eq!(found, [true]);
 }
 
-/// Byte indices use the length carrier's `u64`; another width still refuses
-/// before any indexing obligation is published.
+/// Plain fixed-width integer byte indices convert to `u64`: narrower unsigned
+/// widths widen losslessly, signed selectors must prove `0 <= index`, and
+/// every selector still owes `index < path.length` while non-integers refuse.
 #[test]
-fn a_byte_view_index_of_another_width_is_refused_by_name() {
+fn fixed_width_byte_view_indices_require_nonnegativity_and_bounds() {
     assert_eq!(
         verdict(
             "machine build_entry(path: @[u8], index: u8) requires path.length > 255 { use(path[index]); }
 machine use(byte: u8) { }"
         ),
-        "typing byte view index that is not a u64 while reading the body of `build_entry`"
+        "accepted"
+    );
+    assert_eq!(
+        verdict(
+            "machine build_entry(path: @[u8], index: u8) requires path.length > 100 { use(path[index]); }
+machine use(byte: u8) { }"
+        ),
+        "rejected"
+    );
+    assert_eq!(
+        verdict(
+            "machine build_entry(path: @[u8], index: i32) requires 0 <= index && index < path.length { use(path[index]); }
+machine use(byte: u8) { }"
+        ),
+        "accepted"
+    );
+    assert_eq!(
+        verdict(
+            "machine build_entry(path: @[u8], index: i32) requires index < path.length { use(path[index]); }
+machine use(byte: u8) { }"
+        ),
+        "rejected"
+    );
+    assert_eq!(
+        verdict(
+            "machine build_entry(path: @[u8], index: bool) requires path.length > 2 { use(path[index]); }
+machine use(byte: u8) { }"
+        ),
+        "typing byte view index that is not a plain fixed integer while reading the body of `build_entry`"
     );
 }
 
@@ -2175,5 +2204,237 @@ machine entry() -> u32 {
             _ => false,
         },
         "a shared view cannot give away its affine element: {verdict:?}"
+    );
+}
+
+#[test]
+fn element_indexed_view_payload_loans_enforce_conflicts_and_access() {
+    let source = r#"
+data Cell [copy] { value: u32; }
+data Window<'input> { values: @'input mutable [Cell]; }
+machine inspect(values: @[Cell]) -> u32 {
+    transition values.length == 1 {
+        true -> read(values),
+        false -> 0u32
+    }
+    machine read(values: @[Cell]) -> u32 requires values.length == 1 {
+        values[0].value
+    }
+}
+machine check(windows: @mutable [Window], original: @mutable [Cell; 1]) -> bool
+requires windows.length == 2
+{
+    original[0].value = 9u32;
+    let first: u32 = inspect(windows[0].values);
+    let second: u32 = inspect(windows[1].values);
+    first == 3u32 && second == 2u32 && original[0].value == 9u32
+}
+machine entry() -> bool {
+    let mutable original: [Cell; 1] = [Cell { value: 1u32 }];
+    let mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
+    let mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
+    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    windows[0].values = @mutable replacement[..];
+    check(@mutable windows[..], @mutable original)
+}
+"#;
+    let check = |text: &str| {
+        crate::tests::entryless::judged_typed_result(
+            &crate::tests::boundary_calls::typed(text),
+            false,
+        )
+    };
+    let verdict = check(source);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "element-indexed view payload calls should be accepted: {verdict:?}"
+    );
+    // Positive twin: reborrowing an element-indexed view and passing that
+    // reborrow to a callee descends cleanly from the reborrow's loan.
+    let reborrowed = source.replace(
+        "let first: u32 = inspect(windows[0].values);",
+        "let held: @mutable [Cell] = @mutable windows[0].values[..];\n    let first: u32 = inspect(held);",
+    );
+    let verdict = check(&reborrowed);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "reborrowing an element-indexed view should be accepted: {verdict:?}"
+    );
+    // Negative twin 1: reading an element-indexed view payload while an
+    // exclusive reborrow of that same element-view payload is still live.
+    let overlapping = source.replace(
+        "let first: u32 = inspect(windows[0].values);",
+        "let held: @mutable [Cell] = @mutable windows[0].values[..];\n    let first: u32 = inspect(windows[0].values);\n    let kept: u32 = inspect(held);",
+    );
+    let verdict = check(&overlapping);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. })
+                if conflicts.iter().any(|conflict| matches!(
+                    conflict.conflict,
+                    crate::LoanConflict::ObserveWhileExclusive
+                        | crate::LoanConflict::TwiceExclusive
+                ))
+        ),
+        "live exclusive reborrow of element-indexed view must conflict with sibling read: {verdict:?}"
+    );
+    // Negative twin 2: a shared outer view cannot lend a mutable view payload.
+    let escalate = r#"
+data Cell [copy] { value: u32; }
+data Window<'input> { values: @'input mutable [Cell]; }
+machine entry(windows: @[Window]) -> u64 requires windows.length == 2 {
+    let bad: @mutable [Cell] = @mutable windows[0].values[..];
+    bad.length
+}
+"#;
+    let verdict = check(escalate);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations
+                    .iter()
+                    .any(|violation| violation.statement.contains("grants shared access only"))
+        ),
+        "shared outer element view must refuse mutable payload borrow: {verdict:?}"
+    );
+    // Negative twin 3: omitting slot replacement keeps `original` borrowed.
+    let unretired = source.replace("    windows[0].values = @mutable replacement[..];\n", "");
+    let verdict = check(&unretired);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. })
+                if !conflicts.is_empty()
+        ),
+        "unretired element slot must keep original backing borrowed: {verdict:?}"
+    );
+}
+
+#[test]
+fn proved_fixed_array_index_retires_only_the_overwritten_slot() {
+    let base = r#"
+data Cell [copy] { value: u32; }
+data Window<'input> { values: @'input mutable [Cell]; }
+machine first_slot() -> i32 ensures result == 0 { 0 }
+machine last_slot() -> i32 ensures result == 1 { 1 }
+machine inspect(values: @[Cell]) -> u32 {
+    transition values.length == 1 {
+        true -> read(values),
+        false -> 0u32
+    }
+    machine read(values: @[Cell]) -> u32 requires values.length == 1 {
+        values[0].value
+    }
+}
+machine check(windows: @mutable [Window], original: @mutable [Cell; 1]) -> bool
+requires windows.length == 2
+{
+    original[0].value = 9u32;
+    let first: u32 = inspect(windows[0].values);
+    let second: u32 = inspect(windows[1].values);
+    first == 3u32 && second == 2u32 && original[0].value == 9u32
+}
+machine entry() -> bool {
+    let selected: i32 = first_slot();
+    let mutable original: [Cell; 1] = [Cell { value: 1u32 }];
+    let mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
+    let mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
+    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    windows[selected].values = @mutable replacement[..];
+    check(@mutable windows[..], @mutable original)
+}
+"#;
+    let check = |text: &str| {
+        crate::tests::entryless::judged_typed_result(
+            &crate::tests::boundary_calls::typed(text),
+            false,
+        )
+    };
+    let verdict = check(base);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "proved slot 0 view-field replacement must retire original: {verdict:?}"
+    );
+
+    // Negative twin 1: replacing proved slot 1 retires neighbor, leaving original borrowed.
+    let wrong_slot = base.replace(
+        "let selected: i32 = first_slot();",
+        "let selected: i32 = last_slot();",
+    );
+    let verdict = check(&wrong_slot);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "replacing proved slot 1 must keep original borrowed: {verdict:?}"
+    );
+
+    // Negative twin 2: replacing an unproved runtime slot retires neither slot.
+    let dynamic_slot = base.replace(
+        "machine entry() -> bool {\n    let selected: i32 = first_slot();",
+        "machine entry(selected: i32) -> bool requires selected >= 0 && selected < 2 {",
+    );
+    let verdict = check(&dynamic_slot);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "unproved runtime index must stay conservative and keep original borrowed: {verdict:?}"
+    );
+
+    // Negative twin 3: replacement remains borrowed through slot 0 after the store.
+    let mutate_replacement = base.replace(
+        "    check(@mutable windows[..], @mutable original)",
+        "    replacement[0].value = 5u32;\n    check(@mutable windows[..], @mutable original)",
+    );
+    let verdict = check(&mutate_replacement);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "stored replacement must remain borrowed while windows is live: {verdict:?}"
+    );
+
+    // Negative twin 4: disjoint neighbor slot 1 remains borrowed after slot 0 is overwritten.
+    let mutate_neighbor = base.replace(
+        "    check(@mutable windows[..], @mutable original)",
+        "    neighbor[0].value = 5u32;\n    check(@mutable windows[..], @mutable original)",
+    );
+    let verdict = check(&mutate_neighbor);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "disjoint sibling slot 1 must remain borrowed after slot 0 replacement: {verdict:?}"
+    );
+
+    // Whole-element structural store (`StoreStructuralField`) with proved slot 0
+    // retires original, and its negative twin with slot 1 still rejects.
+    let whole_element = base.replace(
+        "windows[selected].values = @mutable replacement[..];",
+        "windows[selected] = Window { values: @mutable replacement[..] };",
+    );
+    let verdict = check(&whole_element);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "proved slot 0 whole-element store must retire original: {verdict:?}"
+    );
+    let whole_element_wrong = whole_element.replace(
+        "let selected: i32 = first_slot();",
+        "let selected: i32 = last_slot();",
+    );
+    let verdict = check(&whole_element_wrong);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. }) if !conflicts.is_empty()
+        ),
+        "proved slot 1 whole-element store must keep original borrowed: {verdict:?}"
     );
 }

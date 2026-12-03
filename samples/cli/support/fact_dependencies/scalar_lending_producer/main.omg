@@ -14,7 +14,7 @@ public Writer satisfies Lending {
             _ -> bad()
         }
         machine store(value: @mutable Word) -> u64 { value.count = 73; 73 }
-        machine bad() -> u64 { crash Trap; }
+        machine bad() -> u64 crashes Trap { crash Trap; }
     }
 }
 
@@ -29,6 +29,6 @@ public Reader satisfies Reading {
             true -> left.count,
             _ -> bad()
         }
-        machine bad() -> u64 { crash Trap; }
+        machine bad() -> u64 crashes Trap { crash Trap; }
     }
 }

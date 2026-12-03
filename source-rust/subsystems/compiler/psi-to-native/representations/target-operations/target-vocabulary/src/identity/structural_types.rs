@@ -546,6 +546,11 @@ pub fn encode_record_initializers(
     for field in fields {
         crate::codec_bytes::push_encoded(bytes, field.field.get().to_le_bytes());
         match &field.value {
+            terminal_psi::RecordFieldValue::Uninitialized => bytes.push(2),
+            terminal_psi::RecordFieldValue::PendingScalar { value } => {
+                bytes.push(3);
+                crate::codec_bytes::push_encoded(bytes, value.get().to_le_bytes());
+            }
             terminal_psi::RecordFieldValue::Scalar {
                 value,
                 range_obligation,

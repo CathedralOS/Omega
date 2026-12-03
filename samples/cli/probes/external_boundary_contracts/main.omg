@@ -17,6 +17,7 @@ machine exercise(main: @mutable Main) reaches Magnitude crashes? Trap {
     transition true { true -> verify(first, second, -37) }
     machine verify(first: i32, second: i32, value: i32)
         reaches Magnitude
+        crashes? Trap
         requires value > -2147483648 {
         let third: i32 = Magnitude::exported(value);
         transition first == 41 && second == 39 && third == 37 {
@@ -25,7 +26,7 @@ machine exercise(main: @mutable Main) reaches Magnitude crashes? Trap {
         }
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

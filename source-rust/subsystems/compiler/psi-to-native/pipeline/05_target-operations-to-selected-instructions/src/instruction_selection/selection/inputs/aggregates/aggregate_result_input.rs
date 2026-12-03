@@ -159,9 +159,20 @@ pub(crate) fn parameter_homes(
                 | LegalizedScalarInstructionKind::EstablishElementView { source, .. } => {
                     mark(source.place)
                 }
-                LegalizedScalarInstructionKind::AtomicAccess { location, .. }
-                | LegalizedScalarInstructionKind::AccessorScalarAccess { location, .. } => {
+                LegalizedScalarInstructionKind::AtomicAccess { location, .. } => {
                     mark(location.place)
+                }
+                LegalizedScalarInstructionKind::AccessorScalarAccess {
+                    location, transfer, ..
+                } => {
+                    mark(location.place);
+                    if let target_vocabulary::storage::AccessorTransfer::Structural {
+                        replacement: Some((argument, _)),
+                        ..
+                    } = transfer
+                    {
+                        mark(argument.place);
+                    }
                 }
                 LegalizedScalarInstructionKind::StaticInterrupt { token, .. } => mark(token.place),
                 LegalizedScalarInstructionKind::InstallStaticInterrupt { arguments, .. } => {

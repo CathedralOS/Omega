@@ -29,14 +29,14 @@ machine case_where_union() crashes? Trap {
         _ -> failed()
     }
 
-    machine check_flag(flag: Value<bool>, num: i32) {
+    machine check_flag(flag: Value<bool>, num: i32) crashes? Trap {
         transition flag {
             Value::Boolean { value } -> judge(num, value),
             _ -> failed()
         }
     }
 
-    machine judge(num: i32, truth: bool) {
+    machine judge(num: i32, truth: bool) crashes? Trap {
         transition num == 7 && truth {
             true -> passed(),
             _ -> failed()
@@ -44,5 +44,5 @@ machine case_where_union() crashes? Trap {
     }
 
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

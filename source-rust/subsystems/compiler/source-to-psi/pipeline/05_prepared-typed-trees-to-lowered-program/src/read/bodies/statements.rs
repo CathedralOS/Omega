@@ -20,7 +20,7 @@ use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct};
 use terminal_psi::StructuralAccess;
 
-use crate::body::{ExpressionKind, Qualification, Statement, ValueType};
+use crate::body::{ExpressionKind, Statement, ValueType};
 use crate::read::authority::Access;
 use crate::read::references::reference_access_violation;
 use crate::read::{Program, Slot};
@@ -202,7 +202,8 @@ impl Program<'_> {
                 let value_type = slots[slot].value_type;
                 // The value's type first: a value that is not the place's
                 // type is wrong whoever may write the place.
-                let mut value = self.expression(id, slots, assignment.value, Some(value_type))?;
+                let mut value =
+                    self.initializer(id, slots, assignment.value, Some(value_type), true)?;
                 if !value.diverges() && !self.agrees(value.result, Some(value_type)) {
                     match self.transport_record_expression(id, value, value_type) {
                         Ok(transported) => value = transported,
@@ -331,8 +332,7 @@ impl Program<'_> {
                         language_core::ReferenceAccess::WriteOnly,
                         source,
                     )?;
-                    let value_expected =
-                        ValueType::Scalar(accessor.leaf_scalar, Qualification::NONE);
+                    let value_expected = accessor.value;
                     let value =
                         self.expression(id, slots, assignment.value, Some(value_expected))?;
                     if !value.diverges() && !self.agrees(value.result, Some(value_expected)) {
@@ -404,7 +404,7 @@ impl Program<'_> {
                     return Err(unserved("store through shared descriptor storage"));
                 }
                 self.written_through(id, storage)?;
-                let value = self.expression(id, slots, assignment.value, Some(stored))?;
+                let value = self.initializer(id, slots, assignment.value, Some(stored), true)?;
                 if !value.diverges() && !self.agrees(value.result, Some(stored)) {
                     return Err(assigned(self, &value, stored));
                 }
@@ -713,9 +713,15 @@ impl Program<'_> {
             None
         };
         let mut value = if local.type_is_inferred {
-            self.inferred_initializer(id, slots, local.initial_value, local.type_reference)?
+            self.inferred_initializer(
+                id,
+                slots,
+                local.initial_value,
+                local.type_reference,
+                local.is_mutable,
+            )?
         } else {
-            self.expression(id, slots, local.initial_value, declared)?
+            self.initializer(id, slots, local.initial_value, declared, local.is_mutable)?
         };
         if !local.is_operand_capture {
             crate::lower::operational::boundary(&mut value);

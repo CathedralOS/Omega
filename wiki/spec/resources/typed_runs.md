@@ -143,9 +143,9 @@ with an unaccounted hole. Dense `remove`/`swap_remove` repair the live prefix an
 reduce its count. Persistent holes require an explicit representation such as
 `Optional<T>`, not hidden run liveness flags.
 
-A shared view `@[f32 in Km]` may be read as `@[f32]` under the existing recast
-rules. The removal is written, not implied; its spelling for a domain on the
-element type is [left open](../../drafts/designs/named_domain_casts.md#left-open).
+Given a shared view `samples: @[f32 in Km]`, the
+[slice element cast](../language/domains.md#slice-element-domain-casts)
+`samples as [-Km]` lends the same cells as `@[f32]`.
 A mutable view may omit only element domains the lender could add again under
 [mutable views](../language/domains.md#mutable-views), and must preserve
 or restore the original domain predicates before its loan ends. Nominal units with no value

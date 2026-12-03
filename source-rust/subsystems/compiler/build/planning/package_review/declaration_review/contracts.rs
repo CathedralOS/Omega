@@ -232,6 +232,26 @@ impl PolicySource<'_> {
                     numerics::arithmetic::ArithmeticDomain::Exact,
                 )
             }
+            ExpressionNode::Call(call) => {
+                // Projection has already retained this operand's nominal call.
+                // Use the selected declaration's result for the enclosing operator.
+                let binding = call.authored_call_binding.as_ref().filter(|binding| {
+                    binding.selected == call.target_symbol && binding.original == binding.selected
+                });
+                let result = binding.and_then(|binding| {
+                    let (machine, state) = if let Some(machine) = typed.machine(binding.selected) {
+                        (machine, typed.machine_states(machine).iter().next()?)
+                    } else {
+                        typed.unique_machine_by_entry_state_symbol(binding.selected)?
+                    };
+                    (machine.is_public && machine.type_parameters.is_empty())
+                        .then_some(state.return_type)
+                });
+                return result
+                    .filter(|result| typed.type_reference_table.contains_type_reference(*result))
+                    .map(Some)
+                    .ok_or_else(|| unavailable("a contract call's declared result type"));
+            }
             ExpressionNode::Indexed(indexed) => {
                 return self
                     .builtin_index_element_type(expression, indexed, scope, match_subjects, depth)

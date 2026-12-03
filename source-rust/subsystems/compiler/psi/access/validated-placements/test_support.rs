@@ -31,8 +31,11 @@ pub fn word32_access(read: ExternalReadBehavior, write: bool) -> ExternalCapabil
 pub fn stable_word32_read(exposure: AccessExposure) -> FieldAccess {
     FieldAccess::Stable {
         transfer_width_bits: 32,
-        read: true,
-        write: false,
+        operations: access_vocabulary::StablePermissions {
+            read: true,
+            write: false,
+            ..Default::default()
+        },
         exposure,
     }
 }

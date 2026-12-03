@@ -2,7 +2,7 @@
 
 Rust implementation note for the
 [observation contract](../../../../../wiki/spec/build/observations.md).
-The [Build host filesystem](../evaluation/host/filesystem.rs)
+The [Build host filesystem](../evaluation/host/filesystem/filesystem.rs)
 and providers share a fixed catalog of 50 exact filesystem operations. Aliases
 and platform variants stay distinct. Resolve canonical toolchain
 requirements, not user declarations with matching names.
@@ -62,7 +62,7 @@ returned-path or before/after copies are kept for a transcript.
 ## Deterministic provisions
 
 These are current compiler defaults, not language limits or host memory/CPU
-isolation. The [package build session](../../../package-manager/review/build_session.rs)
+isolation. The [package build session](../../../package-manager/review/build_session/build_session.rs)
 sets the total build work, BuildLog, attempt, live-resource, cell/Text and
 result limits; standalone compilation gets no package-closure account from it.
 Check before allocation, copying or provider mutation; convert counts with

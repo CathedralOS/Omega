@@ -295,13 +295,45 @@ mod field_regions {
                 key,
                 FieldAccess::Stable {
                     transfer_width_bits: 32768,
-                    read: true,
-                    write: true,
+                    operations: access_vocabulary::StablePermissions {
+                        read: true,
+                        write: true,
+                        ..Default::default()
+                    },
                     exposure: AccessExposure::Exported,
                 },
             )
             .expect("exact field");
         assert!(access_admission::validate_access_fields(scalar, plan.layout()).is_err());
+    }
+
+    #[test]
+    fn a_projected_swap_requires_its_own_permission_and_both_exclusive_borrows() {
+        use extent_contracts::LoanPolarity::{Exclusive, Shared};
+        for (take, swap) in [(true, false), (false, true)] {
+            let plan = region_plan(FieldAccess::Region {
+                byte_length: 16,
+                byte_alignment: 8,
+                transfer_width_bits: 64,
+                observation: ObservationModel::Stable,
+                permissions: AccessPermissions {
+                    take,
+                    swap,
+                    ..Default::default()
+                },
+                exposure: AccessExposure::Exported,
+            });
+            let key = plan.access().plan().key_at(0).expect("parent field");
+            let allowed = |current, source, operation| {
+                plan.access()
+                    .authorize_region_projection(key, 16, 64, current, source, operation)
+                    .is_ok()
+            };
+            assert_eq!(allowed(Exclusive, Exclusive, AccessOperation::Take), take);
+            assert_eq!(allowed(Exclusive, Exclusive, AccessOperation::Swap), swap);
+            assert!(!allowed(Shared, Exclusive, AccessOperation::Swap));
+            assert!(!allowed(Exclusive, Shared, AccessOperation::Swap));
+        }
     }
 
     #[test]
@@ -579,14 +611,20 @@ mod plan_validation {
             super::stable_word32_read(AccessExposure::Exported),
             FieldAccess::Stable {
                 transfer_width_bits: 32,
-                read: false,
-                write: true,
+                operations: access_vocabulary::StablePermissions {
+                    read: false,
+                    write: true,
+                    ..Default::default()
+                },
                 exposure: AccessExposure::Exported,
             },
             FieldAccess::Stable {
                 transfer_width_bits: 64,
-                read: true,
-                write: false,
+                operations: access_vocabulary::StablePermissions {
+                    read: true,
+                    write: false,
+                    ..Default::default()
+                },
                 exposure: AccessExposure::Exported,
             },
             super::stable_word32_read(AccessExposure::BindingPrivate),
@@ -731,8 +769,11 @@ mod plan_validation {
                     "status",
                     FieldAccess::Stable {
                         transfer_width_bits: 32,
-                        read: true,
-                        write: true,
+                        operations: access_vocabulary::StablePermissions {
+                            read: true,
+                            write: true,
+                            ..Default::default()
+                        },
                         exposure: AccessExposure::Exported,
                     },
                 )],
@@ -855,8 +896,11 @@ mod plan_validation {
         for access in [
             FieldAccess::Stable {
                 transfer_width_bits: 32,
-                read: false,
-                write: false,
+                operations: access_vocabulary::StablePermissions {
+                    read: false,
+                    write: false,
+                    ..Default::default()
+                },
                 exposure: AccessExposure::Exported,
             },
             FieldAccess::External {

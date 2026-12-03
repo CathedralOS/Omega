@@ -3043,6 +3043,7 @@ dependencies = [
  "allocated-body",
  "allocated-body-issuer",
  "operation-evidence",
+ "operation-operands",
  "optimization-core",
  "physical-program",
  "rayon",
@@ -3352,7 +3353,6 @@ dependencies = [
  "source-files",
  "source-lexer",
  "source-text",
- "symbols",
  "syntax-trees",
  "tokens",
 ]

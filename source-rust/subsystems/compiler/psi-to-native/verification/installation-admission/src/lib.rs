@@ -4,6 +4,7 @@
 
 pub mod arrival;
 mod authority;
+#[path = "../admit_installation_guards.rs"]
 mod resources;
 
 pub use authority::BoundInstallationAuthority;
@@ -13,4 +14,5 @@ pub use resources::{
 };
 pub mod cpu;
 pub mod ram;
+#[path = "selected/selected.rs"]
 pub mod selected;

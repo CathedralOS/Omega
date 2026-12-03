@@ -480,18 +480,16 @@ impl<'t> Program<'t> {
         Ok(())
     }
 
-    /// Open a clause-application collection scope for a non-callable subject
-    /// (a domain predicate, cast, or data declaration) when no outer callable
-    /// signature is already collecting clause calls.
+    /// Open an isolated clause-call scope for a subject-bound declaration
+    /// (such as a record invariant or domain predicate) so its `self`-bound
+    /// clause calls are checked against `parameters` instead of leaking into
+    /// an enclosing machine's signature scope.
     pub(in crate::read) fn with_subject_clause_calls<T>(
         &mut self,
         id: MachineId,
         parameters: Vec<ValueType>,
         read: impl FnOnce(&mut Self) -> Checked<T>,
     ) -> Checked<T> {
-        if self.reading_clause_calls.is_some() {
-            return read(self);
-        }
         let outer_calls = self.reading_clause_calls.replace(Vec::new());
         let outer_phase = std::mem::replace(&mut self.clause_at_completion, false);
         let outer_premises = std::mem::take(&mut self.enclosing_requires);

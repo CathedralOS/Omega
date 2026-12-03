@@ -25,6 +25,7 @@ pub(crate) fn authorize_descriptor(
         AccessOperation::Read => perms.read,
         AccessOperation::Take => perms.take,
         AccessOperation::Write => perms.write,
+        AccessOperation::Swap => descriptor.observation() == ObservationModel::Stable && perms.swap,
         AccessOperation::CompoundMutation => {
             descriptor.observation() == ObservationModel::Stable && perms.read && perms.write
         }

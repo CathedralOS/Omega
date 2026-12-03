@@ -2,4 +2,5 @@
 
 pub mod inhabitation;
 pub(crate) mod membership_facts;
+#[path = "proofs/theorems/theorems.rs"]
 pub mod theorems;

@@ -1,0 +1,270 @@
+use cpu_topology.omg as cpu_topology;
+use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/filesystem_authority.omg as filesystem;
+
+// Linux host CPU and cache topology provider over sysfs and `libc.so.6`,
+// shared by `linux_x86_64` and `linux_arm64`.
+//
+// glibc `<bits/confname.h>` constants (architecture-independent in glibc):
+//   _SC_NPROCESSORS_ONLN       = 84
+//   _SC_LEVEL1_DCACHE_SIZE     = 188
+//   _SC_LEVEL1_DCACHE_LINESIZE = 190
+//   _SC_LEVEL2_CACHE_SIZE      = 191
+
+boundary trait LinuxCpuTopologyIo {
+    // The fixed-arity glibc open entry admits read-only, close-on-exec
+    // descriptors for the topology paths the provider builds below.
+    machine open_topology(path: @[u8; 80], flags: i32) -> i32
+    requires flags == 524288i32
+    reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort;
+    machine read(file: i32, out: @mutable [u8; 4096], count: u64) -> i64
+    requires count <= 4096u64
+    reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort;
+    machine close(file: i32) -> i32
+    reaches none crashes? Trap crashes? Abort;
+    machine sysconf(name: i32) -> i64
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+public LinuxCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
+    machine query() -> |cpu_topology|::CpuTopology
+    reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
+    crashes? Trap crashes? Abort {
+        let logical: u64 = positive_or(LinuxCpuTopologyIo::sysconf(84i32), 1u64);
+        let line: u64 = positive_or(LinuxCpuTopologyIo::sysconf(190i32), 64u64);
+        let l1d: u64 = positive_or(LinuxCpuTopologyIo::sysconf(188i32), 32768u64);
+        let l2: u64 = positive_or(LinuxCpuTopologyIo::sysconf(191i32), 524288u64);
+        |cpu_topology|::CpuTopology {
+            physical_cores: linux_physical_core_count(logical),
+            logical_cores: logical,
+            cache_line_bytes: line,
+            l1d_cache_bytes: l1d,
+            l2_cache_bytes: l2
+        }
+
+        machine positive_or(raw: i64, default_value: u64) -> u64 reaches none {
+            transition raw > 0i64 {
+                true -> raw as u64,
+                false -> default_value
+            }
+        }
+    }
+}
+
+// Sysfs repeats a physical core's sorted sibling list for every thread on it.
+// The first member is therefore a key even when it is currently offline.
+// A fixed 8 KiB bitmap covers CPU identifiers 0 through 65535. A larger
+// identifier, a truncated list, or a changing online count uses the fallback.
+data CoreScan {
+    seen: [u64; 1024];
+    physical: u64;
+    logical: u64;
+}
+
+data CpuNumber [copy] {
+    value: u64;
+    next: u64;
+}
+
+machine read_sysfs(path: @[u8; 80], out: @mutable [u8; 4096]) -> u64
+reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
+    let file: i32 = LinuxCpuTopologyIo::open_topology(path, 524288i32);
+    transition file >= 0i32 {
+        true -> read_and_close(file, out),
+        _ -> 0u64
+    }
+    machine read_and_close(file: i32, out: @mutable [u8; 4096]) -> u64
+    reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
+        let count: i64 = LinuxCpuTopologyIo::read(file, out, 4096u64);
+        _ = LinuxCpuTopologyIo::close(file);
+        // A full buffer could contain just the prefix of a longer CPU list.
+        transition count > 0i64 && count < 4096i64 { true -> (count as u64), _ -> 0u64 }
+    }
+}
+
+machine append_bytes(out: @mutable [u8; 80], bytes: @[u8], at: u64, index: u64, remaining: u64) -> u64
+terminates by remaining
+requires at <= 80u64
+ensures result <= 80u64 {
+    transition at < 80u64 && index < bytes.length && remaining > 0u64 {
+        true -> copy_one(out, bytes, at, index, remaining),
+        _ -> at
+    }
+    machine copy_one(out: @mutable [u8; 80], bytes: @[u8], at: u64, index: u64, remaining: u64) -> u64
+    requires at < 80u64, index < bytes.length, remaining > 0u64
+    ensures result <= 80u64
+    terminates by remaining {
+        out[at] = bytes[index];
+        append_bytes(out, bytes, at + 1u64, index + 1u64, remaining - 1u64)
+    }
+}
+
+machine append_decimal(out: @mutable [u8; 80], at: u64, cpu: u64, divisor: u64, remaining: u64) -> u64
+requires divisor > 0u64, at <= 80u64
+ensures result <= 80u64
+terminates by remaining {
+    transition (cpu >= divisor || divisor == 1u64) && at < 80u64 {
+        true -> digit(out, at, cpu, divisor, remaining),
+        _ -> next(out, at, cpu, divisor, remaining)
+    }
+    machine digit(out: @mutable [u8; 80], at: u64, cpu: u64, divisor: u64, remaining: u64) -> u64
+    requires at < 80u64, divisor > 0u64
+    ensures result <= 80u64
+    terminates by remaining {
+        out[at] = (48u64 + (cpu / divisor) % 10u64) as u8;
+        next(out, at + 1u64, cpu, divisor, remaining)
+    }
+    machine next(out: @mutable [u8; 80], at: u64, cpu: u64, divisor: u64, remaining: u64) -> u64
+    requires at <= 80u64
+    ensures result <= 80u64
+    terminates by remaining {
+        let smaller: u64 = divisor / 10u64;
+        transition smaller > 0u64 && remaining > 0u64 {
+            true -> append_decimal(out, at, cpu, smaller, remaining - 1u64),
+            _ -> at
+        }
+    }
+}
+
+// Read a decimal CPU identifier. A caller rejects zero progress, an unknown
+// delimiter and values outside the sibling bitmap.
+machine cpu_number(list: @[u8; 4096], length: u64, at: u64, value: u64, remaining: u64) -> CpuNumber
+requires length <= 4096u64, at <= length
+terminates by remaining {
+    transition at < length && remaining > 0u64 {
+        true -> read_digit(list, length, at, value, remaining),
+        _ -> CpuNumber { value: value, next: at }
+    }
+    machine read_digit(list: @[u8; 4096], length: u64, at: u64, value: u64, remaining: u64) -> CpuNumber
+    requires length <= 4096u64, at < length, remaining > 0u64
+    terminates by remaining {
+        let byte: u8 = list[at];
+        transition byte >= 48u8 && byte <= 57u8 && value <= 65535u64 {
+            true -> cpu_number(list, length, at + 1u64, value * 10u64 + ((byte as u64) - 48u64), remaining - 1u64),
+            _ -> CpuNumber { value: value, next: at }
+        }
+    }
+}
+
+machine first_sibling(cpu: u64) -> u64
+reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
+    let mutable path: [u8; 80];
+    let start: u64 = append_bytes(@mutable path, "/sys/devices/system/cpu/cpu", 0u64, 0u64, 80u64);
+    let end: u64 = append_decimal(@mutable path, start, cpu, 10000u64, 5u64);
+    _ = append_bytes(@mutable path, "/topology/thread_siblings_list\0", end, 0u64, 80u64);
+    let mutable list: [u8; 4096];
+    let length: u64 = read_sysfs(@path, @mutable list);
+    transition length > 0u64 && length <= 4096u64 {
+        true -> find(@list, length),
+        _ -> 65536u64
+    }
+    machine find(list: @[u8; 4096], length: u64) -> u64
+    requires length > 0u64, length <= 4096u64 {
+        let complete: bool = list[length - 1u64] == 10u8;
+        let id: CpuNumber = cpu_number(list, length, 0u64, 0u64, length);
+        transition complete && id.next > 0u64 && id.next < length {
+            true -> checked_id(list, id),
+            _ -> 65536u64
+        }
+    }
+    machine checked_id(list: @[u8; 4096], id: CpuNumber) -> u64
+    requires id.next < 4096u64 {
+        let delimiter: u8 = list[id.next];
+        transition delimiter == 44u8 || delimiter == 45u8 || delimiter == 10u8 {
+            true -> id.value,
+            _ -> 65536u64
+        }
+    }
+}
+
+machine observe_core(scan: @mutable CoreScan, cpu: u64) -> bool
+reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
+    let representative: u64 = first_sibling(cpu);
+    transition representative <= cpu && representative < 65536u64 {
+        true -> record(scan, representative),
+        _ -> false
+    }
+    machine record(scan: @mutable CoreScan, representative: u64) -> bool
+    requires representative < 65536u64 {
+        let index: u64 = representative / 64u64;
+        let bit: u64 = 1u64 << (representative % 64u64);
+        let word: u64 = scan.seen[index];
+        let fresh: bool = (word & bit) == 0u64;
+        scan.seen[index] = word | bit;
+        let additional: u64 = match fresh { true -> 1u64, _ -> 0u64 };
+        scan.physical = scan.physical +% additional;
+        scan.logical = scan.logical +% 1u64;
+        true
+    }
+}
+
+machine observe_range(scan: @mutable CoreScan, cpu: u64, last: u64, remaining: u64) -> bool
+requires cpu <= last, last < 65536u64
+reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort
+terminates by remaining {
+    let ok: bool = observe_core(scan, cpu);
+    transition ok && cpu < last && remaining > 0u64 {
+        true -> observe_range(scan, cpu + 1u64, last, remaining - 1u64),
+        _ -> ok
+    }
+}
+
+machine online_ranges(scan: @mutable CoreScan, bytes: @[u8; 4096], length: u64, at: u64, minimum: u64, remaining: u64) -> bool
+requires at < length, length <= 4096u64
+reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort
+terminates by remaining {
+    let first: CpuNumber = cpu_number(bytes, length, at, 0u64, length);
+    transition first.next > at && first.next < length && first.value >= minimum && first.value < 65536u64 && remaining > 0u64 {
+        true -> interval(scan, bytes, length, at, first, remaining),
+        _ -> false
+    }
+    machine interval(scan: @mutable CoreScan, bytes: @[u8; 4096], length: u64, at: u64, first: CpuNumber, remaining: u64) -> bool
+    requires at < first.next, first.next < length, length <= 4096u64, first.value < 65536u64, remaining > 0u64
+    reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort
+    terminates by remaining {
+        let range: bool = bytes[first.next] == 45u8;
+        let last: CpuNumber = match range {
+            true -> cpu_number(bytes, length, first.next + 1u64, 0u64, length),
+            _ -> first
+        };
+        transition last.value >= first.value && last.value < 65536u64 && last.next < length && last.next > at && (!range || last.next > first.next + 1u64) {
+            true -> count_range(scan, bytes, length, at, first.value, last, remaining),
+            _ -> false
+        }
+    }
+    machine count_range(scan: @mutable CoreScan, bytes: @[u8; 4096], length: u64, at: u64, first: u64, last: CpuNumber, remaining: u64) -> bool
+    requires at < last.next, last.next < length, length <= 4096u64, first <= last.value, last.value < 65536u64, remaining > 0u64
+    reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort
+    terminates by remaining {
+        let ok: bool = observe_range(scan, first, last.value, last.value - first);
+        let next: u64 = last.next + 1u64;
+        let delimiter: u8 = bytes[last.next];
+        transition ok && delimiter == 44u8 && next < length {
+            true -> online_ranges(scan, bytes, length, next, last.value + 1u64, remaining - 1u64),
+            _ -> (ok && delimiter == 10u8 && next == length)
+        }
+    }
+}
+
+machine linux_physical_core_count(logical: u64) -> u64
+reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
+    let mutable path: [u8; 80];
+    _ = append_bytes(@mutable path, "/sys/devices/system/cpu/online\0", 0u64, 0u64, 80u64);
+    let mutable online: [u8; 4096];
+    let length: u64 = read_sysfs(@path, @mutable online);
+    transition length > 0u64 && length <= 4096u64 {
+        true -> count_online(@online, length, logical),
+        _ -> logical
+    }
+    machine count_online(online: @[u8; 4096], length: u64, logical: u64) -> u64
+    requires length > 0u64, length <= 4096u64
+    reaches |filesystem|::FilesystemContentRead crashes? Trap crashes? Abort {
+        let mutable scan: CoreScan = CoreScan { .. };
+        let ok: bool = online_ranges(@mutable scan, online, length, 0u64, 0u64, length);
+        transition ok && scan.logical == logical && scan.physical > 0u64 {
+            true -> scan.physical,
+            _ -> logical
+        }
+    }
+}

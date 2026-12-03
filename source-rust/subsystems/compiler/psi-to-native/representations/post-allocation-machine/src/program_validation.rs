@@ -405,7 +405,7 @@ mod tests {
         let (selected, mut program) = fixture();
         let admitted = program.clone();
         let selections = optimization_core::OptimizationSelections::new([
-            optimization_core::Optimization::X86RelaxConditionalBranchesToRel8V1,
+            optimization_core::Optimization::X86RelaxConditionalBranchesToRel8,
         ])
         .unwrap();
         program.publication = Arc::new(register_homes::AllocationPublicationFacts::retain(
@@ -432,7 +432,7 @@ mod tests {
         let (selected, mut program) = fixture();
         let admitted = program.clone();
         let other = optimization_core::OptimizationSelections::new([
-            optimization_core::Optimization::X86RelaxConditionalBranchesToRel8V1,
+            optimization_core::Optimization::X86RelaxConditionalBranchesToRel8,
         ])
         .unwrap();
         program.phase = crate::PostAllocationMachinePhaseReceipt::from_parts(

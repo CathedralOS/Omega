@@ -45,7 +45,9 @@ mod published_entry_bytes;
 pub use companion_images::NativeCompanionImage;
 pub use published_entry_bytes::verify_entry_bridge_bytes;
 
+#[path = "function_fragments/function_fragments.rs"]
 pub(crate) mod function_fragments;
+#[path = "image/image.rs"]
 mod image;
 mod object;
 pub(crate) mod object_artifact;
@@ -98,7 +100,9 @@ pub(crate) use object_artifact::{
 
 pub use function_fragments::prepare_object_for_image;
 
+#[path = "entries/hosted/hosted_loader.rs"]
 mod hosted_loader;
+#[path = "entries/hosted/hosted_program.rs"]
 mod hosted_program;
 pub use hosted_program::{EncodedHostedProgramEntry, bind_hosted_program_entry};
 pub use image::dynamic_elf::{RequestedDynamicElfImage, validate_requested_dynamic_elf_image};

@@ -20,44 +20,44 @@
 // Expected exit: 0
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-machine main() {
+machine main() terminates? {
     transition { _ -> outer_(1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
 
-    machine outer_(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping) {
+    machine outer_(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping) terminates? {
         transition start <= 100000 { true -> begin_start(start, best), _ -> done() }
     }
-    machine begin_start(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping) {
+    machine begin_start(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping) terminates? {
         transition { _ -> inner_(start, best, start, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine inner_(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) {
+    machine inner_(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) terminates? {
         transition n != 1 && steps < 10000 {
             true -> even_or_odd(start, best, n, steps),
             _ -> settle(start, best, steps)
         }
     }
-    machine even_or_odd(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) {
+    machine even_or_odd(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) terminates? {
         transition n & 1 == 0 {
             true -> even(start, best, n, steps),
             _ -> odd(start, best, n, steps)
         }
     }
-    machine even(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) {
+    machine even(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) terminates? {
         transition { _ -> inner_step(start, best, n >> 1, steps) }
     }
-    machine odd(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) {
+    machine odd(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) terminates? {
         transition { _ -> inner_step(start, best, n * 3 + 1, steps) }
     }
-    machine inner_step(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) {
+    machine inner_step(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, n: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) terminates? {
         transition { _ -> inner_(start, best, n, steps + 1) }
     }
-    machine settle(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) {
+    machine settle(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) terminates? {
         transition steps > best { true -> record(start, steps), _ -> advance(start, best) }
     }
-    machine record(start: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) {
+    machine record(start: u64 in |numeric_policy|::Wrapping, steps: u64 in |numeric_policy|::Wrapping) terminates? {
         transition { _ -> advance(start, steps) }
     }
-    machine advance(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping) {
+    machine advance(start: u64 in |numeric_policy|::Wrapping, best: u64 in |numeric_policy|::Wrapping) terminates? {
         transition { _ -> outer_(start + 1, best) }
     }
-    machine done() {}
+    machine done() terminates? {}
 }

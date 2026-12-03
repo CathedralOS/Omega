@@ -28,6 +28,7 @@ impl PolicySource<'_> {
         schema: &ServiceSchema,
         requirement: PackageReviewNominalIdentity,
         requirement_owner: PackageReviewNominalIdentity,
+        expected_service: Option<&review_evidence::record::PackageReviewServiceIdentity>,
         declarations: &AcceptedDeclarations<'_>,
     ) -> Result<(PackagePolicyServiceMethod, PackagePolicyCallable), Vec<Diagnostic>> {
         let owner = boundary
@@ -47,10 +48,11 @@ impl PolicySource<'_> {
             (None, None) => schema.declaration.receiver_applications.is_empty(),
             _ => false,
         };
-        if published_owner.declaration != requirement_owner
-            || !exact_receiver
-            || declaring_receivers.next().is_some()
-        {
+        let owner_matches = match expected_service {
+            Some(expected) => published_owner == expected,
+            None => published_owner.declaration == requirement_owner,
+        };
+        if !owner_matches || !exact_receiver || declaring_receivers.next().is_some() {
             return Err(unavailable(
                 "the selected requirement's exact owning service",
             ));
@@ -146,13 +148,23 @@ impl PolicySource<'_> {
                 boundary,
             )
             .map_err(unavailable)?;
+            let private_owner = self
+                .typed()
+                .trait_machine_signature(declared_signature.symbol)
+                .and_then(|(owner, _)| {
+                    (!owner.is_public)
+                        .then(|| self.typed().symbols.symbol_package_identity(owner.symbol))
+                        .flatten()
+                });
             check_requirement_result_lifetimes(
-                module,
+                declarations.accepted,
+                signature,
                 boundary,
                 groups,
                 count,
                 &types,
                 signature.return_type.is_valid().then_some(result.as_str()),
+                private_owner,
             )?;
             let parameters = self.scoped_requirement_parameters(
                 signature, &types,
@@ -467,12 +479,14 @@ impl PolicySource<'_> {
         let (parameters, return_type, lifetime_parameter_count) = if scoped {
             let metadata = metadata.map_err(unavailable)?;
             check_requirement_result_lifetimes(
-                declarations.accepted.module(),
+                declarations.accepted,
+                review_signature,
                 boundary,
                 groups,
                 metadata.lifetime_parameter_count,
                 &metadata.parameter_types,
                 metadata.result_type.as_deref(),
+                private_owner,
             )?;
             let parameters = self.scoped_requirement_parameters(
                     signature, &metadata.parameter_types,

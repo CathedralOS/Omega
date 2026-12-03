@@ -306,6 +306,8 @@ fn a_description_uses_the_file_selected_by_the_query_alias() {
         machine run() {
             _ = |describe|::field(|types|::Table::item);
             _ = |describe|::parameter(|types|::Reader::run::size);
+            _ = |describe|::case_of(|types|::Status::Ready);
+            _ = |reflect|::case_of(|types|::Status::Ready);
             _ = |reflect|::field(|types|::Table::item);
             _ = |describe|::field(|types|::compute());
         }";
@@ -320,7 +322,7 @@ fn a_description_uses_the_file_selected_by_the_query_alias() {
             .iter()
             .map(|usage| usage.role)
             .collect::<Vec<_>>(),
-        [Description, Description, Code, Code]
+        [Description, Description, Description, Code, Code, Code]
     );
 }
 
@@ -356,7 +358,7 @@ fn file_qualifiers_keep_their_enclosing_declaration() {
 #[test]
 fn file_imports_keep_their_roots_filenames_and_local_aliases() {
     use syntax_trees::item::UseItem;
-    let text = "use math/vector.omg; use {geometry}/math/value-cell.omg as chosen;";
+    let text = "use math/vector.omg; use {geometry}/math/value-cell.omg as chosen; use missing/u8.omg; use missing/value.omg as i32;";
     let mut trees = SyntaxTrees::new(SourceId(1));
     let tokens = Lexer::new(text).tokenize().unwrap();
     let roots = parse(&mut trees, SourceId(1), &tokens).unwrap();
@@ -390,6 +392,8 @@ fn file_imports_keep_their_roots_filenames_and_local_aliases() {
         [
             (None, vec!["math", "vector"], "vector"),
             (Some("geometry"), vec!["math", "value-cell"], "chosen"),
+            (None, vec!["missing", "u8"], "u8"),
+            (None, vec!["missing", "value"], "i32"),
         ]
     );
 }
@@ -400,12 +404,6 @@ fn invalid_file_paths_and_aliases_are_refused_at_the_import() {
         let tokens = Lexer::new(text).tokenize().unwrap();
         parse(&mut SyntaxTrees::new(SourceId(1)), SourceId(1), &tokens).unwrap_err()
     };
-    for text in ["use missing/u8.omg;", "use missing/value.omg as u8;"] {
-        assert_eq!(
-            parse_error(text).message,
-            "file alias `u8` names a builtin type"
-        );
-    }
     let duplicate = parse_error("use audio/text.omg;\nuse {dep}/text.omg;");
     assert!(
         duplicate

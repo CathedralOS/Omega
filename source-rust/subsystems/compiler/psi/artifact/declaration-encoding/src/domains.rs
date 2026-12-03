@@ -53,14 +53,35 @@ type Caller = (
 type Observation = Option<(ObservationDemand, access_vocabulary::AccessExposure)>;
 
 wire_record! {
-    Permissions: AccessPermissions {
-        read: Flag, take: Flag, write: Flag, atomic: AtomicPermissions,
-    }
     AtomicPermissions: DomainAtomicPermissions {
         load: Flag, store: Flag, fetch_add: Flag, fetch_sub: Flag,
         fetch_xor: Flag, fetch_or: Flag, fetch_and: Flag, swap: Flag,
         compare_exchange: Flag, compare_exchange_once: Flag,
         try_exchange: Flag, try_exchange_once: Flag,
+    }
+}
+
+// Domain observations carry stable swap in their family tag. Keep the three
+// original Boolean flags here, including for declarations with that tag.
+struct Permissions;
+impl Field<AccessPermissions> for Permissions {
+    fn write(writer: &mut Writer, value: &AccessPermissions) -> Result<(), CodecError> {
+        if value.swap {
+            return Err(CodecError::NonCanonicalEncoding);
+        }
+        writer.boolean(value.read);
+        writer.boolean(value.take);
+        writer.boolean(value.write);
+        AtomicPermissions::write(writer, &value.atomic)
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<AccessPermissions, CodecError> {
+        Ok(AccessPermissions {
+            read: reader.boolean()?,
+            take: reader.boolean()?,
+            write: reader.boolean()?,
+            swap: false,
+            atomic: AtomicPermissions::read(reader)?,
+        })
     }
 }
 

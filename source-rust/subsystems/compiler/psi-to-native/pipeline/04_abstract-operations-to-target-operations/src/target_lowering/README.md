@@ -2,7 +2,7 @@
 
 This stage turns abstract operations into target operations, places call
 values, and publishes the execution plan instruction selection reads. Start at
-[lib.rs](../lib.rs). The target representation holds the resulting control
+[lower_abstract_body.rs](../lower_abstract_body.rs). The target representation holds the resulting control
 flow, values, storage, calls and boundary data; this stage assigns no
 registers or frame offsets.
 
@@ -16,7 +16,7 @@ A selected cleanup takes its subject by value. Its call carries each claim the s
 
 `lower_abstract_body` admits Stage 02's verified abstract program, lowers it to
 target operations, and prepares the plan with
-[`prepare_execution_plan`](../preparation/legalization.rs). That joins
+[`prepare_execution_plan`](../preparation/legalization/legalization.rs). That joins
 the target operations to what this stage already holds: the optimized
 program's accepted obligation facts, the admitted
 boundary origins and interrupt installations, and the integer types the
@@ -24,7 +24,7 @@ sealed module retains. Preparation closes every scalar type it writes into
 the plan against those module types, including the leaf scalars of
 structural declarations it reads, so the plan carries only closed types. The
 result is a sealed
-[`PreparedExecutionPlan`](../lib.rs):
+[`PreparedExecutionPlan`](../lower_abstract_body.rs):
 
 | The plan carries | Where |
 | --- | --- |
@@ -50,7 +50,7 @@ them with the emitted facts before it returns. Otherwise it drops the working
 program here. The native driver carries the optional archive to the object.
 Only explicit correspondence checks and their tests can open it.
 
-[`verify_execution_plan`](../preparation/legalization.rs) is the
+[`verify_execution_plan`](../preparation/legalization/legalization.rs) is the
 stage's validator. It checks the plan's seal, header, callable facts, source
 publication, closed types, ABIs, surviving installations, boundary origins,
 and target-to-source operation correspondence, then re-derives every legalized
@@ -65,7 +65,7 @@ execution.
 
 ## Functions have one route
 
-Every function goes through [control-flow lowering](control_flow.rs). It
+Every function goes through [control-flow lowering](control_flow/control_flow.rs). It
 requires explicit source blocks and keeps definitions, calls, branches and
 returns in `TargetFunction.graph`. Unit, scalar and aggregate returns are graph
 terminators, not different function representations. Missing block structure
@@ -108,13 +108,13 @@ support arrives; do not revive retired target forms to keep old test counts.
 ## Independent checking
 
 The stage checks inputs while lowering:
-[coordination](coordination.rs) binds settlement bindings, the
+[coordination](coordination/coordination.rs) binds settlement bindings, the
 installation join, the selected call index and each function's ABIs as it
 produces the program, and rejects a raw fused-multiply-add plan. The same
 compile does not recheck the output; output breaking this stage's contract is
 a bug here, for focused tests and explicit validator requests to find.
 
-The [validator](../preparation/legalization.rs) checks target-to-source
+The [validator](../preparation/legalization/legalization.rs) checks target-to-source
 function, block, metadata, terminator, and constant correspondence, boundary
 and interrupt associations, and plan re-derivation. Direct-native tests run it
 on the saved artifact, outside graph construction; a default compile does not.
@@ -135,7 +135,7 @@ reference keeps its referent, with no invented result home; an aggregate keeps
 its exact storage. Only Unit has no result. The
 independent audit rebuilds the result from custody before the call; production
 keeps the resulting origins for later storage joins.
-One [direct-call lowering](control_flow_calls.rs) produces every such row:
+One [direct-call lowering](control_flow/calls/calls.rs) produces every such row:
 it resolves the callee contract and each operand's storage, then commits moves
 and publishes the result. The result kind does not decide argument passing.
 Published scalar operations also keep their standalone ABI contract. The audit
@@ -166,7 +166,7 @@ Formation, release, edges and returns still have local native custody
 restrictions. Removing them means replacing the storage relationship, not
 skipping the independent audit.
 
-[Structural signatures](function_signature.rs) derive placement
+[Structural signatures](function_signature/function_signature.rs) derive placement
 from structural declarations and referent layout. Every borrowed access uses
 `BorrowedReference`; only owned values receive shape-selected value placement.
 Passing a pointer never passes a copy of its referent. See the
@@ -202,7 +202,7 @@ Parallel transfers must handle duplicate sources and cycles before overwriting
 destinations. Allocation owns the actual snapshots and frame locations.
 
 A shared byte-view argument may read storage of a bounded owner without taking
-over its capacity or predicates. [Byte arguments](control_flow_calls.rs)
+over its capacity or predicates. [Byte arguments](control_flow/calls/byte_arguments.rs)
 resolve the exact entry placement, state arrival or operation home and keep its
 backing identity. Whole owners and inline owner fields both store the live
 length word followed by the bytes; the descriptor built for the call holds the
@@ -283,7 +283,7 @@ whole-parameter returns share that storage across calls. The complete call plan
 selects input and result placement separately; a stack-passed value may return
 through hidden result storage.
 Whole owned record and primitive-array arguments share
-[owned argument lowering](control_flow_calls.rs). It keeps the current
+[owned argument lowering](control_flow/calls/owned_arguments.rs). It keeps the current
 source storage and exact callee placement, including indirect copies;
 pointer-slot and payload-copy offsets stay distinct.
 Source-produced integer getter controls cover direct and call-produced locals,
@@ -304,7 +304,7 @@ substituting a direct call or inventing an implementation.
 ## Acceptance
 
 The crate's Rust tests cover
-[placed container geometry](structural_layout.rs).
+[placed container geometry](structural_layout/structural_layout.rs).
 The end-to-end `tests/omega/{pass,fail,run}` corpus was deleted on 2026-11-13;
 programs Rust tests read live under `tests/fixtures/`. Cross-emission does not
 show host execution.
