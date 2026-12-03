@@ -105,6 +105,23 @@ pub enum ClauseOperand {
     FloatMeaning(FloatMeaningClauseValue),
 }
 
+impl ClauseOperand {
+    /// Scalar computations that contribute to this operand, including the
+    /// selectors of structural arguments. Float meanings have their own walk.
+    pub fn scalar_inputs_mut(&mut self) -> impl Iterator<Item = &mut ScalarTerm> {
+        let (term, path): (_, &mut [ScalarReadProjection]) = match self {
+            Self::Scalar(term) => (Some(term), &mut []),
+            Self::ProjectedInput(subject) => (None, &mut subject.path),
+            _ => (None, &mut []),
+        };
+        term.into_iter()
+            .chain(path.iter_mut().filter_map(|step| match step {
+                ScalarReadProjection::Index(index) => Some(index.as_mut()),
+                _ => None,
+            }))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ClauseValue {
     pub carrier: ClauseCarrier,

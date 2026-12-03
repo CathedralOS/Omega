@@ -108,7 +108,7 @@ pub fn substitute_proposition_values_with<'input>(
         Proposition::DeclarationIdentity(clause) => {
             let mut mapped = clause.clone();
             for value in &mut mapped.values {
-                if let semantic_vocabulary::ClauseOperand::Scalar(term) = &mut value.operand {
+                for term in value.operand.scalar_inputs_mut() {
                     *term = substitute_scalar_term_values_with(term, substitutions);
                 }
             }
