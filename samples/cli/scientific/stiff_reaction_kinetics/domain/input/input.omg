@@ -4,7 +4,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // The parser bounds bytes, tokens and magnitudes before arithmetic/storage.
 public data Input {
-    values: [u64; 40] in |numeric_policy|::Wrapping;
+    values: [u64 in |numeric_policy|::Wrapping; 40];
     count: u64;
     bytes: u64;
     number: u64 in |numeric_policy|::Wrapping;

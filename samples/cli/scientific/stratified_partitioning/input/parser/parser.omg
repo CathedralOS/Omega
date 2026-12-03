@@ -4,7 +4,7 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Tokens {
-    values: [i32; 51] in |numeric_policy|::Saturating;
+    values: [i32 in |numeric_policy|::Saturating; 51];
     count: i32 in |numeric_policy|::Saturating;
     value: i32 in |numeric_policy|::Saturating;
     bytes: i32 in |numeric_policy|::Saturating;

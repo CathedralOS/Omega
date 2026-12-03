@@ -111,8 +111,8 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     {
         let logarithms: @[f64] = @application.logarithms[0..application.standards];
         let cycles: @[f64] = @application.cycles[0..application.standards];
-        let residuals: @mutable [f64] = @mutable application.residual_values[0..application.standards];
-        application.residual_square = |math|::residual_sum(logarithms, cycles, residuals, application.slope, application.intercept);
+        let residual_slice: @mutable [f64] = @mutable application.residual_values[0..application.standards];
+        application.residual_square = |math|::residual_sum(logarithms, cycles, residual_slice, application.slope, application.intercept);
         application.index = 0; transition { _ -> residuals(application) }
     }
     machine residuals(application: @mutable Application) terminates? {

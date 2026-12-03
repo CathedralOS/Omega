@@ -66,20 +66,20 @@ terminates?
     acquisition.used = 0 as i64 + |numeric_policy|::Wrapping;
     acquisition.error = 0 as i64 + |numeric_policy|::Wrapping;
     transition { _ -> blocks? read(acquisition) }
-    machine read(acquisition: @mutable |model|::Acquisition) blocks? terminates? {
+    machine read(acquisition: @mutable |model|::Acquisition) blocks? terminates? crashes? Trap {
         transition blocks? next_token() {
             Token::End -> done(),
             Token::Invalid -> invalid(acquisition),
             Token::Number { value } -> blocks? store(acquisition, value)
         }
     }
-    machine store(acquisition: @mutable |model|::Acquisition, value: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
+    machine store(acquisition: @mutable |model|::Acquisition, value: i64 in |numeric_policy|::Wrapping) blocks? terminates? crashes? Trap {
         transition acquisition.used < 53 && acquisition.used >= 0 {
             true -> blocks? append(acquisition, value),
             false -> invalid(acquisition)
         }
     }
-    machine append(acquisition: @mutable |model|::Acquisition, value: i64 in |numeric_policy|::Wrapping) blocks? terminates? {
+    machine append(acquisition: @mutable |model|::Acquisition, value: i64 in |numeric_policy|::Wrapping) blocks? terminates? crashes? Trap {
         acquisition.tokens[acquisition.used as - |numeric_policy|::Wrapping] = value;
         acquisition.used = acquisition.used + 1;
         transition { _ -> blocks? read(acquisition) }

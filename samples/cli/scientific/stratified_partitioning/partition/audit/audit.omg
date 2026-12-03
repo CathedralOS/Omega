@@ -4,8 +4,8 @@ use data/dataset/dataset.omg;
 use partition/allocation/allocation.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Audit {
-    assignments: [i32; 16] in |numeric_policy|::Saturating;
-    counts: [i32; 3] in |numeric_policy|::Saturating;
+    assignments: [i32 in |numeric_policy|::Saturating; 16];
+    counts: [i32 in |numeric_policy|::Saturating; 3];
     test_count: i32 in |numeric_policy|::Saturating;
     leakage: i32 in |numeric_policy|::Saturating;
     valid: bool;

@@ -78,8 +78,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
-    transition { _ -> digit(main, value, 1000, false) }
-    machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
+    transition { _ -> write_digits(main, value, 1000, false) }
+    machine write_digits(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
         transition divisor > 0 {
             true -> extract(main, value, divisor, started),
             false -> done()
@@ -91,14 +91,14 @@ machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) re
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         transition digit > 0 || started || divisor == 1 {
             true -> emit(main, value, divisor, digit),
-            false -> digit(main, value % divisor, divisor / 10, false)
+            false -> write_digits(main, value % divisor, divisor / 10, false)
         }
     }
     machine emit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping)
     requires divisor > 0 terminates?
     {
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
-        transition { _ -> digit(main, value % divisor, divisor / 10, true) }
+        transition { _ -> write_digits(main, value % divisor, divisor / 10, true) }
     }
     machine done() { }
 }

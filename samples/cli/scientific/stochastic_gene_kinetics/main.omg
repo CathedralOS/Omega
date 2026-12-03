@@ -18,10 +18,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine digit(main: @mutable Main, value: i32) blocks? terminates? {
         transition value >= 48 && value <= 57 { true -> newline(main, value), _ -> invalid(main) }
     }
-    machine newline(main: @mutable Main, value: i32) requires value >= 48 && value <= 57 blocks? terminates? {
-        main.mode = (value - 48) as u64;
-        let ending: |console|::ByteRead = blocks? |console|::Console::read_byte();
-        transition ending { |console|::ByteRead::Byte { value } -> ending(main, value), _ -> invalid(main) }
+    machine newline(main: @mutable Main, code: i32) requires code >= 48 && code <= 57 blocks? terminates? {
+        main.mode = (code - 48) as u64;
+        let terminator_read: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition terminator_read { |console|::ByteRead::Byte { value } -> ending(main, value), _ -> invalid(main) }
     }
     machine ending(main: @mutable Main, value: i32) terminates? {
         transition value == 10 { true -> configure(main), _ -> invalid(main) }
