@@ -487,7 +487,14 @@ impl<'a> Prover<'a> {
                 if let Some(proof) = self.carrier_order(goal) {
                     return Ok(proof);
                 }
-                if let Some(proof) = self.mathematical_value_order(goal, left, right) {
+                if matches!(
+                    (left, right),
+                    (
+                        IntegerMathTerm::MathValue { .. },
+                        IntegerMathTerm::MathValue { .. }
+                    )
+                ) && let Some(proof) = self.mathematical_bound_order(left, right, false)
+                {
                     return Ok(proof);
                 }
                 if let Some(proof) = self.mathematical_transitive_order(goal, left, right) {
@@ -542,6 +549,7 @@ impl<'a> Prover<'a> {
                 .closed(goal.clone())
                 .or_else(|| self.by_transport(goal))
                 .or_else(|| self.lifted_scalar_math_relation(goal))
+                .or_else(|| self.mathematical_bound_order(left, right, true))
                 .or_else(|| self.quotient_or_remainder_order(goal))
                 .or_else(|| {
                     (!self.floor_only())

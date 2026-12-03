@@ -792,46 +792,27 @@ impl<'a> Prover<'a> {
                     direction,
                 )
             }
-            (Proposition::IntegerMathLessOrEqual(left, right), _) => {
-                if !integer.is_computational() {
+            (
+                Proposition::IntegerMathLessOrEqual(left, right)
+                | Proposition::IntegerMathLessThan(left, right),
+                _,
+            ) => {
+                if !integer.is_computational() || left == right {
                     return None;
                 }
                 let embedded = IntegerMathTerm::embed(subject.clone())?;
-                let chained = match (direction, left == &embedded, right == &embedded) {
-                    (Direction::Upper, true, false) => {
-                        let image = self.arithmetic_image(right, Direction::Upper).ok()?;
-                        let Proposition::IntegerMathLessOrEqual(_, limit) = &image.conclusion
-                        else {
-                            return None;
-                        };
-                        node(
-                            Proposition::IntegerMathLessOrEqual(embedded.clone(), limit.clone()),
-                            ProofRule::IntegerLessOrEqualTransitivity {
-                                left_less_or_equal_middle: Box::new(
-                                    self.facts[index].proof(&self.facts),
-                                ),
-                                middle_less_or_equal_right: Box::new(image),
-                            },
-                        )
+                let chained = match direction {
+                    Direction::Upper if left == &embedded => {
+                        let upper = self.arithmetic_image(right, direction).ok()?;
+                        chain_math(self.facts[index].proof(&self.facts), upper)?
                     }
-                    (Direction::Lower, false, true) => {
-                        let image = self.arithmetic_image(left, Direction::Lower).ok()?;
-                        let Proposition::IntegerMathLessOrEqual(limit, _) = &image.conclusion
-                        else {
-                            return None;
-                        };
-                        node(
-                            Proposition::IntegerMathLessOrEqual(limit.clone(), embedded.clone()),
-                            ProofRule::IntegerLessOrEqualTransitivity {
-                                left_less_or_equal_middle: Box::new(image),
-                                middle_less_or_equal_right: Box::new(
-                                    self.facts[index].proof(&self.facts),
-                                ),
-                            },
-                        )
+                    Direction::Lower if right == &embedded => {
+                        let lower = self.arithmetic_image(left, direction).ok()?;
+                        chain_math(lower, self.facts[index].proof(&self.facts))?
                     }
                     _ => return None,
                 };
+                let chained = self.mathematical_order_image(chained, &embedded, direction)?;
                 let unchanged = primitive(
                     Proposition::IntegerMathEqual(embedded.clone(), embedded),
                     PrimitiveJudgment::ReflexiveEquality,
