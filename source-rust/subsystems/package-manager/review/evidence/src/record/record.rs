@@ -11,6 +11,7 @@ grants package admission.
 
 mod accessors;
 mod authority;
+#[path = "baseline/baseline.rs"]
 mod baseline;
 use crate::record::accessors::field_projection_accessors;
 pub(crate) use authority::{
@@ -155,14 +156,21 @@ pub(crate) use signatures::{
 };
 use source_provenance::PackageSourceConsumptionCommitment;
 mod authority_expressions;
+#[path = "calling/calling.rs"]
 mod calling;
+#[path = "conformances/conformances.rs"]
 mod conformances;
+#[path = "contracts/contracts.rs"]
 mod contracts;
+#[path = "package/package.rs"]
 pub(crate) mod package;
+#[path = "policy_rows/policy_rows.rs"]
 mod policy_rows;
+#[path = "public_policy/public_policy.rs"]
 mod public_policy;
 mod representation;
 mod restricted_build;
+#[path = "signatures/signatures.rs"]
 pub(crate) mod signatures;
 
 // Callable behavior meaning without implementation locations or proof receipts.

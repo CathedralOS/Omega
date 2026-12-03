@@ -6,6 +6,7 @@ use crate::declarations::machine_equations::required;
 use crate::declarations::machine_equations::resolve_completing_calls;
 use crate::declarations::machine_equations::validate_declarations;
 use crate::deferred_bodies::DeferredResolvedFrontier;
+use crate::generated_source::{DeferredResolvedExtension, ExtensionRequest};
 use crate::lowering::lowerer::Lowerer;
 use crate::lowering::mathematical::lower_mathematical_definitions;
 use crate::names::domain_attachments::resolve_machine_domain_homes;
@@ -21,6 +22,52 @@ use std::mem::take;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 use syntax_trees::SyntaxTrees;
+
+mod sealed {
+    use diagnostics::Diagnostic;
+
+    pub trait ResolutionInputSealed {
+        type Output;
+
+        fn resolve(self) -> Result<Self::Output, Vec<Diagnostic>>;
+    }
+}
+
+/// Sealed input contract for Stage 02's single resolution entry point [`resolve`].
+pub trait ResolutionInput: sealed::ResolutionInputSealed {}
+
+/// Resolve parsed syntax into a deferred symbol-resolved frontier or an appended
+/// source extension.
+pub fn resolve<R: ResolutionInput>(request: R) -> Result<R::Output, Vec<diagnostics::Diagnostic>> {
+    request.resolve()
+}
+
+impl sealed::ResolutionInputSealed for ResolutionRequest {
+    type Output = DeferredResolvedFrontier;
+
+    fn resolve(self) -> Result<Self::Output, Vec<diagnostics::Diagnostic>> {
+        resolve_deferred(self)
+    }
+}
+impl ResolutionInput for ResolutionRequest {}
+
+impl sealed::ResolutionInputSealed for EntryFileResolution<'_> {
+    type Output = DeferredResolvedFrontier;
+
+    fn resolve(self) -> Result<Self::Output, Vec<diagnostics::Diagnostic>> {
+        resolve_deferred_with_entry_files(self.request, self.entry_files)
+    }
+}
+impl ResolutionInput for EntryFileResolution<'_> {}
+
+impl sealed::ResolutionInputSealed for ExtensionRequest {
+    type Output = DeferredResolvedExtension;
+
+    fn resolve(self) -> Result<Self::Output, Vec<diagnostics::Diagnostic>> {
+        crate::generated_source::resolve_deferred_extension(self)
+    }
+}
+impl ResolutionInput for ExtensionRequest {}
 
 /// Resolve every name and complete every machine body in the forest.
 #[cfg(any(test, feature = "test-support"))]

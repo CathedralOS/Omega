@@ -6,15 +6,23 @@ We coordinate deterministic binary and text emission for the package policy base
 
 mod baseline;
 mod callable_policy;
+#[path = "calling/calling.rs"]
 pub(super) mod calling;
+#[path = "declarations/declarations.rs"]
 pub(super) mod declarations;
+#[path = "encoder/encoder.rs"]
 pub(super) mod encoder;
+#[path = "membership/membership.rs"]
 pub(super) mod membership;
+#[path = "policy_rows/policy_rows.rs"]
 mod policy_rows;
+#[path = "public_api/public_api.rs"]
 mod public_api;
 mod representation;
+#[path = "selected_providers/selected_providers.rs"]
 mod selected_providers;
 mod terminal_permissions;
+#[path = "values/values.rs"]
 pub(in crate::encoding) mod values;
 #[cfg(test)]
 pub(in crate::encoding) use values::effects::encode_synchronous_invocation;

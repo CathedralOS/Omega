@@ -7,6 +7,7 @@ We own stable binary and text framing across the composed package policy baselin
 Versioned magic headers and schema version constants live at this boundary so both canonical emission (`encode`) and fail-closed deserialization (`recovery`) agree on one wire identity per component.
 */
 
+#[path = "encode/encode.rs"]
 mod encode;
 mod intrinsic_tags;
 mod limits;
