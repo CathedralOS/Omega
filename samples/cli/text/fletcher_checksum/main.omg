@@ -60,3 +60,21 @@ machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + 
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
+
+trait FletcherChecks {
+    machine wrap() terminates? crashes? Trap;
+}
+
+machine both_sums_wrap() satisfies FletcherChecks::wrap terminates? crashes? Trap {
+    let bytes: [i32 in |numeric_policy|::Wrapping; 2] = [
+        254 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping
+    ];
+    let high: i32 = fletcher(@bytes[..], 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping);
+    // After the second byte, sum1 is 257 % 255 = 2 and sum2 is 256 % 255 = 1.
+    transition high == 1 {
+        true -> passed(),
+        false -> failed()
+    }
+    machine passed() {}
+    machine failed() crashes Trap { crash Trap; }
+}
