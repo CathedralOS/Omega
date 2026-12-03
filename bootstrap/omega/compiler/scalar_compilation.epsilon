@@ -70,6 +70,7 @@ data OmegaEntryBoundKind {
     case StrictOrder;
     case InclusiveOrder;
     case UnsignedCeiling;
+    case SumCeiling;
 }
 
 data OmegaEntryBound {
@@ -2262,6 +2263,25 @@ machine OmegaScalarCompiler::check_value(
         transition (self.value_guard.condition >= 0) && (self.guard_implies(
             OmegaGuardGoal::SumWithinCarrier(row.left, row.right, width), self.value_guard.condition, self.value_guard.truth) == 1) {
             true -> retain(OmegaCheckedValueKind::WidthBoundArithmetic, width)
+            _ -> contextual_sum(row, width)
+        }
+    }
+    machine contextual_sum(row: OmegaBinaryExpressionSyntax, width: i32) {
+        // Two u32 operands below 2^31 fit their carrier even when both are
+        // nonconstant. A checked bound on the sum can be stronger still.
+        transition self.preserved_sum_ceiling(source, state_index, before, row.left, row.right, 2147483647,
+            self.value_guard.condition, self.value_guard.truth) {
+            1 -> retain(OmegaCheckedValueKind::WidthBoundArithmetic, 31)
+            _ -> word_operands_bounded(row, width)
+        }
+    }
+    machine word_operands_bounded(row: OmegaBinaryExpressionSyntax, width: i32) {
+        transition (width == 32) &&
+            (self.prove_word_ceiling(source, state_index, before, row.left, 2147483647, 0,
+                self.value_guard.condition, self.value_guard.truth) == 1) &&
+            (self.prove_word_ceiling(source, state_index, before, row.right, 2147483647, 0,
+                self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> retain(OmegaCheckedValueKind::WidthBoundArithmetic, 32)
             _ -> sum_by_width(row, width)
         }
     }
