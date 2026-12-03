@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "receives `backing` while local borrow `loan` is still active"
+    "receives `@backing` as both mutable and read-only"
   ]
 }
