@@ -2860,6 +2860,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_bodyless_external_machine() {
+        self.machine_clause_end = self.machine_clause_count;
         self.machine_is_bodyless = 1;
         transition true { true -> begin_retain_implicit_state(0) }
     }
@@ -3223,8 +3224,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.machine_clauses[self.machine_clause_count].end = self.members[self.member_count - 1].end;
         self.machine_clause_count = self.machine_clause_count + 1;
         transition kind {
+            OmegaMachineClauseKind::Reaches -> resume_reach_header()
             OmegaMachineClauseKind::EventualTermination -> scan_semantic(29)
             OmegaMachineClauseKind::Blocks -> scan_semantic(113)
+            _ -> machine_header_end_token()
+        }
+    }
+
+    machine resume_reach_header() {
+        transition self.state_is_explicit {
+            1 -> explicit_state_header_token()
             _ -> machine_header_end_token()
         }
     }
@@ -3243,6 +3252,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine machine_body_or_requirement() {
+        self.machine_clause_end = self.machine_clause_count;
         transition (self.in_trait == 1) || (self.machine_is_boundary == 1) {
             true -> incomplete_root()
             _ -> enter_current_state_body()
@@ -3601,6 +3611,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     // declarations cannot replace that entry or inherit its result contract.
 
     machine begin_explicit_state() {
+        self.state_first_reach_clause = self.machine_clause_count;
         self.state_is_explicit = 1;
         self.state_first_parameter = self.machine_parameter_count;
         self.state_first_requirement = self.requirement_count;
@@ -3649,6 +3660,12 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.machine_predicate_keyword(source) {
             1 -> begin_machine_predicate(OmegaPredicateDirection::Entry)
             2 -> begin_machine_predicate(OmegaPredicateDirection::Exit)
+            _ -> explicit_state_reach_identifier()
+        }
+    }
+    machine explicit_state_reach_identifier() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "reaches") {
+            1 -> begin_reaches_clause()
             _ -> explicit_state_block_identifier()
         }
     }
@@ -3729,7 +3746,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine explicit_state_parameters_position() {
-        transition (self.requirement_count == self.state_first_requirement) && (self.state_block_bound < 0) &&
+        transition (self.state_first_reach_clause == self.machine_clause_count) && (self.requirement_count == self.state_first_requirement) && (self.state_block_bound < 0) &&
             (self.state_crash_bound == 0) {
             true -> begin_machine_parameters()
             _ -> incomplete_root()
@@ -9430,6 +9447,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_implicit_state_bounded(continuation: i32) {
+        self.machine_states[self.machine_state_count].first_reach_clause = 0;
+        self.machine_states[self.machine_state_count].reach_clause_count = 0;
         self.machine_states[self.machine_state_count].block_bound = -1;
         self.machine_states[self.machine_state_count].crash_bound = 0;
         self.machine_states[self.machine_state_count].name.start = 0;
@@ -9488,6 +9507,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_explicit_state_bounded(continuation: i32) {
+        self.machine_states[self.machine_state_count].first_reach_clause = self.state_first_reach_clause;
+        self.machine_states[self.machine_state_count].reach_clause_count = self.machine_clause_count - self.state_first_reach_clause;
         self.machine_states[self.machine_state_count].block_bound = self.state_block_bound;
         self.machine_states[self.machine_state_count].crash_bound = self.state_crash_bound;
         self.machine_states[self.machine_state_count].name_kind =
@@ -9555,7 +9576,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.machine_items[self.machine_count].first_clause =
             self.machine_first_clause;
         self.machine_items[self.machine_count].clause_count =
-            self.machine_clause_count - self.machine_first_clause;
+            self.machine_clause_end - self.machine_first_clause;
         self.machine_items[self.machine_count].is_public = self.machine_is_public;
         self.machine_items[self.machine_count].is_bodyless =
             self.machine_is_bodyless;

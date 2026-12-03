@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,379,785 bytes with SHA-256
-`5b0946a7b80931509c1600e8a295e86af92b8268c4a61aaa01625dd285261a94`.
+The manifest materializes 1,381,397 bytes with SHA-256
+`0c941b0e82a23e114fe3df3576d37266fcd568af9c16e7dbaa6fa7b3660d1404`.
 The manifest itself is 3,249 bytes, SHA-256
-`0a5e326509d9beee11301a8a86f58d966cc99001918da694b6c03dc3f03e4f75`;
+`3edcfcad5bc2bbe9c9ca6025a9bb606ae78696b00dcc4bd1a1698ded15f51d57`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1373,8 +1373,9 @@ diagnostics.
 `OmegaScalarCompiler::prepare_construction` now retains memberless
 `boundary trait` services and `reaches`, `blocks?`, `blocks false`, and
 `terminates?` clauses in per-file tables (`construction.active == 1`), storing
-resolved service reaches in compact per-machine ranges that survive per-file
-syntax resets. When a single unit exceeds the pooled 16,384-slot arena,
+resolved service identities per machine and nested machine across per-file
+syntax resets. Each authored ceiling is checked against direct boundary operations
+and reach propagated along incoming calls and transfers. When a single unit exceeds the pooled 16,384-slot arena,
 `prepare_construction` streams it to surface lexical or syntax errors and
 reports `Incomplete` at the first unsupported construct instead of falling back
 into a false pooled `PathMembers` overflow. The parser also accepts `blocks?`
