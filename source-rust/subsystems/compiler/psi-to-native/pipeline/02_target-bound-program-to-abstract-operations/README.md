@@ -3,7 +3,7 @@
 The public contracts cover the [Terminal product](../../../../../../wiki/spec/terminal-psi/product.md)
 and [boundary realization](../../../../../../wiki/spec/terminal-psi/boundary_calls.md).
 
-The [stage entry](src/lib.rs) lowers checked Psi for native execution. The build's checked
+The [stage entry](src/lower_program.rs) lowers checked Psi for native execution. The build's checked
 selection names the functions that need target support. Test fixtures can exercise whole-module lowering through the opt-in test support API. Unused library helpers thus demand no
 unavailable target operations.
 
@@ -22,7 +22,7 @@ retires it.
 The build's starting function, implementations and callbacks are joined before
 lowering. The [shared input owner](../../representations/abstract-operations/verified-optimization-input/src/lib.rs)
 keeps that checked record with the lowered program, so later stages read it
-without depending on this stage. The [stage entry](src/lib.rs) exposes a single sealed `lower` entry point for
+without depending on this stage. The [stage entry](src/lower_program.rs) exposes a single sealed `lower` entry point for
 root lowering (`NativeRootLowering`), callable lowering (`NativeCallableLowering`),
 realization admission (`NativeRealizationAdmission`), and executable entry
 admission (`ExecutableEntryAdmission`). Callers obtain retained programs,

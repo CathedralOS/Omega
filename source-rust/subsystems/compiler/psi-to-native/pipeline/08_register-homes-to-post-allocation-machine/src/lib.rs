@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-#[path = "machine/machine.rs"]
+#[path = "../plan_post_allocation_machine.rs"]
 mod machine;
 
 pub use machine::{

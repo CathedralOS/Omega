@@ -1,7 +1,7 @@
 /*
 We optimize selected machine instructions between target instruction selection
 and physical register home assignment. Our entry point,
-`optimize_selected_instructions` in `selected_optimization/selected_optimization.rs`, stages liveness
+`optimize_selected_instructions` in `../../optimize_selected_instructions.rs`, stages liveness
 and live-range facts over the incoming selected control-flow graph (`CFG`).
 When no executed optimization rule is selected that is the whole result; when
 one is, it stages allocation legality and runs the selected catalog slice from
@@ -28,7 +28,7 @@ and explicitly requested validators.
 - Native stage 05 (`target-operations-to-selected-instructions`) supplies `SelectedOptimizationInput`.
 - Native stage 07 (`selected-instructions-to-register-homes`) consumes `SelectedBody`. The driver forwards `SelectedOptimizationReplay` only to requested verification.
 - Flat module layout:
-  - `selected_optimization/selected_optimization.rs`: stage admission, catalog phase dispatch, restaging the rewritten program for allocation, `SelectedInstructionOptimizationOutput` and the opt-in `SelectedOptimizationReplay` validator.
+  - `../../optimize_selected_instructions.rs`: stage admission, catalog phase dispatch, restaging the rewritten program for allocation, `SelectedInstructionOptimizationOutput` and the opt-in `SelectedOptimizationReplay` validator.
   - `rewrites/rewrites.rs`: stage rule catalog, shared condition-state/place-storage/window-hazard helpers, and the pre-allocation fixed-point driver.
   - `address_and_load_rewrites.rs`: displacement address folding and byte-exact stored-load forwarding.
   - `copy_and_extension_rewrites.rs`: direct-call copied operand folding, same-block copy removal, and redundant carrier-extension removal.
@@ -54,7 +54,7 @@ mod branch_and_compare_rewrites;
 mod call_inlining;
 mod copy_and_extension_rewrites;
 mod literal_fold_rewrites;
-#[path = "selected_optimization/selected_optimization.rs"]
+#[path = "../../optimize_selected_instructions.rs"]
 mod selected_optimization;
 mod structural_rewrites;
 #[path = "vector_promotion/vector_promotion.rs"]

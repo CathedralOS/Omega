@@ -8,6 +8,7 @@ and checks that the allocation history names this run; it does not independently
 establish the correctness of every rewrite.
 */
 
+#[path = "src/selected_rewrites/selected_optimization/optimization_output.rs"]
 pub(crate) mod optimization_output;
 
 use crate::selected_rewrites::structural_rewrites::{is_structural, run_structural_rewrites};

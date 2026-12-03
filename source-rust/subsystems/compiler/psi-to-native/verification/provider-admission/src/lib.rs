@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "../admit_providers.rs"]
 mod admission;
 mod admission_source;
 mod authority;

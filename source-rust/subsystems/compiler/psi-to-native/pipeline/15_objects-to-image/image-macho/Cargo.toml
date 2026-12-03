@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [lib]
+path = "src/emit_macho.rs"
 name = "image_macho"
 
 [dependencies]

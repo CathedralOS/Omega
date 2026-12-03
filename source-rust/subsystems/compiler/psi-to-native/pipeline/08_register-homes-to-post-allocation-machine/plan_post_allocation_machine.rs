@@ -106,7 +106,9 @@ macro_rules! borrowed_accessors {
     };
 }
 
+#[path = "src/machine/optimization.rs"]
 mod optimization;
+#[path = "src/machine/plan.rs"]
 mod plan;
 
 use std::sync::Arc;
