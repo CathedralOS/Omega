@@ -53,3 +53,385 @@ build-time-evaluation = { path = "../subsystems/compiler/build/build-time" }
 calling-conventions = { path = "../subsystems/compiler/psi-to-native/targets/calling-conventions" }
 runtime-abi = { path = "../subsystems/compiler/psi-to-native/targets/runtime-abi" }
 sha2 = "0.10.9"
+
+# Keep standalone integration tests selectable by name alongside the discovered suites.
+
+[[test]]
+name = "build_delegated_filesystem"
+path = "tests/build_authority/build_delegated_filesystem.rs"
+
+[[test]]
+name = "build_program_launch"
+path = "tests/build_authority/build_program_launch.rs"
+
+[[test]]
+name = "build_staged_dependency_calls"
+path = "tests/build_evaluation/build_staged_dependency_calls.rs"
+
+[[test]]
+name = "staged_build_interpreter_providers"
+path = "tests/build_evaluation/staged_build_interpreter_providers.rs"
+
+[[test]]
+name = "authored_git_source"
+path = "tests/build_inputs/authored_git_source.rs"
+
+[[test]]
+name = "prechecked_dependency"
+path = "tests/build_inputs/prechecked_dependency.rs"
+
+[[test]]
+name = "entry_rows_every_target"
+path = "tests/build_products/entry_rows_every_target.rs"
+
+[[test]]
+name = "release_project_build"
+path = "tests/build_products/release_project_build.rs"
+
+[[test]]
+name = "target_selection_transport"
+path = "tests/build_products/target_selection_transport.rs"
+
+[[test]]
+name = "registered_test_provider_selection"
+path = "tests/build_testing/registered_test_provider_selection.rs"
+
+[[test]]
+name = "compile_work_budget"
+path = "tests/checks/compile_work_budget.rs"
+
+[[test]]
+name = "floor_only_check"
+path = "tests/checks/floor_only_check.rs"
+
+[[test]]
+name = "source_parse"
+path = "tests/checks/source_parse.rs"
+
+[[test]]
+name = "stage_validator_requests"
+path = "tests/checks/stage_validator_requests.rs"
+
+[[test]]
+name = "boundary_slot_views"
+path = "tests/conformances/boundary_slot_views.rs"
+
+[[test]]
+name = "policy_operators"
+path = "tests/conformances/policy_operators.rs"
+
+[[test]]
+name = "qualified_operator_home"
+path = "tests/conformances/qualified_operator_home.rs"
+
+[[test]]
+name = "domain_access_authority"
+path = "tests/contracts/domains/domain_access_authority.rs"
+
+[[test]]
+name = "domain_access_plan_issuers"
+path = "tests/contracts/domains/domain_access_plan_issuers.rs"
+
+[[test]]
+name = "named_domain_casts"
+path = "tests/contracts/domains/named_domain_casts.rs"
+
+[[test]]
+name = "normal_result_membership"
+path = "tests/contracts/domains/normal_result_membership.rs"
+
+[[test]]
+name = "resident_domain_arguments"
+path = "tests/contracts/domains/resident_domain_arguments.rs"
+
+[[test]]
+name = "kernel_judged_laws"
+path = "tests/contracts/proofs/kernel_judged_laws.rs"
+
+[[test]]
+name = "theorem_proof_parameters"
+path = "tests/contracts/proofs/theorem_proof_parameters.rs"
+
+[[test]]
+name = "published_write_frames"
+path = "tests/contracts/published_write_frames.rs"
+
+[[test]]
+name = "data_pattern_bindings"
+path = "tests/control_flow/data_pattern_bindings.rs"
+
+[[test]]
+name = "subjectless_match"
+path = "tests/control_flow/subjectless_match.rs"
+
+[[test]]
+name = "established_foreign_view"
+path = "tests/foreign_calls/established_foreign_view.rs"
+
+[[test]]
+name = "foreign_calling_policies"
+path = "tests/foreign_calls/foreign_calling_policies.rs"
+
+[[test]]
+name = "foreign_execution"
+path = "tests/foreign_calls/foreign_execution.rs"
+
+[[test]]
+name = "foreign_shared_library_end_to_end"
+path = "tests/foreign_calls/foreign_shared_library_end_to_end.rs"
+
+[[test]]
+name = "normalized_abi_and_outbound_custody"
+path = "tests/foreign_calls/normalized_abi_and_outbound_custody.rs"
+
+[[test]]
+name = "stored_descriptor_boundary"
+path = "tests/foreign_calls/stored_descriptor_boundary.rs"
+
+[[test]]
+name = "computed_alias_operands"
+path = "tests/generics/computed_alias_operands.rs"
+
+[[test]]
+name = "generic_binder_properties"
+path = "tests/generics/generic_binder_properties.rs"
+
+[[test]]
+name = "borrowed_storage_layouts"
+path = "tests/layouts/borrowed_storage_layouts.rs"
+
+[[test]]
+name = "data_layout_queries"
+path = "tests/layouts/data_layout_queries.rs"
+
+[[test]]
+name = "packed_integer"
+path = "tests/layouts/packed_integer.rs"
+
+[[test]]
+name = "plan_laid_storage_end_to_end"
+path = "tests/layouts/plan_laid_storage_end_to_end.rs"
+
+[[test]]
+name = "representation_conversions_end_to_end"
+path = "tests/layouts/representation_conversions_end_to_end.rs"
+
+[[test]]
+name = "allocator_container_growth"
+path = "tests/library/allocator_container_growth.rs"
+
+[[test]]
+name = "core_allocator"
+path = "tests/library/core_allocator.rs"
+
+[[test]]
+name = "core_indexing_contracts"
+path = "tests/library/core_indexing_contracts.rs"
+
+[[test]]
+name = "core_sha256_digest"
+path = "tests/library/core_sha256_digest.rs"
+
+[[test]]
+name = "generic_vec"
+path = "tests/library/generic_vec.rs"
+
+[[test]]
+name = "system_vec"
+path = "tests/library/system_vec.rs"
+
+[[test]]
+name = "checked_assembly_machine"
+path = "tests/native/checked_assembly_machine.rs"
+
+[[test]]
+name = "loader_stack_supply"
+path = "tests/native/loader_stack_supply.rs"
+
+[[test]]
+name = "macos_application_publication"
+path = "tests/native/macos_application_publication.rs"
+
+[[test]]
+name = "home_layout_optimization_end_to_end"
+path = "tests/native/optimizations/home_layout_optimization_end_to_end.rs"
+
+[[test]]
+name = "rematerialization_without_candidates"
+path = "tests/native/optimizations/rematerialization_without_candidates.rs"
+
+[[test]]
+name = "texture_lookup"
+path = "tests/native/optimizations/texture_lookup.rs"
+
+[[test]]
+name = "unimplemented_native_optimizations"
+path = "tests/native/optimizations/unimplemented_native_optimizations.rs"
+
+[[test]]
+name = "uefi_returning_adapter"
+path = "tests/native/uefi_returning_adapter.rs"
+
+[[test]]
+name = "exact_mathematical_division"
+path = "tests/numbers/arithmetic/exact_mathematical_division.rs"
+
+[[test]]
+name = "integer_quotient_remainder"
+path = "tests/numbers/arithmetic/integer_quotient_remainder.rs"
+
+[[test]]
+name = "mathematical_division"
+path = "tests/numbers/arithmetic/mathematical_division.rs"
+
+[[test]]
+name = "target_realized_float_arithmetic"
+path = "tests/numbers/arithmetic/target_realized_float_arithmetic.rs"
+
+[[test]]
+name = "unbounded_integers"
+path = "tests/numbers/arithmetic/unbounded_integers.rs"
+
+[[test]]
+name = "owned_record_sequence"
+path = "tests/ownership/owned_record_sequence.rs"
+
+[[test]]
+name = "array_reference_loop"
+path = "tests/ownership/references/array_reference_loop.rs"
+
+[[test]]
+name = "incoming_record_reference_return"
+path = "tests/ownership/references/incoming_record_reference_return.rs"
+
+[[test]]
+name = "prebound_reference_match"
+path = "tests/ownership/references/prebound_reference_match.rs"
+
+[[test]]
+name = "provider_reference"
+path = "tests/ownership/references/provider_reference.rs"
+
+[[test]]
+name = "returned_provider_cleanup"
+path = "tests/ownership/references/returned_provider_cleanup.rs"
+
+[[test]]
+name = "some_owned_job"
+path = "tests/ownership/some_owned_job.rs"
+
+[[test]]
+name = "array_element_views"
+path = "tests/ownership/views/array_element_views.rs"
+
+[[test]]
+name = "fixed_array_slice_casts"
+path = "tests/ownership/views/fixed_array_slice_casts.rs"
+
+[[test]]
+name = "runtime_indexed_byte_view_writeback"
+path = "tests/ownership/views/runtime_indexed_byte_view_writeback.rs"
+
+[[test]]
+name = "saved_slice_element_store"
+path = "tests/ownership/views/saved_slice_element_store.rs"
+
+[[test]]
+name = "admitted_provider_body"
+path = "tests/packages/admitted_provider_body.rs"
+
+[[test]]
+name = "compiler_storage"
+path = "tests/packages/compiler_storage.rs"
+
+[[test]]
+name = "unlocked_system_entry"
+path = "tests/packages/unlocked_system_entry.rs"
+
+[[test]]
+name = "contained_saved_psi"
+path = "tests/psi/contained_saved_psi.rs"
+
+[[test]]
+name = "named_psi_inspection"
+path = "tests/psi/named_psi_inspection.rs"
+
+[[test]]
+name = "psi_input_cases"
+path = "tests/psi/psi_input_cases.rs"
+
+[[test]]
+name = "psi_runtime_admission"
+path = "tests/psi/psi_runtime_admission.rs"
+
+[[test]]
+name = "psi_work_budget"
+path = "tests/psi/psi_work_budget.rs"
+
+[[test]]
+name = "saved_target_publication"
+path = "tests/psi/saved_target_publication.rs"
+
+[[test]]
+name = "active_case_visitation"
+path = "tests/reflection/active_case_visitation.rs"
+
+[[test]]
+name = "reflected_callable_selection"
+path = "tests/reflection/reflected_callable_selection.rs"
+
+[[test]]
+name = "reflected_field_inspection"
+path = "tests/reflection/reflected_field_inspection.rs"
+
+[[test]]
+name = "atomic_memory_model"
+path = "tests/synchronization/atomic_memory_model.rs"
+
+[[test]]
+name = "caller_owned_generators"
+path = "tests/synchronization/caller_owned_generators.rs"
+
+[[test]]
+name = "clock_sleep_acknowledgement"
+path = "tests/synchronization/clock_sleep_acknowledgement.rs"
+
+[[test]]
+name = "os_threads_worker_pool"
+path = "tests/synchronization/os_threads_worker_pool.rs"
+
+[[test]]
+name = "synchronization_execution"
+path = "tests/synchronization/synchronization_execution.rs"
+
+[[test]]
+name = "task_lifecycle_claims"
+path = "tests/synchronization/task_lifecycle_claims.rs"
+
+[[test]]
+name = "portable_filesystem_values"
+path = "tests/system/filesystem/portable_filesystem_values.rs"
+
+[[test]]
+name = "product_directory_mappings"
+path = "tests/system/filesystem/product_directory_mappings.rs"
+
+[[test]]
+name = "windows_directory_mappings"
+path = "tests/system/filesystem/windows_directory_mappings.rs"
+
+[[test]]
+name = "linux_cpu_topology"
+path = "tests/system/linux_cpu_topology.rs"
+
+[[test]]
+name = "linux_kernel_import_chain"
+path = "tests/system/linux_kernel_import_chain.rs"
+
+[[test]]
+name = "process_exit_operand"
+path = "tests/system/process_exit_operand.rs"
+
+[[test]]
+name = "runtime_platform_providers"
+path = "tests/system/runtime_platform_providers.rs"
