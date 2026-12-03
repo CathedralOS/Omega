@@ -197,6 +197,30 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         }
         let entry_idx = *block_indices.get(&machine.entry)?;
 
+        // All three graph walks must agree on which lock operations can execute.
+        let scalar_index = std::cell::OnceCell::new();
+        let conditions: Vec<_> = machine
+            .blocks
+            .iter()
+            .map(|block| {
+                let Terminator::Conditional { condition, .. } = block.terminator else {
+                    return None;
+                };
+                let index = scalar_index.get_or_init(|| crate::MachineScalarIndex::new(machine));
+                match index.constant_value(condition)? {
+                    (
+                        semantic_vocabulary::ScalarType::Boolean,
+                        semantic_vocabulary::IntegerValue::Unsigned(0),
+                    ) => Some(false),
+                    (
+                        semantic_vocabulary::ScalarType::Boolean,
+                        semantic_vocabulary::IntegerValue::Unsigned(1),
+                    ) => Some(true),
+                    _ => None,
+                }
+            })
+            .collect();
+
         // Allocate stable local IDs per (block_idx, op_idx) so revisiting a block
         // in the fixed-point worklist always produces the exact same LockResource ID.
         let mut next_alloc_base = vec![0usize; block_count];
@@ -621,43 +645,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     intersect_stores(&mut exit_stores, &def_stores);
                     exit_mask = Some(exit_mask.map_or(mask, |prev| prev.join(mask)));
                 }
-                Terminator::Jump {
-                    target,
-                    structural_arguments,
-                    cleanup_actions,
-                    ..
-                } => {
-                    let mut edge_held = held;
-                    let mut edge_stores = def_stores;
-                    self.apply_cleanups(cleanup_actions, &places, &mut edge_held, &mut edge_stores);
-                    propagate_edge(
-                        machine,
-                        *target,
-                        structural_arguments,
-                        &places,
-                        &edge_held,
-                        &edge_stores,
-                        mask,
-                        &block_indices,
-                        &mut reachable,
-                        &mut block_held,
-                        &mut block_stores,
-                        &mut block_mask,
-                        &mut block_places,
-                        &mut worklist,
-                        &mut in_queue,
-                    );
-                }
-                Terminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => {
-                    for edge in [when_true, when_false] {
+                Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. } => {
+                    for edge in crate::control_graph::feasible_bindings(block, conditions[b_idx]) {
                         let mut edge_held = held.clone();
                         let mut edge_stores = def_stores.clone();
                         self.apply_cleanups(
-                            &edge.cleanup_actions,
+                            edge.cleanup_actions,
                             &places,
                             &mut edge_held,
                             &mut edge_stores,
@@ -665,36 +660,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         propagate_edge(
                             machine,
                             edge.target,
-                            &edge.structural_arguments,
-                            &places,
-                            &edge_held,
-                            &edge_stores,
-                            mask,
-                            &block_indices,
-                            &mut reachable,
-                            &mut block_held,
-                            &mut block_stores,
-                            &mut block_mask,
-                            &mut block_places,
-                            &mut worklist,
-                            &mut in_queue,
-                        );
-                    }
-                }
-                Terminator::StructuralCase { cases, .. } => {
-                    for edge in cases {
-                        let mut edge_held = held.clone();
-                        let mut edge_stores = def_stores.clone();
-                        self.apply_cleanups(
-                            &edge.cleanup_actions,
-                            &places,
-                            &mut edge_held,
-                            &mut edge_stores,
-                        );
-                        propagate_edge(
-                            machine,
-                            edge.target,
-                            &edge.structural_arguments,
+                            edge.structural_arguments,
                             &places,
                             &edge_held,
                             &edge_stores,
@@ -763,9 +729,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             entry_idx,
             &reachable,
             &block_may_crash,
+            &conditions,
             &block_indices,
         );
-        let rpo_order = rpo_reachable_blocks(machine, entry_idx, &block_indices);
+        let rpo_order = rpo_reachable_blocks(machine, entry_idx, &conditions, &block_indices);
         let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = rpo_order
             .into_iter()
             .filter(|&idx| reachable[idx])

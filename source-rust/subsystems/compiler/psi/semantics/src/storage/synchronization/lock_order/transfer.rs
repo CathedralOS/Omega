@@ -454,6 +454,7 @@ pub(super) fn must_execute_without_crash(
     entry_idx: usize,
     reachable: &[bool],
     block_may_crash: &[bool],
+    conditions: &[Option<bool>],
     block_indices: &Facts<BlockId, usize>,
 ) -> Vec<bool> {
     let n = machine.blocks.len();
@@ -490,32 +491,12 @@ pub(super) fn must_execute_without_crash(
                     break;
                 }
                 Terminator::EliminateEmpty { .. } => {}
-                Terminator::Jump { target, .. } => {
-                    if let Some(&next) = block_indices.get(target)
-                        && next != target_idx
-                        && !visited[next]
+                Terminator::Jump { .. }
+                | Terminator::Conditional { .. }
+                | Terminator::StructuralCase { .. } => {
+                    for edge in
+                        crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u])
                     {
-                        visited[next] = true;
-                        stack.push(next);
-                    }
-                }
-                Terminator::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                } => {
-                    for edge in [when_true, when_false] {
-                        if let Some(&next) = block_indices.get(&edge.target)
-                            && next != target_idx
-                            && !visited[next]
-                        {
-                            visited[next] = true;
-                            stack.push(next);
-                        }
-                    }
-                }
-                Terminator::StructuralCase { cases, .. } => {
-                    for edge in cases {
                         if let Some(&next) = block_indices.get(&edge.target)
                             && next != target_idx
                             && !visited[next]
@@ -538,6 +519,7 @@ pub(super) fn must_execute_without_crash(
 pub(super) fn rpo_reachable_blocks(
     machine: &TerminalMachine,
     entry_idx: usize,
+    conditions: &[Option<bool>],
     block_indices: &Facts<BlockId, usize>,
 ) -> Vec<usize> {
     let n = machine.blocks.len();
@@ -555,37 +537,13 @@ pub(super) fn rpo_reachable_blocks(
         }
         visited[u] = true;
         stack.push((u, true));
-        match &machine.blocks[u].terminator {
-            Terminator::Jump { target, .. } => {
-                if let Some(&next) = block_indices.get(target)
-                    && !visited[next]
-                {
-                    stack.push((next, false));
-                }
+        for edge in crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u]).rev()
+        {
+            if let Some(&next) = block_indices.get(&edge.target)
+                && !visited[next]
+            {
+                stack.push((next, false));
             }
-            Terminator::Conditional {
-                when_true,
-                when_false,
-                ..
-            } => {
-                for edge in [when_false, when_true] {
-                    if let Some(&next) = block_indices.get(&edge.target)
-                        && !visited[next]
-                    {
-                        stack.push((next, false));
-                    }
-                }
-            }
-            Terminator::StructuralCase { cases, .. } => {
-                for edge in cases.iter().rev() {
-                    if let Some(&next) = block_indices.get(&edge.target)
-                        && !visited[next]
-                    {
-                        stack.push((next, false));
-                    }
-                }
-            }
-            _ => {}
         }
     }
     postorder.reverse();

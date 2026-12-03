@@ -284,10 +284,20 @@ machine worker_ab<'s>(arg: PairRef<'s>) -> u8 reaches none terminates? {
 }
 
 machine worker_ba<'s>(arg: PairRef<'s>) -> u8 reaches none terminates? {
-    acquire(@arg.pair.second);
-    acquire(@arg.pair.first);
-    release(@arg.pair.first);
-    release(@arg.pair.second);
+    match SAME_ORDER {
+        true -> {
+            acquire(@arg.pair.first);
+            acquire(@arg.pair.second);
+            release(@arg.pair.second);
+            release(@arg.pair.first);
+        },
+        _ -> {
+            acquire(@arg.pair.second);
+            acquire(@arg.pair.first);
+            release(@arg.pair.first);
+            release(@arg.pair.second);
+        }
+    };
     0u8
 }
 
@@ -359,7 +369,9 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         core!("task.omg"),
     ];
 
-    let consistent = template.replace("SECOND_WORKER", "worker_ab");
+    let source = template.replace("SECOND_WORKER", "worker_ba");
+    // Only the worker's selected arm can impose an acquisition order.
+    let consistent = source.replace("SAME_ORDER", "true");
     let verdict = judge_build_published(
         &consistent,
         &core,
@@ -371,7 +383,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         "consistent lock order across prepared activations must pass: {verdict:?}"
     );
 
-    let inverted = template.replace("SECOND_WORKER", "worker_ba");
+    let inverted = source.replace("SAME_ORDER", "false");
     let verdict = judge_build_published(
         &inverted,
         &core,
