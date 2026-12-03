@@ -936,3 +936,17 @@ machine main() crashes? Trap {
         );
     }
 }
+
+#[test]
+fn untagged_integer_views_observe_each_others_writes() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let program = project::stage(
+        "untagged-reading",
+        &[
+            ("main.omg", source),
+            ("build.omg", TAGGED_BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(program.path(), "build.omg");
+}

@@ -103,6 +103,9 @@ pub(super) fn realization(
             let fields = publish_fields(entries, coordinates.common, &mut placements, machine)?;
             (fields, None)
         }
+        crate::source_state::FixedStoragePlan::Overlay { .. } => {
+            return Err(unavailable(machine, "access to untagged overlay storage"));
+        }
         crate::source_state::FixedStoragePlan::Tagged(sum) => {
             let fields = publish_sum_fields(
                 source,

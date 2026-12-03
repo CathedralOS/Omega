@@ -621,13 +621,7 @@ fn evaluate_application(
     )?;
     let returned = validation::returned_plan(&result.value)?;
     let validated_layout = if schema.cases.is_empty() {
-        FixedStoragePlan::Record(validation::record_plan(
-            typed,
-            data,
-            &schema.fields,
-            returned,
-            facts.little_endian,
-        )?)
+        validation::record_plan(typed, data, &schema.fields, returned, facts.little_endian)?
     } else {
         FixedStoragePlan::Tagged(tagged::placement(&schema, &returned)?)
     };
