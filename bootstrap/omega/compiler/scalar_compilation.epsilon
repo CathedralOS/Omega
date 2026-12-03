@@ -1913,14 +1913,14 @@ machine OmegaScalarCompiler::check_value(
     }
     machine indexed_element() {
         let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[self.parser.expressions[expression].payload0];
-        let slot: i32 = self.slice_parameter(source, state_index, before, row.base);
+        let slot: i32 = self.slice_cell(source, state_index, before, row.base);
         transition slot >= 0 {
             true -> slice_read(row, slot)
             _ -> fixed_element()
         }
     }
     machine slice_read(row: OmegaIndexedExpressionSyntax, slot: i32) {
-        transition expected == omega_slice_element(self.parameter_types[slot]) {
+        transition expected == omega_slice_element(self.view_cell_type(slot)) {
             true -> return self.check_slice_read(source, state_index, before, expression, row, slot)
             _ -> rejected(row.start)
         }
@@ -4827,7 +4827,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         let array_row: i32 = self.indexable_array_row(kind, 0);
         let array_local: i32 = (array_row >= 0) && ((local.has_initial_value == 1) ||
             (self.zero_array_element(source, self.array_element_kind(source, array_row)) == 1));
-        transition ((kind > 0) && (kind != 2) && (kind < 200000)) || array_local {
+        transition ((kind > 0) && (kind != 2) && (kind < 200000)) || array_local ||
+            ((omega_slice_element(kind) > 0) && (local.is_mutable == 0) && (local.has_initial_value == 1)) {
             true -> local_name(index, state_index, statement_offset, local)
             _ -> incomplete(4, local.start)
         }
@@ -4877,8 +4878,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine local_check_initial(index: i32, state_index: i32, statement_offset: i32,
         local: OmegaLocalDataStatementSyntax) {
-        transition self.check_value(source, index, state_index, statement_offset,
-            local.initial_value, self.scalar_type(source, local.type_reference)) {
+        let kind: i32 = self.scalar_type(source, local.type_reference);
+        transition self.check_local_initial_value(source, index, state_index, statement_offset, local, kind) {
             1 -> next_statement(index, state_index, statement_offset + 1)
             _ -> return
         }
@@ -7278,15 +7279,24 @@ machine OmegaScalarCompiler::check_place(
     }
     machine mutable_reference(row: OmegaExpressionSyntax, kind: i32) {
         transition omega_slice_element(kind) > 0 {
-            true -> slice(row)
+            true -> slice(row, kind)
             _ -> record_reference(row, kind)
         }
     }
-    machine slice(row: OmegaExpressionSyntax) {
+    machine slice(row: OmegaExpressionSyntax, kind: i32) {
         transition row.payload1 == 2 {
             true -> metadata(self.parser.members[row.payload0 + 1])
+            _ -> descriptor(row, kind)
+        }
+    }
+    machine descriptor(row: OmegaExpressionSyntax, kind: i32) {
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Path -> descriptor_path(row, kind)
             _ -> unsupported()
         }
+    }
+    machine descriptor_path(row: OmegaExpressionSyntax, kind: i32) {
+        transition row.payload1 == 1 { true -> retain(kind) _ -> unsupported() }
     }
     machine metadata(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "length") {
@@ -7935,9 +7945,9 @@ machine OmegaScalarCompiler::index_result_type(
 ) -> i32 {
     let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[
         self.parser.expressions[expression].payload0];
-    let slot: i32 = self.slice_parameter(source, state_index, before, row.base);
+    let slot: i32 = self.slice_cell(source, state_index, before, row.base);
     transition slot >= 0 {
-        true -> return omega_slice_element(self.parameter_types[slot])
+        true -> return omega_slice_element(self.view_cell_type(slot))
         _ -> collection(row.base)
     }
     machine collection(base: i32) {
@@ -8069,7 +8079,7 @@ machine OmegaScalarCompiler::check_index(
     self.index_plans[expression].owner_state = state_index;
     self.index_plans[expression].before = before;
     self.index_plans[expression].access = access;
-    transition (access == 1) && (self.slice_parameter(source, state_index, before, row.base) >= 0) {
+    transition (access == 1) && (self.slice_cell(source, state_index, before, row.base) >= 0) {
         true -> read_only(row)
         _ -> storage(row)
     }
@@ -8360,14 +8370,20 @@ machine OmegaScalarCompiler::check_forward_reference(
         let slot: i32 = self.value_cell(source, state_index, before, name.start, name.end);
         let entry: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition (slot >= entry.first_parameter) && (slot < entry.first_parameter + entry.parameter_count) {
-            true -> type(slot, name.start)
+            true -> type(slot, name.start, self.parameter_types[slot])
+            _ -> local_view(slot, name.start)
+        }
+    }
+    machine local_view(slot: i32, at: i32) {
+        transition (slot >= 16384) && (slot < 32768) && (omega_slice_element(self.cell_types[slot]) > 0) {
+            true -> type(slot, at, self.cell_types[slot])
             _ -> unsupported()
         }
     }
-    machine type(slot: i32, at: i32) {
-        transition self.can_forward_reference(source, self.parameter_types[slot], expected) {
+    machine type(slot: i32, at: i32, actual: i32) {
+        transition self.can_forward_reference(source, actual, expected) {
             true -> place(slot)
-            _ -> mismatch(self.parameter_types[slot], at)
+            _ -> mismatch(actual, at)
         }
     }
     machine mismatch(actual: i32, at: i32) {

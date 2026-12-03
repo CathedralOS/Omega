@@ -5,7 +5,7 @@ machine OmegaScalarCompiler::emit_slice_subrange(@mutable self, expression: i32)
     let range: OmegaSliceSubrange = self.slice_subranges[expression];
     let cell: i32 = self.cell_address(49152 + expression);
     transition range.backing {
-        OmegaSliceBacking::Incoming{slot} -> incoming(range, cell, slot)
+        OmegaSliceBacking::Descriptor{slot} -> incoming(range, cell, slot)
         OmegaSliceBacking::Array{place, extent} -> array(range, cell, place, extent)
     }
     machine incoming(range: OmegaSliceSubrange, cell: i32, slot: i32) {
@@ -86,7 +86,7 @@ machine OmegaScalarCompiler::emit_slice_range(@mutable self, expression: i32) ->
 machine OmegaScalarCompiler::emit_slice_read(@mutable self, expression: i32) -> i32 {
     let slot: i32 = self.value_payloads[expression];
     let row: OmegaIndexedExpressionSyntax = self.parser.indexed_expressions[self.parser.expressions[expression].payload0];
-    let kind: i32 = self.parameter_types[slot];
+    let kind: i32 = self.view_cell_type(slot);
     let load: i32 = omega_scalar_load_opcode(omega_slice_element(kind));
     return (self.emit_value(row.index) == 1) && (self.emit_slice_offset(0, kind) == 1) &&
         (self.tape.emit_rr(2, 2, 0) == 1) && (self.emit_value_load(slot) == 1) && (self.tape.emit_rr(10, 0, 0) == 1) &&

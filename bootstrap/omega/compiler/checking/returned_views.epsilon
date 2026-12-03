@@ -9,6 +9,7 @@ data OmegaViewOrigin {
     case Image;
     case Input(slot: i32);
     case AnyIncoming;
+    case SharedIncoming;
 }
 
 // An elided slice result can use one unambiguous incoming shared reference.
@@ -98,17 +99,30 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
     machine subrange(backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> backed_place(place)
-            OmegaSliceBacking::Incoming{slot} -> incoming(slot)
+            OmegaSliceBacking::Descriptor{slot} -> incoming(slot)
         }
     }
     machine backed_place(base: i32) {
         transition self.place_indirect[base] { 1 -> incoming(self.place_roots[base]) _ -> return 0 }
     }
     machine incoming(input: i32) {
+        transition (input >= 16384) && (input < 32768) {
+            true -> local_origin(input, self.parser.local_data_statements[input - 16384])
+            _ -> formal(input)
+        }
+    }
+    machine local_origin(input: i32, local: OmegaLocalDataStatementSyntax) {
+        transition (omega_slice_element(self.cell_types[input]) > 0) && (local.is_mutable == 0) && (local.has_initial_value == 1) {
+            true -> return self.view_backed_by(local.initial_value, permitted)
+            _ -> return 0
+        }
+    }
+    machine formal(input: i32) {
         transition permitted {
             OmegaViewOrigin::Image -> return 0
             OmegaViewOrigin::Input{slot} -> return input == slot
             OmegaViewOrigin::AnyIncoming -> return 1
+            OmegaViewOrigin::SharedIncoming -> return (input >= 0) && (input < 16384) && (self.parameter_types[input] / 100000 == 4)
         }
     }
 }
@@ -139,4 +153,25 @@ machine OmegaScalarCompiler::retain_result_loans(@mutable self, floor: i32, begi
         transition true { true -> move_loan(to + 1, from + 1) }
     }
     machine finish(top: i32) { self.loan_count = top; }
+}
+
+// A local descriptor may live for the rest of the activation. Image storage
+// and shared incoming storage already have that lifetime. Holding a view into
+// exclusive or local storage needs a loan retained across later statements.
+machine OmegaScalarCompiler::check_local_initial_value(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, local: OmegaLocalDataStatementSyntax, kind: i32) -> i32 {
+    let floor: i32 = self.loan_count;
+    transition self.check_value(source, owner, state, before, local.initial_value, kind) {
+        1 -> backing(floor)
+        _ -> return 0
+    }
+    machine backing(floor: i32) {
+        self.loan_count = floor;
+        transition (omega_slice_element(kind) == 0) ||
+            (self.view_backed_by(local.initial_value, OmegaViewOrigin::SharedIncoming) == 1) {
+            true -> return 1
+            _ -> unsupported()
+        }
+    }
+    machine unsupported() { self.record_incomplete(4, local.start); return 0; }
 }

@@ -47,7 +47,7 @@ machine OmegaScalarCompiler::terminal_argument_backing(
     machine subrange(offset: i32, retain: i32, backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> next(offset + 1, 1)
-            OmegaSliceBacking::Incoming{slot} -> next(offset + 1, retain)
+            OmegaSliceBacking::Descriptor{slot} -> next(offset + 1, retain)
         }
     }
 }

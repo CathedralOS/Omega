@@ -125,10 +125,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,507,161 bytes with SHA-256
-`c61a02fe629fac160cd752755cc9202251194cdd97918516ff5b124f46388862`.
+The manifest materializes 1,510,051 bytes with SHA-256
+`a9a156dfa885ed2cc71b40ce83c9c5124052a686492e831fa41c87589f07c343`.
 The manifest itself is 3,249 bytes, SHA-256
-`46d76c8d458ff1c153c3ee8dbfbceee4be1942d285057c42f8841f5dd5ed3acf`;
+`f46d02bbb28ff8f2123745425b5e965578ef142ebd2c929cde178e46ba8fd25d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -161,7 +161,11 @@ and may contain nested states. A [returned shared slice](../../../tests/bootstra
 can borrow quoted image bytes or the signature’s single shared reference input.
 The call keeps the actual input borrowed while its result is in use. Terminal
 calls retain the caller’s frame when a result argument borrows its local
-storage. A machine without a result completes with Unit.
+storage. An [immutable local slice](../../../tests/bootstrap/independent/local_views.py)
+copies the descriptor and preserves its backing through aliases and returns.
+Image bytes and shared incoming storage outlive that local. A slice into
+owned local storage or an exclusive input still requires a retained loan.
+A machine without a result completes with Unit.
 The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
 and parameters. Up to 16,384 state labels can span a construction request.

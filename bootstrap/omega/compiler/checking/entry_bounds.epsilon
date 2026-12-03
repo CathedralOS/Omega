@@ -89,7 +89,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     // A lossless cast preserves an index's mathematical value. The right
     // endpoint here is specifically the u64 length of the named slice.
     machine widened_index(row: OmegaBinaryExpressionSyntax) {
-        transition self.slice_length_parameter(source, state_index, 0, row.right) >= 0 {
+        transition self.slice_length_cell(source, state_index, 0, row.right) >= 0 {
             true -> ordered(row)
             _ -> unsupported()
         }
@@ -157,7 +157,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine pair(left: i32, right: i32, kind: OmegaEntryBoundKind) {
         transition self.bound_total < 16384 {
-            true -> destination(left, right, kind, self.slice_length_parameter(source, state_index, 0, right))
+            true -> destination(left, right, kind, self.slice_length_cell(source, state_index, 0, right))
             _ -> unsupported()
         }
     }
