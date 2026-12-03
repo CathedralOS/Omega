@@ -627,12 +627,16 @@ where
         let StructuralTypeShape::Record { fields, storage } = &ty.shape else {
             return None;
         };
-        let (size, selected) = match storage {
+        let (size, selected, little_endian) = match storage {
             StructuralRecordStorage::TargetLayout(id) => {
                 let realization = self.records.realization(source, *id).ok()?;
-                (realization.storage.byte_size, Some(&realization.fields))
+                (
+                    realization.storage.byte_size,
+                    Some(&realization.fields),
+                    realization.little_endian,
+                )
             }
-            StructuralRecordStorage::Authored(record) => (record.byte_size, None),
+            StructuralRecordStorage::Authored(record) => (record.byte_size, None, true),
             _ => return None,
         };
         let recipe = |field: &'types StructuralFieldDeclaration| match selected {
@@ -654,12 +658,12 @@ where
                 return Some(false);
             };
             if let AuthoredFieldStorage::Fragmented(fragments) = storage {
-                occupied.extend(
-                    fragments
-                        .fragments()
-                        .iter()
-                        .map(|fragment| fragment.destination_interval()),
-                );
+                for fragment in fragments.fragments() {
+                    let Some(ranges) = fragment.destination_intervals(little_endian) else {
+                        return Some(false);
+                    };
+                    occupied.extend(ranges);
+                }
                 continue;
             }
             if matches!(storage, AuthoredFieldStorage::Repeated { .. }) {

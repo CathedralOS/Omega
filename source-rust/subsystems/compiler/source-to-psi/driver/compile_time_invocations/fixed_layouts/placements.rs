@@ -320,12 +320,66 @@ pub(super) fn validate(
     let mut occupied = Vec::new();
     for field in fields {
         let storage = field.record_storage(layout, typed.symbols.name(field.schema_field))?;
-        occupied.extend(super::validation::occupied_bits(&storage, field.byte_size));
+        occupied.extend(super::validation::occupied_bits(
+            &storage,
+            field.byte_size,
+            target.little_endian,
+        )?);
     }
     for demand in &geometry.private_callback_demands {
+        let mut physical = Vec::new();
+        let placements = if target.little_endian {
+            demand.placements.as_slice()
+        } else {
+            for placement in &demand.placements {
+                let LayoutPlacementReport::Bits {
+                    container,
+                    container_width,
+                    destination_lsb,
+                    source_lsb,
+                    width,
+                } = *placement
+                else {
+                    physical.push(*placement);
+                    continue;
+                };
+                // Validate the original transfer as well as its physical bytes;
+                // splitting it must not hide an out-of-bounds container.
+                if container_width > 64
+                    || width > 64
+                    || container
+                        .checked_add(container_width / 8)
+                        .is_none_or(|end| end > size)
+                {
+                    return Err(
+                        "private callback bit fragment exceeds its transfer container".into(),
+                    );
+                }
+                let fragment = semantic_vocabulary::AuthoredBitFragment {
+                    container_byte_offset: container,
+                    container_width_bits: container_width,
+                    destination_lsb,
+                    source_lsb,
+                    width,
+                };
+                for part in fragment
+                    .physical_byte_fragments()
+                    .ok_or("invalid private callback bit fragment")?
+                {
+                    physical.push(LayoutPlacementReport::Bits {
+                        container: part.container_byte_offset,
+                        container_width: part.container_width_bits,
+                        destination_lsb: part.destination_lsb,
+                        source_lsb: part.source_lsb,
+                        width: part.width,
+                    });
+                }
+            }
+            &physical
+        };
         occupied.extend(
             layout_plans::validate_private_callback_placements(
-                &demand.placements,
+                placements,
                 target.pointer_size,
                 target.pointer_alignment,
                 size,

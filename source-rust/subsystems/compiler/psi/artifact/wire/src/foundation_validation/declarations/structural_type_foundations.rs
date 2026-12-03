@@ -37,6 +37,7 @@ pub(crate) fn validate_type_shape(
         &StructuralCatalog::from(module),
         declaration,
         attachment_storage,
+        true,
     )
 }
 
@@ -64,6 +65,7 @@ pub(crate) fn validate_catalog_type_shape(
     module: &StructuralCatalog<'_>,
     declaration: &StructuralTypeDeclaration,
     attachment_storage: &[StructuralTypeId],
+    little_endian: bool,
 ) -> Result<(), CodecError> {
     terminal_semantics::validate_inline_carriers(module.structural_types, declaration)
         .map_err(|error| CodecError::MalformedStructuralFoundation(error.reason))?;
@@ -178,7 +180,13 @@ pub(crate) fn validate_catalog_type_shape(
                         let extent = extent!(module => field => field_storage => record.byte_size)?;
                         if let AuthoredFieldStorage::Fragmented(recipe) = field_storage {
                             for fragment in recipe.fragments() {
-                                destinations.push(fragment.destination_interval());
+                                destinations.extend(
+                                    fragment.destination_intervals(little_endian).ok_or(
+                                        CodecError::MalformedStructuralFoundation(
+                                            "fragment destination exceeds its transfer container",
+                                        ),
+                                    )?,
+                                );
                             }
                         } else if let Some((offset, extent)) = extent
                             && extent != 0

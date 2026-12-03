@@ -37,6 +37,7 @@ pub(super) fn record_plan(
     data: &DataDefinition,
     schema: &[PlanLaidSchemaField],
     result: &Value,
+    little_endian: bool,
 ) -> Result<LayoutPlanReport, String> {
     let entry_count = count(field(result, "entry_count")?, "entry_count")?;
     let Value::Array(cells) = field(result, "entries")? else {
@@ -142,7 +143,7 @@ pub(super) fn record_plan(
             _ => return Err("layout field does not have a public fixed placement".into()),
         }
         spans.extend(
-            occupied_bits(&storage, source.byte_size)
+            occupied_bits(&storage, source.byte_size, little_endian)?
                 .into_iter()
                 .map(|(start, end)| (start, end, key)),
         );
@@ -161,21 +162,29 @@ pub(super) fn record_plan(
 }
 
 /// Public fields and private slots may occupy disjoint bits of the same byte.
-pub(super) fn occupied_bits(storage: &AuthoredFieldStorage, byte_size: u64) -> Vec<(u128, u128)> {
-    match storage {
-        AuthoredFieldStorage::Fragmented(recipe) => recipe
-            .fragments()
-            .iter()
-            .map(|fragment| fragment.destination_interval())
-            .collect(),
-        _ if byte_size != 0 => storage
-            .byte_offset()
-            .map(|offset| {
-                let start = u128::from(offset) * 8;
-                (start, start + u128::from(byte_size) * 8)
-            })
-            .into_iter()
-            .collect(),
-        _ => Vec::new(),
+pub(super) fn occupied_bits(
+    storage: &AuthoredFieldStorage,
+    byte_size: u64,
+    little_endian: bool,
+) -> Result<Vec<(u128, u128)>, &'static str> {
+    if let AuthoredFieldStorage::Fragmented(recipe) = storage {
+        let mut occupied = Vec::new();
+        for fragment in recipe.fragments() {
+            occupied.extend(
+                fragment
+                    .destination_intervals(little_endian)
+                    .ok_or("fragment extends past its transfer container")?,
+            );
+        }
+        return Ok(occupied);
     }
+    let start = u128::from(
+        storage
+            .byte_offset()
+            .ok_or("contiguous field has no byte offset")?,
+    ) * 8;
+    Ok((byte_size != 0)
+        .then_some((start, start + u128::from(byte_size) * 8))
+        .into_iter()
+        .collect())
 }
