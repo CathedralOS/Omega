@@ -3,6 +3,7 @@
 // transfer.
 
 pub(crate) mod authentication;
+#[path = "batch/batch.rs"]
 pub(crate) mod batch;
 pub(crate) mod identity;
 mod inspection;

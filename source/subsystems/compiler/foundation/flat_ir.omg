@@ -748,6 +748,7 @@ public const PLACE_PARAM: u8 = 1;
 public const PLACE_LOCAL: u8 = 2;
 
 public const PLACE_ERASED: u8 = 1;
+public const PLACE_COLLAPSE_SLOTS: u8 = 2;
 
 public const VAL_NONE: u8 = 0;
 public const VAL_CONST_INT: u8 = 1;
@@ -1686,6 +1687,54 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
         ir.place_count = next;
         ir.frame_bytes = end_off;
         ir.check_slots = ir.check_slots + cslots;
+        next
+    }
+    machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
+        _ = fail_ir(ir, pos);
+        0
+    }
+}
+
+// Allocate an anonymous aggregate temporary place using 1 Pass 3 check_slot (PLACE_COLLAPSE_SLOTS).
+public machine push_place_sized_anon(ir: @mutable FlatIR, p: Place, byte_size: u64, align: u64, err_pos: u64) -> u64 terminates? {
+    let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
+    let stored_fc: u64 = match p.type_id == TY_ARRAY { true -> p.field_count, _ -> fc };
+    let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
+    let eff_al: u64 = match align == 0 { true -> 1, _ -> align };
+    let fb: u64 = ir.frame_bytes;
+    transition ir.place_count < 127 && ir.check_slots < 127 && fb <= 1048576 && eff_sz <= 1048576 && eff_al <= 64 {
+        true -> check_frame(ir, p, stored_fc, align_up(fb + eff_sz, eff_al), err_pos),
+        _ -> fail_p(ir, err_pos)
+    }
+    machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, end_off: u64, err_pos: u64) -> u64
+    requires ir.place_count < 127, ir.check_slots < 127 terminates? {
+        transition end_off > 0 && end_off <= 1048576 {
+            true -> write_p(ir, p, fc, end_off),
+            _ -> fail_p(ir, err_pos)
+        }
+    }
+    machine write_p(ir: @mutable FlatIR, p: Place, fc: u64, end_off: u64) -> u64
+    requires ir.place_count < 127, ir.check_slots < 127 terminates? {
+        let next: u64 = ir.place_count + 1;
+        let cslot: u64 = ir.check_slots + 1;
+        ir.places[next] = Place {
+            kind: p.kind,
+            mutable_flag: p.mutable_flag,
+            copy_kind: p.copy_kind,
+            lifetime_origin: p.lifetime_origin,
+            type_id: p.type_id,
+            elem_type: p.elem_type,
+            name_start: p.name_start,
+            name_len: p.name_len,
+            byte_offset: end_off,
+            check_slot: cslot,
+            field_count: fc
+        };
+        ir.place_consumed[next] = 0;
+        ir.place_flags[next] = PLACE_COLLAPSE_SLOTS;
+        ir.place_count = next;
+        ir.frame_bytes = end_off;
+        ir.check_slots = ir.check_slots + 1;
         next
     }
     machine fail_p(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {

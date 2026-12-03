@@ -1,6 +1,6 @@
 # Terminal inspection
 
-[mod.rs](mod.rs) owns the reusable inspection operation;
+[inspection.rs](inspection.rs) owns the reusable inspection operation;
 [summary.rs](summary.rs) formats the Terminal module summary;
 [commands/inspect.rs](../commands/inspect.rs) runs the CLI command and writes
 its output; and [arguments/inspect.rs](../arguments/inspect.rs) parses the

@@ -24,11 +24,13 @@ corrupting the host interpreter or replaying side effects.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod host_clock;
+#[path = "host_filesystem/host_filesystem.rs"]
 mod host_filesystem;
 mod host_process;
 #[cfg(windows)]
 mod host_windows_gui;
 mod ipc;
+#[path = "private_filesystem/private_filesystem.rs"]
 mod private_filesystem;
 mod runtime;
 

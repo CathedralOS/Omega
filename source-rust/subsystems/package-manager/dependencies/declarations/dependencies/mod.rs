@@ -5,7 +5,9 @@ Dependency row projection and conservative editing within `build.omg`.
 windows. `edit` produces digest-bound conservative changes to those rows.
 */
 
+#[path = "edit/edit.rs"]
 pub(crate) mod edit;
+#[path = "read/read.rs"]
 pub(crate) mod read;
 
 pub(crate) use edit::{BuildDependencyEditPlan, BuildFileReplacement};

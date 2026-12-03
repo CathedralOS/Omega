@@ -360,8 +360,8 @@ impl FlowAdapter<'_> {
         path: &[StructuralPathSegment],
         field: Option<StructuralFieldId>,
     ) -> Option<DescriptorContentsQuery> {
-        descriptor_contents_query(
-            &self.module.types.structural_types,
+        super::super::contents::descriptor_contents_query_indexed(
+            self.zeroed_cases.types(),
             root,
             *self.graph.place_types.get(&root)?,
             path,
@@ -381,7 +381,7 @@ impl FlowAdapter<'_> {
             .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
         {
             let collection = crate::runtime_structural_path_tip(
-                self.module.types.structural_types.iter(),
+                self.zeroed_cases.types(),
                 *self.graph.place_types.get(&root)?,
                 &path[..index],
             )?;
@@ -401,8 +401,8 @@ impl FlowAdapter<'_> {
                 // Any element may be written. Keep the array
                 // region rather than enumerating its extent;
                 // the complete destination was checked above.
-                return descriptor_contents_query(
-                    &self.module.types.structural_types,
+                return super::super::contents::descriptor_contents_query_indexed(
+                    self.zeroed_cases.types(),
                     root,
                     *self.graph.place_types.get(&root)?,
                     &path[..index],
@@ -412,7 +412,7 @@ impl FlowAdapter<'_> {
         }
         if field.is_none() {
             let selected = crate::runtime_structural_path_tip(
-                self.module.types.structural_types.iter(),
+                self.zeroed_cases.types(),
                 *self.graph.place_types.get(&root)?,
                 path,
             )?;
@@ -542,7 +542,7 @@ impl FlowAdapter<'_> {
                 let types = self.zeroed_cases.types();
                 for argument in arguments {
                     let selected = crate::runtime_structural_path_tip(
-                        self.module.types.structural_types.iter(),
+                        types,
                         *self.graph.place_types.get(&argument.place)?,
                         &argument.path,
                     );

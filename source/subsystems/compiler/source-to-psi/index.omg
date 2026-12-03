@@ -2522,7 +2522,7 @@ requires m_idx < 4093 terminates? {
     let name_idx: u64 = m_idx + 1;
     let after_name: u64 = m_idx + 2;
     let nk: u16 = tok_kind(ts, name_idx);
-    transition nk == |lex|::TOK_IDENT || nk == |lex|::TOK_USE {
+    transition is_name_tok(nk) {
         true -> scan_m_gp(src, ts, after_name, name_idx, flags, prog),
         _ -> fail_zero(prog, tok_start(ts, name_idx))
     }
@@ -3795,7 +3795,8 @@ machine find_data_before(src: @[u8], prog: @|arena|::ProgramArena, start: u64, l
         let d: |arena|::Decl = prog.decls[i];
         let afid: u64 = prog.mods.active_fid;
         let fid_ok: bool = afid == 0 || d.file_id == afid;
-        let is_stub: bool = i > max_did && d.byte_size > 0 && d.member_count > 0 && d.first_member < 512 && prog.members[d.first_member].type_len == 0;
+        let is_stub: bool = i > max_did && d.byte_size > 0
+            && (d.member_count == 0 || (d.first_member < 512 && prog.members[d.first_member].type_len == 0));
         let ord_ok: bool = i < max_did || is_stub;
         transition ord_ok && d.kind == |arena|::DECL_DATA && fid_ok && spans_eq(src, d.name_start, d.name_len, start, len) {
             true -> i,
@@ -4545,7 +4546,8 @@ machine layout_one_data(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u
 requires did < 512 terminates? {
     let d: |arena|::Decl = prog.decls[did];
     let init_lfl: u8 = |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID;
-    let is_stub_data: bool = d.member_count > 0 && d.first_member < 512 && prog.members[d.first_member].type_len == 0;
+    let is_stub_data: bool = (d.member_count == 0 && d.byte_size > 0)
+        || (d.member_count > 0 && d.first_member < 512 && prog.members[d.first_member].type_len == 0);
     transition {
         is_stub_data -> true,
         (d.flags & |arena|::FLAG_IS_SUM) != 0 -> layout_one_sum(src, prog, did),
@@ -9264,7 +9266,7 @@ public machine begin_stream_file_batch(
     src_len: u64,
     prog: @mutable |arena|::ProgramArena
 ) -> u64 terminates? {
-    |arena|::reset_program(prog);
+    |arena|::reset_program_keep_deps(prog);
     let path_valid: bool = path_len == 0 || |arena|::is_logical_filename(src, path_start, path_len);
     transition path_valid && src_start <= src.length && src_len <= src.length - src_start {
         true -> {

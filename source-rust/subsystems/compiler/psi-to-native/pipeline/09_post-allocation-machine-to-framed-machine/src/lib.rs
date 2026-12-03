@@ -43,11 +43,14 @@ pub struct FrameRecipeOrigin(());
 mod assembly_returns;
 mod boundary_settlements;
 mod call_origins;
+#[path = "foreign_call_plans/foreign_call_plans.rs"]
 mod foreign_call_plans;
+#[path = "frame_layout/frame_layout.rs"]
 mod frame_layout;
 mod frame_protocol;
 mod image_origins;
 mod instruction_roster;
+#[path = "internal_call_plans/internal_call_plans.rs"]
 mod internal_call_plans;
 mod physical_facts;
 mod stack_demand;

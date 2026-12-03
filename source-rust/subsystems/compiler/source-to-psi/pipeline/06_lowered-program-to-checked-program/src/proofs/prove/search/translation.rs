@@ -829,10 +829,13 @@ impl<'a> Prover<'a> {
                             .iter()
                             .map(|&pos| self.facts[values[pos]].proposition())
                     };
-                    let (Ok(actual), Ok(needed)) = (
-                        check_value_equality_denotation(self.context, &end_fact, equalities()),
-                        check_value_equality_denotation(self.context, &wanted, equalities()),
-                    ) else {
+                    let Ok(checked) = CheckedValueEquations::check(self.context, equalities())
+                    else {
+                        continue;
+                    };
+                    let (Ok(actual), Ok(needed)) =
+                        (checked.denotation(&end_fact), checked.denotation(&wanted))
+                    else {
                         continue;
                     };
                     if actual != needed {

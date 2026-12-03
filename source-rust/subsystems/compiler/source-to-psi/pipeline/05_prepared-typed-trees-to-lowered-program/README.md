@@ -1,6 +1,6 @@
 # 05 - Prepared typed trees to lowered program
 
-This stage accepts the `PreparedTypedTrees` issued by [stage 04](../04_typed-trees-to-prepared-typed-trees/src/lib.rs). It lowers those trees and fills the [check tables](../../representations/lowered-program/README.md) that stage 06 reads. It covers scalar code and plain data:
+This stage accepts the `PreparedTypedTrees` issued by [stage 04](../04_typed-trees-to-prepared-typed-trees/src/preparation.rs). It lowers those trees and fills the [check tables](../../representations/lowered-program/README.md) that stage 06 reads. It covers scalar code and plain data:
 records (literals, field reads, stores, whole copies) and sums (case literals,
 case tests, dispatch and `match` with payload bindings). It is the second
 piece of [check on the lowered form](../../../../../../wiki/drafts/designs/check_on_lowered_form.md):
@@ -366,7 +366,7 @@ runtime machine reaches them. A field of any other type in such data, a
 premise on such a machine and a result together with a guarantee are refused
 as not supported yet.
 
-Start at [lib.rs](src/lib.rs) and [compilation.rs](src/compilation.rs) (`lower`): before
+Start at [lib.rs](src/lib.rs) and [compilation.rs](src/compilation/compilation.rs) (`lower`): before
 the checker runs, it prepares the root machines, the generic forms they need
 and the conformance witnesses through [elaboration.rs](src/elaboration.rs). The semantic data it produces is defined in
 `terminal-check-tables`; the mapping back to source records and Build
@@ -375,7 +375,7 @@ operands stays in the driver's publication envelope.
 machine's typed trees into the closed body of [body.rs](src/body.rs);
 [body/outcome.rs](src/body/outcome.rs) then works out, callees first, whether each
 machine can complete normally and which crash routes it publishes;
-[lower.rs](src/lower.rs) turns each body into blocks, values, operations,
+[lower.rs](src/lower/lower.rs) turns each body into blocks, values, operations,
 edges and invocations. [canonical.rs](src/canonical.rs) holds the one route to
 Terminal Psi's canonical form for every proposition the crate builds.
 

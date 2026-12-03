@@ -34,7 +34,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("vending_machine: folds insert/insert/press events through a coin register");
     // Three events: insert 50c, insert 25c, press slot 1 (price 75c).
     apply(main, Event::Insert { cents: 50 as + |numeric_policy|::Saturating });
@@ -48,29 +48,29 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         false -> blocks? bad_balance(main)
     }
 
-    machine check_dispensed(main: @mutable Main) blocks? {
+    machine check_dispensed(main: @mutable Main) terminates? blocks? {
         transition main.register.dispensed == 75 {
             true -> blocks? good_verdict(main),
             false -> blocks? bad_dispensed(main)
         }
     }
 
-    machine good_verdict(main: @mutable Main) blocks? {
+    machine good_verdict(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: balance spent and 75c dispensed (exit 70)");
         transition { _ -> blocks? report(main, 70 as + |numeric_policy|::Saturating) }
     }
 
-    machine bad_balance(main: @mutable Main) blocks? {
+    machine bad_balance(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: the balance was not fully spent (exit 71)");
         transition { _ -> blocks? report(main, 71 as + |numeric_policy|::Saturating) }
     }
 
-    machine bad_dispensed(main: @mutable Main) blocks? {
+    machine bad_dispensed(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: dispensed total was not 75 cents (exit 72)");
         transition { _ -> blocks? report(main, 72 as + |numeric_policy|::Saturating) }
     }
 
-    machine report(main: @mutable Main, code: i32 in |numeric_policy|::Saturating) blocks? {
+    machine report(main: @mutable Main, code: i32 in |numeric_policy|::Saturating) terminates? blocks? {
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(code as - |numeric_policy|::Saturating);
@@ -128,7 +128,7 @@ machine price_of(slot: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_p
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

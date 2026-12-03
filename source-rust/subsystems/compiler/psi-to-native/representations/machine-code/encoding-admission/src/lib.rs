@@ -10,6 +10,7 @@ mod control_encoding;
 pub mod exit_requirements;
 pub mod frame_address;
 pub mod frame_protocol;
+#[path = "layout/layout.rs"]
 pub mod layout;
 pub mod layout_requirements;
 mod validation;

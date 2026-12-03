@@ -216,7 +216,7 @@ pub(crate) fn check_exits(
                     .ok_or(MissingInstruction(instruction.id))?;
                 let relaxed_less_than_alternative = matches!(
                     layout_custody,
-                    WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8V1
+                    WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8
                 ) && (instruction.comparison_branch
                     == Some(machine_instruction.alternative.key.family))
                     && machine_instruction.alternative.key.variant == 0

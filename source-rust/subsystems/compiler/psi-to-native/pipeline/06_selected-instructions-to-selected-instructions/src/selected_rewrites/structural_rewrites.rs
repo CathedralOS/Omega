@@ -1,8 +1,8 @@
 /*
 We run the whole-program `SelectedLowering` rewrites a build selects, before
 liveness is staged and the pair-rule literal folds start:
-`SelectedAcyclicCallInliningV1` (`call_inlining.rs`) and then
-`SelectedPackedVectorPromotionV1` (`vector_promotion.rs`). Neither is
+`SelectedAcyclicCallInlining` (`call_inlining.rs`) and then
+`SelectedPackedVectorPromotion` (`vector_promotion/vector_promotion.rs`). Neither is
 legalization. Every target lowers a program without them, so a build that
 does not name them in `builder.optimizations` never runs them
 ([exact selection](../../../../../../../../wiki/spec/build/optimizations.md#exact-selection)).

@@ -32,7 +32,7 @@ and the trailing signature blob.
 `image` supplies `FinalImage`, `apply_relocations`, and region placement;
 `file_layout.rs` owns the container offset plan; `dyld_linking.rs` owns import
 thunks, rebase/bind streams, load commands, and loader replay verifiers;
-`code_signature.rs` owns ad-hoc signing; and `shared_component.rs` owns
+`code_signature.rs` owns ad-hoc signing; and `shared_component/shared_component.rs` owns
 `MH_DYLIB` export tries and component emission.
 */
 
@@ -44,6 +44,7 @@ use image::{
     place_executable_regions,
 };
 
+#[path = "shared_component/shared_component.rs"]
 mod shared_component;
 pub use shared_component::{
     MachoComponentExport, MachoForeignSharedLibraryEmissionError, MachoForeignSharedLibraryImage,

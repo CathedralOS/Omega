@@ -203,7 +203,7 @@ pub(in crate::read) fn mutable_byte_formal_identity(
 /// Domain names remain attached to the exact view type. Primitive byte
 /// predicates use their compact byte judgment; other declarations contribute
 /// ordinary structural predicates at casts, calls and storage uses.
-fn byte_view_domains(
+pub(in crate::read) fn byte_view_domains(
     typed: &crate::source_state::TypedTrees,
     referee: &crate::source_state::SourceTypeApplication,
     machine: MachineId,

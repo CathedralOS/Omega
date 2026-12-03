@@ -775,7 +775,7 @@ mod tests {
                 1,
                 MachineAlternativeApplicability::OptimizationSelected {
                     optimization:
-                        optimization_core::Optimization::X86SelectXorZeroI64MaterializationV1,
+                        optimization_core::Optimization::X86SelectXorZeroI64Materialization,
                 },
             ),
         ];

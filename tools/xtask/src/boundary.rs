@@ -932,7 +932,7 @@ const WORKING_PROGRAM_READERS: &[&str] = &[
 /// target-operation working program under another name.
 const IMAGE_REPLAY_GATEWAYS: &[&str] = &["retained_working_program", "retained_source_validation"];
 const IMAGE_REPLAY_READERS: &[&str] = &[
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-emission/src/function_fragments/validation.rs",
+    "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-emission/src/function_fragments/validation/validation.rs",
 ];
 
 fn is_test_source(relative: &str) -> bool {
@@ -1038,7 +1038,7 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/mod.rs",
+        "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/layout.rs",
         "validate_optimized_resolved_selected_form_layout",
         1,
     ),
@@ -1182,7 +1182,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
     errors.extend(call_violations(
         root,
         &["retain_target_operations"],
-        &["source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/mod.rs"],
+        &["source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/target_lowering.rs"],
         &[(TARGET_REPLAY_RECORD, "pub(crate) fn retain_target_operations(")],
         "only native program planning can issue the archived target with its emitted facts",
     ));
@@ -2048,7 +2048,7 @@ mod tests {
             "source-rust/subsystems/compiler/tests/executed_fixture_discovery.rs"
         ));
         assert!(!is_test_source(
-            "source-rust/subsystems/compiler/psi-to-native/driver/mod.rs"
+            "source-rust/subsystems/compiler/psi-to-native/driver/driver.rs"
         ));
     }
 
@@ -2104,13 +2104,13 @@ mod tests {
                 "current.working_program_for_validation();\ncurrent.execution_plan();\n",
             ),
             (
-                "source-rust/subsystems/compiler/psi-to-native/driver/mod.rs".to_owned(),
+                "source-rust/subsystems/compiler/psi-to-native/driver/driver.rs".to_owned(),
                 "let pair = SemanticEmissionFacts::retain_target_operations;\n\
                  use source_provider_publication::issue_target_provider_demand as forge;\n",
             ),
             (format!("{image}/lib.rs"), "mod retained_working_program;\n"),
             (
-                format!("{image}/function_fragments.rs"),
+                format!("{image}/function_fragments/function_fragments.rs"),
                 "pub(super) mod retained_source_validation;\n\
                  fn produce() { crate::retained_working_program::target_operations(input); }\n",
             ),
@@ -2135,7 +2135,7 @@ mod tests {
                 "use crate::retained_working_program as retained;\n",
             ),
             (
-                format!("{image}/function_fragments/validation.rs"),
+                format!("{image}/function_fragments/validation/validation.rs"),
                 "source::retained_source_validation::admit(input)?;\n",
             ),
             (
@@ -2173,7 +2173,8 @@ mod tests {
             "{publication_violations:?}"
         );
         assert!(publication_violations.iter().any(|row| {
-            row.contains("psi-to-native/driver/mod.rs:2:") && row.contains("target provider demand")
+            row.contains("psi-to-native/driver/driver.rs:2:")
+                && row.contains("target provider demand")
         }));
         assert_eq!(
             execution_plan_violations.len(),

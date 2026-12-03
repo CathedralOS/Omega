@@ -63,7 +63,7 @@ FULL_BUFFER_CALLER = b"""machine main() -> u8 crashes Trap {
 
 
 def staging_cases(product):
-    encode = runpy.run_path(str(ROOT / "source/application/construction/construct.py"))["encode"]
+    encode = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))["encode"]
     callers = (
         ("stage-first", STAGE_CALLER, 42),
         ("read-past-end", STAGE_CALLER.replace(b"0 as +Trapping", b"1 as +Trapping"), -signal.SIGILL),

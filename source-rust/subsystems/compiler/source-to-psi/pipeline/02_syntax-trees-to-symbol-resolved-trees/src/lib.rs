@@ -52,15 +52,19 @@
 //! ```
 #![forbid(unsafe_code)]
 
+#[path = "constants/constants.rs"]
 mod constants;
+#[path = "declarations/declarations.rs"]
 mod declarations;
 mod deferred_bodies;
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures;
 mod generated_source;
+#[path = "lowering/lowering.rs"]
 mod lowering;
 mod names;
 mod resolver;
+#[path = "selections/selections.rs"]
 mod selections;
 mod tables;
 

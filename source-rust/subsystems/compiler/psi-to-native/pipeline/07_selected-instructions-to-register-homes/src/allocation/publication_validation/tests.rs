@@ -55,8 +55,8 @@ fn replay(
 
 #[test]
 fn recovery_audit_requires_the_exact_selected_rule() {
-    let fixed = Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranchV1;
-    let rematerialize = Optimization::ActiveResidentImmediateU64MultiUseRematerializationV1;
+    let fixed = Optimization::SharedEntryFixedViewCopyAfterCompareBeforeBranch;
+    let rematerialize = Optimization::ActiveResidentImmediateU64MultiUseRematerialization;
     let none = OptimizationSelections::default();
     let selected = OptimizationSelections::new([fixed]).unwrap();
     assert_eq!(validate_recovery_selection(&none, None), Ok(()));

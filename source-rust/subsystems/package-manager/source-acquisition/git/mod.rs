@@ -36,11 +36,14 @@ snapshot root.
 */
 
 pub(crate) mod cache;
+#[path = "executable/executable.rs"]
 pub(crate) mod executable;
 pub mod execution;
+#[path = "git_command/git_command.rs"]
 pub(crate) mod git_command;
 pub(crate) mod objects;
 pub mod request;
+#[path = "resolution/resolution.rs"]
 pub mod resolution;
 pub(crate) mod snapshot;
 pub mod workspace;

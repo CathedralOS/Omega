@@ -1,0 +1,11 @@
+machine main() -> u8 {
+    let mutable out: OutputBuffer;
+    out.ok = true;
+    out.len = 65535;
+    let wrote: bool = push_u8(@mutable out, 173);
+    let refused: bool = push_u8(@mutable out, 201);
+    match wrote && !refused && !out.ok && out.bytes[65535] == 173 && out.len == 65536 {
+        true -> 42,
+        _ -> 7
+    }
+}

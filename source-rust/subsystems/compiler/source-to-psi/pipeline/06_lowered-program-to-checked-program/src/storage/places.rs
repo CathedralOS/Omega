@@ -99,6 +99,7 @@ mod bindings;
 mod establishment;
 mod lifecycle;
 mod lineage;
+#[path = "places/loans/loans.rs"]
 mod loans;
 mod log;
 mod omission;

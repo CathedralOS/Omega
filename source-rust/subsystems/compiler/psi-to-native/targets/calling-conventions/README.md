@@ -3,13 +3,13 @@
 The [public calling-plan contract](../../../../../wiki/spec/build/calling_plans.md)
 defines source meaning. This crate defines normalized `CallPlan`, `StatePlan`,
 `BoundaryEntryPlan`, physical shape and placement types, built-in evaluators
-and validation. See [plans.rs](src/plans.rs) and the exported vocabulary in
+and validation. See [plans.rs](src/plans/plans.rs) and the exported vocabulary in
 [lib.rs](src/lib.rs). Callback parameter and destination identities live in
 [callback_materializations.rs](src/callback_materializations.rs).
 
 ## Source-policy boundary
 
-[provider-planning](../../realization/provider-planning/src/calling_policy_plans.rs)
+[Stage 01 calling policy planning](../../pipeline/01_admitted-native-inputs-to-target-bound-program/src/calling_policy_plans/calling_policy_plans.rs)
 builds a public signature graph, runs the source-written policy, range-checks
 its output and calls the normalized validator. Graph nodes cover integers,
 floats, references, fixed arrays and fixed records. Opaque by-value uses are
@@ -23,11 +23,10 @@ when checking the class returned by a source policy.
 The source vocabulary is [system/calling.omg](../../../../../source/library/system/calling.omg).
 `Calling<Policy>` selects the named implementation argument declared
 `Policy satisfies CallingPolicy`. Psi checks the implementation slot in order;
-[policy implementations](../../realization/provider-planning/src/calling_policy_plans/policy_implementations.rs)
-closes its application and selects the exact `CallingPolicy::plan` row. The
+the compiler closes its application and selects the exact `CallingPolicy::plan` row. The
 row's machine is called by symbol, not through an attached `Data::plan` name.
 
-The [plan decoder](../../realization/provider-planning/src/calling_policy_plans/build_time_decoding.rs)
+The [plan decoder](../../pipeline/01_admitted-native-inputs-to-target-bound-program/src/calling_policy_plans/build_time_decoding.rs)
 currently requires one of six foreign ABI tags. The [Rust planners](src/plans/call_plan_evaluation.rs)
 also repeat placement rules, including the 32 bytes of shadow space already
 declared by the [Windows x64 policy](../../../../../source/library/system/targets/windows_x86_64/calling.omg).
