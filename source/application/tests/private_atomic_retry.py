@@ -58,7 +58,16 @@ def main():
         repeated = released.replace(one_cycle, "\n    ".join([one_cycle] * 32))
         check(rust, omega, directory, repeated, False)
         last_release = repeated.rindex(release)
-        check(rust, omega, directory, repeated[:last_release] + repeated[last_release + len(release):], True)
+        still_held = repeated[:last_release] + repeated[last_release + len(release):]
+        check(rust, omega, directory, still_held, True)
+
+        # The acquisitions below must still refer to the right loan after ID 255.
+        helper = "machine observe(flag: @Flag) {}"
+        wide = released.replace("machine main()", f"{helper}\n\nmachine main()")
+        wide = wide.replace("    acquire(@flag);", "    observe(@flag);\n" * 260 + "    acquire(@flag);", 1)
+        check(rust, omega, directory, wide, False)
+        check(rust, omega, directory, wide.replace(release, ""), True)
+
         for condition, held in (("true", False), ("false", True)):
             conditional_release = f"match {condition} {{ true -> {{ {release} }}, _ -> {{}} }};"
             check(rust, omega, directory, released.replace(release, conditional_release), held)
