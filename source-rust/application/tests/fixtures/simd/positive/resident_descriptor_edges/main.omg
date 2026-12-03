@@ -4,11 +4,29 @@
 use {system}/simd/simd.omg as simd;
 use {system}/simd/u8x16.omg as byte_lanes;
 
-machine blend_tile(left: @[u8; 16], right: @[u8; 16], out: @mutable [u8; 16]) terminates? {
+machine blend_tile(left: @[u8; 16], right: @[u8; 16], out: @mutable [u8])
+requires out.length >= 16u64 terminates? {
     let a: |simd|::Lanes<u8, 16> = |byte_lanes|::load(left);
     let b: |simd|::Lanes<u8, 16> = |byte_lanes|::load(right);
     let sum: |simd|::Lanes<u8, 16> = |byte_lanes|::wrapping_add(@a, @b);
-    |byte_lanes|::store(out, @sum);
+    let mutable packed: [u8; 16];
+    |byte_lanes|::store(@mutable packed, @sum);
+    out[0] = packed[0];
+    out[1] = packed[1];
+    out[2] = packed[2];
+    out[3] = packed[3];
+    out[4] = packed[4];
+    out[5] = packed[5];
+    out[6] = packed[6];
+    out[7] = packed[7];
+    out[8] = packed[8];
+    out[9] = packed[9];
+    out[10] = packed[10];
+    out[11] = packed[11];
+    out[12] = packed[12];
+    out[13] = packed[13];
+    out[14] = packed[14];
+    out[15] = packed[15];
 }
 
 machine blend_rows(left: @[u8], right: @[u8], mask: @[u8],
@@ -72,10 +90,8 @@ terminates? {
     terminates? {
         let ab: @[u8; 16] = @left[li..(li + 16u64)] as @[u8; 16];
         let bb: @[u8; 16] = @right[ri..(ri + 16u64)] as @[u8; 16];
-        let out_a: @mutable [u8; 16] = @mutable a[ai..(ai + 16u64)] as @mutable [u8; 16];
-        let out_b: @mutable [u8; 16] = @mutable b[bi..(bi + 16u64)] as @mutable [u8; 16];
-        blend_tile(ab, bb, out_a);
-        blend_tile(ab, bb, out_b);
+        blend_tile(ab, bb, @mutable a[ai..(ai + 16u64)]);
+        blend_tile(ab, bb, @mutable b[bi..(bi + 16u64)]);
         transition mask[row] != 0u8 {
             true -> collect(left, right, mask, overlay0, overlay1, overlay2, overlay3, overlay4, overlay5, a, b, width, ls, rs, sa, sb, rows, li, ri, ai, bi, row),
             false -> visit(left, right, mask, overlay0, overlay1, overlay2, overlay3, overlay4, overlay5, a, b, width, ls, rs, sa, sb, rows,
