@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,427,715 bytes with SHA-256
-`da4e12fd6a1b692e9eb00de198042afc086889c1fa3d88f40e648b5f8f065dc6`.
+The manifest materializes 1,424,094 bytes with SHA-256
+`7ff52b065cb9c93ca732192ba3458c3d903ffe7e102e20212b652f4e8ba3715c`.
 The manifest itself is 3,249 bytes, SHA-256
-`5ed247381ec69a2ea7e19c2a714e4c331b526d8d9693b6576ab59d94b5ede3d8`;
+`26728fe21c9b5ea4d39741e1b142a6c1a8c72de2bf90a5f2737e6a56582e4011`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -141,8 +141,10 @@ rejects the retired `module` header. Types and calls retain
 their exact declaration identity across units. Source-order changes do not
 select a different imported declaration.
 
-For multi-unit construction the compiler parses each whole file in a fresh
-syntax arena. Free machines may take or return by-value scalars, records or sums,
+The compiler parses a source set once and retains its syntax for resolution,
+checking, and Alpha emission. If a multi-file set fills a syntax arena, it
+retries with file-local arenas and a shared declaration directory. A single
+file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A machine without a result completes with Unit.
 The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
