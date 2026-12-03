@@ -89,6 +89,23 @@ def main():
             conditional_release = f"match {condition} {{ true -> {{ {release} }}, _ -> {{}} }};"
             check(rust, omega, directory, released.replace(release, conditional_release), held)
 
+        # A suspended helper must still execute its release after its child returns.
+        helpers = ["machine observe(flag: @Flag) {}"]
+        callee = "acquire"
+        for depth in range(11):
+            name = f"take_{depth}"
+            helpers.append(f"machine {name}(flag: @Flag) terminates? {{ {callee}(flag); observe(flag); }}")
+            callee = name
+        wrapped = released.replace("machine main()", "\n".join([*helpers, "machine main()"]))
+        wrapped = wrapped.replace("acquire(@flag);", f"{callee}(@flag);")
+        check(rust, omega, directory, wrapped, False)
+        run_single_worker(rust, omega, directory)
+        check(rust, omega, directory, wrapped.replace(release, ""), True)
+
+        resumed_release = wrapped.replace(release, "").replace("take_4(flag); observe(flag);", f"take_4(flag); {release}")
+        check(rust, omega, directory, resumed_release, False)
+        run_single_worker(rust, omega, directory)
+
         # Every forwarding machine returns immediately, but main still has a release to perform.
         callee = "acquire"
         helpers = []
