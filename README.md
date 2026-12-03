@@ -494,7 +494,7 @@ pass that program directly to the native compiler or prepare it for the Psi
 interpreter. Use `--emit-psi` to save a portable `.psi` file for a later invocation.
 
 <p align="center">
-  <img alt="Omega Compiler Pipeline: Omega Source to Checked Psi to Native Code (Native Execution) and Interpreter (Host Sandbox)" src="wiki/assets/readme/plate-pipeline-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega Compiler Pipeline: Omega Source to Checked Psi to Native Code (Native Execution) and Interpreter (Host Sandbox)" src="wiki/assets/readme/plate-pipeline-light.svg#gh-light-mode-only" width="900">
+  <img alt="Omega Compiler Pipeline: Omega Source to Checked Psi to Native Code (Native Execution) and Interpreter (Sandboxed Execution)" src="wiki/assets/readme/plate-pipeline-dark.svg#gh-dark-mode-only" width="900"><img alt="Omega Compiler Pipeline: Omega Source to Checked Psi to Native Code (Native Execution) and Interpreter (Sandboxed Execution)" src="wiki/assets/readme/plate-pipeline-light.svg#gh-light-mode-only" width="900">
 </p>
 
 Psi is the portable output of source checking. A consumer reuses the checks a

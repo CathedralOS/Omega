@@ -85,10 +85,48 @@
       <stop offset="0%" stop-color="#d4425d"/>
       <stop offset="100%" stop-color="#611323"/>
     </radialGradient>
+    <linearGradient id="omega-hero-dark-sweep-grad" x1="0" y1="0" x2="1" y2="0.18">
+      <stop offset="0%" stop-color="#e8f1ff" stop-opacity="0"/>
+      <stop offset="42%" stop-color="#e8f1ff" stop-opacity="0.20"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="58%" stop-color="#e8f1ff" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#e8f1ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="omega-hero-dark-trim-glint" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#fff6d6" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#fff6d6" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#fff6d6" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="omega-hero-dark-rose-glass-clip"><circle cx="450.0" cy="156.0" r="85.80"/></clipPath>
+    <clipPath id="omega-hero-dark-trim-clip"><rect x="82" y="318" width="736" height="76"/></clipPath>
   </defs>
 <style>
   .title { font-family: Georgia, 'Palatino Linotype', 'Times New Roman', serif; }
   .sub { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; font-weight: 500; }
+  @keyframes glass-sweep {
+    0% { transform: translateX(-220px); opacity: 0; }
+    4% { opacity: 1; }
+    30% { transform: translateX(960px); opacity: 1; }
+    34% { transform: translateX(960px); opacity: 0; }
+    100% { transform: translateX(960px); opacity: 0; }
+  }
+  @keyframes halo-breathe {
+    0%, 100% { opacity: 0.56; }
+    50% { opacity: 0.80; }
+  }
+  @keyframes trim-sweep {
+    0%, 8% { transform: translateX(-180px); opacity: 0; }
+    14% { opacity: 0.9; }
+    36% { transform: translateX(880px); opacity: 0.9; }
+    42%, 100% { transform: translateX(880px); opacity: 0; }
+  }
+  .glass-sweep { animation: glass-sweep 11s ease-in-out infinite; }
+  .halo-breathe { animation: halo-breathe 6.5s ease-in-out infinite; }
+  .trim-sweep { animation: trim-sweep 11s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    .glass-sweep, .halo-breathe, .trim-sweep { animation: none; opacity: 0; }
+    .halo-breathe { opacity: 0.80; }
+  }
 </style>
 <defs><clipPath id="omega-hero-dark-clip"><rect width="900" height="424" rx="8"/></clipPath><clipPath id="omega-hero-dark-arch"><path d="M 122.00 423.00 L 122.00 310.00 C 122.00 157.68 305.68 76.08 450.00 38.00 C 594.32 76.08 778.00 157.68 778.00 310.00 L 778.00 423.00 Z"/></clipPath></defs>
 <rect width="900" height="424" rx="8" fill="#0b0e14"/>
@@ -612,7 +650,7 @@
 <line x1="748.0" y1="386.0" x2="779.0" y2="386.0" stroke="#36445c" stroke-width="0.6" opacity="0.46"/>
 </g>
 <rect x="120" y="34" width="660" height="390" fill="#0b0e14" opacity="0.26"/>
-<circle cx="450.0" cy="156" r="150" fill="url(#omega-hero-dark-cobalt-halo)" opacity="0.68"/>
+<circle cx="450.0" cy="156" r="150" fill="url(#omega-hero-dark-cobalt-halo)" class="halo-breathe"/>
 <defs><clipPath id="omega-hero-dark-lw-l1"><path d="M 161.00 423.00 L 161.00 250.00 C 161.00 207.44 180.60 184.64 196.00 174.00 C 211.40 184.64 231.00 207.44 231.00 250.00 L 231.00 423.00 Z"/></clipPath></defs>
 <g>
 <path d="M 152.50 427.00 L 152.50 250.00 C 152.50 202.40 176.86 176.90 196.00 165.00 C 215.14 176.90 239.50 202.40 239.50 250.00 L 239.50 427.00 Z" fill="#0b0e14" stroke="#07090d" stroke-width="0.85"/>
@@ -637,6 +675,7 @@
 <line x1="196.0" y1="281.0" x2="196.0" y2="423.0" stroke="#090c12" stroke-width="0.85" opacity="0.85"/>
 <polygon points="196.0,286.0 201.5,292.5 196.0,299.0 190.5,292.5" fill="url(#omega-hero-dark-silver-glass)" stroke="#090c12" stroke-width="0.8"/>
 <polygon points="161.0,174.0 203.7,174.0 187.6,423.0 161.0,423.0" fill="#ffffff" opacity="0.09"/>
+<polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-dark-sweep-grad)" class="glass-sweep"/>
 </g>
 <path d="M 161.00 423.00 L 161.00 250.00 C 161.00 207.44 180.60 184.64 196.00 174.00 C 211.40 184.64 231.00 207.44 231.00 250.00 L 231.00 423.00 Z" fill="none" stroke="#090c12" stroke-width="1.4"/>
 </g>
@@ -664,6 +703,7 @@
 <line x1="292.0" y1="256.6" x2="292.0" y2="423.0" stroke="#090c12" stroke-width="0.85" opacity="0.85"/>
 <polygon points="292.0,262.1 298.0,269.6 292.0,277.1 286.0,269.6" fill="url(#omega-hero-dark-silver-glass)" stroke="#090c12" stroke-width="0.8"/>
 <polygon points="253.0,126.0 300.6,126.0 282.6,423.0 253.0,423.0" fill="#ffffff" opacity="0.09"/>
+<polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-dark-sweep-grad)" class="glass-sweep"/>
 </g>
 <path d="M 253.00 423.00 L 253.00 224.00 C 253.00 169.12 274.84 139.72 292.00 126.00 C 309.16 139.72 331.00 169.12 331.00 224.00 L 331.00 423.00 Z" fill="none" stroke="#090c12" stroke-width="1.4"/>
 </g>
@@ -691,6 +731,7 @@
 <line x1="608.0" y1="256.6" x2="608.0" y2="423.0" stroke="#090c12" stroke-width="0.85" opacity="0.85"/>
 <polygon points="608.0,262.1 614.0,269.6 608.0,277.1 602.0,269.6" fill="url(#omega-hero-dark-silver-glass)" stroke="#090c12" stroke-width="0.8"/>
 <polygon points="569.0,126.0 616.6,126.0 598.6,423.0 569.0,423.0" fill="#ffffff" opacity="0.09"/>
+<polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-dark-sweep-grad)" class="glass-sweep"/>
 </g>
 <path d="M 569.00 423.00 L 569.00 224.00 C 569.00 169.12 590.84 139.72 608.00 126.00 C 625.16 139.72 647.00 169.12 647.00 224.00 L 647.00 423.00 Z" fill="none" stroke="#090c12" stroke-width="1.4"/>
 </g>
@@ -718,6 +759,7 @@
 <line x1="704.0" y1="281.0" x2="704.0" y2="423.0" stroke="#090c12" stroke-width="0.85" opacity="0.85"/>
 <polygon points="704.0,286.0 709.5,292.5 704.0,299.0 698.5,292.5" fill="url(#omega-hero-dark-silver-glass)" stroke="#090c12" stroke-width="0.8"/>
 <polygon points="669.0,174.0 711.7,174.0 695.6,423.0 669.0,423.0" fill="#ffffff" opacity="0.09"/>
+<polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-dark-sweep-grad)" class="glass-sweep"/>
 </g>
 <path d="M 669.00 423.00 L 669.00 250.00 C 669.00 207.44 688.60 184.64 704.00 174.00 C 719.40 184.64 739.00 207.44 739.00 250.00 L 739.00 423.00 Z" fill="none" stroke="#090c12" stroke-width="1.4"/>
 </g>
@@ -825,6 +867,7 @@
 <path d="M 438.63 113.57 Q 427.49 102.46 430.18 82.05" fill="none" stroke="#62789b" stroke-width="0.45" opacity="0.6"/>
 <circle cx="450.0" cy="156.0" r="85.80" fill="none" stroke="#090c12" stroke-width="1.5"/>
 <circle cx="450.0" cy="156.0" r="84.80" fill="none" stroke="#e09f3e" stroke-width="0.55" opacity="0.7"/>
+<g clip-path="url(#omega-hero-dark-rose-glass-clip)"><polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-dark-sweep-grad)" class="glass-sweep"/></g>
 <circle cx="450.00" cy="156.00" r="40.55" fill="url(#omega-hero-dark-cobalt-glass)" stroke="#090c12" stroke-width="1.25"/>
 <line x1="467.9" y1="156.0" x2="489.7" y2="156.0" stroke="#090c12" stroke-width="0.55" opacity="0.52"/>
 <line x1="465.3" y1="162.3" x2="486.7" y2="171.2" stroke="#090c12" stroke-width="0.55" opacity="0.52"/>
@@ -852,6 +895,7 @@
 <rect x="66" y="314" width="768" height="84" fill="url(#omega-hero-dark-stone-v)" stroke="#4e607d" stroke-width="1.0" filter="url(#omega-hero-dark-recess)"/>
 <line x1="82" y1="320" x2="818" y2="320" stroke="url(#omega-hero-dark-gold-h)" stroke-width="0.9"/>
 <line x1="82" y1="392" x2="818" y2="392" stroke="url(#omega-hero-dark-gold-h)" stroke-width="0.9"/>
+<g clip-path="url(#omega-hero-dark-trim-clip)"><rect x="0" y="319.3" width="150" height="1.5" fill="url(#omega-hero-dark-trim-glint)" class="trim-sweep"/><rect x="0" y="391.3" width="150" height="1.5" fill="url(#omega-hero-dark-trim-glint)" class="trim-sweep"/></g>
 <text x="450.0" y="360" text-anchor="middle" class="title" font-size="35" letter-spacing="16" fill="#edf2f7">OMEGA</text>
 <text x="450.0" y="382" text-anchor="middle" class="sub" font-size="10.4" letter-spacing="2.8" fill="#ecc379">HIGH PERFORMANCE  ·  PROOF-CHECKED  ·  SYSTEMS LANGUAGE</text>
 <g>

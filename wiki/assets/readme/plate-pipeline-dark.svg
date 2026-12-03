@@ -97,7 +97,15 @@
       <stop offset="100%" stop-color="#611323"/>
     </radialGradient>
   </defs>
-<style>.h { font-family: Georgia, 'Palatino Linotype', serif; font-weight: 600; } .sub { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-weight: 600; }</style>
+<style>
+  .h { font-family: Georgia, 'Palatino Linotype', serif; font-weight: 600; }
+  .sub { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-weight: 600; }
+  @keyframes pipe-flow { from { stroke-dashoffset: 32; } to { stroke-dashoffset: 0; } }
+  .live-flow { stroke-dasharray: 8 8; animation: pipe-flow 1.5s linear infinite; }
+  @keyframes psi-pulse { 0%, 100% { opacity: 0.90; } 50% { opacity: 1.0; } }
+  .psi-pulse { animation: psi-pulse 3.2s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .live-flow, .psi-pulse { animation: none; } }
+</style>
 <defs><clipPath id="pipe8-dark-clip"><rect width="900" height="214" rx="6"/></clipPath></defs>
 <rect width="900" height="214" rx="6" fill="#141923"/>
 <g clip-path="url(#pipe8-dark-clip)">
@@ -233,14 +241,14 @@
 <rect x="20" y="20" width="860" height="174" rx="2" fill="none" stroke="#e09f3e" stroke-width="0.65" opacity="0.55"/>
 <text x="450.0" y="43" text-anchor="middle" class="sub" font-size="10.5" letter-spacing="3.8" fill="#ecc379">COMPILER PIPELINE</text>
 <g><rect x="36" y="94" width="158" height="52" rx="4" fill="#0b0e14" stroke="#4e607d" stroke-width="0.9"/><rect x="39" y="97" width="152" height="46" rx="2.5" fill="url(#pipe8-dark-slate-glass)" stroke="#090c12" stroke-width="0.9"/><text x="115.0" y="124.16" text-anchor="middle" class="h" font-size="12.2" letter-spacing="1.3" fill="#edf2f7">OMEGA SOURCE</text></g>
-<g filter="url(#pipe8-dark-glow-soft)"><rect x="238" y="94" width="166" height="52" rx="4" fill="#0b0e14" stroke="#ffd98a" stroke-width="1.25"/><rect x="241" y="97" width="160" height="46" rx="2.5" fill="url(#pipe8-dark-cobalt-glass)" stroke="#090c12" stroke-width="0.9"/><text x="321.0" y="124.16" text-anchor="middle" class="h" font-size="12.2" letter-spacing="1.3" fill="#ffd98a">CHECKED PSI</text></g>
+<g class="psi-pulse" filter="url(#pipe8-dark-glow-soft)"><rect x="238" y="94" width="166" height="52" rx="4" fill="#0b0e14" stroke="#ffd98a" stroke-width="1.25"/><rect x="241" y="97" width="160" height="46" rx="2.5" fill="url(#pipe8-dark-cobalt-glass)" stroke="#090c12" stroke-width="0.9"/><text x="321.0" y="124.16" text-anchor="middle" class="h" font-size="12.2" letter-spacing="1.3" fill="#ffd98a">CHECKED PSI</text></g>
 <g><rect x="458" y="62" width="162" height="48" rx="4" fill="#0b0e14" stroke="#4e607d" stroke-width="0.9"/><rect x="461" y="65" width="156" height="42" rx="2.5" fill="url(#pipe8-dark-cobalt-glass)" stroke="#090c12" stroke-width="0.9"/><text x="539.0" y="89.84" text-anchor="middle" class="h" font-size="12.2" letter-spacing="1.3" fill="#edf2f7">NATIVE CODE</text></g>
 <g><rect x="458" y="128" width="162" height="48" rx="4" fill="#0b0e14" stroke="#4e607d" stroke-width="0.9"/><rect x="461" y="131" width="156" height="42" rx="2.5" fill="url(#pipe8-dark-cobalt-glass)" stroke="#090c12" stroke-width="0.9"/><text x="539.0" y="155.84" text-anchor="middle" class="h" font-size="12.2" letter-spacing="1.3" fill="#edf2f7">INTERPRETER</text></g>
-<g><rect x="668" y="62" width="194" height="48" rx="4" fill="#0b0e14" stroke="#4e607d" stroke-width="0.9"/><rect x="671" y="65" width="188" height="42" rx="2.5" fill="url(#pipe8-dark-slate-glass)" stroke="#090c12" stroke-width="0.9"/><text x="765.0" y="89.84" text-anchor="middle" class="h" font-size="12.2" letter-spacing="1.3" fill="#edf2f7">NATIVE EXECUTION</text></g>
-<g><rect x="668" y="128" width="194" height="48" rx="4" fill="#0b0e14" stroke="#4e607d" stroke-width="0.9"/><rect x="671" y="131" width="188" height="42" rx="2.5" fill="url(#pipe8-dark-slate-glass)" stroke="#090c12" stroke-width="0.9"/><text x="765.0" y="155.84" text-anchor="middle" class="h" font-size="12.2" letter-spacing="1.3" fill="#edf2f7">HOST SANDBOX</text></g>
-<path d="M 194 120 C 216.0 120 216.0 120 231 120" fill="none" stroke="#e09f3e" stroke-width="1.5"/><polygon points="238,120 230.5,115.8 230.5,124.2" fill="#ffd98a"/>
-<path d="M 404 112 C 431.0 112 431.0 86 451 86" fill="none" stroke="#e09f3e" stroke-width="1.5"/><polygon points="458,86 450.5,81.8 450.5,90.2" fill="#ffd98a"/>
-<path d="M 404 128 C 431.0 128 431.0 152 451 152" fill="none" stroke="#e09f3e" stroke-width="1.5"/><polygon points="458,152 450.5,147.8 450.5,156.2" fill="#ffd98a"/>
-<path d="M 620 86 C 644.0 86 644.0 86 661 86" fill="none" stroke="#e09f3e" stroke-width="1.5"/><polygon points="668,86 660.5,81.8 660.5,90.2" fill="#ffd98a"/>
-<path d="M 620 152 C 644.0 152 644.0 152 661 152" fill="none" stroke="#e09f3e" stroke-width="1.5"/><polygon points="668,152 660.5,147.8 660.5,156.2" fill="#ffd98a"/>
+<g><rect x="660" y="62" width="206" height="48" rx="4" fill="#0b0e14" stroke="#4e607d" stroke-width="0.9"/><rect x="663" y="65" width="200" height="42" rx="2.5" fill="url(#pipe8-dark-slate-glass)" stroke="#090c12" stroke-width="0.9"/><text x="763.0" y="89.84" text-anchor="middle" class="h" font-size="11.4" letter-spacing="1.0" fill="#edf2f7">NATIVE EXECUTION</text></g>
+<g><rect x="660" y="128" width="206" height="48" rx="4" fill="#0b0e14" stroke="#4e607d" stroke-width="0.9"/><rect x="663" y="131" width="200" height="42" rx="2.5" fill="url(#pipe8-dark-slate-glass)" stroke="#090c12" stroke-width="0.9"/><text x="763.0" y="155.84" text-anchor="middle" class="h" font-size="11.4" letter-spacing="1.0" fill="#edf2f7">SANDBOXED EXECUTION</text></g>
+<path d="M 194 120 C 216.0 120 216.0 120 230 120" fill="none" stroke="#e09f3e" stroke-width="2.2" opacity="0.30"/><path d="M 194 120 C 216.0 120 216.0 120 230 120" fill="none" stroke="#ffd98a" stroke-width="2.2" class="live-flow"/><polygon points="238,120 229.5,115.5 229.5,124.5" fill="#ffd98a"/>
+<path d="M 404 112 C 431.0 112 431.0 86 450 86" fill="none" stroke="#e09f3e" stroke-width="2.2" opacity="0.30"/><path d="M 404 112 C 431.0 112 431.0 86 450 86" fill="none" stroke="#ffd98a" stroke-width="2.2" class="live-flow"/><polygon points="458,86 449.5,81.5 449.5,90.5" fill="#ffd98a"/>
+<path d="M 404 128 C 431.0 128 431.0 152 450 152" fill="none" stroke="#e09f3e" stroke-width="2.2" opacity="0.30"/><path d="M 404 128 C 431.0 128 431.0 152 450 152" fill="none" stroke="#ffd98a" stroke-width="2.2" class="live-flow"/><polygon points="458,152 449.5,147.5 449.5,156.5" fill="#ffd98a"/>
+<path d="M 620 86 C 640.0 86 640.0 86 652 86" fill="none" stroke="#e09f3e" stroke-width="2.2" opacity="0.30"/><path d="M 620 86 C 640.0 86 640.0 86 652 86" fill="none" stroke="#ffd98a" stroke-width="2.2" class="live-flow"/><polygon points="660,86 651.5,81.5 651.5,90.5" fill="#ffd98a"/>
+<path d="M 620 152 C 640.0 152 640.0 152 652 152" fill="none" stroke="#e09f3e" stroke-width="2.2" opacity="0.30"/><path d="M 620 152 C 640.0 152 640.0 152 652 152" fill="none" stroke="#ffd98a" stroke-width="2.2" class="live-flow"/><polygon points="660,152 651.5,147.5 651.5,156.5" fill="#ffd98a"/>
 </g></svg>
