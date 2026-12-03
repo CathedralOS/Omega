@@ -15,12 +15,15 @@ machine main(main: @mutable Main) blocks? terminates? crashes? Trap reaches |pro
     main.reader.consumed = 0;
     let mutable input: |input|::Input;
     let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable input);
-    transition valid { true -> batches(main, @input, 4, input.values[0], input.values[1]), _ -> invalid(main) }
-    machine batches(main: @mutable Main, input: @|input|::Input, position: i32, alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping) {
+    let alpha0: i32 in |numeric_policy|::Wrapping = input.values[0];
+    let beta0: i32 in |numeric_policy|::Wrapping = input.values[1];
+    transition valid { true -> batches(main, input, 4, alpha0, beta0), _ -> invalid(main) }
+    machine batches(main: @mutable Main, input: |input|::Input, position: i32, alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping) terminates? {
         transition position >= 4 && position < 19 && position < input.count { true -> update(main, input, position, alpha, beta), _ -> prediction(main, input, alpha, beta) }
     }
-    machine update(main: @mutable Main, input: @|input|::Input, position: i32, alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping)
+    machine update(main: @mutable Main, input: |input|::Input, position: i32, alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping)
     requires position >= 4 && position < 19
+    terminates?
     {
         let next_alpha: i32 in |numeric_policy|::Wrapping = alpha + input.values[position];
         let next_beta: i32 in |numeric_policy|::Wrapping = beta + input.values[position + 1] - input.values[position];
@@ -34,15 +37,16 @@ machine main(main: @mutable Main) blocks? terminates? crashes? Trap reaches |pro
         |report|::field(@mutable main.reader, "above_half_pico=", result.above_half * 1000000000000.0);
         transition { _ -> batches(main, input, position + 2, next_alpha, next_beta) }
     }
-    machine prediction(main: @mutable Main, input: @|input|::Input, alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping) {
+    machine prediction(main: @mutable Main, input: |input|::Input, alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping) terminates? {
         |inference|::predict(alpha, beta, input.values[3], @mutable main.bins);
         transition { _ -> bins(main, input.values[3] as - |numeric_policy|::Wrapping, 0) }
     }
-    machine bins(main: @mutable Main, future: i32, position: i32) {
+    machine bins(main: @mutable Main, future: i32, position: i32) terminates? {
         transition position >= 0 && position < 33 && position <= future { true -> emit(main, future, position), _ -> done(main) }
     }
     machine emit(main: @mutable Main, future: i32, position: i32)
     requires position >= 0 && position < 33
+    terminates?
     {
         |report|::field(@mutable main.reader, "bin=", |float_operations|::F64::from_i32(position));
         |report|::field(@mutable main.reader, "probability_pico=", main.bins[position] * 1000000000000.0);
