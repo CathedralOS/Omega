@@ -119,60 +119,41 @@
     </linearGradient>
     <clipPath id="omega-hero-light-col-l-clip"><rect x="18" y="17" width="48" height="395"/></clipPath>
     <clipPath id="omega-hero-light-col-r-clip"><rect x="834" y="17" width="48" height="395"/></clipPath>
-    <filter id="omega-hero-light-aurora-blur" x="-30%" y="-80%" width="160%" height="260%">
-      <feGaussianBlur stdDeviation="12.0"/>
-    </filter>
-    <filter id="omega-hero-light-aurora-wisp" x="-30%" y="-80%" width="160%" height="260%">
+    <filter id="omega-hero-light-aurora-veil" x="-15%" y="-40%" width="130%" height="180%">
       <feGaussianBlur stdDeviation="5.5"/>
     </filter>
-    <filter id="omega-hero-light-aurora-glass-blur" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="18.0"/>
+    <filter id="omega-hero-light-aurora-edge" x="-15%" y="-40%" width="130%" height="180%">
+      <feGaussianBlur stdDeviation="2.0"/>
     </filter>
-    <!-- Vertical curtain fade: luminous along lower wavy ribbon, dissolving organically upward into open sky -->
-    <linearGradient id="omega-hero-light-aurora-vcurtain-a" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#2ea88e" stop-opacity="0.15"/>
-      <stop offset="28%" stop-color="#55cfb4" stop-opacity="0.92"/>
-      <stop offset="60%" stop-color="#a8f0dc" stop-opacity="0.48"/>
-      <stop offset="100%" stop-color="#a8f0dc" stop-opacity="0"/>
+    <!-- Vertical aurora curtain gradient: bright luminous lower edge fading softly upward -->
+    <linearGradient id="omega-hero-light-aurora-wave-a" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#fffbe6" stop-opacity="0"/>
+      <stop offset="14%" stop-color="#fffbe6" stop-opacity="0.92"/>
+      <stop offset="34%" stop-color="#ffe082" stop-opacity="0.68"/>
+      <stop offset="68%" stop-color="#4adbc0" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#4adbc0" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="omega-hero-light-aurora-vcurtain-b" x1="0" y1="1" x2="0" y2="0">
-      <stop offset="0%" stop-color="#e8c86e" stop-opacity="0.12"/>
-      <stop offset="32%" stop-color="#e8c86e" stop-opacity="0.82"/>
-      <stop offset="68%" stop-color="#55cfb4" stop-opacity="0.36"/>
-      <stop offset="100%" stop-color="#a8f0dc" stop-opacity="0"/>
+    <linearGradient id="omega-hero-light-aurora-wave-b" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#f5fffb" stop-opacity="0"/>
+      <stop offset="16%" stop-color="#f5fffb" stop-opacity="0.88"/>
+      <stop offset="38%" stop-color="#5ee6ca" stop-opacity="0.62"/>
+      <stop offset="72%" stop-color="#ffd97d" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#ffd97d" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="omega-hero-light-aurora-ribbon-h" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#2ea88e" stop-opacity="0"/>
-      <stop offset="16%" stop-color="#55cfb4" stop-opacity="0.88"/>
-      <stop offset="48%" stop-color="#a8f0dc" stop-opacity="0.95"/>
-      <stop offset="78%" stop-color="#e8c86e" stop-opacity="0.86"/>
-      <stop offset="100%" stop-color="#2ea88e" stop-opacity="0"/>
+    <linearGradient id="omega-hero-light-aurora-spine-a" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffe082" stop-opacity="0.2"/>
+      <stop offset="22%" stop-color="#fffbe6" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#ffe082" stop-opacity="0.90"/>
+      <stop offset="82%" stop-color="#4adbc0" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#4adbc0" stop-opacity="0.2"/>
     </linearGradient>
-    <linearGradient id="omega-hero-light-aurora-glass-wash" x1="0" y1="0" x2="1" y2="0.35">
-      <stop offset="0%" stop-color="#2ea88e" stop-opacity="0.10"/>
-      <stop offset="24%" stop-color="#55cfb4" stop-opacity="0.95"/>
-      <stop offset="52%" stop-color="#a8f0dc" stop-opacity="0.85"/>
-      <stop offset="78%" stop-color="#e8c86e" stop-opacity="0.90"/>
-      <stop offset="100%" stop-color="#2ea88e" stop-opacity="0.10"/>
+    <linearGradient id="omega-hero-light-aurora-spine-b" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffd97d" stop-opacity="0.2"/>
+      <stop offset="28%" stop-color="#5ee6ca" stop-opacity="0.88"/>
+      <stop offset="60%" stop-color="#f5fffb" stop-opacity="0.92"/>
+      <stop offset="88%" stop-color="#5ee6ca" stop-opacity="0.80"/>
+      <stop offset="100%" stop-color="#5ee6ca" stop-opacity="0.2"/>
     </linearGradient>
-    <linearGradient id="omega-hero-light-aurora-mask-h" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#000000"/>
-      <stop offset="9%" stop-color="#ffffff"/>
-      <stop offset="91%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#000000"/>
-    </linearGradient>
-    <linearGradient id="omega-hero-light-aurora-mask-v" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="112">
-      <stop offset="0%" stop-color="#000000"/>
-      <stop offset="14%" stop-color="#ffffff"/>
-      <stop offset="82%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#000000"/>
-    </linearGradient>
-    <mask id="omega-hero-light-aurora-sky-hmask" maskUnits="userSpaceOnUse" x="0" y="0" width="900" height="120">
-      <rect x="0" y="0" width="900" height="120" fill="url(#omega-hero-light-aurora-mask-h)"/>
-    </mask>
-    <mask id="omega-hero-light-aurora-sky-vmask" maskUnits="userSpaceOnUse" x="0" y="0" width="900" height="120">
-      <rect x="0" y="0" width="900" height="120" fill="url(#omega-hero-light-aurora-mask-v)"/>
-    </mask>
   </defs>
 <style>
   .title { font-family: Georgia, 'Palatino Linotype', 'Times New Roman', serif; }
@@ -249,58 +230,22 @@
     .flame-outer, .flame-mid, .flame-core, .torch-halo, .wall-flicker-l, .wall-flicker-r, .ember-a, .ember-b { animation: none; }
     .ember-a, .ember-b { opacity: 0; }
   }
-  @keyframes aurora-drift-a {
-    0%, 100% { transform: translate(0px, 0px) scaleX(1.00); }
-    50% { transform: translate(22px, -3px) scaleX(1.03); }
+  @keyframes aurora-wave-a {
+    0%, 100% { transform: translate(-24px, 4px) scaleY(1.00); }
+    50% { transform: translate(26px, -6px) scaleY(1.06); }
   }
-  @keyframes aurora-drift-b {
-    0%, 100% { transform: translate(12px, -2px) scaleX(1.02); }
-    50% { transform: translate(-20px, 3px) scaleX(0.98); }
+  @keyframes aurora-wave-b {
+    0%, 100% { transform: translate(22px, -4px) scaleY(1.04); }
+    50% { transform: translate(-26px, 5px) scaleY(0.97); }
   }
-  @keyframes aurora-glass-drift {
-    0%, 100% { transform: translate(-26px, 0px); }
-    50% { transform: translate(26px, -8px); }
-  }
-  .aurora-a { animation: aurora-drift-a 20s ease-in-out infinite; transform-origin: 450px 55px; }
-  .aurora-b { animation: aurora-drift-b 26s ease-in-out infinite; transform-origin: 450px 50px; }
-  .aurora-glass { animation: aurora-glass-drift 20s ease-in-out infinite; }
+  .aurora-wave-a { animation: aurora-wave-a 16s ease-in-out infinite; transform-origin: 450px 210px; }
+  .aurora-wave-b { animation: aurora-wave-b 21s ease-in-out infinite; transform-origin: 450px 255px; }
   @media (prefers-reduced-motion: reduce) {
-    .aurora-a, .aurora-b, .aurora-glass { animation: none; }
+    .aurora-wave-a, .aurora-wave-b { animation: none; }
   }
 </style>
 <defs><clipPath id="omega-hero-light-clip"><rect width="900" height="424" rx="8"/></clipPath><clipPath id="omega-hero-light-arch"><path d="M 122.00 423.00 L 122.00 310.00 C 122.00 157.68 305.68 76.08 450.00 38.00 C 594.32 76.08 778.00 157.68 778.00 310.00 L 778.00 423.00 Z"/></clipPath></defs>
 <defs><clipPath id="omega-hero-light-body-clip"><rect x="18" y="1" width="864" height="404"/></clipPath></defs>
-<g mask="url(#omega-hero-light-aurora-sky-hmask)">
-<g mask="url(#omega-hero-light-aurora-sky-vmask)">
-  <!-- Primary billowing aurora curtain across the sky behind the pediment & towers -->
-  <g opacity="0.34">
-    <g class="aurora-a">
-      <!-- Left billowing fold peaking organically around x=205 -->
-      <path d="M 55,96 C 105,60 155,14 215,16 C 275,18 320,44 385,54 L 385,102 L 55,102 Z" fill="url(#omega-hero-light-aurora-vcurtain-a)" filter="url(#omega-hero-light-aurora-blur)"/>
-      <!-- Right billowing fold peaking organically around x=675 -->
-      <path d="M 500,52 C 575,36 630,10 690,18 C 750,26 795,62 848,96 L 848,102 L 500,102 Z" fill="url(#omega-hero-light-aurora-vcurtain-a)" filter="url(#omega-hero-light-aurora-blur)"/>
-      <!-- Luminous dancing lower ribbon spine tracing an S-wave behind the roofline -->
-      <path d="M 70,84 C 165,42 260,34 365,52 C 455,66 545,30 665,38 C 745,44 795,64 838,84" fill="none" stroke="url(#omega-hero-light-aurora-ribbon-h)" stroke-width="11" stroke-linecap="round" filter="url(#omega-hero-light-aurora-wisp)" opacity="0.72"/>
-    </g>
-  </g>
-  <!-- Secondary counter-drifting veil + delicate vertical aurora fold rays -->
-  <g opacity="0.22">
-    <g class="aurora-b">
-      <path d="M 110,92 C 215,24 315,22 448,30 C 580,38 680,18 795,90 L 795,102 L 110,102 Z" fill="url(#omega-hero-light-aurora-vcurtain-b)" filter="url(#omega-hero-light-aurora-blur)"/>
-      <g stroke="url(#omega-hero-light-aurora-vcurtain-a)" stroke-linecap="round" filter="url(#omega-hero-light-aurora-wisp)" opacity="0.20">
-        <line x1="142" y1="36" x2="136" y2="86" stroke-width="7"/>
-        <line x1="196" y1="18" x2="190" y2="82" stroke-width="10"/>
-        <line x1="252" y1="24" x2="248" y2="74" stroke-width="8"/>
-        <line x1="312" y1="34" x2="310" y2="68" stroke-width="7"/>
-        <line x1="590" y1="32" x2="594" y2="68" stroke-width="7"/>
-        <line x1="648" y1="20" x2="654" y2="74" stroke-width="9"/>
-        <line x1="704" y1="18" x2="710" y2="82" stroke-width="10"/>
-        <line x1="758" y1="38" x2="764" y2="86" stroke-width="7"/>
-      </g>
-    </g>
-  </g>
-</g>
-</g>
 <g transform="translate(0,131.0)">
 <g clip-path="url(#omega-hero-light-body-clip)">
 <g opacity="0.96">
@@ -986,7 +931,6 @@
 <line x1="725.8" y1="398.8" x2="779.2" y2="398.8" stroke="#f7f2e7" stroke-width="0.5" opacity="0.36"/>
 </g>
 <rect x="120" y="34" width="660" height="390" fill="#96856e" opacity="0.1"/>
-<g opacity="0.045"><ellipse cx="450.0" cy="180.0" rx="260" ry="125" fill="url(#omega-hero-light-aurora-glass-wash)" filter="url(#omega-hero-light-aurora-glass-blur)" class="aurora-glass"/></g>
 <circle cx="450.0" cy="156" r="150" fill="url(#omega-hero-light-cobalt-halo)" class="halo-breathe"/>
 <defs><clipPath id="omega-hero-light-lw-l1"><path d="M 161.00 423.00 L 161.00 250.00 C 161.00 207.44 180.60 184.64 196.00 174.00 C 211.40 184.64 231.00 207.44 231.00 250.00 L 231.00 423.00 Z"/></clipPath></defs>
 <g>
@@ -1012,7 +956,16 @@
 <line x1="196.0" y1="281.0" x2="196.0" y2="423.0" stroke="#423a31" stroke-width="0.85" opacity="0.85"/>
 <polygon points="196.0,286.0 201.5,292.5 196.0,299.0 190.5,292.5" fill="url(#omega-hero-light-silver-glass)" stroke="#423a31" stroke-width="0.8"/>
 <polygon points="161.0,174.0 203.7,174.0 187.6,423.0 161.0,423.0" fill="#ffffff" opacity="0.09"/>
-<g opacity="0.22" style="mix-blend-mode:screen"><g class="aurora-glass"><path d="M 90,135 C 215,78 335,162 455,112 C 575,64 685,152 815,108 L 815,375 C 685,405 570,340 455,382 C 340,420 220,342 90,382 Z" fill="url(#omega-hero-light-aurora-glass-wash)" filter="url(#omega-hero-light-aurora-glass-blur)"/></g></g>
+<g style="mix-blend-mode:screen">
+  <g opacity="0.58"><g class="aurora-wave-a">
+    <path d="M 110,305 C 195,228 280,256 365,204 C 440,158 515,176 595,154 C 670,132 725,102 800,88 L 800,36 C 725,52 668,84 595,104 C 515,126 440,108 365,152 C 280,204 195,176 110,252 Z" fill="url(#omega-hero-light-aurora-wave-a)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 110,302 C 195,225 280,253 365,201 C 440,155 515,173 595,151 C 670,129 725,99 800,85" fill="none" stroke="url(#omega-hero-light-aurora-spine-a)" stroke-width="4.2" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+  <g opacity="0.46"><g class="aurora-wave-b">
+    <path d="M 145,335 C 245,268 350,248 450,240 C 535,234 585,274 660,254 C 718,238 755,216 825,212 L 825,168 C 755,172 718,194 660,210 C 585,228 535,190 450,196 C 350,204 245,222 145,288 Z" fill="url(#omega-hero-light-aurora-wave-b)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 145,332 C 245,265 350,245 450,237 C 535,231 585,271 660,251 C 718,235 755,213 825,209" fill="none" stroke="url(#omega-hero-light-aurora-spine-b)" stroke-width="3.6" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+</g>
 <polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-light-sweep-grad)" class="glass-sweep"/>
 </g>
 <path d="M 161.00 423.00 L 161.00 250.00 C 161.00 207.44 180.60 184.64 196.00 174.00 C 211.40 184.64 231.00 207.44 231.00 250.00 L 231.00 423.00 Z" fill="none" stroke="#423a31" stroke-width="1.4"/>
@@ -1041,7 +994,16 @@
 <line x1="292.0" y1="256.6" x2="292.0" y2="423.0" stroke="#423a31" stroke-width="0.85" opacity="0.85"/>
 <polygon points="292.0,262.1 298.0,269.6 292.0,277.1 286.0,269.6" fill="url(#omega-hero-light-silver-glass)" stroke="#423a31" stroke-width="0.8"/>
 <polygon points="253.0,126.0 300.6,126.0 282.6,423.0 253.0,423.0" fill="#ffffff" opacity="0.09"/>
-<g opacity="0.22" style="mix-blend-mode:screen"><g class="aurora-glass"><path d="M 90,135 C 215,78 335,162 455,112 C 575,64 685,152 815,108 L 815,375 C 685,405 570,340 455,382 C 340,420 220,342 90,382 Z" fill="url(#omega-hero-light-aurora-glass-wash)" filter="url(#omega-hero-light-aurora-glass-blur)"/></g></g>
+<g style="mix-blend-mode:screen">
+  <g opacity="0.58"><g class="aurora-wave-a">
+    <path d="M 110,305 C 195,228 280,256 365,204 C 440,158 515,176 595,154 C 670,132 725,102 800,88 L 800,36 C 725,52 668,84 595,104 C 515,126 440,108 365,152 C 280,204 195,176 110,252 Z" fill="url(#omega-hero-light-aurora-wave-a)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 110,302 C 195,225 280,253 365,201 C 440,155 515,173 595,151 C 670,129 725,99 800,85" fill="none" stroke="url(#omega-hero-light-aurora-spine-a)" stroke-width="4.2" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+  <g opacity="0.46"><g class="aurora-wave-b">
+    <path d="M 145,335 C 245,268 350,248 450,240 C 535,234 585,274 660,254 C 718,238 755,216 825,212 L 825,168 C 755,172 718,194 660,210 C 585,228 535,190 450,196 C 350,204 245,222 145,288 Z" fill="url(#omega-hero-light-aurora-wave-b)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 145,332 C 245,265 350,245 450,237 C 535,231 585,271 660,251 C 718,235 755,213 825,209" fill="none" stroke="url(#omega-hero-light-aurora-spine-b)" stroke-width="3.6" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+</g>
 <polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-light-sweep-grad)" class="glass-sweep"/>
 </g>
 <path d="M 253.00 423.00 L 253.00 224.00 C 253.00 169.12 274.84 139.72 292.00 126.00 C 309.16 139.72 331.00 169.12 331.00 224.00 L 331.00 423.00 Z" fill="none" stroke="#423a31" stroke-width="1.4"/>
@@ -1070,7 +1032,16 @@
 <line x1="608.0" y1="256.6" x2="608.0" y2="423.0" stroke="#423a31" stroke-width="0.85" opacity="0.85"/>
 <polygon points="608.0,262.1 614.0,269.6 608.0,277.1 602.0,269.6" fill="url(#omega-hero-light-silver-glass)" stroke="#423a31" stroke-width="0.8"/>
 <polygon points="569.0,126.0 616.6,126.0 598.6,423.0 569.0,423.0" fill="#ffffff" opacity="0.09"/>
-<g opacity="0.22" style="mix-blend-mode:screen"><g class="aurora-glass"><path d="M 90,135 C 215,78 335,162 455,112 C 575,64 685,152 815,108 L 815,375 C 685,405 570,340 455,382 C 340,420 220,342 90,382 Z" fill="url(#omega-hero-light-aurora-glass-wash)" filter="url(#omega-hero-light-aurora-glass-blur)"/></g></g>
+<g style="mix-blend-mode:screen">
+  <g opacity="0.58"><g class="aurora-wave-a">
+    <path d="M 110,305 C 195,228 280,256 365,204 C 440,158 515,176 595,154 C 670,132 725,102 800,88 L 800,36 C 725,52 668,84 595,104 C 515,126 440,108 365,152 C 280,204 195,176 110,252 Z" fill="url(#omega-hero-light-aurora-wave-a)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 110,302 C 195,225 280,253 365,201 C 440,155 515,173 595,151 C 670,129 725,99 800,85" fill="none" stroke="url(#omega-hero-light-aurora-spine-a)" stroke-width="4.2" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+  <g opacity="0.46"><g class="aurora-wave-b">
+    <path d="M 145,335 C 245,268 350,248 450,240 C 535,234 585,274 660,254 C 718,238 755,216 825,212 L 825,168 C 755,172 718,194 660,210 C 585,228 535,190 450,196 C 350,204 245,222 145,288 Z" fill="url(#omega-hero-light-aurora-wave-b)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 145,332 C 245,265 350,245 450,237 C 535,231 585,271 660,251 C 718,235 755,213 825,209" fill="none" stroke="url(#omega-hero-light-aurora-spine-b)" stroke-width="3.6" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+</g>
 <polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-light-sweep-grad)" class="glass-sweep"/>
 </g>
 <path d="M 569.00 423.00 L 569.00 224.00 C 569.00 169.12 590.84 139.72 608.00 126.00 C 625.16 139.72 647.00 169.12 647.00 224.00 L 647.00 423.00 Z" fill="none" stroke="#423a31" stroke-width="1.4"/>
@@ -1099,7 +1070,16 @@
 <line x1="704.0" y1="281.0" x2="704.0" y2="423.0" stroke="#423a31" stroke-width="0.85" opacity="0.85"/>
 <polygon points="704.0,286.0 709.5,292.5 704.0,299.0 698.5,292.5" fill="url(#omega-hero-light-silver-glass)" stroke="#423a31" stroke-width="0.8"/>
 <polygon points="669.0,174.0 711.7,174.0 695.6,423.0 669.0,423.0" fill="#ffffff" opacity="0.09"/>
-<g opacity="0.22" style="mix-blend-mode:screen"><g class="aurora-glass"><path d="M 90,135 C 215,78 335,162 455,112 C 575,64 685,152 815,108 L 815,375 C 685,405 570,340 455,382 C 340,420 220,342 90,382 Z" fill="url(#omega-hero-light-aurora-glass-wash)" filter="url(#omega-hero-light-aurora-glass-blur)"/></g></g>
+<g style="mix-blend-mode:screen">
+  <g opacity="0.58"><g class="aurora-wave-a">
+    <path d="M 110,305 C 195,228 280,256 365,204 C 440,158 515,176 595,154 C 670,132 725,102 800,88 L 800,36 C 725,52 668,84 595,104 C 515,126 440,108 365,152 C 280,204 195,176 110,252 Z" fill="url(#omega-hero-light-aurora-wave-a)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 110,302 C 195,225 280,253 365,201 C 440,155 515,173 595,151 C 670,129 725,99 800,85" fill="none" stroke="url(#omega-hero-light-aurora-spine-a)" stroke-width="4.2" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+  <g opacity="0.46"><g class="aurora-wave-b">
+    <path d="M 145,335 C 245,268 350,248 450,240 C 535,234 585,274 660,254 C 718,238 755,216 825,212 L 825,168 C 755,172 718,194 660,210 C 585,228 535,190 450,196 C 350,204 245,222 145,288 Z" fill="url(#omega-hero-light-aurora-wave-b)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 145,332 C 245,265 350,245 450,237 C 535,231 585,271 660,251 C 718,235 755,213 825,209" fill="none" stroke="url(#omega-hero-light-aurora-spine-b)" stroke-width="3.6" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+</g>
 <polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-light-sweep-grad)" class="glass-sweep"/>
 </g>
 <path d="M 669.00 423.00 L 669.00 250.00 C 669.00 207.44 688.60 184.64 704.00 174.00 C 719.40 184.64 739.00 207.44 739.00 250.00 L 739.00 423.00 Z" fill="none" stroke="#423a31" stroke-width="1.4"/>
@@ -1208,7 +1188,16 @@
 <path d="M 438.63 113.57 Q 427.49 102.46 430.18 82.05" fill="none" stroke="#bfb2a0" stroke-width="0.45" opacity="0.6"/>
 <circle cx="450.0" cy="156.0" r="85.80" fill="none" stroke="#423a31" stroke-width="1.5"/>
 <circle cx="450.0" cy="156.0" r="84.80" fill="none" stroke="#c98218" stroke-width="0.55" opacity="0.7"/>
-<g clip-path="url(#omega-hero-light-rose-glass-clip)"><g opacity="0.22" style="mix-blend-mode:screen"><g class="aurora-glass"><path d="M 90,135 C 215,78 335,162 455,112 C 575,64 685,152 815,108 L 815,375 C 685,405 570,340 455,382 C 340,420 220,342 90,382 Z" fill="url(#omega-hero-light-aurora-glass-wash)" filter="url(#omega-hero-light-aurora-glass-blur)"/></g></g>
+<g clip-path="url(#omega-hero-light-rose-glass-clip)"><g style="mix-blend-mode:screen">
+  <g opacity="0.58"><g class="aurora-wave-a">
+    <path d="M 110,305 C 195,228 280,256 365,204 C 440,158 515,176 595,154 C 670,132 725,102 800,88 L 800,36 C 725,52 668,84 595,104 C 515,126 440,108 365,152 C 280,204 195,176 110,252 Z" fill="url(#omega-hero-light-aurora-wave-a)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 110,302 C 195,225 280,253 365,201 C 440,155 515,173 595,151 C 670,129 725,99 800,85" fill="none" stroke="url(#omega-hero-light-aurora-spine-a)" stroke-width="4.2" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+  <g opacity="0.46"><g class="aurora-wave-b">
+    <path d="M 145,335 C 245,268 350,248 450,240 C 535,234 585,274 660,254 C 718,238 755,216 825,212 L 825,168 C 755,172 718,194 660,210 C 585,228 535,190 450,196 C 350,204 245,222 145,288 Z" fill="url(#omega-hero-light-aurora-wave-b)" filter="url(#omega-hero-light-aurora-veil)"/>
+    <path d="M 145,332 C 245,265 350,245 450,237 C 535,231 585,271 660,251 C 718,235 755,213 825,209" fill="none" stroke="url(#omega-hero-light-aurora-spine-b)" stroke-width="3.6" stroke-linecap="round" filter="url(#omega-hero-light-aurora-edge)"/>
+  </g></g>
+</g>
 <polygon points="-70,30 110,30 -25,430 -205,430" fill="url(#omega-hero-light-sweep-grad)" class="glass-sweep"/></g>
 <circle cx="450.00" cy="156.00" r="40.55" fill="url(#omega-hero-light-cobalt-glass)" stroke="#423a31" stroke-width="1.25"/>
 <line x1="467.9" y1="156.0" x2="489.7" y2="156.0" stroke="#423a31" stroke-width="0.55" opacity="0.52"/>
