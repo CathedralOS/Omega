@@ -33,8 +33,10 @@ Every positive below, including the root, declares `Expected exit: 0` and binds
 | Another target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) |
 
 The native/Psi comparison reports Terminal Psi and native exit 0.
-Each twin omits the right operand bound and rejects at its receiving `apply`
-call, or at the independent nested `step` boundary.
+Eight twins lack the proof that the right operand is in `0..=50`.
+The nested-machine twin needs that proof at `step`. The others need it at
+`apply`. The ninth twin, `invalid_const_name`, sets `CEILING` to 100, so
+its bounds allow either operand to exceed the maximum of 50 required by `apply`.
 
 ## Requirements and evidence
 
@@ -47,8 +49,8 @@ call, or at the independent nested `step` boundary.
    const ceiling, a successor state, a forwarding machine, or a target body.
    No write sits between the bound and the call.
 3. **Composition.** Every place copies the same sentence and consumes
-   `result == left + right` from the dispatched call. Each twin changes only
-   the right operand's bound, so the call's requires no longer holds.
+   `result == left + right` from the dispatched call. The invalid twins supply
+   insufficient bounds to prove the receiving machine's preconditions.
 4. **Soundness boundaries.** A specialized body keeps the public requirement
    contract. The selected member body does not replace that contract. An
    ensures of `result == left + right + 1` still refuses. A missing operand
