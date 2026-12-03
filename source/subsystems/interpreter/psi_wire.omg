@@ -1088,7 +1088,7 @@ requires oidx < 2048 terminates? {
     machine emit_atomic(place: u64, value: u64, imm: u64, out: @mutable PsiBuffer) -> bool terminates? {
         let event: u64 = imm >> 8;
         let order: u64 = imm & 255;
-        transition event <= 4 && order <= 4 && atomic_order_ok(event, order) && place > 0 && place < 64 {
+        transition event <= 4 && order <= 4 && atomic_order_ok(event, order) && place > 0 && place < 128 {
             true -> write_event(place, value, event, order, out),
             _ -> false
         }
@@ -1098,7 +1098,7 @@ requires oidx < 2048 terminates? {
         let wire_event: u8 = event as u8;
         let wire_order: u8 = (order + 1) as u8;
         w_u64(out, place) && w_u32(out, 1) && w_u8(out, 3) && w_u8(out, wire_event)
-            && (event == 1 || (value > 0 && value < 128 && w_u64(out, value))) && w_u8(out, wire_order)
+            && (event == 1 || (value > 0 && value < 1024 && w_u64(out, value))) && w_u8(out, wire_order)
     }
     machine encode_call_args(m: @PsiModule, first: u64, cnt: u64, out: @mutable PsiBuffer) -> bool terminates? {
         transition cnt <= 64 && w_u32(out, cnt as u32) {
@@ -1362,7 +1362,7 @@ machine decode_op_row(buf: @mutable PsiBuffer, m: @mutable PsiModule) -> bool te
         let count: ReadU32 = r_u32(buf);
         let segment: ReadU8 = r_u8(buf);
         let event: ReadU8 = r_u8(buf);
-        transition place.ok && place.val > 0 && place.val < 64 && count.ok && count.val == 1 && segment.ok && segment.val == 3 && event.ok {
+        transition place.ok && place.val > 0 && place.val < 128 && count.ok && count.val == 1 && segment.ok && segment.val == 3 && event.ok {
             true -> atomic_operand(buf, m, dst, rty, place.val, event.val),
             _ -> fail_tag(buf)
         }
@@ -1372,8 +1372,8 @@ machine decode_op_row(buf: @mutable PsiBuffer, m: @mutable PsiModule) -> bool te
         let value: ReadU64 = match event == 1 { true -> ReadU64 { ok: true, val: 0 }, _ -> r_u64(buf) };
         let order: ReadU8 = r_u8(buf);
         let susp: ReadU8 = r_u8(buf);
-        transition value.ok && (event == 1 || (value.val > 0 && value.val < 128)) && order.ok && order.val > 0
-            && susp.ok && susp.val == 0 && ((event == 2 && dst == 0) || (event != 2 && dst > 0 && dst < 128)) {
+        transition value.ok && (event == 1 || (value.val > 0 && value.val < 1024)) && order.ok && order.val > 0
+            && susp.ok && susp.val == 0 && ((event == 2 && dst == 0) || (event != 2 && dst > 0 && dst < 1024)) {
             true -> atomic_event(buf, m, dst, rty, place, event, value.val, (order.val as u64) - 1),
             _ -> fail_tag(buf)
         }
@@ -1939,10 +1939,10 @@ machine mask_carrier(ty: u16, v: u64) -> u64 terminates? {
 
 // Each live activation owns a disjoint window. A scalar forwarder needs only
 // its parameters and results. Code that can expose local addresses retains
-// the full 64-place layout so its references stay valid across nested calls.
+// at least the original 64-place layout and every addressed place above it.
 machine measure_frame(m: @PsiModule, mid: u64) -> FrameShape requires mid < 128 terminates? {
     let params: u64 = m.machine_param_count[mid];
-    let initial: FrameShape = FrameShape { places: match params < 64 { true -> params + 1, _ -> 64 }, values: 2 };
+    let initial: FrameShape = FrameShape { places: match params < 128 { true -> params + 1, _ -> 128 }, values: 2 };
     let first: u64 = m.machine_first_blk[mid];
     let count: u64 = m.machine_blk_count[mid];
     blocks(m, first, count, initial)
@@ -1963,13 +1963,14 @@ machine measure_frame(m: @PsiModule, mid: u64) -> FrameShape requires mid < 128 
         let dst: u64 = m.op_dst[i];
         let a0: u64 = m.op_arg0[i];
         let places: u64 = match {
-            tag == P_OP_READ && m.op_imm[i] != 64 && a0 < 64 -> larger(shape.places, a0 + 1),
+            tag == P_OP_READ && m.op_imm[i] != 64 && a0 < 128 -> larger(shape.places, a0 + 1),
             tag == P_OP_CALL || tag == P_OP_CALL_UNIT || tag == P_OP_INT_CONST || tag == P_OP_BOOL_CONST -> shape.places,
-            _ -> 64
+            _ -> larger(shape.places, larger(64, larger(place_count(a0), place_count(dst))))
         };
-        let values: u64 = match dst < 128 { true -> larger(shape.values, dst + 1), _ -> 128 };
+        let values: u64 = match dst < 1024 { true -> larger(shape.values, dst + 1), _ -> 1024 };
         ops(m, i + 1, n - 1, FrameShape { places: places, values: values })
     }
+    machine place_count(id: u64) -> u64 { match id < 128 { true -> id + 1, _ -> 0 } }
     machine larger(a: u64, b: u64) -> u64 { match a > b { true -> a, _ -> b } }
 }
 
@@ -2110,13 +2111,13 @@ requires caller_f < 1024, callee_f < 1024 terminates? {
     walk(m, st, caller_f, callee_f, first_ca, cnt, 0)
     machine walk(m: @PsiModule, st: @mutable PsiExecState, cf: u64, nf: u64, first_ca: u64, cnt: u64, k: u64)
     requires cf < 1024, nf < 1024 terminates? {
-        transition first_ca < 512 && k < cnt && k < 63 && k < 512 - first_ca {
+        transition first_ca < 512 && k < cnt && k < 64 && k < 512 - first_ca {
             true -> step(m, st, cf, nf, first_ca, cnt, k),
             _ -> {}
         }
     }
     machine step(m: @PsiModule, st: @mutable PsiExecState, cf: u64, nf: u64, first_ca: u64, cnt: u64, k: u64)
-    requires cf < 1024, nf < 1024, first_ca < 512, k < 63, k < 512 - first_ca terminates? {
+    requires cf < 1024, nf < 1024, first_ca < 512, k < 64, k < 512 - first_ca terminates? {
         let vid: u64 = m.call_args[first_ca + k];
         let av: u64 = get_val(st, cf, vid);
         let is_agg: u8 = get_val_agg(st, cf, vid);
