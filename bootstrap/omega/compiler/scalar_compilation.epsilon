@@ -215,6 +215,7 @@ data OmegaScalarCompiler {
     // 576 Wrapping u64. Compound codes below
     // retain their declaration/type-row identity. Zero is never admitted.
     state_types: [i32; 16384];
+    result_view_sources: [OmegaReturnedViewSource; 16384];
     state_owners: [i32; 16384];
     // Authored entry predicates retain exact formal/projected subjects. Bodies
     // may use these bounds only while the corresponding storage is unchanged;
@@ -1693,31 +1694,41 @@ machine OmegaScalarCompiler::expression_type(
 
 machine OmegaScalarCompiler::check_value_arguments(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
-    first_argument: i32, count: i32, first_parameter: i32
+    first_argument: i32, count: i32, target: i32, returning: i32
 ) -> i32 {
-    transition true { true -> next(0, self.loan_count) }
-    machine next(offset: i32, first_loan: i32) {
+    transition true { true -> next(0, self.loan_count, self.loan_count, self.loan_count) }
+    machine next(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
         transition offset < count {
-            true -> storage(offset, first_loan)
-            _ -> complete(first_loan)
+            true -> storage(offset, first_loan, keep_start, keep_end)
+            _ -> complete(first_loan, keep_start, keep_end)
         }
     }
-    machine storage(offset: i32, first_loan: i32) {
+    machine storage(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
         transition self.require_cell(source, state_index, 32768 + first_argument + offset,
-            self.parameter_types[first_parameter + offset]) {
-            1 -> value(offset, first_loan)
+            self.parameter_types[self.state_first_parameter(target) + offset]) {
+            1 -> value(offset, first_loan, keep_start, keep_end, self.loan_count)
             _ -> failed(first_loan)
         }
     }
-    machine value(offset: i32, first_loan: i32) {
+    machine value(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
         transition self.check_value(source, owner, state_index, before,
             self.parser.call_arguments[first_argument + offset],
-            self.parameter_types[first_parameter + offset]) {
-            1 -> next(offset + 1, first_loan)
+            self.parameter_types[self.state_first_parameter(target) + offset]) {
+            1 -> checked(offset, first_loan, keep_start, keep_end, argument_start)
             _ -> failed(first_loan)
         }
     }
-    machine complete(first_loan: i32) { self.loan_count = first_loan; return 1; }
+    machine checked(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
+        transition (returning == 1) && (omega_slice_element(self.state_types[target]) > 0) &&
+            (self.view_uses_argument(target, offset) == 1) {
+            true -> next(offset + 1, first_loan, argument_start, self.loan_count)
+            _ -> next(offset + 1, first_loan, keep_start, keep_end)
+        }
+    }
+    machine complete(first_loan: i32, keep_start: i32, keep_end: i32) {
+        self.retain_result_loans(first_loan, keep_start, keep_end);
+        return 1;
+    }
     machine failed(first_loan: i32) { self.loan_count = first_loan; return 0; }
 }
 
@@ -3126,9 +3137,16 @@ machine OmegaScalarCompiler::check_transition_target(
     }
     machine arguments(row: OmegaTransitionStatementSyntax, target: i32) {
         transition self.check_value_arguments(source, owner, state_index, before,
-            row.first_argument, row.argument_count, self.state_first_parameter(target)) {
-            1 -> contract(row, target)
+            row.first_argument, row.argument_count, target, 0) {
+            1 -> transfer_backing(row, target)
             _ -> return 0
+        }
+    }
+    machine transfer_backing(row: OmegaTransitionStatementSyntax, target: i32) {
+        transition (omega_slice_element(self.state_types[target]) == 0) ||
+            (self.view_call_backing(target, row.first_argument, self.return_origin(state_index)) == 1) {
+            true -> contract(row, target)
+            _ -> reject(row.target.start)
         }
     }
     machine contract(row: OmegaTransitionStatementSyntax, target: i32) {
@@ -3957,7 +3975,24 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         }
     }
     machine slice_result(index: i32, kind: i32) {
-        transition (omega_slice_element(kind) > 0) && (self.image_result_signature(source, index) == 1) {
+        transition omega_slice_element(kind) > 0 {
+            true -> result_input(index, kind, self.view_input_offset(source, index))
+            _ -> unsupported(self.parser.machine_items[owner].start)
+        }
+    }
+    machine result_input(index: i32, kind: i32, input: i32) {
+        transition input >= 0 {
+            true -> borrowed_result(index, kind, input)
+            _ -> image_result(index, kind, input)
+        }
+    }
+    machine borrowed_result(index: i32, kind: i32, offset: i32) {
+        self.result_view_sources[index] = OmegaReturnedViewSource::Input(offset);
+        transition true { true -> retain_result(index, kind) }
+    }
+    machine image_result(index: i32, kind: i32, input: i32) {
+        self.result_view_sources[index] = OmegaReturnedViewSource::Image;
+        transition input == -1 {
             true -> retain_result(index, kind)
             _ -> unsupported(self.parser.machine_items[owner].start)
         }
