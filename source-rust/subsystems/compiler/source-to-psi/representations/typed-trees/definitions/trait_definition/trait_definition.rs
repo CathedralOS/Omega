@@ -4,7 +4,7 @@ mod record_values;
 pub use record_values::{NamedRecordSelection, StaticRecordTarget};
 mod supply;
 pub use supply::Supply;
-#[path = "trait_definition/applications/applications.rs"]
+#[path = "applications/applications.rs"]
 pub(crate) mod applications;
 
 pub(crate) use applications::RetainedTraitApplicationFrame;

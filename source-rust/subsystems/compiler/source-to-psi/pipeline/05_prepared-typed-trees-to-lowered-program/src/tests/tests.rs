@@ -4721,9 +4721,9 @@ fn a_scalar_match_evaluates_its_subject_once_and_tests_each_value_in_authored_or
     assert!(matches!(join.terminator, Terminator::Return { value, .. } if value == result.id));
 }
 
-#[path = "tests/affine_sharing.rs"]
+#[path = "affine_sharing.rs"]
 mod affine_sharing;
-#[path = "tests/array_views.rs"]
+#[path = "array_views.rs"]
 mod array_views;
 
 #[test]
