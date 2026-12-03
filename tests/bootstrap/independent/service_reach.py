@@ -189,6 +189,11 @@ def provider_cases():
     binding = slot + b' = ' + target + b';'
     selected_map = header + b'\n' + binding + b'\n}'
     yield trial('named-provider', wrapper=selected_map)
+    # A large file can still fit in the pooled syntax tables. The selected
+    # provider and a syntax error after it must keep their usual behavior.
+    padded = selected_map + b' ' * 262144
+    yield trial('large-file-named-provider', wrapper=padded)
+    yield trial('large-file-late-error', wrapper=padded + b'machine (', outcome=(1, 4, b'('))
     yield trial('named-provider-caller', app=b'use {stdlib}/process_exit.omg; machine main()->u8 {'
                 b'|process_exit|::NativeProcessExit::exit_process(253);}',
                 wrapper=selected_map, outcome=(2, 4, b'NativeProcessExit satisfies'))
@@ -213,6 +218,12 @@ def provider_cases():
     yield trial('mixed-duplicate-binding', wrapper=provider.replace(b'    machine exit_process',
                 binding + b'\n    machine exit_process'), outcome=(1, 4, b'NativeProcessExit satisfies'))
     yield trial('unselected-provider')
+    yield trial('generic-inline-provider', wrapper=provider.replace(
+        b'machine exit_process(', b'machine exit_process<const Count: u64>('),
+        outcome=(2, 4, b'Count'))
+    yield trial('duplicate-inline-binder', wrapper=provider.replace(
+        b'machine exit_process(', b'machine exit_process<const Count: u64, const Count: u64>('),
+        outcome=(1, 4, b'Count'))
     yield trial('forwarded-name', wrapper=provider.replace(b'return_code', b'status'))
     body = b'{|process_exit|::ProcessExit::exit_process(253);}'
     yield trial('provider-does-not-install', marker.replace(b'{42}', body), (2, 1, b'boundary trait ProcessExit'))
@@ -389,6 +400,8 @@ def rooted_application_cases():
             position = wire[-length:].index(fallback if entry_unit else build)
         return name, wire, b'\0' + struct.pack('<II', 2, position)
 
+    yield trial('literal-in-service-position', config.replace(b'|process_exit|::ProcessExit,', b'4096,'))
+    yield trial('literal-in-provider-position', config.replace(b'|main_file|::NativeProcessExit>', b'true>'))
     yield trial('build-bound-entry', outcome=42)
     yield trial('build-entry-without-selection', config.replace(selection, b''), outcome=42)
     yield trial('build-selection-grants-no-domain', entry=effect, outcome='service')

@@ -68,11 +68,22 @@ impl crate::Bindings for AtEntry<'_, '_> {
         &mut self,
         subject: &semantic_vocabulary::ProjectedClauseInput,
     ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        if let Some(fixed) = subject.static_subject() {
+            return self.identity_input(&fixed).map(Into::into);
+        }
         let root = self.whole_input(subject.root)?;
         Ok(semantic_vocabulary::ProjectedClauseInput {
             root,
             path: subject.path.clone(),
         })
+    }
+
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        self.input_place(subject.root(), subject.path())?;
+        Ok(subject.clone())
     }
 
     /// Entry propositions can name only projections whose scalar sources

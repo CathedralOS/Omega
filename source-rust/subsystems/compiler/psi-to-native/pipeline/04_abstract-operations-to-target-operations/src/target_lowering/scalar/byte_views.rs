@@ -279,20 +279,21 @@ pub(crate) fn lower_byte_observation_with_lengths(
             result,
             source,
             ..
-        } => (*psi_operation, *result, *source),
+        } => (*psi_operation, *result, source),
         _ => return Ok(false),
     };
     let invalid = || super::descriptor_operands::refusal(function, &operation);
-    let (view, _) = resolve_byte_view(
+    let (selected, indices) = super::descriptor_operands::descriptor_projection(
         function,
         structural_types,
-        parameters,
         backings,
-        values,
-        lengths,
         source,
-        &mut Vec::new(),
     )?;
+    if !structural_types.get(selected).is_some_and(|row| {
+        row.shape.is_borrowed_byte_carrier() || row.shape.is_bounded_owned_byte_sequence()
+    }) {
+        return Err(invalid());
+    }
     let Some(scalar_type) = result.scalar_type.as_integer() else {
         return Err(invalid());
     };
@@ -315,21 +316,15 @@ pub(crate) fn lower_byte_observation_with_lengths(
             };
             if index_type.sign() != IntegerSign::Unsigned
                 || index_type.bits() != Some(64)
-                || !observes_measured_length(
-                    values,
-                    lengths,
-                    *length,
-                    &StructuralArgument::whole(source, StructuralAccess::SharedBorrow),
-                    true,
-                )
+                || !observes_measured_length(values, lengths, *length, source, true)
             {
                 return Err(invalid());
             }
             TargetIntegerExpression::ByteSequenceRead {
                 psi_operation,
                 source_value: result.value,
-                source,
-                view: Box::new(view),
+                source: source.clone(),
+                indices,
                 index: Box::new(index_value.clone().into_expression(*index)),
                 length: *length,
                 obligation: *obligation,

@@ -4615,15 +4615,16 @@ public machine psi_exec_init_host(
 
 // Execute one step of `m`, intercepting `HOST_SVC_*` calls before `exec_one_step`.
 public machine psi_exec_step_or_host(m: @PsiModule, st: @mutable PsiExecState) -> PsiHostStep terminates? {
+    let cur_steps: u64 = st.steps;
     transition {
         st.frame_depth == 0 -> PsiHostStep { status: PSI_OUTCOME_FAULTED, exit_code: 0, frame: 0, oidx: 0, cid: 0 },
-        st.steps >= st.work_budget -> PsiHostStep { status: PSI_OUTCOME_PAUSED, exit_code: 0, frame: 0, oidx: 0, cid: 0 },
-        st.frame_depth <= 1024 -> run_step(m, st),
+        cur_steps >= st.work_budget || cur_steps >= 18446744073709551615u64 -> PsiHostStep { status: PSI_OUTCOME_PAUSED, exit_code: 0, frame: 0, oidx: 0, cid: 0 },
+        st.frame_depth <= 1024 -> run_step(m, st, cur_steps),
         _ -> PsiHostStep { status: PSI_OUTCOME_FAULTED, exit_code: 0, frame: 0, oidx: 0, cid: 0 }
     }
-    machine run_step(m: @PsiModule, st: @mutable PsiExecState) -> PsiHostStep
-    requires st.frame_depth >= 1, st.frame_depth <= 1024 terminates? {
-        st.steps = st.steps + 1;
+    machine run_step(m: @PsiModule, st: @mutable PsiExecState, cur_steps: u64) -> PsiHostStep
+    requires st.frame_depth >= 1, st.frame_depth <= 1024, cur_steps < 18446744073709551615u64 terminates? {
+        st.steps = cur_steps + 1;
         let f: u64 = st.frame_depth - 1;
         let bslot: u64 = st.frame_blk[f];
         let pc: u64 = st.frame_pc[f];

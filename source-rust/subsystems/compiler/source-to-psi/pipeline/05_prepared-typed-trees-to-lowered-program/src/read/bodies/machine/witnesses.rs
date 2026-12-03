@@ -173,13 +173,23 @@ impl<'t> Program<'t> {
             // or enclosing conformance to a closed requirement application).
             // Bidirectional substitution enforces a 1-to-1 renaming before we
             // compare the rest of the contract.
-            let expected_free = self.closed_requirement_lifetimes(expected_source.symbol);
+            let mut expected_free = self.closed_requirement_lifetimes(expected_source.symbol);
+            for identity in self.signature_parameter_lifetimes(&expected) {
+                if !expected_free.contains(&identity) {
+                    expected_free.push(identity);
+                }
+            }
             let mut declared_free = self.closed_requirement_lifetimes(declared.symbol);
             if let Some(conformance) = self.witness_conformance {
                 for identity in self.machine_lifetimes(conformance) {
                     if !declared_free.contains(&identity) {
                         declared_free.push(identity);
                     }
+                }
+            }
+            for identity in self.signature_parameter_lifetimes(&signature) {
+                if !declared_free.contains(&identity) {
+                    declared_free.push(identity);
                 }
             }
             if expected != signature

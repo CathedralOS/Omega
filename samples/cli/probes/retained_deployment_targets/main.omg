@@ -33,9 +33,9 @@ ReservedUnused satisfies Unused {
         transition { _ -> 23 }
     }
 }
-machine helper_cycle(helper: @Helper) -> u32 {
+machine helper_cycle(helper: @Helper) -> u32 terminates? {
     transition { _ -> step(helper) }
-    machine step(helper: @Helper) -> u32 {
+    machine step(helper: @Helper) -> u32 terminates? {
         transition { _ -> step(helper) }
     }
 }

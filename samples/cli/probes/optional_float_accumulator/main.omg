@@ -29,10 +29,10 @@ machine term(n: i32) -> |option|::Optional<f64> {
     }
 }
 
-machine optional_float_accumulator() crashes? Trap {
+machine optional_float_accumulator() crashes? Trap terminates? {
     transition { _ -> fold(1, 0.0) }
 
-    machine fold(n: i32, sum: f64) {
+    machine fold(n: i32, sum: f64) crashes? Trap terminates? {
         let t: |option|::Optional<f64> = term(n);
         transition t {
             |option|::Optional::Some { value } -> step(n, sum, value),
@@ -41,14 +41,14 @@ machine optional_float_accumulator() crashes? Trap {
     }
 
     // n <= 8 dominates the increment, so `n + 1` stays provably in range.
-    machine step(n: i32, sum: f64, value: f64) {
+    machine step(n: i32, sum: f64, value: f64) crashes? Trap terminates? {
         transition n <= 8 {
             true -> fold(n + 1, sum + value),
             _ -> failed()
         }
     }
 
-    machine judge(sum: f64) {
+    machine judge(sum: f64) crashes? Trap {
         transition sum > 2.71 && sum < 2.72 {
             true -> passed(),
             _ -> failed()

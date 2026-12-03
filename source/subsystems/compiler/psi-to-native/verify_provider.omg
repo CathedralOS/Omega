@@ -126,3 +126,7 @@ public machine verify_provider_admission(req: @ProviderAdmissionReq) -> Provider
         }
     }
 }
+
+public machine verify_provider_admission_code(req: @ProviderAdmissionReq) -> u8 terminates? {
+    verify_provider_admission(req).err_code
+}

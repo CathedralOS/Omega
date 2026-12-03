@@ -267,7 +267,7 @@ fn prepare_site(
     captures: &mut crate::source_state::NamedConformanceCaptureIndex,
     conditional: bool,
 ) -> Result<(), Vec<Diagnostic>> {
-    let served = named_conformances::serve(program, holder, site, captures)
+    let served = named_conformances::serve(program, holder, site, captures, generated)
         .and_then(|handled| {
             if handled {
                 Ok(())

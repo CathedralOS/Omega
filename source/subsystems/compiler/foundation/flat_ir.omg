@@ -41,7 +41,7 @@ use program.omg as arena;
 public const MAX_PLACES: u64 = 128;
 public const MAX_VALS: u64 = 1024;
 public const MAX_INSTS: u64 = 1024;
-public const MAX_BLOCKS: u64 = 256;
+public const MAX_BLOCKS: u64 = 512;
 public const MAX_CALL_ARGS: u64 = 512;
 public const PLACE_BUCKET_CAP: u64 = 256;
 
@@ -1342,8 +1342,8 @@ public data FlatIR {
     // Compact 16-entry suspension crossing table (~320 B, O(1) reset):
     crossings: [SuspensionCrossing; 16];
     crossing_count: u8;
-    blocks: [Block; 256]; // :IrSentinelZero — live entries 1..=block_count.
-    block_count: u64;     // Always <= 255.
+    blocks: [Block; 512]; // :IrSentinelZero — live entries 1..=block_count.
+    block_count: u64;     // Always <= 511.
     cur_blk: u64;         // Active BlockId being appended to (0 if closed).
     cur_blk_start: u64;   // First InstId of cur_blk (ir.inst_count + 1 when opened).
     call_args: [u64; 512];     // :IrSentinelZero — ValIds passed to OP_CALL / OP_MAKE_CASE (1..=call_arg_count).
@@ -1667,13 +1667,13 @@ public machine push_place_sized(ir: @mutable FlatIR, p: Place, byte_size: u64, a
     let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
     let eff_al: u64 = match align == 0 { true -> 1, _ -> align };
     let fb: u64 = ir.frame_bytes;
-    transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots && fb <= 4194304 && eff_sz <= 4194304 && eff_al <= 64 {
+    transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots && fb <= 16777216 && eff_sz <= 16777216 && eff_al <= 64 {
         true -> check_frame(ir, p, stored_fc, cslots, align_up(fb + eff_sz, eff_al), err_pos),
         _ -> fail_p(ir, err_pos)
     }
     machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, cslots: u64, end_off: u64, err_pos: u64) -> u64
     requires ir.place_count < 127, ir.check_slots < 127, cslots <= 127, ir.check_slots <= 127 - cslots terminates? {
-        transition end_off > 0 && end_off <= 4194304 {
+        transition end_off > 0 && end_off <= 16777216 {
             true -> write_p(ir, p, fc, cslots, end_off),
             _ -> fail_p(ir, err_pos)
         }
@@ -1715,13 +1715,13 @@ public machine push_place_sized_anon(ir: @mutable FlatIR, p: Place, byte_size: u
     let eff_sz: u64 = match byte_size == 0 { true -> 1, _ -> byte_size };
     let eff_al: u64 = match align == 0 { true -> 1, _ -> align };
     let fb: u64 = ir.frame_bytes;
-    transition ir.place_count < 127 && ir.check_slots < 127 && fb <= 4194304 && eff_sz <= 4194304 && eff_al <= 64 {
+    transition ir.place_count < 127 && ir.check_slots < 127 && fb <= 16777216 && eff_sz <= 16777216 && eff_al <= 64 {
         true -> check_frame(ir, p, stored_fc, align_up(fb + eff_sz, eff_al), err_pos),
         _ -> fail_p(ir, err_pos)
     }
     machine check_frame(ir: @mutable FlatIR, p: Place, fc: u64, end_off: u64, err_pos: u64) -> u64
     requires ir.place_count < 127, ir.check_slots < 127 terminates? {
-        transition end_off > 0 && end_off <= 4194304 {
+        transition end_off > 0 && end_off <= 16777216 {
             true -> write_p(ir, p, fc, end_off),
             _ -> fail_p(ir, err_pos)
         }
@@ -1924,12 +1924,12 @@ public machine push_crossing(ir: @mutable FlatIR, c: SuspensionCrossing) -> u64 
 }
 
 public machine push_block(ir: @mutable FlatIR, b: Block, err_pos: u64) -> u64 terminates? {
-    transition ir.block_count < 255 {
+    transition ir.block_count < 511 {
         true -> write_b(ir, b),
         _ -> fail_b(ir, err_pos)
     }
     machine write_b(ir: @mutable FlatIR, b: Block) -> u64
-    requires ir.block_count < 255 terminates? {
+    requires ir.block_count < 511 terminates? {
         let next: u64 = ir.block_count + 1;
         ir.blocks[next] = b;
         ir.block_count = next;
@@ -2008,12 +2008,12 @@ public machine open_block(ir: @mutable FlatIR, pos: u64) -> u64 terminates? {
 public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> bool terminates? {
     let bid: u64 = ir.cur_blk;
     let first: u64 = ir.cur_blk_start;
-    transition bid > 0 && bid <= ir.block_count && bid < 256 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 1024 {
+    transition bid > 0 && bid <= ir.block_count && bid < 512 && term_inst >= first && term_inst <= ir.inst_count && term_inst < 1024 {
         true -> commit(ir, bid, first, term_inst),
         _ -> fail_ir(ir, pos)
     }
     machine commit(ir: @mutable FlatIR, bid: u64, first: u64, term_inst: u64) -> bool
-    requires bid < 256, term_inst >= first, term_inst < 1024 terminates? {
+    requires bid < 512, term_inst >= first, term_inst < 1024 terminates? {
         ir.blocks[bid] = Block { first_inst: first, inst_count: term_inst - first + 1, term_inst: term_inst };
         ir.cur_blk = 0;
         ir.cur_blk_start = 0;
@@ -2022,7 +2022,7 @@ public machine close_block(ir: @mutable FlatIR, term_inst: u64, pos: u64) -> boo
 }
 
 public machine patch_jump(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
-    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 256 {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 512 {
         true -> write_j(ir, inst_id, target_blk),
         _ -> false
     }
@@ -2034,7 +2034,7 @@ public machine patch_jump(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) ->
 }
 
 public machine patch_branch_true(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
-    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 256 {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 512 {
         true -> write_bt(ir, inst_id, target_blk),
         _ -> false
     }
@@ -2046,7 +2046,7 @@ public machine patch_branch_true(ir: @mutable FlatIR, inst_id: u64, target_blk: 
 }
 
 public machine patch_branch_false(ir: @mutable FlatIR, inst_id: u64, target_blk: u64) -> bool terminates? {
-    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 256 {
+    transition inst_id > 0 && inst_id <= ir.inst_count && inst_id < 1024 && target_blk > 0 && target_blk < 512 {
         true -> write_bf(ir, inst_id, target_blk),
         _ -> false
     }

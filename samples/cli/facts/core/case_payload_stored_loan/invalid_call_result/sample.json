@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "receives `backing` as both mutable and read-only"
+    "receives `@backing` as both mutable and read-only"
   ]
 }

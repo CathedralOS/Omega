@@ -44,9 +44,23 @@ def cases():
                                   0, b"main", paths=paths)
         return data, rows
 
+    # The contextual [copy] property also works as an ordinary file alias.
+    copied = b"public data Pair [copy] { value:u8; } public machine score()->u8{let p:Pair=Pair {value:42};p.value}"
+    for name, selected in [("copy-stem", b"use copy.omg;"), ("copy-alias", b"use copy.omg as copy;")]:
+        caller = selected + b"machine main()->u8{|copy|::score()}"
+        yield name, packet([caller, copied], ["main.omg", "copy.omg"])[0], 42
+
     yield from data_lifetime_cases(packet)
     yield from trait_static_parameter_cases(packet)
+    yield from callback_destination_cases(packet)
     yield from invokes_cases(packet)
+
+    # Retaining an access policy cannot authorize an ordinary scalar conversion.
+    unissued = (b"domain i64::Handle requires self != -1 access Private; "
+                b"machine main()->i64 in Handle {42 as +Handle}")
+    wire, rows = packet([unissued], ["main.omg"])
+    yield "domain-policy-unissued", wire, struct.pack("<BII", 0, 2, rows[0][1])
+
     yield from quoted_byte_cases(packet)
 
     # A callee in another file owns its parameter's element type and count.
@@ -1158,6 +1172,29 @@ def predicate_transition_cases(encode):
             status, spelling = expected
             expected = struct.pack("<BII", 0, status, rows[0][1] + source.index(spelling))
         yield name, request, expected
+
+
+def callback_destination_cases(packet):
+    # The entry never calls the registrar. The checker still validates each
+    # destination before it can report the unimplemented native realization.
+    registrar = b"boundary trait Registrar { machine install<const Selected: Handler::run>(value:u8, native callback entry from Selected) reaches none; }"
+    main = b"machine main()->u8{42}"
+    handler = b" boundary trait Handler {machine run() reaches none;}"
+    ordinary = b"machine install(native callback entry from Selected){}"
+    for label, source, code, at in [
+        ("native-callback-needs-realization", registrar, 2, b"install"),
+        ("native-callback-unbound", registrar.replace(b"from Selected", b"from Missing"), 1, b"Missing"),
+        ("native-callback-type-binder", registrar.replace(b"const Selected: Handler::run", b"Selected"), 1, b"Selected)"),
+        ("native-callback-duplicate-name", registrar.replace(b"from Selected)", b"from Selected, native callback entry from Selected)"), 1, b"entry from Selected)"),
+        ("native-callback-other-requirement-binder", registrar.replace(b"const Selected", b"const Other").replace(
+            b"reaches none;", b"reaches none; machine another<const Selected: Handler::run>();"), 1, b"Selected)"),
+        ("native-callback-absent-from", registrar.replace(b"from Selected", b"Selected"), 1, b"Selected)"),
+        ("native-callback-in-plain-trait", registrar.replace(b"boundary trait", b"trait"), 1, b"callback"),
+        ("native-callback-in-machine", ordinary, 1, b"callback"),
+    ]:
+        source += handler
+        request, rows = packet([main, source], ["main.omg", "registrar.omg"])
+        yield label, request, struct.pack("<BII", 0, code, rows[1][1] + source.index(at))
 
 
 def trait_static_parameter_cases(packet):

@@ -1192,15 +1192,13 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         .iter()
         .map(|_| std::sync::Mutex::new(None))
         .collect();
-    let next = std::sync::atomic::AtomicUsize::new(0);
+    let directories: Vec<&Path> = projects.iter().map(|p| p.directory.as_path()).collect();
+    let schedule = NestedSchedule::new(&directories);
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    let Some(proj) = projects.get(index) else {
-                        break;
-                    };
+                while let Some(index) = schedule.claim() {
+                    let proj = &projects[index];
                     let outcome = verify_sample_in_mode(
                         cli,
                         proj,
@@ -1216,6 +1214,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                         ),
                     }
                     *results[index].lock().expect("sample result") = Some(outcome);
+                    schedule.finish(index);
                 }
             });
         }
@@ -1279,9 +1278,102 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     }
 }
 
+/// Hands out sample indices to gate workers, in order, without ever running
+/// two samples at once when one's directory contains the other's. Samples
+/// run in place: a nested sample's run writes its `omega.lock` and `build/`
+/// inside its ancestor's source tree, which the ancestor's immutable source
+/// capture would otherwise observe changing mid-snapshot.
+struct NestedSchedule<'a> {
+    directories: &'a [&'a Path],
+    state: std::sync::Mutex<ScheduleState>,
+    changed: std::sync::Condvar,
+}
+
+struct ScheduleState {
+    claimed: Vec<bool>,
+    running: Vec<usize>,
+}
+
+impl<'a> NestedSchedule<'a> {
+    fn new(directories: &'a [&'a Path]) -> Self {
+        Self {
+            directories,
+            state: std::sync::Mutex::new(ScheduleState {
+                claimed: vec![false; directories.len()],
+                running: Vec::new(),
+            }),
+            changed: std::sync::Condvar::new(),
+        }
+    }
+
+    fn nested(&self, left: usize, right: usize) -> bool {
+        let (left, right) = (self.directories[left], self.directories[right]);
+        left.starts_with(right) || right.starts_with(left)
+    }
+
+    /// The first unclaimed sample that nests with no running sample, waiting
+    /// while every unclaimed sample nests with one; `None` once all are
+    /// claimed.
+    fn claim(&self) -> Option<usize> {
+        let mut state = self.state.lock().expect("sample schedule");
+        loop {
+            let mut any_unclaimed = false;
+            let ready = (0..self.directories.len()).find(|&index| {
+                if state.claimed[index] {
+                    return false;
+                }
+                any_unclaimed = true;
+                !state
+                    .running
+                    .iter()
+                    .any(|&running| self.nested(index, running))
+            });
+            if let Some(index) = ready {
+                state.claimed[index] = true;
+                state.running.push(index);
+                return Some(index);
+            }
+            if !any_unclaimed {
+                return None;
+            }
+            state = self.changed.wait(state).expect("sample schedule");
+        }
+    }
+
+    fn finish(&self, index: usize) {
+        let mut state = self.state.lock().expect("sample schedule");
+        state.running.retain(|&running| running != index);
+        drop(state);
+        self.changed.notify_all();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gate_never_runs_a_sample_beside_one_nested_in_it() {
+        let paths = [
+            PathBuf::from("/s/parent"),
+            PathBuf::from("/s/parent/dependency"),
+            PathBuf::from("/s/other"),
+            PathBuf::from("/s/parent_sibling"),
+        ];
+        let directories: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let schedule = NestedSchedule::new(&directories);
+        assert_eq!(schedule.claim(), Some(0));
+        // `parent/dependency` waits for `parent`; unrelated and
+        // prefix-sharing siblings do not.
+        assert_eq!(schedule.claim(), Some(2));
+        assert_eq!(schedule.claim(), Some(3));
+        schedule.finish(0);
+        assert_eq!(schedule.claim(), Some(1));
+        schedule.finish(1);
+        schedule.finish(2);
+        schedule.finish(3);
+        assert_eq!(schedule.claim(), None);
+    }
 
     #[cfg(unix)]
     #[test]

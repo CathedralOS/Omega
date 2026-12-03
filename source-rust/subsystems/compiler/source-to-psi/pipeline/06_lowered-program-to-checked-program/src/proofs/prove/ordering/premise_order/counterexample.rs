@@ -8,16 +8,13 @@
 //! `n <= 2 * j` implying `i <= j`) never receives a spurious counterexample.
 
 use super::super::super::Prover;
+use crate::known::ValueRows;
 use bignum::BigInt;
 use semantic_vocabulary::{
-    IntegerCarrier, IntegerMathLiteral, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue,
-    Proposition, ScalarTerm, ScalarType, ValueId,
+    IntegerCarrier, IntegerMathLiteral, IntegerMathTerm, IntegerType, IntegerValue, Proposition,
+    ScalarTerm, ScalarType, ValueId,
 };
 use terminal_semantics::inhabitation::{known_predicate_with, known_scalar_value_with};
-
-/// Maximum difference-constraint graph size solved for a counterexample.
-const MAX_COUNTEREXAMPLE_NODES: usize = 512;
-const MAX_COUNTEREXAMPLE_EDGES: usize = 4_096;
 
 /// One integer subject named by a counterexample assignment.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,7 +50,6 @@ struct OrderAtom {
     relation: AtomRelation,
 }
 
-#[derive(Clone)]
 struct Edge {
     from: usize,
     to: usize,
@@ -77,73 +73,6 @@ fn big_int_from_integer_value(value: IntegerValue) -> BigInt {
             if n < 0 { magnitude.negate() } else { magnitude }
         }
     }
-}
-
-fn big_int_pow2(shift: usize) -> BigInt {
-    let mut result = BigInt::from_u64(1);
-    let mut base = BigInt::from_u64(2);
-    let mut exp = shift;
-    while exp > 0 {
-        if exp & 1 == 1 {
-            result = result.mul(&base);
-        }
-        exp >>= 1;
-        if exp > 0 {
-            base = base.mul(&base);
-        }
-    }
-    result
-}
-
-fn carrier_bounds(ty: IntegerType) -> Option<(BigInt, BigInt)> {
-    if ty.carrier() != IntegerCarrier::Fixed || ty.is_address() {
-        return None;
-    }
-    let bits = ty.bits()?;
-    if bits == 0 || bits > 4096 {
-        return None;
-    }
-    let one = BigInt::from_u64(1);
-    match ty.sign() {
-        IntegerSign::Unsigned => {
-            let max = big_int_pow2(bits as usize).sub(&one);
-            Some((BigInt::zero(), max))
-        }
-        IntegerSign::Signed => {
-            let half = big_int_pow2((bits - 1) as usize);
-            let min = half.negate();
-            let max = half.sub(&one);
-            Some((min, max))
-        }
-    }
-}
-
-fn integer_value_from_big_int(ty: IntegerType, value: &BigInt) -> Option<IntegerValue> {
-    let (min, max) = carrier_bounds(ty)?;
-    if value < &min || value > &max {
-        return None;
-    }
-    let magnitude = value.abs().to_u128()?;
-    let candidate = match ty.sign() {
-        IntegerSign::Unsigned => {
-            if value.is_negative() {
-                return None;
-            }
-            IntegerValue::Unsigned(magnitude)
-        }
-        IntegerSign::Signed => {
-            if value.is_negative() {
-                if magnitude == (1u128 << 127) {
-                    IntegerValue::Signed(i128::MIN)
-                } else {
-                    IntegerValue::Signed(-i128::try_from(magnitude).ok()?)
-                }
-            } else {
-                IntegerValue::Signed(i128::try_from(magnitude).ok()?)
-            }
-        }
-    };
-    Some(candidate)
 }
 
 fn fixed_non_address(ty: IntegerType) -> Option<IntegerType> {
@@ -343,43 +272,51 @@ pub(in crate::proofs::prove) fn floor_allows_closed_comparison(goal: &Propositio
 struct Graph {
     /// Node `0` is the constant zero. Nodes `1..` index into `subjects[node - 1]`.
     subjects: Vec<(CounterexampleSubject, IntegerType)>,
+    value_nodes: ValueRows<Option<usize>>,
     edges: Vec<Edge>,
 }
 
 impl Graph {
-    fn new() -> Self {
+    fn new(value_nodes: ValueRows<Option<usize>>) -> Self {
         Self {
             subjects: Vec::new(),
+            value_nodes,
             edges: Vec::new(),
         }
     }
 
     fn node(&mut self, subject: &(CounterexampleSubject, IntegerType)) -> Option<usize> {
-        if let Some(position) = self
-            .subjects
-            .iter()
-            .position(|(existing, _)| existing == &subject.0)
-        {
-            return Some(position + 1);
+        let existing = match &subject.0 {
+            CounterexampleSubject::Value(id) => *self.value_nodes.get(*id)?,
+            CounterexampleSubject::Read(_) => self
+                .subjects
+                .iter()
+                .position(|(key, _)| key == &subject.0)
+                .map(|i| i + 1),
+        };
+        if let Some(node) = existing {
+            return (self.subjects[node - 1].1 == subject.1).then_some(node);
         }
-        if self.subjects.len() + 1 >= MAX_COUNTEREXAMPLE_NODES {
-            return None;
-        }
-        let (min, max) = carrier_bounds(subject.1)?;
-        self.subjects.push(subject.clone());
-        let id = self.subjects.len();
-        // `min <= x` <=> `0 - x <= -min`, `x <= max` <=> `x - 0 <= max`.
-        self.push_edge(id, 0, min.negate())?;
-        self.push_edge(0, id, max)?;
-        Some(id)
-    }
 
-    fn push_edge(&mut self, from: usize, to: usize, weight: BigInt) -> Option<()> {
-        if self.edges.len() >= MAX_COUNTEREXAMPLE_EDGES {
-            return None;
+        let ty = fixed_non_address(subject.1)?;
+        let (min, max) = (ty.minimum_big()?, ty.maximum_big()?);
+        let id = self.subjects.len() + 1;
+        if let CounterexampleSubject::Value(value) = subject.0 {
+            *self.value_nodes.get_mut(value)? = Some(id);
         }
-        self.edges.push(Edge { from, to, weight });
-        Some(())
+        self.subjects.push(subject.clone());
+        // `min <= x` means `0 - x <= -min`, and `x <= max` means `x - 0 <= max`.
+        self.edges.push(Edge {
+            from: id,
+            to: 0,
+            weight: min.negate(),
+        });
+        self.edges.push(Edge {
+            from: 0,
+            to: id,
+            weight: max,
+        });
+        Some(id)
     }
 
     fn add_le(&mut self, left: &OrderTerm, right: &OrderTerm, strict: bool) -> Option<()> {
@@ -396,7 +333,12 @@ impl Graph {
         if strict {
             weight = weight.sub(&BigInt::from_u64(1));
         }
-        self.push_edge(v, u, weight)
+        self.edges.push(Edge {
+            from: v,
+            to: u,
+            weight,
+        });
+        Some(())
     }
 
     fn add_atom(&mut self, atom: &OrderAtom) -> Option<()> {
@@ -409,6 +351,27 @@ impl Graph {
             }
             AtomRelation::NotEqual => None,
         }
+    }
+
+    fn violate(&mut self, goal: &OrderAtom) -> Option<Vec<BigInt>> {
+        match goal.relation {
+            AtomRelation::LessOrEqual => self.add_le(&goal.right, &goal.left, true)?,
+            AtomRelation::LessThan => self.add_le(&goal.right, &goal.left, false)?,
+            AtomRelation::NotEqual => {
+                self.add_le(&goal.left, &goal.right, false)?;
+                self.add_le(&goal.right, &goal.left, false)?;
+            }
+            AtomRelation::Equal => {
+                self.add_le(&goal.left, &goal.right, true)?;
+                if let Some(solution) = self.solve() {
+                    return Some(solution);
+                }
+                // Only the final strict comparison changes for the other orientation.
+                self.edges.pop()?;
+                self.add_le(&goal.right, &goal.left, true)?;
+            }
+        }
+        self.solve()
     }
 
     /// Bellman-Ford shortest paths from a super-source at 0, shifted so `dist[0] == 0`.
@@ -481,7 +444,7 @@ fn eval_math_term(
             if shift > 4096 {
                 return None;
             }
-            Some(v.mul(&big_int_pow2(shift)))
+            Some(v.shl_bits(shift))
         }
         IntegerMathTerm::Quotient(l, r) => {
             let lv = eval_math_term(l, lookup_value, lookup_read)?;
@@ -655,67 +618,24 @@ impl Prover<'_> {
     /// and violating `goal`.
     pub(crate) fn order_counterexample(&self, goal: &Proposition) -> Option<OrderCounterexample> {
         let goal_atom = parse_atom(goal, true)?;
-        let mut base = Graph::new();
+        let mut graph = Graph::new(self.definitions.like(None));
         // Register the goal's own subjects first so they have deterministic
         // positions and carrier bounds even when no premise mentions them.
         if let Some(subject) = &goal_atom.left.subject {
-            base.node(subject)?;
+            graph.node(subject)?;
         }
         if let Some(subject) = &goal_atom.right.subject {
-            base.node(subject)?;
+            graph.node(subject)?;
         }
         let mut order_fact_positions = Vec::new();
         for (index, fact) in self.facts.iter().enumerate() {
             if let Some(atom) = parse_atom(fact.proposition(), false) {
-                base.add_atom(&atom)?;
+                graph.add_atom(&atom)?;
                 order_fact_positions.push(index);
             }
         }
-        let dist = match goal_atom.relation {
-            AtomRelation::LessOrEqual => {
-                let mut g = Graph {
-                    subjects: base.subjects.clone(),
-                    edges: base.edges.clone(),
-                };
-                g.add_le(&goal_atom.right, &goal_atom.left, true)?;
-                g.solve()?
-            }
-            AtomRelation::LessThan => {
-                let mut g = Graph {
-                    subjects: base.subjects.clone(),
-                    edges: base.edges.clone(),
-                };
-                g.add_le(&goal_atom.right, &goal_atom.left, false)?;
-                g.solve()?
-            }
-            AtomRelation::NotEqual => {
-                let mut g = Graph {
-                    subjects: base.subjects.clone(),
-                    edges: base.edges.clone(),
-                };
-                g.add_le(&goal_atom.left, &goal_atom.right, false)?;
-                g.add_le(&goal_atom.right, &goal_atom.left, false)?;
-                g.solve()?
-            }
-            AtomRelation::Equal => {
-                let mut first = Graph {
-                    subjects: base.subjects.clone(),
-                    edges: base.edges.clone(),
-                };
-                first.add_le(&goal_atom.left, &goal_atom.right, true)?;
-                if let Some(solution) = first.solve() {
-                    solution
-                } else {
-                    let mut second = Graph {
-                        subjects: base.subjects.clone(),
-                        edges: base.edges.clone(),
-                    };
-                    second.add_le(&goal_atom.right, &goal_atom.left, true)?;
-                    second.solve()?
-                }
-            }
-        };
-        let subjects = base.subjects;
+        let dist = graph.violate(&goal_atom)?;
+        let subjects = graph.subjects;
         // Build concrete scalar and BigInt assignments, then evaluate derived
         // definitions (such as `2 * i` or Boolean guard results) in definition
         // order so non-order premises can be checked faithfully.
@@ -729,7 +649,7 @@ impl Prover<'_> {
                     if let Some(slot) = big_values.get_mut(*id) {
                         *slot = Some(value.clone());
                     }
-                    if let Some(integer) = integer_value_from_big_int(*ty, value)
+                    if let Some(integer) = ty.compact_literal(value)
                         && let Some(slot) = scalar_values.get_mut(*id)
                     {
                         *slot = Some((ScalarType::Integer(*ty), integer));
@@ -780,7 +700,8 @@ impl Prover<'_> {
                     }
                     if let Some(integer) = scalar_type
                         .as_integer()
-                        .and_then(|ty| integer_value_from_big_int(ty, &val))
+                        .and_then(fixed_non_address)
+                        .and_then(|ty| ty.compact_literal(&val))
                         && let Some(slot) = scalar_values.get_mut(*id)
                         && slot.is_none()
                     {
@@ -814,8 +735,14 @@ impl Prover<'_> {
         if eval_proposition(goal, &lookup_scalar, &lookup_value, &lookup_read) != Some(false) {
             return None;
         }
-        // Compute the subjects connected to the goal through any premise or axiom
-        // so we verify every non-order premise touching the goal's variables.
+        // Even an unrelated premise can make the path impossible. Only report
+        // a witness after the same assignment satisfies every assumption and axiom.
+        if !self.assumptions.iter().chain(self.axioms).all(|premise| {
+            eval_proposition(premise, &lookup_scalar, &lookup_value, &lookup_read) == Some(true)
+        }) {
+            return None;
+        }
+        // Show the checked values connected to the goal.
         let mut connected_values = Vec::new();
         let mut connected_reads = Vec::new();
         for endpoint in [&goal_atom.left, &goal_atom.right] {
@@ -851,26 +778,6 @@ impl Prover<'_> {
             }
             if connected_values.len() + connected_reads.len() == before {
                 break;
-            }
-        }
-        // Validate every assumption and axiom in scope. Any premise that
-        // evaluates to false (such as `2 * i <= n`), or any non-order premise
-        // touching the goal's connected component that cannot be confirmed true,
-        // disqualifies this candidate counterexample.
-        for proposition in self.assumptions.iter().chain(self.axioms) {
-            match eval_proposition(proposition, &lookup_scalar, &lookup_value, &lookup_read) {
-                Some(true) => {}
-                Some(false) => return None,
-                None => {
-                    if parse_atom(proposition, false).is_some() {
-                        continue;
-                    }
-                    if proposition_mentions_any_value(proposition, &connected_values)
-                        || proposition_mentions_any_read(proposition, &connected_reads)
-                    {
-                        return None;
-                    }
-                }
             }
         }
         // Keep only subjects connected to the goal, excluding internal values

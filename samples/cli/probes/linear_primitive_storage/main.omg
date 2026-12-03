@@ -18,7 +18,7 @@ machine update(receipt: Receipt) crashes? Trap {
         }
     }
     machine complete(receipt: Receipt) { |drop|::drop(receipt); }
-    machine bad(receipt: Receipt) { |drop|::drop(receipt); crash Trap; }
+    machine bad(receipt: Receipt) crashes Trap { |drop|::drop(receipt); crash Trap; }
 }
 machine main() crashes? Trap {
     let receipt: Receipt = Receipt { code: 11 };

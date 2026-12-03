@@ -421,6 +421,7 @@ impl AtCall<'_, '_> {
                 lineage(self.storage.machine, &self.tables.places, exact)
                     .map_err(crate::Unbound::Refused)?
             }
+            Reached::Established(_) => actual,
             _ if actual.segments.is_empty() => actual,
             _ => {
                 return Err(crate::Unbound::Unproved(

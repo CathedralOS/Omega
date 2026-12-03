@@ -81,6 +81,23 @@ impl<'a> Storage<'a> {
                     let Some(at) = self.descriptor_position((block.id, before)) else {
                         continue;
                     };
+                    // A provider-returned view may alias external memory not
+                    // represented in local payload backings, so treat reads
+                    // through it as fresh values just like provider references.
+                    if let Some(location) = descriptor.descriptor_location()
+                        && references
+                            .symbolic_source_origins(self.machine, at, &location)
+                            .is_some_and(|origins| {
+                                origins.iter().any(|origin| {
+                                    matches!(
+                                        origin,
+                                        terminal_semantics::descriptor_results::DescriptorSourceOrigin::Provider(_)
+                                    )
+                                })
+                            })
+                    {
+                        continue;
+                    }
                     let origins = match self.payload_backings(references, &descriptor, at, concerns)
                     {
                         Ok(origins) if origins.is_empty() => continue,

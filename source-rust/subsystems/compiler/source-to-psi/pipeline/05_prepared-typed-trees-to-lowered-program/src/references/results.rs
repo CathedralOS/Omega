@@ -176,10 +176,13 @@ pub(crate) fn publish_requirements(
             .machine(requirement)
             .ok_or_else(|| unavailable(requirement, "requirement result lost its declaration"))?;
         if !machine.result.structural().is_some_and(|result| {
-            terminal_psi::structural_type_contains_reference_by(
-                |id| module.structural_type(id),
+            terminal_semantics::borrowed_result_leaves(
+                module.types.structural_types.iter(),
                 result.structural_type,
+                result.multiplicity,
+                0,
             )
+            .is_err()
         }) {
             continue;
         }
@@ -198,13 +201,20 @@ pub(crate) fn publish_requirements(
         let groups = program
             .requirement_result_lifetimes(requirement, signature, &module.types.structural_types)
             .map_err(|reason| unavailable(requirement, reason))?;
-        module
-            .machines
-            .iter_mut()
-            .find(|machine| machine.id == requirement)
-            .ok_or_else(|| unavailable(requirement, "requirement result declaration disappeared"))?
-            .contract
-            .result_lifetimes = groups;
+        if let Some(groups) = groups
+            && !groups.is_empty()
+            && groups.iter().all(|group| !group.inputs.is_empty())
+        {
+            module
+                .machines
+                .iter_mut()
+                .find(|machine| machine.id == requirement)
+                .ok_or_else(|| {
+                    unavailable(requirement, "requirement result declaration disappeared")
+                })?
+                .contract
+                .result_lifetimes = Some(groups);
+        }
     }
     Ok(())
 }

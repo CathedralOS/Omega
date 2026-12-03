@@ -679,7 +679,11 @@ impl<'a> Storage<'a> {
                 let operation_kind = &storage.operation(row.operation, concerns)?.kind;
                 let shared_atomic =
                     matches!(row.stored, Stored::MayChange(MutationSource::SharedAtomic));
-                let call_write = (shared_atomic || matches!(row.stored, Stored::Established))
+                let call_write = (shared_atomic
+                    || matches!(
+                        row.stored,
+                        Stored::Established | Stored::IdentityTransfer(_)
+                    ))
                     && (operation_kind.declared_invocation().is_some()
                         || operation_kind.callable_invocation().is_some());
                 let atomic_write = shared_atomic

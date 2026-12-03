@@ -247,6 +247,34 @@ machine build(builder: @mutable BuildPlan) {{
             run_fixture(invocation, "operator_family", program, &build),
         );
     }
+    // The token-family selector covers the two [] requirements. The ordinary
+    // generic sibling belongs to the whole boundary selection.
+    let with_generic = program.replace(
+        "BufferAccess::index(@buffer, 0u64) == 43u8 {",
+        "BufferAccess::index(@buffer, 0u64) == 43u8 && BufferAccess::index(true, 19u8) == 19u8 {",
+    );
+    let whole_service = build.replace("::BufferAccess::index,", "::BufferAccess,");
+    for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
+        assert_normal_return(
+            invocation,
+            run_fixture(
+                invocation,
+                "generic_index_sibling",
+                &with_generic,
+                &whole_service,
+            ),
+        );
+    }
+    let (status, report) = run_fixture(
+        Invocation::Interpret,
+        "unselected_index_sibling",
+        &with_generic,
+        &build,
+    );
+    assert!(
+        !status.success() && report.contains("no provider is selected for boundary requirement"),
+        "{report}"
+    );
     let swapped = program.replace(
         "generic_impl<Item, Extra>(value: Item, other: Extra, last: Item) -> Item",
         "generic_impl<Item, Extra>(value: Extra, other: Item, last: Extra) -> Extra",

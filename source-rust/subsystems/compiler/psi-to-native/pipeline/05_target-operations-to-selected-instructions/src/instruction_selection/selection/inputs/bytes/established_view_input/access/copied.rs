@@ -3,9 +3,10 @@ use crate::instruction_selection::selection::aggregate_result_input::home;
 use crate::instruction_selection::selection::primitive_local_input::read_parameter;
 use crate::instruction_selection::structural_inputs::structural_reference_input as geometry;
 
-pub(crate) fn shared_projection(
+pub(crate) fn projected_view(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &legalized_operations::LegalizedScalarInstruction,
+    access: A,
 ) -> Option<()> {
     let I::StructuralLeafCopy {
         result,
@@ -18,41 +19,73 @@ pub(crate) fn shared_projection(
     else {
         return None;
     };
+    if access == A::MutableBorrow && result.multiplicity != M::Affine {
+        return None;
+    }
     function.structural.as_ref()?;
     let types = function.geometry();
     let parameter = read_parameter(function, *source);
     let root = if let Some(parameter) = parameter {
-        if parameter.access == A::WriteOnlyBorrow
-            || parameter.multiplicity == M::Linear
-            || !parameter.qualifications.is_empty()
-            || !parameter.projected_qualifications.is_empty()
-        {
+        let allowed_source = match access {
+            A::SharedBorrow => parameter.access != A::WriteOnlyBorrow,
+            A::MutableBorrow => parameter.access == A::Owned,
+            _ => false,
+        };
+        if !allowed_source || parameter.multiplicity == M::Linear {
             return None;
         }
         parameter.structural_type
     } else {
         home(function, *source)?.1.structural_type
     };
-    let (selected, offset, elements, shared_field) = match path {
+    let field_matches = |field: &terminal_psi::StructuralFieldDeclaration| match access {
+        A::SharedBorrow => matches!(
+            field.field_type.byte_sequence_carrier(),
+            Some(terminal_psi::ByteSequenceCarrier::BorrowedView {
+                access: None | Some(A::SharedBorrow)
+            })
+        ),
+        A::MutableBorrow => matches!(
+            field.field_type.byte_sequence_carrier(),
+            Some(
+                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                    access: Some(A::MutableBorrow)
+                } | terminal_psi::ByteSequenceCarrier::BoundedView {
+                    access: Some(A::MutableBorrow),
+                    ..
+                }
+            )
+        ),
+        _ => false,
+    };
+    let (selected, offset, elements, matching_field) = match path {
         operation_operands::structural_stores::StructuralCopyPath::Ordinary(path) => {
             let geometry =
                 geometry::leaf_copy_geometry(root, parameter, path, result.structural_type, types)?;
             if !geometry.readable {
                 return None;
             }
-            let shared_field =
-                terminal_semantics::shared_byte_field_copy_predicates(types.iter(), root, path)
-                    .is_some();
+            let matching_field = match access {
+                A::SharedBorrow => {
+                    terminal_semantics::shared_byte_field_copy_predicates(types.iter(), root, path)
+                        .is_some()
+                }
+                A::MutableBorrow => {
+                    terminal_semantics::runtime_structural_field(types.iter(), root, path)
+                        .is_some_and(field_matches)
+                }
+                _ => false,
+            };
             (
                 geometry.selected,
                 geometry.byte_offset,
                 geometry.elements,
-                shared_field,
+                matching_field,
             )
         }
         operation_operands::structural_stores::StructuralCopyPath::Case(path) => {
             let geometry = geometry::case_projection(root, path, types)?;
-            let shared_field = match path.split_last() {
+            let matching_field = match path.split_last() {
                 Some((
                     semantic_vocabulary::CanonicalStructuralPathSegment::Field(field),
                     parent,
@@ -62,21 +95,14 @@ pub(crate) fn shared_projection(
                     parent,
                     *field,
                 )
-                .is_some_and(|field| {
-                    matches!(
-                        field.field_type.byte_sequence_carrier(),
-                        Some(terminal_psi::ByteSequenceCarrier::BorrowedView {
-                            access: None | Some(A::SharedBorrow)
-                        })
-                    )
-                }),
+                .is_some_and(field_matches),
                 _ => false,
             };
             (
                 geometry.selected,
                 geometry.byte_offset,
                 geometry.elements,
-                shared_field,
+                matching_field,
             )
         }
     };
@@ -87,19 +113,22 @@ pub(crate) fn shared_projection(
     {
         return None;
     }
-    (shared_field
+    (matching_field
         || types.iter().any(|declaration| {
             declaration.id == selected
                 && matches!(
                     declaration.shape,
                     StructuralTypeShape::ByteSequence(
                         terminal_psi::ByteSequenceCarrier::BorrowedView {
-                            access: Some(A::SharedBorrow)
+                            access: Some(declared)
+                        } | terminal_psi::ByteSequenceCarrier::BoundedView {
+                            access: Some(declared),
+                            ..
                         }
                     ) | StructuralTypeShape::ElementView {
-                        access: Some(A::SharedBorrow),
+                        access: Some(declared),
                         ..
-                    }
+                    } if declared == access
                 )
         }))
     .then_some(())

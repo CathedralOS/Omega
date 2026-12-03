@@ -949,6 +949,7 @@ impl ProofExpressionContext<'_> {
                 };
                 assign_membership_symbol(
                     self.symbols,
+                    None,
                     self.expression_table,
                     membership.domain,
                     expression,
@@ -1018,7 +1019,12 @@ impl ProofExpressionContext<'_> {
                 {
                     self.assign(field.value);
                 }
-                assign_struct_literal_symbols(self.symbols, self.expression_table, expression);
+                assign_struct_literal_symbols(
+                    self.symbols,
+                    None,
+                    self.expression_table,
+                    expression,
+                );
             }
             ExpressionNode::Name(path) => {
                 if path.static_application.is_valid() {
@@ -1044,6 +1050,7 @@ impl ProofExpressionContext<'_> {
                 }
                 if crate::names::expressions::normalize_qualified_case_value(
                     self.symbols,
+                    None,
                     self.expression_table,
                     &path,
                     expression,

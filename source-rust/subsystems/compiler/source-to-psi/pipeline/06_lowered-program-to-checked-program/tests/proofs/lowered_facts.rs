@@ -273,7 +273,8 @@ fn a_byte_read_keeps_its_own_measurement_when_the_other_length_is_equal() {
     let OperationKind::ByteSequenceRead { source, length, .. } = &read.kind else {
         unreachable!()
     };
-    assert_eq!(*source, left);
+    assert_eq!(source.place, left);
+    assert!(source.path.is_empty());
     let measure = machine
         .operations()
         .find(|op| {
@@ -371,6 +372,29 @@ machine small() { let mutable cell: Small; look(@cell); }
     )
     .judged(|_| {})
     .accepted();
+}
+
+#[test]
+fn returning_zeroed_storage_of_an_empty_gated_type_is_judged_as_a_use() {
+    // `Gate<2>` is proved empty, so the return edge has no normal successor
+    // and owes no guarantee. Summarizing the machine's result must not mint
+    // one there; the zeroed storage is still an unestablished use.
+    let lowered = Program::of(
+        "data Gate<const Number: u64> requires Number == 0 { code: u8; }
+machine make() -> Gate<2> { let value: Gate<2>; value }
+machine start() -> u8 { let value: Gate<2> = make(); value.code }
+",
+    );
+    let make = lowered.machine("make").id;
+    let rejection = lowered
+        .judged(|elaboration| elaboration.local_results = vec![make])
+        .rejected();
+    assert_eq!(
+        rejection.unestablished,
+        [
+            "zeroed storage of a gated type is used before its requires holds: the bounds do not decide the comparison"
+        ]
+    );
 }
 
 const SUSPEND: &str = "machine step(n: u8) -> u8 suspends { n }

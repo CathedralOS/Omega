@@ -37,7 +37,7 @@ REFUSALS = (
         machine main()->u8 {lie(0)}""", 1),
     ("unknown-identity", """machine unknown(n:u8)->u8 ensures result < 42 {n}
         machine main()->u8 {unknown(99)}""", 2),
-    ("transition-owes-proof", result("result <= 1", "transition {_ -> 42}"), 2),
+    ("transition-breaks-promise", result("result <= 1", "transition {_ -> 42}"), 1),
     ("non-result-clause", """machine identity(n:u8)->u8 ensures n <= 42 {n}
         machine main()->u8 {identity(99)}""", 2),
     ("empty-unsigned-interval", result("result < 0", "0"), 1),

@@ -8,16 +8,13 @@ crashes? Trap
     machine pass() -> bool { true }
     machine fail() -> bool crashes Trap { crash Trap; }
 }
-public data CheckingAssert { }
-machine checking_assert_check(ok: bool)
-satisfies Assert::check
-crashes? Trap
-{
-    let verdict: bool = verify(ok);
+public CheckingAssert satisfies Assert {
+    machine check(ok: bool) reaches none crashes? Trap {
+        let verdict: bool = verify(ok);
+    }
 }
-public data NoOpAssert { }
-machine no_op_assert_check(ok: bool)
-satisfies Assert::check
-{
-    let verdict: bool = ok;
+public NoOpAssert satisfies Assert {
+    machine check(ok: bool) reaches none {
+        let verdict: bool = ok;
+    }
 }

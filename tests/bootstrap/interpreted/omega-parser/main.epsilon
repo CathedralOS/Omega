@@ -11,6 +11,8 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_transition_block("machine read(flag:bool)->u8 {transition flag {true->{let item:u8=42; item},false->7}}");
+    self.check_callback_destinations("boundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen, value:u8, native callback tail from Chosen); machine plain(value:u8); }");
     self.check_conformance_target("Layout satisfies |layout|::FixedLayout<Box<Text>, 4> { }");
     self.parser.parse_view("Bad satisfies Layout<Text,> {}");
     self.check_syntax_refused(26, 27);
@@ -60,6 +62,19 @@ machine Main::main(@mutable self) {
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
     self.check_declared_domains("domain u8::Raw; public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]); domain u8::Checked requires true,;");
+    self.check_policy_selections("domain i64::Handle requires self != -1 access HandleIssuance; domain u8::Other access |routes|::Policy<u32>; domain u8::Plain;");
+    self.parser.parse_view("domain u8::D access ;");
+    self.check_syntax_refused(20, 21);
+    self.parser.parse_view("domain u8::D access 42;");
+    self.check_syntax_refused(20, 22);
+    self.parser.parse_view("domain u8::D access P");
+    self.check_syntax_refused(21, 21);
+    self.parser.parse_view("domain u8::D access @P;");
+    self.check_syntax_refused(20, 21);
+    self.parser.parse_view("domain u8::D access P access Q;");
+    self.check_syntax_refused(22, 28);
+    self.parser.parse_view("domain u8::D access P requires true;");
+    self.check_syntax_refused(22, 30);
     self.parser.parse_view("domain u8::D(subject);");
     self.check_syntax_refused(12, 13);
     self.parser.parse_view("domain u8::D {}");
@@ -117,6 +132,7 @@ machine Main::main(@mutable self) {
         "public boundary trait Service { machine stop(code:i32)->Never reaches Service crashes? Abort terminates; machine stop()->u8; } boundary trait Other {} machine entry()->u8{42}"
     );
     self.check_trait_static_parameters("public trait Calling<const Policy: CallingPolicy, const Limit: u64> { machine apply(x: u8); } trait Empty {} trait Separate<const Policy: Other> {}");
+    self.check_member_binders("public Printer satisfies Device { machine send<const Count:u64>(bytes:@[u8;Count])->u8 {42} machine next<T>(x:T)->u8 {7} } machine plain()->u8 {42}");
     self.check_machine_static_parameters("machine route<const Raw: Backend, const Limit: u64>(count:u32)->u32 {count machine nested<const Raw: Other>(bytes:@[u8])->u8 terminates by bytes -> Slice::Length {42}} machine plain()->u8 {42}");
     self.parser.parse_view("machine bad<const P: u8, const P: u8>() {}");
     self.check_syntax_refused(31, 32);
@@ -342,7 +358,10 @@ machine Main::main(@mutable self) {
     assert self.parser.call_expressions[0].machine_argument_count == 2;
     assert self.parser.call_expressions[1].first_machine_argument == 0;
     assert self.parser.call_expressions[1].machine_argument_count == 1;
-    assert self.parser.static_machine_arguments[2].path_member_count == 1;
+    self.check_static_path(self.parser.static_machine_arguments[2], 1);
+    self.check_static_call_literals("machine p() { let x:u8 = |path_io|::Disk::encode::<4096, 0x2fu32, T, true, 0.5f32>(1); }");
+    self.parser.parse_view("machine p() { let x:u8 = f::<3::bad>(1); }");
+    self.check_static_path_error();
     self.parser.parse_view("machine p(builder: @mutable BuildPlan) { Build::select_provider::<Exit, |std|::NativeExit>(builder, alpha_bootstrap); }");
     self.check_complete();
     assert self.parser.call_statements[0].name_member_count == 2;
@@ -1637,6 +1656,7 @@ machine Main::check_declared_domains(@mutable self, source: @[u8]) {
     self.check_type_name(source, raw.carrier, "u8");
     assert raw.is_public == 0;
     assert raw.requirement_count == 0;
+    assert raw.access_policy == -1;
     let utf8: OmegaDomainSyntax = self.parser.domains[1];
     self.check_span(source, utf8.name, "Utf8");
     assert utf8.is_public == 1;
@@ -2335,4 +2355,137 @@ machine Main::check_conformance_target(@mutable self, source: @[u8]) {
         self.check_integer_pattern_span(source, row.payload1, "4");
     }
     machine fail() { assert false; }
+}
+
+machine Main::check_callback_destinations(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let op: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
+    assert op.parameter_count == 1;
+    assert op.callback_count == 2;
+    assert self.parser.native_callback_count == 2;
+    self.check_span(source, self.parser.machine_parameters[op.first_parameter].name, "value");
+    let head: OmegaNativeCallbackSyntax = self.parser.native_callbacks[op.first_callback];
+    let tail: OmegaNativeCallbackSyntax = self.parser.native_callbacks[op.first_callback + 1];
+    self.check_span(source, self.parser.members[head.name_member], "head");
+    self.check_span(source, self.parser.members[tail.name_member], "tail");
+    self.check_span(source, head.binder, "Chosen");
+    self.check_span(source, tail.binder, "Chosen");
+    assert head.native_ordinal == 0;
+    assert tail.native_ordinal == 2;
+    assert self.parser.boundary_requirements[1].callback_count == 0;
+    assert self.parser.boundary_requirements[1].parameter_count == 1;
+}
+
+machine Main::check_transition_block(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.transition_statement_count == 2;
+    let arm: OmegaTransitionStatementSyntax = self.parser.transition_statements[0];
+    transition arm.target_kind {
+        OmegaTransitionTargetKind::Block{first, end} -> body(arm, first, end)
+        _ -> fail()
+    }
+    machine body(arm: OmegaTransitionStatementSyntax, first: i32, end: i32) {
+        assert first == 1;
+        assert end == 3;
+        assert self.parser.local_data_statements[self.parser.statements[first].item_index].arm_scope == 0;
+        assert self.parser.arm_scope_ends[0] == end;
+        assert self.parser.statements[end - 1].item_index >= 0;
+        assert arm.result_expression == -1;
+        assert self.parser.transition_statements[1].subject == arm.subject;
+        self.check_span(source, arm.target, "{let item:u8=42; item}");
+    }
+    machine fail() { assert false; }
+}
+
+machine Main::check_member_binders(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.implementation_count == 1;
+    assert self.parser.owned_machine_count == 2;
+    assert self.parser.machine_count == 1;
+    let implementation: OmegaImplementationSyntax = self.parser.implementations[0];
+    assert implementation.member_count == 2;
+    self.check_bound_member(source, implementation.first_member, "send", "Count");
+    self.check_bound_member(source, implementation.first_member + 1, "next", "T");
+    assert self.parser.machine_states[self.parser.machine_items[0].first_state].static_parameter_count == 0;
+}
+
+machine Main::check_bound_member(@mutable self, source: @[u8], slot: i32, name: @[u8], binder: @[u8]) {
+    let binding: OmegaImplementationBinding = self.parser.implementation_bindings[slot];
+    self.check_span(source, self.parser.members[binding.slot], name);
+    transition binding.realization {
+        OmegaMemberRealization::Inline{member} -> header(self.parser.owned_machines[member])
+        _ -> fail()
+    }
+    machine header(item: OmegaMachineSyntax) {
+        let state: OmegaMachineStateSyntax = self.parser.machine_states[item.first_state];
+        assert state.static_parameter_count == 1;
+        self.check_span(source, self.parser.static_parameters[state.first_static_parameter].name, binder);
+    }
+    machine fail() { assert false; }
+}
+
+machine Main::check_static_path(@mutable self, row: OmegaStaticMachineArgumentSyntax, count: i32) {
+    transition row.kind {
+        OmegaStaticMachineArgumentKind::Path{first, size} -> verify(size)
+        _ -> self.console.exit_process(1)
+    }
+    machine verify(size: i32) { assert size == count; }
+}
+
+machine Main::static_literal_index(@mutable self, index: i32) -> i32 {
+    transition self.parser.static_machine_arguments[index].kind {
+        OmegaStaticMachineArgumentKind::Literal{value} -> return value
+        _ -> fail()
+    }
+    machine fail() { assert false; return -1; }
+}
+
+machine Main::check_static_path_error(@mutable self) {
+    transition self.parser.status {
+        OmegaParserStatus::SyntaxFailure -> refused()
+        _ -> self.console.exit_process(1)
+    }
+    machine refused() { assert self.parser.diagnostic_end == self.parser.diagnostic_start + 2; }
+}
+
+machine Main::check_static_call_literals(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.call_expression_count == 1;
+    assert self.parser.call_expressions[0].machine_argument_count == 5;
+    assert self.parser.call_expressions[0].argument_count == 1;
+    self.check_integer_pattern_span(source, self.static_literal_index(0), "4096");
+    self.check_integer_pattern_span(source, self.static_literal_index(1), "0x2fu32");
+    self.check_static_path(self.parser.static_machine_arguments[2], 1);
+    self.check_static_bool(self.parser.expressions[self.static_literal_index(3)]);
+    self.check_float_node(source, self.parser.expressions[self.static_literal_index(4)], "0.5f32", "f32");
+}
+machine Main::check_static_bool(@mutable self, row: OmegaExpressionSyntax) {
+    transition row.kind {
+        OmegaExpressionKind::Boolean -> yes(row.payload0)
+        _ -> self.console.exit_process(1)
+    }
+    machine yes(value: i32) { assert value == 1; }
+}
+
+machine Main::check_policy_selections(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.domain_count == 3;
+    assert self.parser.domains[0].requirement_count == 1;
+    self.check_type_name(source, self.parser.domains[0].access_policy, "HandleIssuance");
+    assert self.parser.domains[1].requirement_count == 0;
+    assert self.parser.domains[2].access_policy == -1;
+    let applied: OmegaTypeReferenceSyntax = self.parser.type_references[self.parser.domains[1].access_policy];
+    transition applied.kind {
+        OmegaTypeReferenceKind::Applied -> verify(applied)
+        _ -> self.console.exit_process(1)
+    }
+    machine verify(row: OmegaTypeReferenceSyntax) {
+        self.check_type_name(source, row.payload0, "|routes|::Policy");
+        self.check_type_name(source, row.payload1, "u32");
+    }
 }

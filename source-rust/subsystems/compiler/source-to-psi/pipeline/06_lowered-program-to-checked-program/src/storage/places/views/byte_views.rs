@@ -134,9 +134,7 @@ impl<'a> Storage<'a> {
     ) -> Checked<Vec<Proposition>> {
         use semantic_vocabulary::{ByteSequencePredicate, IntegerSign, IntegerType, IntegerValue};
         let source = match &operation.kind {
-            OperationKind::ByteSequenceRead { source, .. } => {
-                StructuralArgument::whole(*source, StructuralAccess::SharedBorrow)
-            }
+            OperationKind::ByteSequenceRead { source, .. } => source.clone(),
             OperationKind::StructuralByteSequenceFieldRead {
                 source,
                 path,
@@ -1005,21 +1003,29 @@ impl<'a> Storage<'a> {
     pub(in crate::storage::places) fn writable_byte_view(
         &self,
         operation: &Operation,
-        root: PlaceId,
+        destination: &StructuralArgument,
     ) -> Checked<()> {
         let concerns = Construct::Operation(operation.id);
+        let root = destination.place;
+        let path = &destination.path;
         let source = terminal_semantics::structural_argument_source(self.lowered, root, 0)
             .ok_or_else(|| {
                 self.foreign(concerns, "a byte store lost its descriptor declaration")
             })?;
-        let mutable = matches!(
-            self.byte_shape(root, &[], concerns)?,
-            StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
-                access: None | Some(StructuralAccess::MutableBorrow),
-            })
-        );
-        if !mutable
-            || !self.storage_access(root, &[], concerns, StructuralAccess::MutableBorrow)?
+        let mutable = match self.byte_shape(root, path, concerns)? {
+            StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::MutableBorrow),
+                },
+            ) => true,
+            StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { access: None },
+            ) => path.is_empty(),
+            _ => false,
+        };
+        if destination.access != StructuralAccess::MutableBorrow
+            || !mutable
+            || !self.storage_access(root, path, concerns, StructuralAccess::MutableBorrow)?
             || source.access == StructuralAccess::Owned
                 && source.multiplicity != StructuralMultiplicity::Affine
             || !source.qualifications.is_empty()

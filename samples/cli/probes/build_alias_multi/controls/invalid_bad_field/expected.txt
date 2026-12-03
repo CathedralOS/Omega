@@ -1,1 +1,1 @@
-data `Build` has no field `bogus`
+data `BuildPlan` has no field `bogus`

@@ -29,7 +29,7 @@ requires index < buf.length
 machine drain(buf: @mutable [u64], filter: @Filter, index: u64)
 requires index < buf.length
 {
-    transition { _ -> probe(@mutable buf, filter, index) }
+    transition { _ -> probe(buf, filter, index) }
 }
 
 data Main {

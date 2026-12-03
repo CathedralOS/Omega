@@ -18,7 +18,7 @@ impl<'a> Prover<'a> {
                 expression.clone(),
             ))
             .ok_or("the kernel refuses the expression identity")?;
-        Self::carrier_bound_from_image(term, relation, equality, direction)
+        self.carrier_bound_from_image(term, relation, equality, direction)
             .ok_or("the image bound is outside the comparison carrier")
     }
 
@@ -60,7 +60,10 @@ impl<'a> Prover<'a> {
                     let candidate = if operand.integer_value().is_some() {
                         let (literal, proof) =
                             self.literal_endpoint(le_operand, operand, Direction::Upper)?;
-                        Some(Bound { literal, proof })
+                        Some(Bound {
+                            literal: literal.into(),
+                            proof,
+                        })
                     } else if matches!(operand, ScalarTerm::Value { .. }) {
                         self.through(le_operand, operand, Direction::Upper)
                     } else if matches!(operand, ScalarTerm::IntegerBitwiseAnd { .. }) {
@@ -87,7 +90,7 @@ impl<'a> Prover<'a> {
                 let zero = ScalarTerm::integer(integer, integer.zero()).ok()?;
                 let zero_le = self.closed(Proposition::LessOrEqual(zero, term.clone()))?;
                 Some(Bound {
-                    literal: integer.zero(),
+                    literal: integer.zero().into(),
                     proof: zero_le,
                 })
             }
@@ -129,7 +132,10 @@ impl<'a> Prover<'a> {
             flip(equality).and_then(weaken)
         }
         .ok()?;
-        Some(Bound { literal, proof })
+        Some(Bound {
+            literal: literal.into(),
+            proof,
+        })
     }
 
     /// A fact that orders a storage read with no value of its own, such as
@@ -147,7 +153,7 @@ impl<'a> Prover<'a> {
         }
         let mut best: Option<Bound> = None;
         for index in 0..self.facts.len() {
-            let current = best.as_ref().map(|bound| bound.literal);
+            let current = best.as_ref().and_then(|bound| bound.literal.compact());
             if let Some(next) =
                 self.literal_bound_from_fact(index, term, integer, direction, current)
                 && direction.improves(integer, &next, best.as_ref())
@@ -191,11 +197,7 @@ impl<'a> Prover<'a> {
                     best
                 }
             })?;
-        let goal = Self::oriented(
-            term,
-            ScalarTerm::integer(integer, bound.literal).ok()?,
-            direction,
-        );
+        let goal = Self::oriented(term, bound.literal.scalar(integer)?, direction);
         let equality = node(
             self.axioms[index].clone(),
             ProofRule::SemanticAxiom { index },
@@ -237,7 +239,7 @@ impl<'a> Prover<'a> {
         value: ValueId,
         direction: Direction,
     ) -> Option<Bound> {
-        self.bound_literal(value, direction)?;
+        self.bound_endpoint(value, direction)?;
         self.copy_recorded_bound(value, direction)
     }
 
@@ -264,9 +266,17 @@ impl<'a> Prover<'a> {
         value: ValueId,
         direction: Direction,
     ) -> Option<IntegerValue> {
+        self.bound_endpoint(value, direction)?.compact()
+    }
+
+    pub(in crate::proofs::prove) fn bound_endpoint(
+        &mut self,
+        value: ValueId,
+        direction: Direction,
+    ) -> Option<BoundLiteral> {
         let slot = self.bounds.get(value)?.get(direction.index())?;
         match slot {
-            Slot::Done(bound) => return bound.as_ref().map(|bound| bound.literal),
+            Slot::Done(bound) => return bound.as_ref().map(|bound| bound.literal.clone()),
             // A recursive candidate may reuse an already completed proof,
             // never the candidate currently being derived. With no such
             // proof this relation cycle contributes nothing.
@@ -275,21 +285,21 @@ impl<'a> Prover<'a> {
                 if bound.is_some() {
                     self.activity.in_progress_bound_reuses += 1;
                 }
-                return bound.as_ref().map(|bound| bound.literal);
+                return bound.as_ref().map(|bound| bound.literal.clone());
             }
             Slot::Unknown => {}
         }
         self.prewarm_deep_bounds(value, direction);
         if let Slot::Done(bound) = &self.bounds.get(value)?[direction.index()] {
-            return bound.as_ref().map(|bound| bound.literal);
+            return bound.as_ref().map(|bound| bound.literal.clone());
         }
         self.settle_bound_slot(value, direction)
     }
 
-    fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<IntegerValue> {
+    fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<BoundLiteral> {
         self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(None);
         let best = self.search(value, direction);
-        let literal = best.as_ref().map(|bound| bound.literal);
+        let literal = best.as_ref().map(|bound| bound.literal.clone());
         self.bounds.get_mut(value)?[direction.index()] = Slot::Done(best);
         literal
     }
@@ -566,7 +576,7 @@ impl<'a> Prover<'a> {
                 &subject,
                 integer,
                 direction,
-                best.as_ref().map(|bound| bound.literal),
+                best.as_ref().and_then(|bound| bound.literal.compact()),
             ) {
                 if direction.improves(integer, &next, best.as_ref()) {
                     best = Some(next);
@@ -581,6 +591,15 @@ impl<'a> Prover<'a> {
                 }
             }
         }
+        if (best.is_none() || integer.maximum_value().is_none())
+            && let Some((endpoint, proof)) = self.order_endpoint(&subject, direction)
+            && let Some(literal) = BoundLiteral::from_big(integer, endpoint)
+        {
+            let next = Bound { literal, proof };
+            if direction.improves(integer, &next, best.as_ref()) {
+                best = Some(next);
+            }
+        }
         self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(best.clone());
         let mut candidates = BoundFactCursor::default();
         while let Some(index) = self.bound_facts.next(value, &mut candidates) {
@@ -588,7 +607,7 @@ impl<'a> Prover<'a> {
             {
                 self.activity.bound_fact_visits += 1;
             }
-            let current = best.as_ref().map(|bound| bound.literal);
+            let current = best.as_ref().and_then(|bound| bound.literal.compact());
             if let Some(next) = self.bound_from_fact(index, &subject, integer, direction, current)
                 && direction.improves(integer, &next, best.as_ref())
             {
@@ -632,7 +651,7 @@ impl<'a> Prover<'a> {
         )
         .ok()?;
         Some(Bound {
-            literal,
+            literal: literal.into(),
             proof: primitive(conclusion, PrimitiveJudgment::IntegerCarrierBound),
         })
     }
@@ -702,7 +721,10 @@ impl<'a> Prover<'a> {
             {
                 let proof = fact_proof_for_literal_bound(&self.facts, index, self.activity);
                 let (literal, proof) = self.literal_endpoint(proof, literal, direction)?;
-                Some(Bound { literal, proof })
+                Some(Bound {
+                    literal: literal.into(),
+                    proof,
+                })
             }
             (Proposition::LessThan(left, literal), Direction::Upper)
             | (Proposition::LessThan(literal, left), Direction::Lower)
@@ -717,7 +739,7 @@ impl<'a> Prover<'a> {
                     direction,
                 );
                 Some(Bound {
-                    literal: adjacent,
+                    literal: adjacent.into(),
                     proof: node(
                         conclusion,
                         ProofRule::IntegerOrderDiscreteness {
@@ -749,7 +771,10 @@ impl<'a> Prover<'a> {
                 let literal = if left == subject { right } else { left };
                 let (literal, proof) =
                     self.literal_endpoint(weaken(proof).ok()?, literal, direction)?;
-                Some(Bound { literal, proof })
+                Some(Bound {
+                    literal: literal.into(),
+                    proof,
+                })
             }
             _ => None,
         }
@@ -785,7 +810,7 @@ impl<'a> Prover<'a> {
                     return None;
                 };
                 let image = self.arithmetic_image(expression, direction).ok()?;
-                Self::carrier_bound_from_image(
+                self.carrier_bound_from_image(
                     subject,
                     image,
                     self.facts[index].proof(&self.facts),
@@ -817,7 +842,7 @@ impl<'a> Prover<'a> {
                     Proposition::IntegerMathEqual(embedded.clone(), embedded),
                     PrimitiveJudgment::ReflexiveEquality,
                 );
-                Self::carrier_bound_from_image(subject, chained, unchanged, direction)
+                self.carrier_bound_from_image(subject, chained, unchanged, direction)
             }
             // Relations to another value: chain through its bound.
             (Proposition::LessOrEqual(near, far), _) | (Proposition::LessThan(near, far), _)
@@ -877,7 +902,7 @@ impl<'a> Prover<'a> {
                             chain(bound.proof, step).ok()?
                         }
                     };
-                    best_literal = Some(bound.literal);
+                    best_literal = bound.literal.compact();
                     best = Some(Bound {
                         literal: bound.literal,
                         proof: transported,
@@ -1142,7 +1167,7 @@ impl<'a> Prover<'a> {
                 )?;
                 if open_side == subject {
                     return Some(Bound {
-                        literal: m_val,
+                        literal: m_val.into(),
                         proof: le_proof,
                     });
                 }
@@ -1269,7 +1294,8 @@ impl<'a> Prover<'a> {
                 })
                 .or_else(|| prover.direct_policy_or_divide_bound(limit_side, integer, direction))
                 .or_else(|| prover.bitwise_and_bound(limit_side, integer, direction))?;
-            if !improves_direct(bound.literal, order.strict()) {
+            let literal = bound.literal.compact()?;
+            if !improves_direct(literal, order.strict()) {
                 return None;
             }
             let relation = prover.compound_order_proof(order)?;
@@ -1278,7 +1304,7 @@ impl<'a> Prover<'a> {
                 Direction::Lower => chain(bound.proof, relation),
             }
             .ok()?;
-            step_strict(bound.literal, chained)
+            step_strict(literal, chained)
         };
         match direction {
             Direction::Upper => {
@@ -1310,7 +1336,7 @@ impl<'a> Prover<'a> {
                     chained = chain(chained, step_out).ok()?;
                 }
                 chained = chain(chained, upper_bound.proof).ok()?;
-                step_strict(upper_bound.literal, chained)
+                step_strict(literal, chained)
             }
             Direction::Lower => {
                 let mut candidates = Vec::new();
@@ -1321,7 +1347,7 @@ impl<'a> Prover<'a> {
                         && let Some(lower_bound) = self.bound(*id, Direction::Lower)
                         && let Some(order_proof) = self.compound_order_proof(order)
                         && let Ok(chained) = chain(lower_bound.proof, order_proof)
-                        && let Some(candidate) = step_strict(lower_bound.literal, chained)
+                        && let Some(candidate) = step_strict(literal, chained)
                     {
                         candidates.push(candidate);
                     }
@@ -1362,7 +1388,7 @@ impl<'a> Prover<'a> {
                         let proof = order_proof.as_ref()?;
                         if let Ok(first) = chain(lower_bound.proof, leaf_to_limit)
                             && let Ok(chained) = chain(first, proof.clone())
-                            && let Some(candidate) = step_strict(lower_bound.literal, chained)
+                            && let Some(candidate) = step_strict(literal, chained)
                         {
                             candidates.push(candidate);
                         }
@@ -1435,7 +1461,7 @@ impl<'a> Prover<'a> {
             .closed(goal.clone())
             .or_else(|| self.landed_transport(&goal, true))?;
         Some(Bound {
-            literal: evaluated,
+            literal: evaluated.into(),
             proof,
         })
     }

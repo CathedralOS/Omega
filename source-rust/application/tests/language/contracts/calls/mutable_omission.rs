@@ -392,3 +392,21 @@ machine main() crashes? Trap {
 }"#;
     program::assert_silent_return(source);
 }
+
+#[test]
+fn a_literal_without_the_omission_marker_is_rejected_for_its_missing_fields() {
+    // `data_and_literals.md`, "Explicit field omission": without `..` a literal
+    // supplies every runtime field, so leaving one out is the program's error,
+    // named by field, and never a form the checker declines to judge.
+    let source = "data Options { timeout_ms: u32; retries: u32; }
+machine main() { let missing: Options = Options { timeout_ms: 1000 }; }";
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("this literal omits `retries`"), "{report}");
+    assert!(!report.contains("not supported yet"), "{report}");
+
+    let defaults = "data Options { timeout_ms: u32; retries: u32; }
+machine main() { let defaults: Options = Options { timeout_ms: 1000, .. }; }";
+    let (output, report) = program::invoke(defaults, &["--check"]);
+    assert!(output.status.success(), "{report}");
+}

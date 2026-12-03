@@ -74,7 +74,7 @@ pub struct DescriptorFlowStep {
     >,
     /// The view whose backing this instruction writes. Its current loan
     /// identifies the bytes.
-    pub byte_write: Option<semantic_vocabulary::PlaceId>,
+    pub byte_write: Option<super::descriptor_results::DescriptorContentsQuery>,
     pub definitions: Vec<DescriptorLocation>,
     /// The subset of `definitions` that an owned move consumes rather
     /// than overwrites. Loan liveness treats both alike. Descriptor

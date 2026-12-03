@@ -231,14 +231,18 @@ impl<'a> CallObservations<'_, 'a> {
         for row in &self.storage.log {
             if !matches!(
                 row.stored,
-                Stored::Value(_) | Stored::ErasedScalar(_) | Stored::Moved(_) | Stored::Established
+                Stored::Value(_)
+                    | Stored::ErasedScalar(_)
+                    | Stored::Moved(_)
+                    | Stored::Established
+                    | Stored::IdentityTransfer(_)
             ) {
                 continue;
             }
             for address_index in 0..row.backing.address_count() {
                 record_lineage(row.backing.address(address_index));
             }
-            if let Stored::Moved(source) = &row.stored {
+            if let Stored::Moved(source) | Stored::IdentityTransfer(source) = &row.stored {
                 record_lineage(source);
             }
         }

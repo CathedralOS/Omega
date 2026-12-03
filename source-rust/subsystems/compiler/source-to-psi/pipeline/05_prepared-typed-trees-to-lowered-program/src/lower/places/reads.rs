@@ -795,17 +795,16 @@ impl<'a> Lowering<'a> {
                 }
             }
             ByteSequenceOperand::Whole { source: view, .. } => {
-                if !view.path.is_empty() {
-                    return Err(refuse(
-                        self.id,
-                        Construct::Machine,
-                        Unserved::Expression(
-                            "byte of a view outside a whole home or declared field",
-                        ),
-                    ));
-                }
+                // Runtime selectors keep their SSA values, but this read owns
+                // its own path obligations independently of the measurement.
+                let path =
+                    self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
                 OperationKind::ByteSequenceRead {
-                    source: view.place,
+                    source: StructuralArgument {
+                        place: view.place,
+                        path,
+                        access: view.access,
+                    },
                     index: selector,
                     length,
                     obligation,

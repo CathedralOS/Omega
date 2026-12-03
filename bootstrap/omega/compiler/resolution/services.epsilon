@@ -70,6 +70,12 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     }
     machine requirement(index: i32, row: OmegaBoundaryTraitSyntax, offset: i32, generic: i32, req: OmegaBoundaryRequirementSyntax) {
         transition self.check_requirement_lifetimes(source, req) {
+            1 -> callback_destinations(index, row, offset, generic, req)
+            _ -> return 0
+        }
+    }
+    machine callback_destinations(index: i32, row: OmegaBoundaryTraitSyntax, offset: i32, generic: i32, req: OmegaBoundaryRequirementSyntax) {
+        transition self.check_callback_destinations(source, req) {
             1 -> checked_requirement(index, row, offset, generic, req)
             _ -> return 0
         }
@@ -751,4 +757,43 @@ machine OmegaScalarCompiler::check_terminal_invocation(
     machine first_call() { self.terminal_calls[state_index] = call_start; return 1; }
     machine uninstalled() { self.record_incomplete(4, coordinate); return 0; }
     machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
+}
+
+// Resolve each native-only destination against its own requirement's static
+// binders. The generic requirement still needs a native calling plan to emit.
+machine OmegaScalarCompiler::check_callback_destinations(@mutable self, source: @[u8], req: OmegaBoundaryRequirementSyntax) -> i32 {
+    transition true { true -> next(0) }
+    machine next(offset: i32) {
+        transition offset < req.callback_count {
+            true -> destination(offset, self.parser.native_callbacks[req.first_callback + offset])
+            _ -> return 1
+        }
+    }
+    machine destination(offset: i32, callback: OmegaNativeCallbackSyntax) {
+        let binder: i32 = self.find_static_binder(source, req.first_static_parameter, req.static_parameter_count,
+            callback.binder.start, callback.binder.end);
+        transition binder >= 0 {
+            true -> binder_kind(offset, callback, self.parser.static_parameters[binder].kind)
+            _ -> reject_at(callback.binder.start)
+        }
+    }
+    machine binder_kind(offset: i32, callback: OmegaNativeCallbackSyntax, kind: OmegaStaticParameterKind) {
+        transition kind {
+            OmegaStaticParameterKind::Const -> distinct(offset, self.parser.members[callback.name_member], 0)
+            _ -> reject_at(callback.binder.start)
+        }
+    }
+    machine distinct(offset: i32, name: OmegaRelativeSpan, prior: i32) {
+        transition prior < offset {
+            true -> compare(offset, name, prior, self.parser.native_callbacks[req.first_callback + prior].name_member)
+            _ -> next(offset + 1)
+        }
+    }
+    machine compare(offset: i32, name: OmegaRelativeSpan, prior: i32, member: i32) {
+        transition self.parser.sources.equal_name(source, name, self.parser.members[member]) {
+            1 -> reject_at(name.start)
+            _ -> distinct(offset, name, prior + 1)
+        }
+    }
+    machine reject_at(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
 }

@@ -57,13 +57,13 @@ impl<'a> Storage<'a> {
             OperationKind::StructuralByteViewFieldStore { source, .. } => {
                 Ok(vec![self.stored_at(*source, &[], concerns)?])
             }
-            // A byte is read through the view's descriptor, so the whole
+            // A byte is read through the view's descriptor, so the projected
             // descriptor is read where its byte is.
             OperationKind::ByteSequenceRead { source, .. }
             | OperationKind::ByteSequenceWrite {
                 destination: source,
                 ..
-            } => Ok(vec![self.stored_at(*source, &[], concerns)?]),
+            } => Ok(vec![self.argument(source, concerns)?]),
             OperationKind::StructuralByteSequenceFieldRead {
                 source,
                 path,
@@ -226,7 +226,12 @@ impl<'a> Storage<'a> {
                         && row.destination.segments.starts_with(&payload.segments)
                 }) {
                     StorageEffect::Payload(row.destination.clone())
-                } else if is_call && matches!(row.stored, Stored::Established) {
+                } else if is_call
+                    && matches!(
+                        row.stored,
+                        Stored::Established | Stored::IdentityTransfer(_)
+                    )
+                {
                     StorageEffect::CallWrite {
                         place: row.destination.clone(),
                         backing: row.backing.clone(),
@@ -260,11 +265,9 @@ impl<'a> Storage<'a> {
         if let OperationKind::ByteSequenceWrite { destination, .. } = &operation.kind {
             // The payload changes even though the descriptor has no store
             // row. Retained loans protect that backing against this write.
-            changes.push(StorageEffect::Payload(self.stored_at(
-                *destination,
-                &[],
-                concerns,
-            )?));
+            changes.push(StorageEffect::Payload(
+                self.argument(destination, concerns)?,
+            ));
         }
         for argument in operation
             .kind

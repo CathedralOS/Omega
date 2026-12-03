@@ -334,11 +334,38 @@ impl ClauseBindings for Scope<'_, '_> {
 
     fn case(
         &mut self,
-        _: PlaceId,
-        _: &[Segment],
-        _: StructuralCaseId,
+        place: PlaceId,
+        path: &[Segment],
+        case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, BindingError> {
-        Err("partial contract under a case requires its exact case observation".into())
+        let (index, root) = self.root(place)?;
+        let path = self.subject_path(path);
+        let selected = terminal_semantics::canonical_structural_path_tip(
+            self.module.types.structural_types.iter(),
+            root.ty,
+            &path,
+        )
+        .ok_or("contract case observation has no declared sum")?;
+        let Some(cases) = selected.shape.sum_cases() else {
+            return Err("contract case observation targets a non-sum type".into());
+        };
+        if !cases.iter().any(|declared| declared.id == case) {
+            return Err("contract case observation names an undeclared sum case".into());
+        }
+        let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
+        let version = if root.has_entry && (!self.completion || !live) {
+            Version::Entry
+        } else {
+            Version::Current
+        };
+        let ScalarTerm::Value { id, .. } = self.observe(
+            Observation::Case(version, index, path.into_owned(), case),
+            ScalarType::Boolean,
+        )?
+        else {
+            return Err("contract case observation lost its logical boolean identity".into());
+        };
+        Ok(crate::CaseAnswer::Named(id))
     }
 
     fn computed(&mut self, mut term: ScalarTerm) -> Result<ScalarTerm, BindingError> {
@@ -409,5 +436,9 @@ impl ClauseBindings for Scope<'_, '_> {
     fn pop_implication_premise(&mut self, count: usize) {
         let new_len = self.facts.premises.len().saturating_sub(count);
         self.facts.premises.truncate(new_len);
+    }
+
+    fn connective_supplies_premises(&self) -> bool {
+        self.connective_premises
     }
 }

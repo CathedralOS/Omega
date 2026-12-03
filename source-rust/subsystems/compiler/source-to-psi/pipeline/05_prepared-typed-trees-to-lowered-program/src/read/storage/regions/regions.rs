@@ -1278,6 +1278,34 @@ impl Program<'_> {
         lifetimes
     }
 
+    /// Every `Region::Parameter` carried in this signature's parameters, result
+    /// or borrowed regions (excluding concrete fixed or local storage regions).
+    pub(crate) fn signature_parameter_lifetimes(
+        &self,
+        signature: &crate::body::Signature,
+    ) -> Vec<LifetimeParameterIdentity> {
+        let mut lifetimes = Vec::new();
+        let mut push = |regions: crate::body::Regions| {
+            for &region in self.region_tuple(regions) {
+                if let Region::Parameter(identity) = self.resolved(region)
+                    && !lifetimes.contains(&identity)
+                {
+                    lifetimes.push(identity);
+                }
+            }
+        };
+        for parameter in &signature.parameters {
+            push(parameter.regions());
+        }
+        if let Some(result) = signature.result {
+            push(result.regions());
+        }
+        for borrowed in &signature.borrowed {
+            push(borrowed.regions);
+        }
+        lifetimes
+    }
+
     pub(crate) fn same_signature(
         &mut self,
         id: MachineId,

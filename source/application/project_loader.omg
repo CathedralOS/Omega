@@ -6153,7 +6153,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES, did < 512 terminates? {
         let do_emit: bool = mode == STREAM_MODE_BUILD || mode == STREAM_MODE_SCAN;
-        let chk_ok: bool = match do_emit {
+        let chk_ok: bool = match do_emit && ir.block_count < 256 {
             true -> |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok,
             _ -> |chk|::check_machine(prog, ir, cs)
         };

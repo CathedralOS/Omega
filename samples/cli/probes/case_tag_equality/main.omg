@@ -3,7 +3,7 @@
 // legal equality value even when a sibling case carries a payload —
 // tag identity is total equality for the payload-free case.
 //
-//   * `CommandEquality satisfies Equatable<Command> { }` — the empty
+//   * `CommandEquality satisfies |equality|::Equatable<Command> { }` — the empty
 //     block synthesizes structural equality.
 //   * `main.cmd == Command::None` — comparing a member against a
 //     constructed payload-free case.
@@ -14,12 +14,13 @@
 
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {omega}/language/core/equality.omg;
 data Command {
     case None;
     case Move(dx: i32);
 }
 
-CommandEquality satisfies Equatable<Command> { }
+CommandEquality satisfies |equality|::Equatable<Command> { }
 
 data Main {
     cmd: Command;

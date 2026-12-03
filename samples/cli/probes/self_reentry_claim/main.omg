@@ -21,7 +21,7 @@ machine consume(receipt: Receipt) -> i32 {
     observed
 }
 
-machine spin(receipt: Receipt, left: i32) -> i32 {
+machine spin(receipt: Receipt, left: i32) -> i32 terminates? {
     transition left > 0 {
         true -> spin(receipt, left - 1),
         _ -> finish(receipt)
@@ -34,7 +34,7 @@ machine spin(receipt: Receipt, left: i32) -> i32 {
 
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
-machine exercise(main: @mutable Main) {
+machine exercise(main: @mutable Main) terminates? {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let receipt: Receipt = Receipt { code: 7 };
     let total: i32 = spin(receipt, 3);
@@ -47,7 +47,7 @@ machine exercise(main: @mutable Main) {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() terminates? {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

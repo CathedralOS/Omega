@@ -119,7 +119,6 @@ data OmegaKeywordKind {
     case When;
     case While;
     case Case;
-    case Copy;
 }
 
 data OmegaPunctuationKind {
@@ -313,6 +312,7 @@ data OmegaConstSyntax {
 // The carrier and predicate handles point into the ordinary type and expression
 // arenas. The domain keyword and name keep separate source coordinates.
 data OmegaDomainSyntax {
+    access_policy: i32;
     first_static_parameter: i32;
     static_parameter_count: i32;
     name: OmegaRelativeSpan;
@@ -406,7 +406,17 @@ data OmegaImplementationSyntax {
     end: i32;
 }
 
+// A registrar's native argument list interleaves source parameters and callback
+// destinations. Only source parameters occupy runtime parameter rows.
+data OmegaNativeCallbackSyntax {
+    name_member: i32;
+    binder: OmegaRelativeSpan;
+    native_ordinal: i32;
+}
+
 data OmegaBoundaryRequirementSyntax {
+    first_callback: i32;
+    callback_count: i32;
     name: OmegaRelativeSpan;
     first_static_parameter: i32;
     static_parameter_count: i32;
@@ -445,6 +455,7 @@ data OmegaTypeConsumer {
     case LocalData;
     case Cast;
     case DomainCarrier;
+    case DomainPolicy;
     case StaticParameter;
     case ConstValue;
 }
@@ -718,17 +729,14 @@ data OmegaCastExpressionSyntax {
 }
 
 data OmegaStaticMachineArgumentKind {
-    case Path;
+    case Path(first: i32, count: i32);
+    case Literal(expression: i32);
 }
 
 data OmegaStaticMachineArgumentSyntax {
     kind: OmegaStaticMachineArgumentKind;
-    first_path_member: i32;
-    path_member_count: i32;
     start: i32;
     end: i32;
-    payload0: i32;
-    payload1: i32;
 }
 
 data OmegaAssignmentStatementSyntax {
@@ -784,6 +792,9 @@ data OmegaTransitionPatternFieldSyntax {
 }
 
 data OmegaTransitionTargetKind {
+    // The body owns [first, end) in the statement table, including its final
+    // ArmResult row. A missing value in that row completes with Unit.
+    case Block(first: i32, end: i32);
     case Machine;
     case Result;
     case Terminal;
@@ -928,6 +939,7 @@ data OmegaPathExpressionKind {
 data OmegaLiteralDestination {
     case Expression;
     case TypeArgument;
+    case CallArgument;
 }
 
 data OmegaExpressionConsumer {
@@ -1188,6 +1200,7 @@ data OmegaParseDiagnosticCode {
     case ExpectedParentArgument;
     case ExpectedTraitMemberOrEnd;
     case ExpectedTraitRequirementEnd;
+    case ExpectedDomainPolicy;
     case ExpectedDomainCarrier;
     case ExpectedDomainSeparator;
     case ExpectedDomainName;
@@ -1221,6 +1234,7 @@ data OmegaParserResource {
     case ExpressionDepth;
     case Statements;
     case Expressions;
+    case StaticArguments;
 }
 
 // Calls and array literals both collect ordered expressions. Nested lists
@@ -1352,6 +1366,9 @@ data OmegaParser {
     boundary_requirements: [OmegaBoundaryRequirementSyntax; 16384];
     boundary_trait_count: i32;
     boundary_requirement_count: i32;
+    native_callbacks: [OmegaNativeCallbackSyntax; 16384];
+    native_callback_count: i32;
+    requirement_first_callback: i32;
     in_trait: i32;
     implementations: [OmegaImplementationSyntax; 4096];
     implementation_bindings: [OmegaImplementationBinding; 16384];
@@ -1600,9 +1617,7 @@ data OmegaParser {
     pending_argument_count: i32;
     call_pending_head: i32;
     call_pending_tail: i32;
-    static_argument_first_path_member: i32;
-    static_argument_path_member_count: i32;
-    static_argument_start: i32;
+    static_argument: OmegaStaticMachineArgumentSyntax;
     argument_first_path_member: i32;
     argument_path_member_count: i32;
     argument_starts_at_self: i32;

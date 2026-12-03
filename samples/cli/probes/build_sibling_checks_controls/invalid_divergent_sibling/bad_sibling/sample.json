@@ -1,0 +1,6 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": [
+    "this quoted literal is a shared view of bytes, `@[u8]`, and the place it is supplied to holds a `i32`"
+  ]
+}

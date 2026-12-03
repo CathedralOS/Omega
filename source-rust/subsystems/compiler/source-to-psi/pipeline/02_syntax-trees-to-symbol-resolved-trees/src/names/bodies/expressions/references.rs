@@ -306,6 +306,9 @@ pub(in crate::names) fn assign_member_symbol(
 
 pub(in crate::names) fn assign_membership_symbol(
     symbols: &SymbolTable,
+    aliases: Option<
+        &arena::OrderedRootArena<crate::source_resolved::type_aliases::TypeAliasDefinition>,
+    >,
     expression_table: &mut ExpressionTable,
     domain: arena::HandleSpan<DiagnosticName>,
     expression: ExpressionHandle,
@@ -321,6 +324,21 @@ pub(in crate::names) fn assign_membership_symbol(
         Ok(Some(crate::names::MembershipSelection::Case { owner, case })) => {
             (SymbolHandle::invalid(), owner, case)
         }
+        // `value is Alias::Case` selects the case of the alias's carrier.
+        Ok(None) => match aliases.and_then(|aliases| {
+            crate::names::lookup::alias_case_carrier(symbols, aliases, &name, reference_span)
+        }) {
+            Some((owner, case)) => (
+                SymbolHandle::invalid(),
+                owner,
+                child_symbol_by_kinds(symbols, owner, &[SymbolKind::Variant], case),
+            ),
+            None => (
+                SymbolHandle::invalid(),
+                SymbolHandle::invalid(),
+                SymbolHandle::invalid(),
+            ),
+        },
         _ => (
             SymbolHandle::invalid(),
             SymbolHandle::invalid(),
@@ -475,7 +493,7 @@ fn assign_name_in_role(
         lookup_state = SymbolHandle::invalid();
     }
 
-    let (head_symbol, mut symbol) = resolve_state_scoped_table_path(
+    let (mut head_symbol, mut symbol) = resolve_state_scoped_table_path(
         symbols,
         machine.symbol,
         lookup_state,
@@ -487,9 +505,15 @@ fn assign_name_in_role(
         && (!head_symbol.is_valid()
             || matches!(
                 symbols.get(head_symbol).kind,
-                SymbolKind::Data | SymbolKind::Module
+                SymbolKind::Data | SymbolKind::Module | SymbolKind::TypeAlias
             ))
-        && normalize_qualified_case_value(symbols, expression_table, path, expression)
+        && normalize_qualified_case_value(
+            symbols,
+            Some(machine.type_aliases),
+            expression_table,
+            path,
+            expression,
+        )
     {
         return;
     }
@@ -516,6 +540,19 @@ fn assign_name_in_role(
                     head_symbol,
                 );
                 member_symbols.push(domain);
+            } else if let Some((owner, case)) = crate::names::lookup::alias_case_carrier(
+                symbols,
+                machine.type_aliases,
+                &joined,
+                reference,
+            ) {
+                // A transparent alias adds no case owner: the selector names
+                // the underlying carrier and its case.
+                let case = child_symbol_by_kinds(symbols, owner, &[SymbolKind::Variant], case);
+                member_symbols = vec![SymbolHandle::invalid(); members.len() - 2];
+                member_symbols.extend([owner, case]);
+                head_symbol = owner;
+                symbol = case;
             }
         }
     }
@@ -596,6 +633,9 @@ fn assign_name_in_role(
 */
 pub(in crate::names) fn normalize_qualified_case_value(
     symbols: &SymbolTable,
+    aliases: Option<
+        &arena::OrderedRootArena<crate::source_resolved::type_aliases::TypeAliasDefinition>,
+    >,
     expression_table: &mut ExpressionTable,
     path: &TableNamePath,
     expression: ExpressionHandle,
@@ -607,7 +647,12 @@ pub(in crate::names) fn normalize_qualified_case_value(
     let name = members.joined_path();
     let source_span = diagnostic_path_source_span(members);
     let (owner, case_symbol, case) =
-        match crate::names::qualified_payload_free_case_type(symbols, &name, source_span) {
+        match crate::names::qualified_payload_free_case_type_through_aliases(
+            symbols,
+            aliases,
+            &name,
+            source_span,
+        ) {
             Ok(Some(selected)) => selected,
             Ok(None) => return false,
             Err(_) => return true,
@@ -659,6 +704,9 @@ pub(in crate::names) fn assign_requirement_binding_symbols(
 
 pub(in crate::names) fn assign_struct_literal_symbols(
     symbols: &SymbolTable,
+    aliases: Option<
+        &arena::OrderedRootArena<crate::source_resolved::type_aliases::TypeAliasDefinition>,
+    >,
     expression_table: &mut ExpressionTable,
     expression: ExpressionHandle,
 ) {
@@ -672,8 +720,9 @@ pub(in crate::names) fn assign_struct_literal_symbols(
             Some(case_name.clone()),
             top_level_symbol_for_source(symbols, SymbolKind::Data, &literal.type_name),
         )
-    } else if let Ok(Some((symbol, case))) = crate::names::constructor_type(
+    } else if let Ok(Some((symbol, case))) = crate::names::constructor_type_through_aliases(
         symbols,
+        aliases,
         literal.type_name.as_str(),
         literal.type_name.source_span(),
     ) {

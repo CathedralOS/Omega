@@ -147,8 +147,7 @@ impl<'a> CallResultSelections<'a> {
             return Ok(());
         };
         let previous = input.target;
-        select_call(self.source, program, &mut input, caller, mutated)?;
-        let application = infer_call(program, &mut input, caller, mutated)?;
+        let application = select_and_infer_call(self.source, program, &mut input, caller, mutated)?;
         if application.is_some() || input.target != previous {
             mutated.push(expression);
         }
@@ -287,13 +286,45 @@ impl<'a> CallResultSelections<'a> {
     }
 }
 
-pub(super) fn select_call(
+pub(super) fn select_and_infer_call(
     source: &crate::source_resolved::SymbolResolvedTrees,
     program: &mut TypedTrees,
     call: &mut CallInput,
     caller: SymbolHandle,
     mutated: &mut Vec<ExpressionHandle>,
-) -> Result<(), Diagnostic> {
+) -> Result<
+    Option<crate::source_state::static_applications::StaticMachineApplicationHandle>,
+    Diagnostic,
+> {
+    let Some(target) = ordinary_call_target(source, program, call, caller, mutated)? else {
+        return infer_call(program, call, caller, mutated);
+    };
+    call.target = target;
+    let application = infer_call(program, call, caller, mutated)?;
+    if application.is_none()
+        && program
+            .trait_machine_signature(target)
+            .is_some_and(|(_, signature)| !signature.type_parameters.is_empty())
+    {
+        // Even the last remaining generic declaration needs a complete application.
+        call.target = SymbolHandle::invalid();
+        return Ok(None);
+    }
+    if let Some(occurrence) = call.selection {
+        crate::expressions::call_and_product_selections::bind_generated_call_selection(
+            program, occurrence, target,
+        )?;
+    }
+    Ok(application)
+}
+
+fn ordinary_call_target(
+    source: &crate::source_resolved::SymbolResolvedTrees,
+    program: &mut TypedTrees,
+    call: &CallInput,
+    caller: SymbolHandle,
+    mutated: &mut Vec<ExpressionHandle>,
+) -> Result<Option<SymbolHandle>, Diagnostic> {
     // Token operators are already selected by their operand types. A later
     // walk sees their lowered call form, but its result keeps that selection.
     if call
@@ -307,7 +338,7 @@ pub(super) fn select_call(
                     .is_some_and(|target| target.selected_symbol() == call.target)
         })
     {
-        return Ok(());
+        return Ok(None);
     }
     if call.target.is_valid()
         && call.ordinary
@@ -340,7 +371,7 @@ pub(super) fn select_call(
                 ),
             );
         }
-        return Ok(());
+        return Ok(None);
     }
     let source_owner = if program.symbols.get(caller).kind == symbols::SymbolKind::State {
         program.symbols.get(caller).parent
@@ -359,17 +390,10 @@ pub(super) fn select_call(
         && !call.application.is_valid()
         && call.binding.is_none()
         && (call.trait_receiver.is_valid() || (call.ordinary && ordinary_scope))
-        && let Some(target) =
-            select_closed_call(program, call, caller, call.expected_result, mutated)?
     {
-        if let Some(occurrence) = call.selection {
-            crate::expressions::call_and_product_selections::bind_generated_call_selection(
-                program, occurrence, target,
-            )?;
-        }
-        call.target = target;
+        return select_overload(program, call, caller, call.expected_result, mutated);
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn infer_call(
@@ -573,7 +597,7 @@ pub(crate) fn source_call_candidates(
 // and the whole actual operand list before retaining one exact public header.
 // Unsupported members keep the family unresolved; they cannot be discarded to
 // make another member win. The lowered checker still judges the selected call.
-pub(super) fn select_closed_call(
+fn select_overload(
     program: &mut TypedTrees,
     call: &CallInput,
     caller: SymbolHandle,
@@ -602,7 +626,22 @@ pub(super) fn select_closed_call(
         expected_result.unwrap_or_else(TypeReferenceHandle::invalid),
     );
     let mut headers = Vec::with_capacity(candidates.len());
+    let mut generic_requirement = None;
     let mut operand_types = crate::types::typing_queries::DeclaredExpressionTypes::default();
+    let mut excluded_by_operand = |parameters: &[TypeReferenceHandle]| {
+        parameters
+            .iter()
+            .zip(&call.arguments)
+            .any(|(formal, argument)| {
+                let Some(expected) = fixed_nominal_head(program, *formal) else {
+                    return false;
+                };
+                operand_types
+                    .get(program, caller, *argument)
+                    .and_then(|actual| fixed_nominal_head(program, actual))
+                    .is_some_and(|actual| actual != expected)
+            })
+    };
     for candidate in candidates {
         let (parameters, result, generic, machine_owner) = if call.trait_receiver.is_valid() {
             let Some((_, signature)) = program.trait_machine_signature(candidate) else {
@@ -640,34 +679,26 @@ pub(super) fn select_closed_call(
         }) {
             return Ok(None);
         }
+        let parameters: Vec<_> = parameters.iter().map(|p| p.type_reference).collect();
         if generic {
-            // Static substitution cannot change a nominal head fixed in the
-            // declaration. A surviving generic still needs application inference.
-            if parameters
-                .iter()
-                .zip(&call.arguments)
-                .any(|(parameter, argument)| {
-                    let Some(expected) = fixed_nominal_head(program, parameter.type_reference)
-                    else {
-                        return false;
-                    };
-                    operand_types
-                        .get(program, caller, *argument)
-                        .and_then(|actual| fixed_nominal_head(program, actual))
-                        .is_some_and(|actual| actual != expected)
-                })
-            {
+            if excluded_by_operand(&parameters) {
                 continue;
             }
-            return Ok(None);
+            // Free generic machines require a previously retained source application.
+            if !call.trait_receiver.is_valid() || generic_requirement.replace(candidate).is_some() {
+                return Ok(None);
+            }
+        } else {
+            headers.push((candidate, parameters));
         }
-        headers.push((
-            candidate,
-            parameters
-                .iter()
-                .map(|p| p.type_reference)
-                .collect::<Vec<_>>(),
-        ));
+    }
+    if let Some(requirement) = generic_requirement {
+        // A fixed nominal mismatch rules out a sibling without assigning types
+        // to its operands. Any surviving sibling keeps the choice open.
+        return Ok(headers
+            .iter()
+            .all(|(_, formals)| excluded_by_operand(formals))
+            .then_some(requirement));
     }
     let mut selected = None;
     for (candidate, parameters) in headers {

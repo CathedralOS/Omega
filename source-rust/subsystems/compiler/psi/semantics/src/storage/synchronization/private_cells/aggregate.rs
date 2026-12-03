@@ -3,7 +3,6 @@
 
 use super::activation::{Bindings, Frame};
 use super::storage::{Location, Storage, Stored};
-use crate::synchronization::progress::ScalarFact;
 use semantic_vocabulary::PlaceId;
 use std::borrow::Cow;
 use terminal_psi::{
@@ -57,7 +56,7 @@ pub(super) fn establish(
         let contents = match &field.value {
             RecordFieldValue::Uninitialized => continue,
             RecordFieldValue::Scalar { value, .. } | RecordFieldValue::PendingScalar { value } => {
-                bindings.values.get(value).copied().into()
+                bindings.contents(value)
             }
             RecordFieldValue::Structural(arg) => storage
                 .locate(bindings, arg.place, &arg.path)
@@ -71,7 +70,7 @@ pub(super) fn establish(
 
 pub(super) enum Dispatch<'m> {
     Fork(Vec<usize>),
-    Selected(&'m StructuralCaseSuccessorEdge, Vec<Option<ScalarFact>>),
+    Selected(&'m StructuralCaseSuccessorEdge, Vec<Option<Stored>>),
 }
 
 pub(super) fn dispatch<'m>(
@@ -144,7 +143,7 @@ pub(super) fn dispatch<'m>(
             field,
         )?;
         let field = storage.project(payload.clone(), &[Segment::Field(declared.identity)])?;
-        fields.push(storage.get(&field).scalar(formal.scalar_type));
+        fields.push(storage.get(&field).scalar_snapshot(formal.scalar_type));
     }
     Some(Dispatch::Selected(edge, fields))
 }

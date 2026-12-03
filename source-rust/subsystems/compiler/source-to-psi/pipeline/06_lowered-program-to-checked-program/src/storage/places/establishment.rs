@@ -41,6 +41,18 @@ impl<B: crate::Bindings<Error = crate::Unbound>> crate::Bindings for SubjectBind
         self.inner.whole_input(root)
     }
 
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        let root = self.remap(subject.root())?;
+        self.inner
+            .identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
+                root,
+                subject.path().to_vec(),
+            ))
+    }
+
     fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Self::Error> {
         self.inner.value(id, scalar_type)
     }

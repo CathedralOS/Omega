@@ -342,11 +342,13 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         }
         OperationKind::ByteSequenceStore { .. }
         | OperationKind::StructuralByteSequenceFieldByteStore { .. }
-        | OperationKind::ByteSequenceWrite { .. }
         | OperationKind::AtomicFence { .. } => {
             if operation.result != OperationResult::Unit {
                 return malformed("storage or fence operation requires Unit");
             }
+        }
+        OperationKind::ByteSequenceWrite { .. } => {
+            storage_foundations::validate_byte_sequence_write(module, machine, operation)?
         }
         OperationKind::StructuralByteSequenceFieldStore { .. } => {
             storage_foundations::validate_structural_byte_sequence_field_store(
@@ -365,12 +367,16 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
                 "byte field length requires an unsigned 64-bit scalar result",
             )?
         }
-        OperationKind::StructuralByteSequenceFieldRead { .. }
-        | OperationKind::ByteSequenceRead { .. } => storage_foundations::validate_unsigned_result(
-            operation,
-            8,
-            "byte-sequence read requires an unsigned 8-bit scalar result",
-        )?,
+        OperationKind::StructuralByteSequenceFieldRead { .. } => {
+            storage_foundations::validate_unsigned_result(
+                operation,
+                8,
+                "byte-sequence read requires an unsigned 8-bit scalar result",
+            )?
+        }
+        OperationKind::ByteSequenceRead { .. } => {
+            storage_foundations::validate_byte_sequence_read(module, machine, operation)?
+        }
         OperationKind::ByteSequenceSubslice { .. } => {
             storage_foundations::validate_byte_sequence_subslice(module, machine, operation)?
         }

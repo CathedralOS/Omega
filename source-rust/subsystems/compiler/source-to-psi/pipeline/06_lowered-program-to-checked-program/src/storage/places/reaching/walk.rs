@@ -404,6 +404,7 @@ impl<'a> Storage<'a> {
             | Stored::ErasedScalar(_)
             | Stored::Zeroed
             | Stored::Established
+            | Stored::IdentityTransfer(_)
             | Stored::Case(_) => Ok(true),
             Stored::Moved(source) => {
                 let before = (row.block, row.position - 1);

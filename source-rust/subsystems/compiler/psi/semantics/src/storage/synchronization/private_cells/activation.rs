@@ -6,7 +6,8 @@ mod scalar_access;
 use super::super::facts::BranchFacts;
 use super::super::progress::ScalarFact;
 use super::super::spin::{AtomicWordUpdate, constant};
-use super::storage::{Location, Storage, Stored};
+use super::storage::{Location, Storage, Stored, Views};
+use crate::ValueTypes;
 use crate::synchronization::Scalar;
 use crate::synchronization::progress::condition::Assumption;
 use semantic_vocabulary::{BlockId, EdgeId, PlaceId, ValueId};
@@ -23,13 +24,13 @@ pub(super) struct Bindings<'m> {
     pub(super) module: &'m TerminalModule,
     pub(super) machine: &'m TerminalMachine,
     pub(super) places: BranchFacts<PlaceId, Location>,
-    pub(super) values: BranchFacts<ValueId, ScalarFact>,
+    pub(super) values: BranchFacts<ValueId, Stored>,
     pub(super) predicates: BranchFacts<ValueId, Assumption>,
 }
 
 pub(super) enum ScalarArguments<'a> {
     Values(&'a [ValueId]),
-    Payload(Vec<Option<ScalarFact>>),
+    Payload(Vec<Option<Stored>>),
 }
 
 impl<'m> Bindings<'m> {
@@ -43,15 +44,47 @@ impl<'m> Bindings<'m> {
         }
     }
 
+    pub(super) fn entry(module: &'m TerminalModule, machine: &'m TerminalMachine) -> Self {
+        let mut bindings = Self::new(module, machine);
+        for formal in &machine.parameters {
+            bindings.bind_fact(formal.id, ScalarFact::EntryInput(*formal));
+        }
+        super::super::progress::scalar_equalities(&machine.requires, |input, literal| {
+            if matches!(bindings.fact(&input), Some(ScalarFact::EntryInput(formal)) if formal.scalar_type == literal.ty())
+            {
+                bindings.bind_fact(input, literal);
+            }
+        });
+        bindings
+    }
+
+    pub(super) fn fact(&self, id: &ValueId) -> Option<&ScalarFact> {
+        match self.values.get(id)? {
+            Stored::Scalar(fact) => Some(fact),
+            _ => None,
+        }
+    }
+
+    pub(super) fn bind_fact(&mut self, id: ValueId, fact: ScalarFact) {
+        self.values.insert(id, Stored::Scalar(fact));
+    }
+
+    pub(super) fn contents(&self, id: &ValueId) -> Stored {
+        self.values.get(id).cloned().unwrap_or_default()
+    }
+
     pub(super) fn predicate(&self, value: ValueId) -> Option<Assumption> {
         self.predicates
             .get(&value)
             .copied()
-            .or_else(|| Assumption::boolean(*self.values.get(&value)?))
+            .or_else(|| Assumption::boolean(*self.fact(&value)?))
     }
 
     pub(super) fn join(&mut self, other: &Self, arrivals: &mut super::storage::Arrivals<'_>) {
-        self.values.retain_equal(&other.values);
+        self.values.intersect(&other.values, |left, right| {
+            arrivals.value(left, right);
+            true
+        });
         self.predicates.retain_equal(&other.predicates);
         self.places.intersect(&other.places, |place, incoming| {
             arrivals.place(place, incoming);
@@ -77,8 +110,8 @@ impl<'m> Bindings<'m> {
         let mut bindings = Self::new(self.module, self.machine);
         for (index, formal) in formals.iter().enumerate() {
             let value = match &arguments {
-                ScalarArguments::Values(values) => self.values.get(&values[index]).copied(),
-                ScalarArguments::Payload(fields) => fields[index],
+                ScalarArguments::Values(values) => self.values.get(&values[index]).cloned(),
+                ScalarArguments::Payload(fields) => fields[index].clone(),
             };
             if let ScalarArguments::Values(values) = &arguments
                 && let Some(test) = self.predicates.get(&values[index])
@@ -212,15 +245,19 @@ impl<'m> Frame<'m> {
     ) -> Option<()> {
         let bindings = &mut self.bindings;
         if let Some(value) = constant(op) {
-            bindings
-                .values
-                .insert(op.result.scalar()?.id, ScalarFact::Literal(value));
+            bindings.bind_fact(op.result.scalar()?.id, ScalarFact::Literal(value));
             return Some(());
         }
         if let Some(result) = op.result.scalar()
-            && let Some(test) =
-                Assumption::of_operation(&op.kind, &bindings.values, &bindings.predicates)
+            && let Some(test) = Assumption::of_operation(
+                &op.kind,
+                |id| bindings.fact(id).copied(),
+                &bindings.predicates,
+            )
         {
+            if let Some(answer) = test.known_answer() {
+                bindings.bind_fact(result.id, ScalarFact::Literal(Scalar::Boolean(answer)));
+            }
             bindings.predicates.insert(result.id, test);
         }
         if let Some(access) = scalar_access::resolve(bindings, memory, &op.kind) {
@@ -246,7 +283,7 @@ impl<'m> Frame<'m> {
                     .insert(op.result.structural()?.place, memory.allocate(value));
             }
             OperationKind::EstablishPrimitiveLocal { value, .. } => {
-                let contents = bindings.values.get(value).copied().into();
+                let contents = bindings.contents(value);
                 bindings
                     .places
                     .insert(op.result.structural()?.place, memory.allocate(contents));
@@ -255,11 +292,10 @@ impl<'m> Frame<'m> {
                 destination, bytes, ..
             } => {
                 let backing = memory.allocate(Stored::LiteralBytes(Rc::from(bytes.as_slice())));
-                let view = memory.allocate(Stored::View {
+                let view = memory.allocate(Stored::View(Views::new(
                     backing,
-                    start: 0,
-                    end: u64::try_from(bytes.len()).ok()?,
-                });
+                    0..u64::try_from(bytes.len()).ok()?,
+                )));
                 bindings.places.insert(*destination, view);
             }
             terminal_psi::element_view_establish_pair_pattern!(
@@ -271,11 +307,7 @@ impl<'m> Frame<'m> {
                     self.machine.structural_place_type(source.place)?,
                     &source.path,
                 )?;
-                let view = Stored::View {
-                    backing,
-                    start: 0,
-                    end,
-                };
+                let view = Stored::View(Views::new(backing, 0..end));
                 bindings
                     .places
                     .insert(op.result.structural()?.place, memory.allocate(view));
@@ -287,24 +319,12 @@ impl<'m> Frame<'m> {
                 source, start, end, ..
             } => {
                 let location = memory.locate(bindings, source.place, &source.path)?;
-                let Stored::View {
-                    backing,
-                    start: base,
-                    end: limit,
-                } = memory.get(&location)
-                else {
+                let Stored::View(views) = memory.get(&location) else {
                     return None;
                 };
-                let start = base.checked_add(bindings.values.get(start)?.index()?)?;
-                let end = base.checked_add(bindings.values.get(end)?.index()?)?;
-                if start > end || end > limit {
-                    return None;
-                }
-                let view = memory.allocate(Stored::View {
-                    backing,
-                    start,
-                    end,
-                });
+                let start = bindings.fact(start)?.index()?;
+                let end = bindings.fact(end)?.index()?;
+                let view = memory.allocate(Stored::View(views.subslice(start..end)?));
                 bindings.places.insert(op.result.structural()?.place, view);
             }
             OperationKind::EstablishReference {
@@ -320,10 +340,7 @@ impl<'m> Frame<'m> {
             }
             OperationKind::ReleaseReference { source, path } => {
                 if let Some(slot) = memory.locate(bindings, *source, path)
-                    && matches!(
-                        memory.get(&slot),
-                        Stored::Reference(_) | Stored::View { .. }
-                    )
+                    && matches!(memory.get(&slot), Stored::Reference(_) | Stored::View(_))
                 {
                     memory.set(&slot, Stored::Unknown);
                 }
@@ -347,7 +364,7 @@ impl<'m> Frame<'m> {
                     _ => None,
                 };
                 if let Some(answer) = membership {
-                    bindings.values.insert(
+                    bindings.bind_fact(
                         op.result.scalar()?.id,
                         ScalarFact::Literal(Scalar::Boolean(answer)),
                     );
@@ -364,7 +381,7 @@ impl<'m> Frame<'m> {
                         bindings.places.insert(result.place, location);
                     }
                     terminal_psi::OperationResult::Scalar(result) => {
-                        if let Some(value) = value.scalar(result.scalar_type) {
+                        if let Some(value) = value.scalar_snapshot(result.scalar_type) {
                             bindings.values.insert(result.id, value);
                         }
                     }
@@ -442,35 +459,36 @@ impl<'m> Frame<'m> {
                 } = event
                 {
                     let result = op.result.structural()?;
-                    let declared = module.structural_type(result.structural_type)?;
                     let home = super::atomic_attempt::evaluate(
+                        bindings,
                         memory,
                         location,
-                        declared,
                         result,
                         *custody,
-                        bindings.values.get(expected).copied(),
-                        bindings.values.get(replacement).copied(),
+                        *expected,
+                        *replacement,
                     )?;
                     bindings.places.insert(result.place, home);
                     return Some(());
                 }
                 if let AtomicAccessEvent::Store { value, .. } = event {
-                    memory.set(&location, bindings.values.get(value).copied().into());
+                    memory.set(&location, bindings.contents(value));
                     return Some(());
                 }
                 let result = op.result.scalar()?;
-                let prior = memory.get(&location);
+                let update = AtomicWordUpdate::from_observation(event, Some)?;
+                let prior = super::operands::update_word(
+                    bindings,
+                    memory,
+                    &location,
+                    result.scalar_type,
+                    update,
+                    |id, lookup| lookup(id, result.scalar_type),
+                );
                 if !location.includes_shared()
-                    && let Some(value) = prior.scalar(result.scalar_type)
+                    && let Some(value) = prior.scalar_snapshot(result.scalar_type)
                 {
                     bindings.values.insert(result.id, value);
-                }
-                let update = AtomicWordUpdate::from_observation(event, Some)?;
-                if let Some(next) = prior.after_observation(result.scalar_type, update, |id| {
-                    bindings.values.get(&id).copied()
-                }) {
-                    memory.set(&location, next);
                 }
             }
             _ => {
@@ -482,14 +500,22 @@ impl<'m> Frame<'m> {
                 let crate::ScalarConstantOrigin::Computed(term) = origin else {
                     return None;
                 };
-                let known = crate::inhabitation::known_scalar_value_with(&term, |id| {
-                    bindings.values.get(&id)?.known_integer()
-                });
+                let word = super::operands::result(
+                    bindings,
+                    memory,
+                    |_, lookup| {
+                        let (ty, bits) =
+                            crate::inhabitation::known_scalar_value_with(&term, |id| {
+                                lookup(id, types.value_type(id)?)?.known_integer()
+                            })?;
+                        ScalarFact::from_integer(ty, bits).map(Stored::Scalar)
+                    },
+                    |left, right, arrivals| arrivals.value(left, &right),
+                );
                 // A checked arithmetic obligation establishes that the operation
                 // returns. Its scalar value may still depend on external input.
-                if let Some(fact) = known.and_then(|(ty, bits)| ScalarFact::from_integer(ty, bits))
-                {
-                    bindings.values.insert(result.id, fact);
+                if let Some(word) = word {
+                    bindings.values.insert(result.id, word);
                 } else if crate::goal_free_scalar_leaf_semantics(op, types)
                     .ok()?
                     .is_none()

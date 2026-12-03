@@ -298,7 +298,10 @@ fn closed_mathematical(term: &IntegerMathTerm, fixed: &dyn Fn(ValueId) -> bool) 
     match term {
         IntegerMathTerm::IntegerLiteral(_) => true,
         IntegerMathTerm::MathValue { value, .. } => fixed(*value),
-        IntegerMathTerm::Embed(_) => false,
+        IntegerMathTerm::Embed(scalar) => matches!(
+            scalar.as_ref(),
+            semantic_vocabulary::scalar_integer_literal!()
+        ),
         IntegerMathTerm::Add(..)
         | IntegerMathTerm::Subtract(..)
         | IntegerMathTerm::Multiply(..)
@@ -386,7 +389,7 @@ impl Direction {
     /// frame to it (`checking_required_floor` overflows otherwise).
     #[inline(always)]
     fn improves(self, integer: IntegerType, next: &Bound, best: Option<&Bound>) -> bool {
-        best.is_none_or(|best| self.prefers(integer.compare(next.literal, best.literal)))
+        best.is_none_or(|best| self.prefers(next.literal.compare(integer, &best.literal)))
     }
 
     /// The tighter of two bounds in this direction, `best` on a tie.
@@ -407,15 +410,90 @@ enum Arithmetic {
     Multiply,
 }
 
+/// Most endpoints fit the carrier's compact integer representation. Keep the
+/// exact mathematical value when a wider carrier's endpoint exceeds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BoundLiteral {
+    Compact(IntegerValue),
+    Wide(bignum::BigInt),
+}
+
+impl From<IntegerValue> for BoundLiteral {
+    fn from(value: IntegerValue) -> Self {
+        Self::Compact(value)
+    }
+}
+
+impl BoundLiteral {
+    fn from_big(integer: IntegerType, value: bignum::BigInt) -> Option<Self> {
+        if !integer.admits_big(&value) {
+            return None;
+        }
+        Some(
+            integer
+                .compact_literal(&value)
+                .map(Self::Compact)
+                .unwrap_or(Self::Wide(value)),
+        )
+    }
+
+    fn from_scalar(term: &ScalarTerm) -> Option<Self> {
+        if let Some((_, value)) = term.integer_value() {
+            return Some(Self::Compact(value));
+        }
+        let (integer, value) = term.integer_big()?;
+        Self::from_big(integer, value)
+    }
+
+    fn compact(&self) -> Option<IntegerValue> {
+        match self {
+            Self::Compact(value) => Some(*value),
+            Self::Wide(_) => None,
+        }
+    }
+
+    fn big(&self) -> bignum::BigInt {
+        match self {
+            Self::Compact(value) => IntegerType::big_from_compact(*value),
+            Self::Wide(value) => value.clone(),
+        }
+    }
+
+    fn compare(&self, integer: IntegerType, other: &Self) -> Option<Ordering> {
+        match (self, other) {
+            (Self::Compact(left), Self::Compact(right)) => integer.compare(*left, *right),
+            _ => integer.compare_big_with(&self.big(), integer, &other.big()),
+        }
+    }
+
+    fn stepped(&self, integer: IntegerType, direction: Direction) -> Option<Self> {
+        let increase = direction == Direction::Lower;
+        if let Self::Compact(value) = self
+            && let Some(next) = step(*value, increase)
+        {
+            return integer.admits(next).then_some(Self::Compact(next));
+        }
+        let delta = bignum::BigInt::from_i128(if increase { 1 } else { -1 });
+        Self::from_big(integer, self.big().add(&delta))
+    }
+
+    fn scalar(&self, integer: IntegerType) -> Option<ScalarTerm> {
+        match self {
+            Self::Compact(value) => ScalarTerm::integer(integer, *value).ok(),
+            Self::Wide(value) => ScalarTerm::integer_literal(integer, value.clone()).ok(),
+        }
+    }
+}
+
 /// A literal bound on one value and the node that proves it.
 #[derive(Debug, Clone)]
 struct Bound {
-    literal: IntegerValue,
+    literal: BoundLiteral,
     proof: ProofNode,
 }
 
 struct ComparisonSide {
-    literal: IntegerValue,
+    literal: BoundLiteral,
     /// Present for an expression. A value's proof stays in the bound cache
     /// until the comparison succeeds.
     expression_proof: Option<ProofNode>,
@@ -1521,6 +1599,14 @@ fn arithmetic_target(
                 .as_integer_value(integer)
                 .and_then(|value| ScalarTerm::integer(integer, value).ok())
                 .ok_or("literal operand outside the carrier"),
+            IntegerMathTerm::Embed(term)
+                if matches!(
+                    term.as_ref(),
+                    semantic_vocabulary::scalar_integer_literal!()
+                ) && term.scalar_type().as_integer() == Some(integer) =>
+            {
+                Ok(term.as_ref().clone())
+            }
             _ => Err("operand is not a value or literal of the operation's type"),
         }
     };

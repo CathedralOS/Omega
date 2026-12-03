@@ -1,11 +1,12 @@
 //! Replay every feasible returned alternative over the caller's actual cells.
+use super::super::operands;
 use super::super::storage::Arrivals;
 use super::{
     Bindings, Effect, NormalEffects, NormalReturn, ProgressFailure, ProgressScope, ReturnedScalar,
     ScalarFact, Storage, Stored, Subject,
 };
 use crate::synchronization::progress::comparison::Evidence;
-use semantic_vocabulary::Proposition;
+use semantic_vocabulary::{Proposition, ValueId};
 use terminal_psi::StructuralArgument;
 
 impl NormalEffects {
@@ -14,10 +15,11 @@ impl NormalEffects {
         memory: &mut Storage,
         bindings: &Bindings<'_>,
         actuals: &[StructuralArgument],
-        scalar: impl Fn(usize) -> Option<ScalarFact>,
+        argument: impl Fn(usize) -> Option<ValueId>,
         requirements: &[Proposition],
         scope: ProgressScope,
     ) -> Option<Result<Option<ScalarFact>, ProgressFailure>> {
+        let scalar = |index| bindings.fact(&argument(index)?).copied();
         let entry = Evidence::new(requirements, &memory.conditions);
         let possible = |path: &NormalReturn| {
             let mut inputs = Vec::new();
@@ -41,7 +43,7 @@ impl NormalEffects {
         let mut paths = self.paths.iter().filter(|path| possible(path));
         let first = paths.next()?;
         let Some(second) = paths.next() else {
-            return first.apply(memory, bindings, actuals, &scalar, requirements, scope);
+            return first.apply(memory, bindings, actuals, &argument, requirements, scope);
         };
         let mut joined: Option<Storage> = None;
         let mut returned = None;
@@ -49,7 +51,14 @@ impl NormalEffects {
         let mut opaque = false;
         for path in [first, second].into_iter().chain(paths) {
             let mut branch = memory.clone();
-            match path.apply(&mut branch, bindings, actuals, &scalar, requirements, scope) {
+            match path.apply(
+                &mut branch,
+                bindings,
+                actuals,
+                &argument,
+                requirements,
+                scope,
+            ) {
                 Some(Ok(result)) => {
                     if let Some(previous) = &mut joined {
                         if returned != result {
@@ -92,10 +101,11 @@ impl NormalReturn {
         memory: &mut Storage,
         bindings: &Bindings<'_>,
         actuals: &[StructuralArgument],
-        scalar: &impl Fn(usize) -> Option<ScalarFact>,
+        argument: &impl Fn(usize) -> Option<ValueId>,
         requirements: &[Proposition],
         scope: ProgressScope,
     ) -> Option<Result<Option<ScalarFact>, ProgressFailure>> {
+        let scalar = &|index| bindings.fact(&argument(index)?).copied();
         for decision in &self.when {
             if let Some(condition) = decision.selector.actual_inputs(scalar) {
                 memory.assume(condition.selected(decision.answer));
@@ -125,7 +135,14 @@ impl NormalReturn {
                             .any(Effect::requires_progress)
                             .then_some(Err(ProgressFailure::UnprovedImport));
                     };
-                    let prior = memory.get(&place);
+                    let prior = operands::update_word(
+                        bindings,
+                        memory,
+                        &place,
+                        *scalar_type,
+                        *update,
+                        |operand, lookup| operands::actual(operand, argument, lookup),
+                    );
                     if self.scalar_result
                         == Some(ReturnedScalar::Observation {
                             ordinal,
@@ -136,11 +153,6 @@ impl NormalReturn {
                         observed_result = prior.scalar(*scalar_type);
                     }
                     ordinal += 1;
-                    if let Some(next) = prior
-                        .after_observation(*scalar_type, *update, |operand| operand.binding(scalar))
-                    {
-                        memory.set(&place, next);
-                    }
                 }
                 Effect::Wait(wait) => {
                     if let Err(cause) = super::super::wait::apply(
@@ -148,7 +160,7 @@ impl NormalReturn {
                         bindings,
                         memory,
                         actuals,
-                        scalar,
+                        argument,
                         requirements,
                         scope,
                     ) {

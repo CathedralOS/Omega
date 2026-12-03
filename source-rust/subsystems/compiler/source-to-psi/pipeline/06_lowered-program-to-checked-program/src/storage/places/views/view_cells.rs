@@ -3,8 +3,7 @@
 use super::super::reads::read_selectors::{fixed_index, selector_literal};
 use super::super::{
     BlockId, Checked, Construct, DescriptorAnalysis, Lineage, MachineTables, Operation,
-    OperationKind, Segment, Storage, StructuralAccess, StructuralArgument, StructuralPathSegment,
-    StructuralTypeShape, ValueId,
+    OperationKind, Segment, Storage, StructuralPathSegment, StructuralTypeShape, ValueId,
 };
 use terminal_semantics::borrowed_storage::Projection;
 use terminal_semantics::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
@@ -29,13 +28,7 @@ impl<'a> Storage<'a> {
                 index,
                 obligation,
                 ..
-            } => (
-                StructuralArgument::whole(*source, StructuralAccess::SharedBorrow),
-                *index,
-                *obligation,
-                &[][..],
-                None,
-            ),
+            } => (source.clone(), *index, *obligation, &[][..], None),
             OperationKind::StructuralByteSequenceFieldRead {
                 source,
                 path,
@@ -64,7 +57,7 @@ impl<'a> Storage<'a> {
                 obligation,
                 ..
             } => (
-                StructuralArgument::whole(*destination, StructuralAccess::MutableBorrow),
+                destination.clone(),
                 *index,
                 *obligation,
                 &[][..],
@@ -144,6 +137,78 @@ impl<'a> Storage<'a> {
         Ok(same_element.then_some(cell))
     }
 
+    /// Resolve a constant-index access directly through a single un-subsliced
+    /// incoming view descriptor (no local wrapper, no subslice window, no alias
+    /// join). Because every later overlapping mutation through any derived
+    /// subslice, alias, or call logs on this same canonical incoming view, cell-
+    /// level `FixedIndex` tracking stays sound.
+    fn captured_incoming_view_cell(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        view: &Lineage,
+        index: u64,
+        point: (BlockId, usize),
+    ) -> Checked<Option<Lineage>> {
+        let concerns = Construct::Machine;
+        let is_view = match self.shape(view, concerns)? {
+            super::super::Shape::View => true,
+            super::super::Shape::Typed(row) => {
+                self.declaration(row, concerns)?.shape.is_view_descriptor()
+            }
+            _ => false,
+        };
+        if !is_view {
+            return Ok(None);
+        }
+        let Some(location) = view.descriptor_location() else {
+            return Ok(None);
+        };
+        let Some(at) = self.descriptor_position(point) else {
+            return Ok(None);
+        };
+        let Some(origins) = references.symbolic_source_origins(self.machine, at, &location) else {
+            return Ok(None);
+        };
+        let [origin] = origins.as_slice() else {
+            return Ok(None);
+        };
+        let unsubsliced_incoming = match origin {
+            DescriptorSourceOrigin::IncomingSlot(_) => true,
+            DescriptorSourceOrigin::IncomingContents { query, projection } => {
+                *projection == Projection::new(&[]) && query.exact_location().is_some()
+            }
+            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                source,
+                projection,
+            }) => {
+                *projection == Projection::new(&[])
+                    && self
+                        .root_type(*source, concerns)
+                        .ok()
+                        .and_then(|ty| self.declaration(ty, concerns).ok())
+                        .is_some_and(|declared| declared.shape.is_view_descriptor())
+            }
+            _ => false,
+        };
+        if !unsubsliced_incoming {
+            return Ok(None);
+        }
+        let Ok(backings) = self.payload_backings(references, view, at, concerns) else {
+            return Ok(None);
+        };
+        let [super::view_payloads::PayloadBacking::IncomingView(incoming)] = backings.as_slice()
+        else {
+            return Ok(None);
+        };
+        let descriptor_backing = self.backing(references, view, point.0, point.1, concerns)?;
+        if descriptor_backing.single_place() != Some(incoming) {
+            return Ok(None);
+        }
+        let mut cell = incoming.clone();
+        cell.segments.push(Segment::FixedIndex(index));
+        Ok(Some(cell))
+    }
+
     pub(in crate::storage::places) fn captured_access_cell(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -162,11 +227,15 @@ impl<'a> Storage<'a> {
         let Some(index) = selector_literal(self, tables, *selector).and_then(fixed_index) else {
             return Ok(None);
         };
-        Ok(self
-            .captured_array_cell(references, &access.descriptor, index, point)?
-            .map(|mut cell| {
-                cell.segments.extend_from_slice(tail);
-                cell
-            }))
+        let cell = match self.captured_array_cell(references, &access.descriptor, index, point)? {
+            Some(cell) => Some(cell),
+            None => {
+                self.captured_incoming_view_cell(references, &access.descriptor, index, point)?
+            }
+        };
+        Ok(cell.map(|mut cell| {
+            cell.segments.extend_from_slice(tail);
+            cell
+        }))
     }
 }

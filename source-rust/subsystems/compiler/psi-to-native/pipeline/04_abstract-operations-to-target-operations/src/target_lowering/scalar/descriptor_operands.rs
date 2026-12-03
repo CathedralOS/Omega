@@ -191,18 +191,12 @@ pub(crate) fn observes_count(
             result,
             source: observed,
             ..
-        } if bytes => {
-            result.value == length
-                && terminal_semantics::same_descriptor_coordinate(observed, source)
-        }
+        } if bytes => result.value == length && matches_descriptor(observed, source, bytes),
         abstract_operations::AbstractOperation::ElementViewLength {
             result,
             source: observed,
             ..
-        } if !bytes => {
-            result.value == length
-                && terminal_semantics::same_descriptor_coordinate(observed, source)
-        }
+        } if !bytes => result.value == length && matches_descriptor(observed, source, bytes),
         _ => false,
     })
 }
@@ -247,13 +241,24 @@ pub(crate) fn observes_measured_length(
 fn matches_descriptor(
     observed: &StructuralArgument,
     source: &StructuralArgument,
-    bytes: bool,
+    _bytes: bool,
 ) -> bool {
-    if bytes {
-        observed.place == source.place && observed.path.is_empty() && source.path.is_empty()
-    } else {
-        terminal_semantics::same_descriptor_coordinate(observed, source)
-    }
+    // A length read borrows the descriptor shared while a write mutates it;
+    // both name the same descriptor slot when place and path match.
+    observed.place == source.place
+        && observed.access != StructuralAccess::WriteOnlyBorrow
+        && observed.path.len() == source.path.len()
+        && observed
+            .path
+            .iter()
+            .zip(&source.path)
+            .all(|(left, right)| match (left, right) {
+                (
+                    StructuralPathSegment::RuntimeIndex { index: left, .. },
+                    StructuralPathSegment::RuntimeIndex { index: right, .. },
+                ) => left == right,
+                _ => left == right,
+            })
 }
 
 pub(crate) fn storage_backs_view_parameter(

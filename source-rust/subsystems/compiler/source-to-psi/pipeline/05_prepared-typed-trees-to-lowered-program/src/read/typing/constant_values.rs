@@ -546,7 +546,16 @@ impl Program<'_> {
         let Some(declaration) = self.typed.data_definition_by_symbol(source.declaration) else {
             return Ok(false);
         };
-        if declaration.name.as_str() != type_name {
+        // The canonical value spells a generic declaration with its
+        // arguments (`Choice<u64>`). The arguments are already judged: the
+        // materialized result is the declared carrier.
+        let name = declaration.name.as_str();
+        let spelled = type_name == name
+            || (!declaration.type_parameters.is_empty()
+                && type_name.strip_prefix(name).is_some_and(|arguments| {
+                    arguments.starts_with('<') && arguments.ends_with('>')
+                }));
+        if !spelled {
             return Ok(false);
         }
         // A record's default domain is its authored `requires` and the

@@ -37,6 +37,10 @@ under a lambda, including a free variable that must shift across the binder.
 The [weak-head normalization regression](../../../tests/bootstrap/independent/kernel_normalization.py)
 compiles the complete normalizer with those three modules. It applies an
 identity function, stops under a lambda and checks the exact budget error.
+The [typechecker regression](../../../tests/bootstrap/independent/kernel_typing.py)
+adds the complete typing module. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/typing/main.omg)
+checks a constructor against its type and requires the unbound-variable error
+when inferring a variable in an empty context.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
@@ -131,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,624,887 bytes with SHA-256
-`5564ac146243f886ac5ab8073a58d240a178b96fae2adad36afc7f1e68c46e6a`.
+The manifest materializes 1,673,150 bytes with SHA-256
+`97c3d1a3b159232a64bd3d6e2735bfecb2644281441b7d50ae358d101a5ba7f1`.
 The manifest itself is 3,249 bytes, SHA-256
-`3c4c4cb92e8274f097c98364046ee78afd97f7af798784d4d34b9d0dfa308b56`;
+`744efa6e2c18b1cd1f684d9597869c72c502467ee68497fd20387e3bcfc549fe`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -159,10 +163,13 @@ rejects the retired `module` header. Types and calls retain
 their exact declaration identity across units. Source-order changes do not
 select a different imported declaration.
 
-The compiler parses a source set once and retains its syntax for resolution,
-checking, and Alpha emission. If a multi-file set fills a syntax arena, it
-retries with file-local arenas and a shared declaration directory. During
-that invocation the first eight files can reuse their parsed bodies across
+The compiler normally retains one syntax tree for resolution, checking, and
+Alpha emission. When that tree fills, it retries with file-local arenas and a
+shared declaration directory. For multi-file inputs of at least 256 KiB it can
+index each file first. It keeps that result when the counted expressions or
+path members exceed the pooled table's capacity. Otherwise it uses the ordinary
+pooled parse, including its usual diagnostic order. With file-local arenas,
+the first eight files can reuse their parsed bodies across
 checking and emission. Each load sees the current whole-program declaration
 headers. Later files and files using compacted parameter slots are parsed on
 demand. The compiler releases retained syntax on success and refusal. A single
@@ -530,6 +537,12 @@ For plain `u32` and `u64`, a [three-operand bound](../../../tests/bootstrap/inde
 such as `a + b <= limit` also proves the sum fits its carrier. Callers can
 supply the bound using the checked remaining capacity `limit - b`. Equality
 requires both directions or an exact subtraction with the same operands.
+For expressions such as `((pos + groups + member) as u64) < view.length`,
+the bootstrap compiler retains the checked arithmetic and the identity of
+the slice. A strict bound permits a read at that index. An inclusive bound
+permits the index to reach the end. A caller can forward either fact across
+source files when the operands and the slice match. See the
+[slice extent checks](../../../tests/bootstrap/independent/slice_extent_bounds.py).
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
@@ -717,6 +730,12 @@ plain scalars occupy one Alpha word per element. A string literal supplies
 `@[u8]`. The production level-parameter lookup takes `@[u16]`, compares an
 immutable local index with that slice's length, and returns the original
 16-bit handle. [Typed slice tests](../../../tests/bootstrap/independent/typed_slices.py)
+
+A shared slice of records retains the declared element identity across files.
+A range advances by the checked record size. Indexing it as a value requires a
+copyable record and a proof that the index is within the live element count.
+The resulting record can outlive a later write to the source array.
+[Record slice tests](../../../tests/bootstrap/independent/record_slices.py)
 
 Mutable slices, effectful or inclusive range endpoints, other domains and
 structural equivalence of separately spelled array value types remain outside
@@ -998,6 +1017,14 @@ its declaring trait's range. `ConsoleByteOperations` and
 traits in a separate table from boundary services. Executable construction
 reports incomplete coverage at an ordinary trait until its conformance is checked.
 
+A boundary requirement can interleave `native callback name from Selected` with
+ordinary parameters. The parser records the native position and binder while
+counting only the ordinary parameters as source arguments. The checker looks
+up the binder in that requirement and rejects duplicate callback names.
+Construction reports incomplete until it can resolve the callable requirement
+and realize its target calling plan.
+[Callback contract](../../../wiki/spec/build/private_callbacks.md)
+
 A nongeneric `[public] boundary trait`
 can declare bodyless machine requirements. Each trait owns its name, visibility,
 source span and ordered requirements. A requirement's name, parameters, return
@@ -1035,6 +1062,13 @@ Like the product scalar lowerer, the isolated Alpha adapter accepts a
 parameterless entry returning either an ordinary byte or Unit. A normally
 returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
+A braced transition arm can initialize locals, assign to checked places and
+return a final expression. The arm owns its locals. Every arm must satisfy
+the declared result type and exit predicates, including arms skipped at
+runtime. A transfer to another machine with an outstanding exit proof
+still reports incomplete.
+[Transition checking](checking/transition_blocks.epsilon)
+
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)
 
@@ -1042,6 +1076,9 @@ A conformance target uses the ordinary type-reference arena. For example,
 the Linux ARM64 filesystem provider's `|layout|::FixedLayout<LinuxArm64StatRecord>`
 retains its file-qualified trait and argument. The bootstrap service selector
 accepts plain service names and reports incomplete coverage for applied targets.
+An inline provider machine owns its type and constant parameters in the same
+state header as a free machine. The concrete console and process-exit checks
+report an unspecialized member at its binder.
 [Provider resolution](resolution/providers.epsilon)
 
 A construction package can also include the authored core
@@ -1487,10 +1524,12 @@ same unit and coordinate at packed byte 37,217, observation
 `000200000061910000`. Each nine-byte output contains the refusal coordinate.
 
 
-The target token is lowercase `copy`, which the Omega lexer classifies as
-a keyword. Line 612 declares `machine copy(...)` inside the same enclosing
-machine. D's terminal target parser accepts an identifier or a boolean
-result, and its nested machine name parser accepts an identifier. The
+At that revision, D classified lowercase `copy` as a keyword. The current
+scanner emits an identifier, and the data-property grammar recognizes `[copy]`.
+The Windows filesystem provider can import `copy.omg` and call through `|copy|::`.
+Line 612 of the historical input declares `machine copy(...)` inside the same enclosing
+machine. At the time, D's terminal target parser accepted an identifier or a
+boolean result, and its nested machine name parser accepted an identifier. The
 [terminal-call rule](../../../wiki/spec/language/state_contracts.md#terminal-calls-in-transition-arms)
 resolves a called target as a machine and applies ordinary argument and
 completion rules.

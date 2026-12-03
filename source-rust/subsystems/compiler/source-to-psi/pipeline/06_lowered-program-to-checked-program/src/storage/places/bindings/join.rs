@@ -79,6 +79,35 @@ impl<'a> AtJoin<'_, 'a> {
 impl crate::Bindings for AtJoin<'_, '_> {
     type Error = crate::Unbound;
 
+    fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
+        if self
+            .inputs
+            .callee_formals
+            .iter()
+            .any(|formal| formal.place == root)
+        {
+            crate::Bindings::whole_input(&mut self.inputs, root)
+        } else {
+            Ok(root)
+        }
+    }
+
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        if self
+            .inputs
+            .callee_formals
+            .iter()
+            .any(|formal| formal.place == subject.root())
+        {
+            crate::Bindings::identity_input(&mut self.inputs, subject)
+        } else {
+            Ok(subject.clone())
+        }
+    }
+
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {
         self.inputs.storage.validate_float_meaning_source(source)
     }

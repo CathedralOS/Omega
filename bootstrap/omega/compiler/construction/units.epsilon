@@ -56,6 +56,8 @@ data OmegaUnitSyntaxCache {
 }
 
 data OmegaConstructionDirectory {
+    pooled_expressions: i32;
+    pooled_members: i32;
     syntax: OmegaUnitSyntaxCache;
     import_prefixes: [OmegaConstructionImportPrefix; 512];
     prefix_imports: [OmegaUseSyntax; 8192];
@@ -92,6 +94,54 @@ data OmegaConstructionDirectory {
 }
 
 machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], entry: @[u8]) {
+    self.reset_construction_directory();
+    // Size selects a probe only. Use the per-file result only when its
+    // measured row counts prove that a pooled syntax tree cannot fit.
+    transition (self.parser.sources.unit_count > 1) && (source.len >= 262144) {
+        true -> validate_probe()
+        _ -> pooled()
+    }
+    machine validate_probe() {
+        transition self.parser.sources.valid(source) {
+            1 -> probe(self.parser, self.selected_machine)
+            _ -> pooled()
+        }
+    }
+    machine probe(original: OmegaParser, selected: i32) {
+        self.parser.streaming = 0;
+        self.index_construction_units(source, entry);
+        transition (self.construction.pooled_expressions > 16384) || (self.construction.pooled_members > 16384) {
+            true -> return
+            _ -> restore(original, selected)
+        }
+    }
+    machine restore(original: OmegaParser, selected: i32) {
+        self.parser = original;
+        self.selected_machine = selected;
+        self.reset_construction_directory();
+        transition true { true -> pooled() }
+    }
+    machine pooled() {
+        let parser: OmegaParser = self.parser;
+        parser.parse_set(source);
+        self.parser = parser;
+        transition self.parser.status {
+            OmegaParserStatus::ResourceFailure -> retry_multi_unit()
+            _ -> return
+        }
+    }
+    machine retry_multi_unit() {
+        transition self.parser.sources.unit_count > 1 {
+            true -> directory()
+            _ -> return
+        }
+    }
+    machine directory() { self.index_construction_units(source, entry); }
+}
+
+machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
+    self.construction.pooled_expressions = 0;
+    self.construction.pooled_members = 0;
     self.construction.active = 0;
     self.construction.prefix_import_count = 0;
     self.construction.prefix_member_count = 0;
@@ -109,21 +159,10 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     self.construction.total.alias_count = 0;
     self.construction.total.const_count = 0;
     self.construction.ineligible_coordinate = -1;
-    // Keep one syntax tree for all phases when the complete set fits. Only
-    // a full arena can justify retrying with file-local expression storage.
-    let parser: OmegaParser = self.parser;
-    parser.parse_set(source);
-    self.parser = parser;
-    transition self.parser.status {
-        OmegaParserStatus::ResourceFailure -> retry_multi_unit()
-        _ -> return
-    }
-    machine retry_multi_unit() {
-        transition self.parser.sources.unit_count > 1 {
-            true -> units(0, 1)
-            _ -> return
-        }
-    }
+}
+
+machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u8], entry: @[u8]) {
+    transition true { true -> units(0, 1) }
     machine units(unit: i32, eligible: i32) {
         self.construction.units[unit] = self.construction.total;
         transition unit < self.parser.sources.unit_count {
@@ -171,6 +210,8 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         transition true { true -> units(unit + 1, 0) }
     }
     machine index_unit(unit: i32, eligible: i32) {
+        self.construction.pooled_expressions = self.construction.pooled_expressions + self.parser.expression_count;
+        self.construction.pooled_members = self.construction.pooled_members + self.parser.member_count;
         self.retain_import_prefix(unit);
         // Lifetime arguments refer to their owner's binder spans in the pooled syntax tables.
         transition (eligible == 1) && (self.parser.first_scoped_data_type < 0) &&
@@ -320,7 +361,14 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         transition inner.kind {
             OmegaTypeReferenceKind::Named -> parameter(unit, index + 1)
             OmegaTypeReferenceKind::FixedArray -> array_shape(unit, index, inner)
+            OmegaTypeReferenceKind::Slice -> shared_slice(unit, index, type_index)
             _ -> reference_parameter(unit, index, self.signature_type(source, type_index))
+        }
+    }
+    machine shared_slice(unit: i32, index: i32, type_index: i32) {
+        transition self.construction_shared_slice(source, type_index) {
+            1 -> parameter(unit, index + 1)
+            _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
         }
     }
     machine array_shape(unit: i32, index: i32, array: OmegaTypeReferenceSyntax) {
@@ -350,7 +398,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     }
     machine result_signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
         transition (row.has_return_type == 0) || (self.construction_value_type(source, row.return_type) == 1) ||
-            (omega_slice_element(self.signature_type(source, row.return_type)) > 0) {
+            (self.construction_shared_slice(source, row.return_type) == 1) {
             true -> retain_state(unit, index, self.construction.total.state_count + index, row)
             _ -> mark_ineligible(unit, row.name.start)
         }
@@ -725,6 +773,22 @@ machine OmegaScalarCompiler::retain_construction_field(@mutable self, source: @[
 
 // Named data types are resolved by their declaring package and imports during
 // signature checking. An unresolved spelling still receives the normal error.
+// Resolve nominal element names once all suppliers have been indexed.
+machine OmegaScalarCompiler::construction_shared_slice(@mutable self, source: @[u8], index: i32) -> i32 {
+    let view: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition view.kind {
+        OmegaTypeReferenceKind::Reference -> referent(view)
+        _ -> return 0
+    }
+    machine referent(view: OmegaTypeReferenceSyntax) {
+        let target: OmegaTypeReferenceSyntax = self.parser.type_references[view.payload0];
+        transition target.kind {
+            OmegaTypeReferenceKind::Slice -> return (view.payload1 == 0) && (self.construction_value_type(source, target.payload0) == 1)
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::construction_value_type(@mutable self, source: @[u8], index: i32) -> i32 {
     transition self.parser.type_references[index].kind {
         OmegaTypeReferenceKind::Named -> return 1

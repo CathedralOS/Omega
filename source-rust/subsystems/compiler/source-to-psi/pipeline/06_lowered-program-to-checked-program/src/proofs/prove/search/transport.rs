@@ -176,7 +176,7 @@ impl<'a> Prover<'a> {
         let upper = self.bound(value, Direction::Upper)?;
         let lower = self.bound(value, Direction::Lower)?;
         let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
-        let literal = ScalarTerm::integer(integer, upper.literal).ok()?;
+        let literal = upper.literal.scalar(integer)?;
         Some(node(
             Proposition::Equal(subject, literal),
             ProofRule::IntegerOrderAntisymmetry {
@@ -255,7 +255,7 @@ impl<'a> Prover<'a> {
                     .or_else(|| self.equivalent_integer_equality(&target))
                     .or_else(|| {
                         (!self.floor_only())
-                            .then(|| self.sum_order(&target))
+                            .then(|| self.unfolded_arithmetic_order(&target))
                             .flatten()
                     })
                     .or_else(|| {

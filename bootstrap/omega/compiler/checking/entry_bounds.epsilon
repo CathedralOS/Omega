@@ -23,8 +23,8 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
                 self.parser.machine_states[self.local_state_row(state_index)])
         }
     }
-    // Tail expressions and every arm of a joined result are checked against
-    // exit predicates. Transition exits still require a proof on every successor.
+    // A transition checks every result, including fallbacks and unselected arms.
+    // A machine transfer refuses any exit obligation it cannot discharge.
     machine postcondition(offset: i32, start: i32, body: OmegaMachineStateSyntax) {
         transition body.statement_count > 0 {
             true -> exit_kind(offset, start, self.parser.statements[body.first_statement + body.statement_count - 1].kind)
@@ -35,6 +35,8 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
         transition kind {
             OmegaStatementKind::Expression -> next(offset + 1)
             OmegaStatementKind::JoinedResult -> next(offset + 1)
+            OmegaStatementKind::ArmResult -> next(offset + 1)
+            OmegaStatementKind::Transition -> next(offset + 1)
             _ -> unsupported_exit(start)
         }
     }
@@ -64,7 +66,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conjunction(row)
-            OmegaBinaryOperatorKind::Equal -> return self.decode_sum_bound(source, state_index, row)
+            OmegaBinaryOperatorKind::Equal -> return self.decode_unsigned_equality(source, state_index, row)
             OmegaBinaryOperatorKind::Less -> subject(row)
             OmegaBinaryOperatorKind::LessEqual -> subject(row)
             OmegaBinaryOperatorKind::Greater -> subject(row)
@@ -91,8 +93,14 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     // endpoint here is specifically the u64 length of the named slice.
     machine widened_index(row: OmegaBinaryExpressionSyntax) {
         transition self.slice_length_cell(source, state_index, 0, row.right) >= 0 {
-            true -> ordered(row)
+            true -> widened_operand(row, self.parser.cast_expressions[self.parser.expressions[row.left].payload0])
             _ -> unsupported()
+        }
+    }
+    machine widened_operand(row: OmegaBinaryExpressionSyntax, cast: OmegaCastExpressionSyntax) {
+        transition self.parser.expressions[cast.value].kind {
+            OmegaExpressionKind::Binary -> return self.decode_slice_sum(source, state_index, cast, row)
+            _ -> ordered(row)
         }
     }
     machine place(row: OmegaBinaryExpressionSyntax) {
@@ -364,6 +372,10 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
             OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)
+            OmegaEntryBoundKind::SliceExtent{term, relation} -> proved_order(index, self.prove_slice_term(source, state_index, before,
+                term, argument, relation, first_argument, count, target, guard, truth, stable_only))
+            OmegaEntryBoundKind::Equation{term} -> proved_order(index,
+                self.prove_equation(state_index, term, argument, first_argument, count, target, stable_only))
             OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)
             OmegaEntryBoundKind::StrictOrder -> pair(index, bound, argument, 1)
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)

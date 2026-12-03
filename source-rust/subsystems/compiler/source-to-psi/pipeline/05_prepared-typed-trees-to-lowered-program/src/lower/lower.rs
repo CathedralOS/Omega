@@ -175,6 +175,7 @@ pub(crate) fn machine(
         callables,
         boundaries,
         requirement,
+        &[],
         qualifications,
     )?;
     apply_machine_qualifications(&mut lowered, qualifications)?;
@@ -198,6 +199,7 @@ pub(crate) fn machine_with_read_only_qualifications(
     callables: &crate::callables::CallableNamespace,
     boundaries: &crate::declare::boundaries::BoundaryNamespace,
     requirement: bool,
+    realized_guarantees: &[terminal_check_tables::RealizedGuarantee],
     qualifications: &crate::qualifications::Qualifications,
 ) -> Checked<Lowered> {
     let body = terminal_check_tables::row(bodies, id, id, Construct::Machine)?;
@@ -226,6 +228,7 @@ pub(crate) fn machine_with_read_only_qualifications(
         qualifications,
         structural_types,
     )?;
+    lowering.tables.realized_guarantees = realized_guarantees.to_vec();
     lowering.frame_types = Some(frame_types);
     lowering.non_tail_component = non_tail_component.to_vec();
     // A requirement is its formals, its result and its contract. It has no

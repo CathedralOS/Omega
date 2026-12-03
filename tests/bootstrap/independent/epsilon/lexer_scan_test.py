@@ -30,6 +30,14 @@ def lexical_cases():
     accepted('end', b'if', 2, complete(2))
     accepted('identifier', b'ifx;', 0, token(1, 0, 3))
     accepted('keyword', b'if x', 0, token(5, 0, 2))
+    # Dispatch to one spelling of the matching length, including shared prefixes.
+    for word in (b'as if let use Self case data else enum host loop owns self true when false match while '
+                 b'public return struct target foreign library machine contains platform capability transition '
+                 b'calling_convention').split():
+        accepted(word.decode(), word, 0, token(5, 0, len(word)))
+        near = word[:-1] + b'x'
+        accepted(near.decode(), near, 0, token(1, 0, len(near)))
+    accepted('contextual-copy', b'copy', 0, token(1, 0, 4))
     accepted('integer', b'0xFe', 0, token(2, 0, 4))
     accepted('exponent', b'1e+9', 0, token(3, 0, 4))
     accepted('punctuation', b'if -> x', 3, token(6, 3, 5))

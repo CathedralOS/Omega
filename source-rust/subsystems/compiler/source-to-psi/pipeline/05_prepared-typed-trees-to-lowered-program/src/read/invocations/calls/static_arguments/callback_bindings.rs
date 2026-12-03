@@ -121,25 +121,42 @@ impl Program<'_> {
             .and_then(|occurrence| self.typed.authored_declaration_selections().get(occurrence))
             .ok_or_else(|| unserved("static conformance argument lost its authored selection"))?;
         use crate::declaration_selection::AuthoredDeclarationSelectionKind as Kind;
-        let selected_symbol = selection
+        let changed = || unserved("static conformance argument changed its authored selection");
+        let selected = selection
             .target()
             .as_resolved()
             .map(|resolved| resolved.selected_symbol())
-            .filter(|symbol| self.typed.symbols.symbols().nodes().is_valid(*symbol));
-        let valid_target = selected_symbol.is_some_and(|selected| {
-            selected == expected
-                || (selected == argument.symbol
-                    && self.typed.symbols.get(selected).kind == SymbolKind::Const)
-        });
+            .filter(|symbol| self.typed.symbols.symbols().nodes().is_valid(*symbol))
+            .ok_or_else(changed)?;
         if !matches!(
             selection.kind(),
             Kind::Conformance | Kind::StaticArgument | Kind::InstalledStaticArgument
-        ) || !valid_target
-        {
-            return Err(unserved(
-                "static conformance argument changed its authored selection",
-            ));
+        ) {
+            return Err(changed());
         }
+        // Specialization closes the implementation's arguments, but the selection
+        // still names the declaration the caller used to construct it.
+        let is_public = if selected == expected {
+            conformance.is_public
+        } else if argument.symbol == expected
+            && self.typed.symbols.get(expected).generated_from == selected
+        {
+            self.typed
+                .conformance_by_symbol(selected)
+                .ok_or_else(changed)?
+                .is_public
+        } else if selected == argument.symbol
+            && self.typed.symbols.get(selected).kind == SymbolKind::Const
+        {
+            self.typed
+                .const_declarations()
+                .iter()
+                .find(|constant| constant.symbol == selected)
+                .ok_or_else(changed)?
+                .is_public
+        } else {
+            return Err(changed());
+        };
         let selection_source = selection.source_span();
         let file = self
             .typed
@@ -156,22 +173,7 @@ impl Program<'_> {
                 "static conformance selection has no authored source coordinate",
             ));
         }
-        if selected_symbol == Some(expected) {
-            self.visible_declaration_from(
-                id,
-                conformance.symbol,
-                conformance.is_public,
-                Some(*selection),
-            )?;
-        } else if let Some(alias) = selected_symbol {
-            let alias_is_public = self
-                .typed
-                .const_declarations()
-                .iter()
-                .find(|constant| constant.symbol == alias)
-                .is_some_and(|constant| constant.is_public);
-            self.visible_declaration_from(id, alias, alias_is_public, Some(*selection))?;
-        }
+        self.visible_declaration_from(id, selected, is_public, Some(*selection))?;
         Ok(selection.occurrence_id())
     }
 

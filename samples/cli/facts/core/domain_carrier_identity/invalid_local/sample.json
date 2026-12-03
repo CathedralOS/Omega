@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "executable domain test `u16::Small` expects subject carrier `u16`, got `u8`"
+    "uses a domain declared on another carrier `u16`"
   ]
 }

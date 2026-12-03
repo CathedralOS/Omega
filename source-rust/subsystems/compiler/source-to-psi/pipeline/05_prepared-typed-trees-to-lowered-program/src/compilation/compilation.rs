@@ -582,13 +582,18 @@ pub(crate) fn prepare_closure<'source>(
             let template = crate::template_of(typed, *symbol);
             // A closed invocation still owes the generic source declaration's
             // universal check, even when no whole-package subject was requested.
-            if let Some(template) = template
-                && indexed_templates.insert(template, ()).is_none()
+            // A template can itself be a generated copy that keeps its own
+            // parameters (a member copied into a generic implementation), so
+            // its own template owes that check too.
+            let mut next = template;
+            while let Some(current) = next
+                && indexed_templates.insert(current, ()).is_none()
                 && typed
-                    .machine_by_symbol(template)
+                    .machine_by_symbol(current)
                     .is_some_and(|machine| crate::is_generic_template(typed, machine))
             {
-                templates.push(template);
+                templates.push(current);
+                next = crate::template_of(typed, current);
             }
             specializations.push(template);
         }

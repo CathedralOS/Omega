@@ -45,12 +45,11 @@ fn extend<'a>(prior: &'a [Proposition], guards: &[Assumption]) -> Cow<'a, [Propo
     requirements
 }
 
-pub(in super::super) fn decided(
+pub(in super::super) fn from_values(
     left: ScalarFact,
     right: ScalarFact,
     order: Ordering,
     positive: bool,
-    evidence: &Evidence<'_>,
 ) -> Option<bool> {
     if left.ty() != right.ty() {
         return None;
@@ -62,6 +61,33 @@ pub(in super::super) fn decided(
     if let (Some((_, left)), Some((_, right))) = (left.known_integer(), right.known_integer()) {
         return Some(accepts(left.cmp(&right)));
     }
+    let (left_min, left_max) = left.unsigned_bounds()?;
+    let (right_min, right_max) = right.unsigned_bounds()?;
+    let (possible, certain) = match order {
+        Ordering::Less => (left_min < right_max, left_max < right_min),
+        Ordering::Greater => (left_max > right_min, left_min > right_max),
+        Ordering::Equal => (
+            left_min <= right_max && right_min <= left_max,
+            left_min == left_max && left_max == right_min && right_min == right_max,
+        ),
+    };
+    (certain || !possible).then_some(certain == positive)
+}
+
+pub(in super::super) fn decided(
+    left: ScalarFact,
+    right: ScalarFact,
+    order: Ordering,
+    positive: bool,
+    evidence: &Evidence<'_>,
+) -> Option<bool> {
+    if left.ty() != right.ty() {
+        return None;
+    }
+    if let Some(answer) = from_values(left, right, order, positive) {
+        return Some(answer);
+    }
+    let accepts = |actual: Ordering| (actual == order) == positive;
     let terms = left.term().zip(right.term());
     let mut answer = None;
     for candidate in [Ordering::Less, Ordering::Equal, Ordering::Greater] {

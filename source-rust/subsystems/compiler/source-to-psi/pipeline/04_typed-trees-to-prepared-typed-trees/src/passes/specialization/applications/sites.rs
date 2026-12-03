@@ -285,7 +285,27 @@ pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
         }
         for handle in state.statement_nodes.handles() {
             let statement = program.statement_table.statement(handle);
-            for (_, root) in program.tables.expression_roots(statement) {
+            let mut roots: Vec<ExpressionHandle> = program
+                .tables
+                .expression_roots(statement)
+                .into_iter()
+                .map(|(_, root)| root)
+                .collect();
+            // A scalar value pattern (`transition count { 1 -> ... }`) owns
+            // its own equality test, separate from the combined guard. Over
+            // a qualified subject that test calls a generic domain operator
+            // such as `Wrapping::eq_plain_right<T>`, which must be applied
+            // here like the same comparison written in a guard.
+            if let StatementNode::Transition(transition) = statement {
+                roots.extend(
+                    program
+                        .statement_table
+                        .transition_patterns(transition.patterns)
+                        .iter()
+                        .map(|pattern| pattern.pattern.condition),
+                );
+            }
+            for root in roots {
                 if !root.is_valid() {
                     continue;
                 }

@@ -263,7 +263,7 @@ impl BuildObserver for CliBuildObserver<'_> {
         let message = match &error {
             // Distinct tests can fail for the same reason. Keep the requested roster in order.
             NativeValidationError::Compilation(rows) if self.arguments.compare_tests => {
-                std::fmt::from_fn(|f| diagnostics::write_bounded_diagnostics(f, rows)).to_string()
+                self.output.ordered(rows).to_string()
             }
             NativeValidationError::Compilation(rows) => self.output.diagnostics(rows).to_string(),
             NativeValidationError::Unavailable(row) => self

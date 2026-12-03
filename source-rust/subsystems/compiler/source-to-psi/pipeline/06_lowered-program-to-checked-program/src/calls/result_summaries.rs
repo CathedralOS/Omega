@@ -69,7 +69,7 @@ use semantic_vocabulary::{
     CanonicalStructuralPathSegment, EdgeId, IntegerType, IntegerValue, MachineId, ObligationId,
     PlaceId, Proposition, ScalarTerm, ScalarType, StructuralCaseId, ValueId,
 };
-use terminal_check_tables::edges::Callee;
+use terminal_check_tables::edges::{Callee, Destination};
 use terminal_check_tables::obligations::{ObligationKind, ObligationRow};
 use terminal_check_tables::{Checked, Construct, ProgramPoint, RefusalReason};
 use terminal_check_tables::{
@@ -1197,18 +1197,27 @@ fn summarize<'module>(
     {
         return Ok(Vec::new());
     }
-    let exits: Vec<_> = lowered
-        .blocks
-        .iter()
-        .filter_map(|block| InvocationReturnValue::at(&block.terminator))
-        .collect();
-    if exits.is_empty() {
-        return Ok(Vec::new());
-    }
     // One machine's construction scratch, as private-input description
     // uses: the evidence tables stay without knowledge until discharge.
     let original =
         terminal_check_tables::row(&elaboration.tables.machines, id, id, Construct::Machine)?;
+    // Only a normal return owes a guarantee. A return of an owned value whose
+    // type is proved empty supplies no normal result, so its edge goes nowhere
+    // normal and a summary clause cannot mint a row for it.
+    let exits: Vec<_> = lowered
+        .blocks
+        .iter()
+        .filter_map(|block| InvocationReturnValue::at(&block.terminator))
+        .filter(|(edge, _)| {
+            original
+                .edges
+                .get(*edge)
+                .is_some_and(|row| row.destination == Destination::Return)
+        })
+        .collect();
+    if exits.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut scratch = original.clone();
     let (prepared, (beyond, structural_candidate)) = crate::with_prepared_machine(
         scope.formed(),
