@@ -16,36 +16,36 @@ data Main {
 // First line: two ASCII digits followed by LF, variant 0..5 and horizon 0..8.
 // Processing ends after this line; trailing input is ignored.
 // The bounded line API distinguishes EOF, full buffers and complete lines.
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.input[..]);
     transition result {
         |console|::LineReadResult::LineComplete { count } -> length(main, count),
         _ -> invalid(main)
     }
-    machine length(main: @mutable Main, count: u64) {
+    machine length(main: @mutable Main, count: u64) terminates? {
         transition count == 3 { true -> digits(main), _ -> invalid(main) }
     }
-    machine digits(main: @mutable Main) {
+    machine digits(main: @mutable Main) terminates? {
         transition main.input[0] >= 48 && main.input[0] <= 53 && main.input[1] >= 48 && main.input[1] <= 56 && main.input[2] == 10 {
             true -> setup(main),
             _ -> invalid(main)
         }
     }
-    machine setup(main: @mutable Main) {
+    machine setup(main: @mutable Main) terminates? {
         main.variant = (main.input[0] as u64 + |numeric_policy|::Wrapping) - 48;
         main.horizon = (main.input[1] as u64 + |numeric_policy|::Wrapping) - 48;
         |process|::initialize(@mutable main.process, main.variant);
-        main.step = 0;
+        main.step = 0 as + |numeric_policy|::Wrapping;
         |console|::Console::write_line("step healthy degraded failed survival denominator");
         transition { _ -> row(main) }
     }
-    machine row(main: @mutable Main) {
+    machine row(main: @mutable Main) terminates? {
         transition main.process.healthy + main.process.degraded + main.process.failed == main.process.denominator {
             true -> emit(main),
             _ -> failure(main)
         }
     }
-    machine emit(main: @mutable Main) {
+    machine emit(main: @mutable Main) terminates? {
         // Stage copied scalars before borrowing the formatter context mutably.
         let step: u64 in |numeric_policy|::Wrapping = main.step;
         let healthy: u64 in |numeric_policy|::Wrapping = main.process.healthy;
@@ -67,12 +67,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_byte(10);
         transition main.step < main.horizon { true -> next(main), _ -> finish(main) }
     }
-    machine next(main: @mutable Main) {
+    machine next(main: @mutable Main) terminates? {
         |process|::advance(@mutable main.process);
         main.step = main.step + 1;
         transition { _ -> row(main) }
     }
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) terminates? {
         let lifetime: u64 in |numeric_policy|::Wrapping = main.process.lifetime;
         let denominator: u64 in |numeric_policy|::Wrapping = main.process.denominator;
         |console|::Console::write("expected_min_lifetime ");
@@ -92,26 +92,27 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 }
 // Private decimal formatting over the established byte console provider.
-machine decimal(main: @mutable Main, number: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+machine decimal(main: @mutable Main, number: u64 in |numeric_policy|::Wrapping) terminates? reaches |process_authority|::StandardOutput {
     main.number = number;
-    main.divisor = 1;
+    main.divisor = 1 as + |numeric_policy|::Wrapping;
     transition { _ -> scale(main) }
-    machine scale(main: @mutable Main) {
+    machine scale(main: @mutable Main) terminates? {
         transition main.divisor <= main.number / 10 {
             true -> increase(main),
             _ -> digit(main)
         }
     }
-    machine increase(main: @mutable Main) {
+    machine increase(main: @mutable Main) terminates? {
         main.divisor = main.divisor * 10;
         transition { _ -> scale(main) }
     }
-    machine digit(main: @mutable Main) {
+    machine digit(main: @mutable Main) terminates? {
         transition main.divisor != 0 { true -> write(main), _ -> done() }
     }
-    machine write(main: @mutable Main) {
-        let digit: u64 in |numeric_policy|::Wrapping = (main.number / main.divisor) % 10;
-        |console|::Console::write_byte((digit as - |numeric_policy|::Wrapping as i32) + 48);
+    machine write(main: @mutable Main) terminates? {
+        let digit_value: u64 in |numeric_policy|::Wrapping = (main.number / main.divisor) % 10;
+        let digit_raw: u64 = (digit_value as - |numeric_policy|::Wrapping) % 10;
+        |console|::Console::write_byte((digit_raw as i32) + 48);
         main.divisor = main.divisor / 10;
         transition { _ -> digit(main) }
     }
@@ -119,7 +120,7 @@ machine decimal(main: @mutable Main, number: u64 in |numeric_policy|::Wrapping) 
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
