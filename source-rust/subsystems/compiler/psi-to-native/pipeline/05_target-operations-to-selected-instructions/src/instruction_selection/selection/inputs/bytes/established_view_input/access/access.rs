@@ -101,7 +101,8 @@ fn view_access_with_budget(
                     && !(access == A::SharedBorrow
                         && signature.structural_types.iter().any(|row| {
                             row.id == parameter.structural_type
-                                && row.shape.is_borrowed_byte_carrier()
+                                && (row.shape.is_borrowed_byte_carrier()
+                                    || matches!(row.shape, StructuralTypeShape::ElementView { .. }))
                         })))
                 || !supplies(access, required)
             {

@@ -20,8 +20,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
-- **SLICE-ELEMENT-DOMAIN-CASTS.** Implement [bracketed domain entries on borrowed slices](wiki/spec/language/domains.md#slice-element-domain-casts). Check shared zero-copy removal, slice versus element qualifications, mutable restoration and rejection when a cast would lose authority or leave a predicate unproved.
-
 - **FIXED-LAYOUT-PLACEMENT.** Implement [tagged and untagged placements](wiki/spec/layouts/plans.md#tagged-and-untagged-overlays) and the [named case and payload selectors](wiki/spec/language/reflection.md#typed-declaration-selectors). Carry the selected tag and actual overlapping regions through reads, writes and loans. Exercise unknown tags, inactive payloads, aliasing writes and conflicting exclusive borrows. Lower authored `Bits` from an executing layout policy into Psi and exercise full declared field-width coverage through the CLI: reject three source bits for a `u8` constrained to 0 through 7, accept them for `u3`, and accept all eight for the constrained `u8`.
 - **INTEGERAT-MIGRATION.** Migrate narrowed fixed-layout fields to explicit storage types and checked conversions under the [placement rules](wiki/spec/layouts/plans.md#placement-vocabulary). Preserve fit failures, signed readback, adjacent bytes and applicable ABI/materialization checks. Retire `FieldPlan::IntegerAt` and its compiler paths after migrating consumers and regression coverage.
 

@@ -640,3 +640,228 @@ machine main() crashes? Trap {
         assert!(!output.status.success(), "{name} must reject: {report}");
     }
 }
+
+#[test]
+fn slice_element_domain_casts_agree_on_psi_and_native() {
+    assert_source_silent_return(
+        r"
+domain f32::Km;
+domain i32::IKm;
+domain i32::IMiles;
+domain i32::Positive requires self > 0;
+domain [i32 in IKm]::Tagged;
+domain [i32]::PlainTagged;
+data Point { x: i32; }
+domain Point::Valid requires self.x > 0;
+
+machine plain_distances<'a>(samples: @'a [f32 in Km]) -> @'a [f32] {
+    samples as [-Km]
+}
+
+machine keep_km<'a>(samples: @'a [i32 in IKm & Positive]) -> @'a [i32 in IKm] {
+    samples as [=IKm -Positive]
+}
+
+machine swap_unit<'a>(samples: @'a [i32 in IKm]) -> @'a [i32 in IMiles] {
+    samples as [-IKm +IMiles]
+}
+
+machine plain_points<'a>(points: @'a [Point in Valid]) -> @'a [Point] {
+    points as [-Valid]
+}
+
+machine drop_slice_then_elem<'a>(s: @'a [i32 in IKm] in Tagged) -> @'a [i32] {
+    s as -Tagged as [-IKm]
+}
+
+machine drop_elem_then_tag<'a>(s: @'a [i32 in IKm]) -> @'a [i32] in PlainTagged {
+    s as [-IKm] as +PlainTagged
+}
+
+machine zero_first(s: @mutable [i32]) requires s.length > 0 {
+    s[0] = 0;
+}
+
+machine forward_km(s: @mutable [i32 in IKm]) requires s.length > 0 {
+    zero_first(s as [-IKm]);
+}
+
+machine main() crashes? Trap {
+    let d: [f32 in Km; 2] = [1.5f32 as +Km, 2.5f32 as +Km];
+    let plain_d: @[f32] = plain_distances(@d[0..2]);
+
+    let nums: [i32 in IKm & Positive; 2] = [10 as +IKm +Positive, 20 as +IKm +Positive];
+    let kms: @[i32 in IKm] = keep_km(@nums[0..2]);
+    let tagged_kms: @[i32 in IKm] in Tagged = kms as +Tagged;
+    let plain_from_tagged: @[i32] = drop_slice_then_elem(tagged_kms);
+    let plain_tagged: @[i32] in PlainTagged = drop_elem_then_tag(kms);
+    let plain_untagged: @[i32] = plain_tagged as -PlainTagged;
+    let miles: @[i32 in IMiles] = swap_unit(kms);
+
+    let pts: [Point in Valid; 2] = [Point { x: 3 } as +Valid, Point { x: 4 } as +Valid];
+    let plain_pts: @[Point] = plain_points(@pts[0..2]);
+
+    let mutable km_arr: [i32 in IKm; 2] = [7 as +IKm, 8 as +IKm];
+    zero_first(@mutable km_arr[0..2] as [-IKm]);
+    km_arr[0] = 9 as +IKm;
+    forward_km(@mutable km_arr[0..2]);
+
+    let mutable pos_arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+    zero_first(@mutable pos_arr[0..2] as [-Positive]);
+    pos_arr[0] = 5 as +Positive;
+    pos_arr[1] = 6 as +Positive;
+
+    let ok: bool =
+        plain_d.length == 2
+            && plain_from_tagged.length == 2
+            && plain_from_tagged[0] == 10
+            && plain_untagged.length == 2
+            && plain_untagged[1] == 20
+            && miles.length == 2
+            && (miles[0] as -IMiles) == 10
+            && plain_pts.length == 2
+            && plain_pts[1].x == 4
+            && (km_arr[0] as -IKm) == 0
+            && (km_arr[1] as -IKm) == 8
+            && (pos_arr[0] as -Positive) == 5
+            && (pos_arr[1] as -Positive) == 6;
+    transition ok {
+        true -> done(),
+        _ -> fail()
+    }
+    machine done() {}
+    machine fail() crashes? Trap { crash Trap; }
+}
+",
+    );
+
+    for (name, source) in [
+        (
+            "unaccounted_element_domain",
+            "domain i32::Km;
+             domain i32::Positive requires self > 0;
+             machine bad<'a>(s: @'a [i32 in Km & Positive]) -> @'a [i32] {
+                 s as [-Km]
+             }
+             machine main() {}",
+        ),
+        (
+            "non_slice_scalar",
+            "domain i32::Km;
+             machine bad(x: i32 in Km) -> i32 { x as [-Km] }
+             machine main() {}",
+        ),
+        (
+            "non_slice_borrowed_fixed_array",
+            "domain i32::Km;
+             machine bad<'a>(x: @'a [i32 in Km; 2]) -> @'a [i32; 2] { x as [-Km] }
+             machine main() {}",
+        ),
+        (
+            "unproved_element_predicate",
+            "domain i32::Positive requires self > 0;
+             machine bad<'a>(s: @'a [i32]) -> @'a [i32 in Positive] {
+                 s as [+Positive]
+             }
+             machine main() {}",
+        ),
+        (
+            "unproved_record_element_predicate",
+            "data Point { x: i32; }
+             domain Point::Valid requires self.x > 0;
+             machine bad<'a>(s: @'a [Point]) -> @'a [Point in Valid] {
+                 s as [+Valid]
+             }
+             machine main() {}",
+        ),
+        (
+            "cleanup_domain_removal",
+            "data Guard { v: i32; }
+             machine release_guard(g: Guard) { let _v: i32 = g.v; }
+             domain Guard::Held dropped by release_guard;
+             machine bad<'a>(s: @'a [Guard in Held]) -> @'a [Guard] {
+                 s as [-Held]
+             }
+             machine main() {}",
+        ),
+        (
+            "mutable_slice_unrepaired_local_array",
+            "domain i32::Positive requires self > 0;
+             machine scribble(s: @mutable [i32]) requires s.length > 0 {
+                 s[0] = 0;
+             }
+             machine main() {
+                 let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+                 scribble(@mutable arr[0..2] as [-Positive]);
+                 let _x: i32 = arr[0] as -Positive;
+             }",
+        ),
+        (
+            "mutable_slice_unrepaired_formal",
+            "domain i32::Positive requires self > 0;
+             machine scribble(s: @mutable [i32]) requires s.length > 0 {
+                 s[0] = 0;
+             }
+             machine caller(s: @mutable [i32 in Positive]) requires s.length > 0 {
+                 scribble(s as [-Positive]);
+             }
+             machine main() {}",
+        ),
+        (
+            "mutable_slice_direct_store_unrepaired",
+            "domain i32::Positive requires self > 0;
+             machine main() {
+                 let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+                 let view: @mutable [i32] = @mutable arr[0..2] as [-Positive];
+                 view[0] = 0;
+                 let _x: i32 = arr[0] as -Positive;
+             }",
+        ),
+        (
+            "routed_element_removal_outside_route",
+            "use {omega}/language/core/layout.omg;
+             use {omega}/language/core/reflect/reflect.omg as reflect;
+             domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
+             machine make() -> u32 in Issued { 1u32 as +Issued }
+             machine touch(s: @mutable [u32]) requires s.length > 0 { s[0] = 2u32; }
+             machine main() {
+                 let mutable arr: [u32 in Issued; 2] = [make(), make()];
+                 touch(@mutable arr[0..2] as [-Issued]);
+             }",
+        ),
+        (
+            "routed_element_addition_outside_route",
+            "use {omega}/language/core/layout.omg;
+             use {omega}/language/core/reflect/reflect.omg as reflect;
+             domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
+             machine make() -> u32 in Issued { 1u32 as +Issued }
+             machine bad<'a>(s: @'a [u32]) -> @'a [u32 in Issued] {
+                 s as [+Issued]
+             }
+             machine main() {}",
+        ),
+        (
+            "access_policy_element_removal",
+            "use {omega}/language/core/layout.omg as layout;
+             use {omega}/language/core/access/access.omg as plans;
+             use {omega}/language/core/reflect/reflect.omg as reflection;
+             data Ticket { number: u64; }
+             domain Ticket::Controlled access TicketAccess;
+             TicketAccess satisfies |layout|::AccessPolicy {
+                 machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan {
+                     let mutable plan: |layout|::AccessPlan = |plans|::new_plan(@schema, |layout|::Issuance::Anywhere);
+                     |plans|::allow_readers(@mutable plan, |reflection|::field(Ticket::number), [|reflection|::callable(read_it)]);
+                     plan
+                 }
+             }
+             machine read_it(t: @Ticket in Controlled) -> u64 { t.number }
+             machine bad<'a>(s: @'a [Ticket in Controlled]) -> @'a [Ticket] {
+                 s as [-Controlled]
+             }
+             machine main() {}",
+        ),
+    ] {
+        let (output, report) = check_source(source);
+        assert!(!output.status.success(), "{name} must reject: {report}");
+    }
+}

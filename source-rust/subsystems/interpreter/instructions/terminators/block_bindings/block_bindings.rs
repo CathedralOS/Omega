@@ -698,7 +698,7 @@ impl TerminalExecution<'_> {
                         let carried = crate::engine::custody::whole_value_frontier(
                             &self.structural_types(),
                             argument.place,
-                            parameter.structural_type,
+                            value.structural_type,
                             parameter.multiplicity,
                             self.live_claim_paths_at(argument.place),
                             &|current| {
