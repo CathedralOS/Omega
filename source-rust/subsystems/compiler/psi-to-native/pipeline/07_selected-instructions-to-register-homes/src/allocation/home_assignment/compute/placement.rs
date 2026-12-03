@@ -441,6 +441,25 @@ impl<K: SelectionOrder> PackedSelectionTree<K> {
     }
 
     #[inline]
+    fn set_key_increased(&mut self, domain_index: usize, key: K) {
+        let mut idx = self.base + domain_index;
+        let old_key = self.tree[idx];
+        self.tree[idx] = key;
+        idx >>= 1;
+        while idx > 0 {
+            if self.tree[idx] != old_key {
+                break;
+            }
+            let winner = self.tree[2 * idx].min(self.tree[2 * idx + 1]);
+            if self.tree[idx] == winner {
+                break;
+            }
+            self.tree[idx] = winner;
+            idx >>= 1;
+        }
+    }
+
+    #[inline]
     fn pop_first(&mut self) -> Option<usize> {
         let best = self.tree[1];
         if best == K::EMPTY {
@@ -538,10 +557,14 @@ fn place_packed<K: PackedSelectionKey>(
     } else {
         vec![0u128; domains.len()]
     };
+    let mut viable_counts = viable_masks
+        .iter()
+        .map(|mask| mask.count_ones())
+        .collect::<Vec<_>>();
     let initial_keys = (0..domains.len())
         .map(|domain_index| {
             K::pack(
-                viable_masks[domain_index].count_ones(),
+                viable_counts[domain_index],
                 degrees[domain_index],
                 static_keys[domain_index],
             )
@@ -570,14 +593,11 @@ fn place_packed<K: PackedSelectionKey>(
             pressure.push(failure);
             for remaining in conflicts.get_constrained_neighbors(domain_index) {
                 if active[remaining] {
-                    degrees[remaining] -= 1;
-                    unassigned.set_key(
+                    let new_deg = degrees[remaining] - 1;
+                    degrees[remaining] = new_deg;
+                    unassigned.set_key_increased(
                         remaining,
-                        K::pack(
-                            viable_masks[remaining].count_ones(),
-                            degrees[remaining],
-                            static_keys[remaining],
-                        ),
+                        K::pack(viable_counts[remaining], new_deg, static_keys[remaining]),
                     );
                 }
             }
@@ -595,21 +615,27 @@ fn place_packed<K: PackedSelectionKey>(
                 }
             }
         }
-        for (remaining, pair) in conflicts.get_constrained_neighbors_with_pair(domain_index) {
+        let view_conflict_masks = conflicts.conflict_masks_for_view(view);
+        for (remaining, rev_mask) in conflicts.get_constrained_neighbors_with_rev_mask(domain_index)
+        {
             if !active[remaining] {
                 continue;
             }
-            degrees[remaining] -= 1;
-            let rev_pair = pair.reversed();
-            viable_masks[remaining] &= !conflicts.conflict_mask(rev_pair, view);
-            unassigned.set_key(
-                remaining,
-                K::pack(
-                    viable_masks[remaining].count_ones(),
-                    degrees[remaining],
-                    static_keys[remaining],
-                ),
-            );
+            let new_deg = degrees[remaining] - 1;
+            degrees[remaining] = new_deg;
+            let old_mask = viable_masks[remaining];
+            let new_mask = old_mask & !view_conflict_masks[rev_mask as usize];
+            if new_mask != old_mask {
+                viable_masks[remaining] = new_mask;
+                let vc = new_mask.count_ones();
+                viable_counts[remaining] = vc;
+                unassigned.set_key(remaining, K::pack(vc, new_deg, static_keys[remaining]));
+            } else {
+                unassigned.set_key_increased(
+                    remaining,
+                    K::pack(viable_counts[remaining], new_deg, static_keys[remaining]),
+                );
+            }
         }
     }
     if let Some(first) = pressure.and_then(|pressure| pressure.first()).cloned() {

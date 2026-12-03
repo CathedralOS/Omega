@@ -560,9 +560,9 @@ fn materialize_block(
                 operands: operand_spans[pos as usize],
                 virtual_uses: Vec::new(),
                 virtual_defs: Vec::new(),
-                unit_uses: instruction.implicit_uses.clone(),
-                unit_defs: instruction.implicit_defs.clone(),
-                unit_clobbers: instruction.clobbers.clone(),
+                unit_uses: Vec::new(),
+                unit_defs: Vec::new(),
+                unit_clobbers: Vec::new(),
                 unit_live_in: Vec::new(),
                 unit_live_out: Vec::new(),
             });
@@ -573,14 +573,16 @@ fn materialize_block(
     let successors = control::successors(&block.terminator)
         .enumerate()
         .map(|(ordinal, successor)| {
-            let edge = &flow.edges[block_index][ordinal];
-            let target_entry = &flow.blocks[edge.target].virtual_entry;
-            let virtual_live = if edge.substitutions.is_empty() {
+            let (target, substitutions) = flow.edge_target_and_subs(block_index, ordinal);
+            let target_entry = &flow.blocks[target].virtual_entry;
+            let virtual_live = if substitutions.is_empty() {
                 target_entry.clone()
             } else {
                 let mut virtual_live = target_entry
                     .iter()
-                    .map(|register| flow.incoming_argument(function_index, edge, *register))
+                    .map(|register| {
+                        flow.incoming_argument(function_index, substitutions, *register)
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 virtual_live.sort_unstable();
                 virtual_live.dedup();
@@ -592,7 +594,7 @@ fn materialize_block(
                 psi_edge: successor.psi_edge,
                 target: successor.block,
                 virtual_live,
-                unit_live: flow.blocks[edge.target].unit_entry.clone(),
+                unit_live: flow.blocks[target].unit_entry.clone(),
             })
         })
         .collect::<Result<Vec<_>, LivenessError>>()?;
