@@ -124,6 +124,8 @@ machine main() crashes? Trap {
     require_true(payload.case_identity.length > 0u64 && same_field(@payload, @concrete_payload));
     let some: |reflect|::CaseInfo = optional_some::<u32>();
     let none: |reflect|::CaseInfo = |reflect|::case_of(|option|::Optional::<u32>::None);
+    let empty_optional: |option|::Optional<u32> = |option|::Optional::<u32>::None;
+    require_true(empty_optional in |option|::Optional::None);
     let other: |reflect|::CaseInfo = optional_some::<bool>();
     require_true(equal_bytes(some.member_identity, payload.case_identity));
     require_true(equal_bytes(some.owner_application, payload.owner_application));

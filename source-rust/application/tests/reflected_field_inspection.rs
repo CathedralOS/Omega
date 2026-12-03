@@ -94,6 +94,11 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
     for (original, replacement, expected) in [
         (
             case,
+            "case_of(|option|::Optional::<Payload>::None {})",
+            "requires an uninvoked path",
+        ),
+        (
+            case,
             "case_of(|option|::Optional::<Payload>::Some::value)",
             "requires its exact resolved case declaration",
         ),

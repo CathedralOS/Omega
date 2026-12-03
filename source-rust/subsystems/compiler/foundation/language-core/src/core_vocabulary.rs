@@ -255,6 +255,21 @@ pub enum ReflectionDeclaration {
     VisitActiveFieldsMut,
 }
 
+impl ReflectionDeclaration {
+    /// These queries inspect a source operand before ordinary value construction.
+    pub fn is_declaration_query(self) -> bool {
+        matches!(
+            self,
+            Self::Schema
+                | Self::Fields
+                | Self::Callable
+                | Self::Field
+                | Self::CaseOf
+                | Self::Parameter
+        )
+    }
+}
+
 impl CoreVocabulary {
     /// Whether this is the `extent.omg` domain declared with member `name`.
     /// Names `extent.omg` does not declare never match.

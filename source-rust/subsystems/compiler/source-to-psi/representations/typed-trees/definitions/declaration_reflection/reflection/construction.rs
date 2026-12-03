@@ -38,23 +38,15 @@ pub fn selected_declaration_query(
     SymbolHandle,
     language_core::core_vocabulary::ReflectionDeclaration,
 )> {
-    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    use language_core::core_vocabulary::CoreVocabulary;
     let declaration = typed
         .machine_by_symbol(target)
         .or_else(|| typed.machine_holding_state(target))?
         .symbol;
-    let CoreVocabulary::Reflection(
-        query @ (ReflectionDeclaration::Schema
-        | ReflectionDeclaration::Fields
-        | ReflectionDeclaration::Callable
-        | ReflectionDeclaration::Field
-        | ReflectionDeclaration::CaseOf
-        | ReflectionDeclaration::Parameter),
-    ) = typed.core_vocabulary(declaration)?
-    else {
+    let CoreVocabulary::Reflection(query) = typed.core_vocabulary(declaration)? else {
         return None;
     };
-    Some((declaration, query))
+    query.is_declaration_query().then_some((declaration, query))
 }
 
 /// Describe the original query's author and visibility. Consumers of
