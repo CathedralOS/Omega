@@ -17,9 +17,11 @@ public ReadingLayout satisfies |layout|::FixedLayout<Reading> {
     }
 }
 
+machine observed_degrees(value: @i8) -> i8 { $value }
+
 machine temperature_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool {
     match $reading {
-        Reading::Temperature { degrees } -> degrees == -1i8,
+        Reading::Temperature { degrees } -> degrees == -1i8 && observed_degrees(@reading.degrees) == -1i8,
         Reading::DeviceError { code as _ } -> false,
     }
 }
