@@ -23,8 +23,8 @@ must refuse because the u64 result's other four bytes have no placement.
 ## Canonical transport row
 
 Every positive below, including the root, declares `Expected exit: 0` and binds
-`ProgramEntry` for `windows_x86_64`, `linux_x86_64`, `macos_arm64` and
-`linux_arm64`.
+`ProgramEntry` for all six hosted targets. On Windows ARM64 the scalar result uses register
+`x0` through `AapcsValuePlan`.
 
 | Place | Positive | Width-4 reject twin |
 | --- | --- | --- |
@@ -39,12 +39,10 @@ Every positive below, including the root, declares `Expected exit: 0` and binds
 | Another machine | [main](other_machine/main.omg) | [invalid](invalid_other_machine/main.omg) |
 | Another target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) |
 
-Run each positive with `mbx xtask sample-gate --filter samples/cli/facts/generic_calling_policy/<place>`; check each twin with
-`omega --check <place>/invalid/main.omg`. The twin's intended diagnostic is
+Run the family on its matching host with
+`mbx xtask sample-gate --filter samples/cli/facts/core/generic_calling_policy`.
+The width-4 twins must reject with
 `calling policy accepted an invalid plan: value 0 placement does not cover every source byte`.
-Four entry bindings establish authored target coverage, not native execution on
-unavailable hosts. Target compile observations and matching-host execution are
-recorded separately.
 
 ## Governing contracts
 
