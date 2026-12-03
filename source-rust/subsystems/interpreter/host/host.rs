@@ -2,7 +2,7 @@
 We drive hosted reference execution of an already-produced Terminal Psi
 artifact (`execute`, `execute_sliced`).
 
-Start at `execution/execution.rs`: we admit the exact retained provisions from the native
+We admit the exact retained provisions from the native
 producer without rebuilding source or re-running Build, establish a private
 isolated host root, install host bindings and component providers, and invoke
 the Psi interpreter (`terminal_interpreter`). We supply target-aware host
@@ -26,12 +26,15 @@ target-neutral interpreter.
 
 #![forbid(unsafe_code)]
 
-#[path = "execution/execution.rs"]
+#[path = "src/execution/execution.rs"]
 mod execution;
+#[path = "src/linux_arguments.rs"]
 mod linux_arguments;
+#[path = "src/owned_provider.rs"]
 mod owned_provider;
 
 #[cfg(test)]
+#[path = "src/runtime_boundary.rs"]
 mod runtime_boundary;
 
 /// Low-level host bindings and entry storage for embedders of the PSI interpreter.
@@ -49,8 +52,26 @@ pub use execution::{
     ObservedFiles, TerminalClockEnvironment, TerminalClockSnapshot, TerminalDomainExitDelegation,
     TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalOutputLimits,
     TerminalRuntimeContainment, TerminalRuntimeError, TerminalRuntimeObservation,
-    TerminalRuntimeRequest, capture_host_x86_flags, execute, execute_sliced,
+    TerminalRuntimeRequest, capture_host_x86_flags,
 };
 pub use native_provider_runtime::run_worker_if_requested as run_native_provider_worker_if_requested;
 pub use terminal_interpreter::TerminalMemoryOrderingEnvironment;
 pub use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus};
+
+pub fn execute(
+    request: TerminalRuntimeRequest<'_>,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_sliced(request, std::num::NonZeroU64::MAX)
+}
+
+pub fn execute_sliced(
+    request: TerminalRuntimeRequest<'_>,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let host = execution::HostedTerminalProgram::prepare(request)?;
+    let installation = host
+        .program()
+        .admit_runtime_supplies(host.supplies())
+        .map_err(TerminalRuntimeError::Requirements)?;
+    execution::execute_installed(host, installation, quantum)
+}
