@@ -330,24 +330,18 @@ pub(crate) fn assign(
     for (block_index, block) in function.blocks.iter().enumerate() {
         block_positions[block.id.0 as usize] = block_index as u32;
     }
-    let successors: Vec<Vec<usize>> = function
-        .blocks
-        .iter()
-        .map(|block| {
-            super::control(&block.terminator)
-                .1
-                .into_iter()
-                .flatten()
-                .filter_map(|successor| {
-                    block_positions
-                        .get(successor.block.0 as usize)
-                        .copied()
-                        .filter(|&pos| pos != u32::MAX)
-                        .map(|pos| pos as usize)
-                })
-                .collect()
-        })
-        .collect();
+    let mut successors: Vec<BlockSuccessors> = Vec::with_capacity(block_count);
+    for block in &function.blocks {
+        let mut row = BlockSuccessors::default();
+        for successor in super::control(&block.terminator).1.into_iter().flatten() {
+            if let Some(&pos) = block_positions.get(successor.block.0 as usize)
+                && pos != u32::MAX
+            {
+                row.push(pos);
+            }
+        }
+        successors.push(row);
+    }
     let last_definitions: Vec<_> = (0..block_count)
         .map(|block| {
             anchored[block]
@@ -358,7 +352,9 @@ pub(crate) fn assign(
         })
         .collect();
     let entries =
-        reaching::DefinitionEntries::compute(definitions.len(), &last_definitions, &successors);
+        reaching::DefinitionEntries::compute_with(definitions.len(), &last_definitions, |block| {
+            successors[block].as_slice().iter().map(|&pos| pos as usize)
+        });
     fn union(parent: &mut [usize], left: usize, right: usize) {
         let left = find(parent, left);
         let right = find(parent, right);
@@ -911,10 +907,29 @@ impl RawCandidateSlots {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct BlockSuccessors {
+    targets: [u32; 2],
+    len: u8,
+}
+
+impl BlockSuccessors {
+    #[inline]
+    fn push(&mut self, target: u32) {
+        self.targets[self.len as usize] = target;
+        self.len += 1;
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u32] {
+        &self.targets[..self.len as usize]
+    }
+}
+
 fn shareable(
     candidate: &CandidateAccesses,
     window: &WindowSummary,
-    successors: &[Vec<usize>],
+    successors: &[BlockSuccessors],
     load_marks: &[Vec<usize>],
     end_marks: &[bool],
     scratch: &mut ShareableScratch,
@@ -1019,7 +1034,8 @@ fn shareable(
     while let Some(block) = scratch.pending.pop_front() {
         scratch.queued[block] = false;
         let exit = scratch.exits[block].unwrap_or(scratch.entries[block]);
-        for &destination in &successors[block] {
+        for &destination in successors[block].as_slice() {
+            let destination = destination as usize;
             let merged = scratch.entries[destination] | exit;
             if merged == scratch.entries[destination] {
                 continue;

@@ -5,7 +5,16 @@ pub(crate) struct DefinitionEntries {
     entries: Vec<u64>,
 }
 impl DefinitionEntries {
+    #[cfg(test)]
     pub(crate) fn compute(count: usize, last: &[Option<usize>], successors: &[Vec<usize>]) -> Self {
+        Self::compute_with(count, last, |block| successors[block].iter().copied())
+    }
+
+    pub(crate) fn compute_with<I: IntoIterator<Item = usize>>(
+        count: usize,
+        last: &[Option<usize>],
+        mut successors_of: impl FnMut(usize) -> I,
+    ) -> Self {
         let words = count.div_ceil(64);
         let mut result = Self {
             words,
@@ -25,7 +34,7 @@ impl DefinitionEntries {
             } else {
                 result.copy_into(block, &mut state);
             }
-            for &destination in &successors[block] {
+            for destination in successors_of(block) {
                 let row = &mut result.entries[destination * words..(destination + 1) * words];
                 let mut changed = false;
                 for (word, incoming) in row.iter_mut().zip(&state) {

@@ -218,7 +218,7 @@ pub(crate) fn compute_function(
         });
     }
 
-    let architectural_units = architectural_units(function_index, liveness)?;
+    let architectural_units = architectural_units(function_index, selected, liveness)?;
 
     let interference = super::interference(&virtual_rows);
     Ok(FunctionLiveRanges {
