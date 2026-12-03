@@ -70,3 +70,7 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Open owner question
+
+Whether `requires value <= 100` over an `AtomicU32` field bounds the cell's resident value is [owner question 2](../../../../../OWNER_QUESTIONS.md#open-questions). Until it is ruled, the checker refuses these programs as unsupported.
