@@ -2,7 +2,7 @@
 
 A multi-variant Outcome sum carries its active payload value <= 50 across the place so matching Outcome::Ready adds 10 within result <= 60.
 
-Every place declares copyable `data Outcome [copy] { case Empty; case Ready(value: u64) requires value <= 50; }` and transports the sum across the designated place. Destructuring `Outcome::Ready { value }` evaluates `value + 10` under postcondition `ensures result <= 60`. The test validates `Outcome::Ready { value: 32 }` yields `42` and `Outcome::Empty {}` yields `0`, exiting with 0. Only the transport mechanism of the sum value changes across places.
+Each place transports a copyable `Outcome`. Its data-level `requires` admits `Empty` or a `Ready` whose `value <= 50`. Destructuring `Outcome::Ready { value }` evaluates `value + 10` under postcondition `ensures result <= 60`. The test validates `Outcome::Ready { value: 32 }` yields `42` and `Outcome::Empty {}` yields `0`, exiting with 0. Only the transport mechanism of the sum value changes across places.
 
 ## Places
 
@@ -28,7 +28,7 @@ Every positive place and the root `main.omg` probe binds `ProgramEntry` for
 Each positive place is an application that exits 0 in both Terminal Psi and native execution:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/case_payload_transport
+mbx xtask sample-gate --filter samples/cli/facts/core/case_payload_transport
 ```
 
 All 10 applications pass with `native exit 0` and `interp exit: 0`.
@@ -39,10 +39,12 @@ The recorded 0 exit is discriminating:
 - The oracles were proved to discriminate before they were recorded. Rewriting the transported payload from `32` to `31` in each place — so the same program reaches the same destructuring and merely compares `41` where the caller requires `42` — makes both engines trap: `native signal 5` beside `interp crash: Trap (host presentation agrees)`, exit `255`. An exit-0 oracle that could not be broken by a corrupted payload would have pinned nothing.
 - In every reject twin, the payload bound is widened from `value <= 50` to `value <= 80`. Because `value + 10` can evaluate up to 90, the compiler fails proof checking and rejects compilation with `cannot prove ensures contract for exit from ...: result <= 60`. None reaches native execution.
 
-Check all nine invalid twins with:
+The sample gate also checks each twin against every diagnostic line in its `expected.txt`. To inspect the raw diagnostics locally, run:
 
 ```sh
-omega --check samples/cli/facts/case_payload_transport/<place>/invalid/main.omg
+for twin in samples/cli/facts/core/case_payload_transport/invalid_*; do
+    omega --check "$twin/main.omg" < /dev/null
+done
 ```
 
 ### Acceptance Gate
@@ -59,8 +61,8 @@ omega --check samples/cli/facts/case_payload_transport/<place>/invalid/main.omg
 - **Obligations accounted for across the 8 specification and lowering layers:**
   - **Establishment:** Constructing `Outcome::Ready { value: 32 }` or matching a `case` variant carrying a payload establishes the payload's static bound (`value <= 50`) directly from the variant arm/contract without any post-hoc caller equality guard (`transition x == 42`).
   - **Identity and lifetime:** The tagged `case` discriminant tag and variant payload retain their exact storage/projection identity across moves, copies (`[copy]`), and pattern matches. Destructuring binds the variant payload to an exact scalar subject without storage aliasing or corruption of inactive variant payload bytes.
-  - **Composition:** The `case` payload bound composes through all 9 fact places (`local`, `field`, `parameter`, `call_result`, `match_join`, `const_name`, `other_state`, `other_machine`, `target_body`) into the consuming addition operation (`value + 10`) under `ensures result <= 60`. In every place, `<place>/main.omg` vs. `<place>/invalid/main.omg` differ strictly in the variant payload bound (`value <= 50` widened to `value <= 80`), while preserving all variant declarations, matching logic, and caller structures.
-  - **Soundness boundaries:** All 9 `<place>/invalid/main.omg` reject twins fail closed during proof checking when the payload bound is widened to `value <= 80`, because `value + 10` can evaluate up to 90 and cannot prove `ensures result <= 60`. All 9 twins fail closed with compile-time error `cannot prove ensures contract for exit from ...: result <= 60`.
+  - **Composition:** The `case` payload bound composes through all 9 fact places (`local`, `field`, `parameter`, `call_result`, `match_join`, `const_name`, `other_state`, `other_machine`, `target_body`) into the consuming addition operation (`value + 10`) under `ensures result <= 60`. In every place, `<place>/main.omg` vs. `invalid_<place>/main.omg` differ strictly in the variant payload bound (`value <= 50` widened to `value <= 80`), while preserving all variant declarations, matching logic, and caller structures.
+  - **Soundness boundaries:** All 9 `invalid_<place>/main.omg` reject twins fail closed during proof checking when the payload bound is widened to `value <= 80`, because `value + 10` can evaluate up to 90 and cannot prove `ensures result <= 60`. All 9 twins fail closed with compile-time error `cannot prove ensures contract for exit from ...: result <= 60`.
   - **Checked-to-Terminal Psi lowering (`Psi 06–08`):** Tagged `case` construction, discriminant tag assignment, branch dispatch, and payload extraction lower into canonical target-neutral Terminal Psi (`PSITERM\0`), erasing proof annotations while preserving variant discriminant switching and concrete payload offsets. All 10 positive entries execute in the Terminal Psi interpreter, agreeing with native exit 0.
   - **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** `ProgramEntry` settles across all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) through companion build declarations without reopening source. Tagged `case` layout geometry (`size_of`/`align_of`) validates: `Outcome` layout contains a discriminant tag followed by aligned payload storage (`value: u64`), total size 16, align 8. `CallPlan` and `StatePlan` lower `case` carriers across registers, stack slots, or indirect aggregate return homes (`sret`) per platform ABI.
   - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects tag comparisons, conditional jumps for match arms, payload loads/stores (`[base + payload_offset]`), and 64-bit integer addition (`add`). Register homes and activation stack-frame slots are assigned for `Outcome` instances, and entry prologues and multi-return epilogues honor the `StatePlan` ceiling.
