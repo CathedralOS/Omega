@@ -3121,15 +3121,23 @@ machine OmegaScalarCompiler::check_transition_target(
     let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
     self.transition_targets[row_index] = -1;
     transition row.target_kind {
-        OmegaTransitionTargetKind::Result -> return self.check_result_value(source, owner, state_index,
-            before, row.result_expression, self.state_types[state_index])
+        OmegaTransitionTargetKind::Result -> return self.check_arm_result(source, owner, state_index, before, row.result_expression, row.target.start)
         OmegaTransitionTargetKind::Machine -> target(row)
+        OmegaTransitionTargetKind::Block{first, end} -> return self.check_transition_body(source, owner, state_index, first, end)
         OmegaTransitionTargetKind::Terminal -> unit(row.target.start)
     }
     machine unit(coordinate: i32) {
-        transition self.state_types[state_index] == 2 { true -> return 1 _ -> reject(coordinate) }
+        transition self.state_types[state_index] == 2 { true -> return self.check_result_contract(source, state_index, -1, before) _ -> reject(coordinate) }
     }
+    // Checking a transfer against its callee's result contract requires
+    // substitution at that edge. Refuse when the caller owes an exit proof.
     machine target(row: OmegaTransitionStatementSyntax) {
+        transition self.check_result_contract(source, state_index, -1, before) {
+            1 -> resolve(row)
+            _ -> return 0
+        }
+    }
+    machine resolve(row: OmegaTransitionStatementSyntax) {
         let target: i32 = self.resolve_state(source, state_index, row.target.start, row.target.end);
         transition target >= 0 {
             true -> helper(row, target)
@@ -3530,6 +3538,7 @@ machine OmegaScalarCompiler::emit_transition_target(@mutable self, row_index: i3
     transition row.target_kind {
         OmegaTransitionTargetKind::Result -> result(row.result_expression)
         OmegaTransitionTargetKind::Machine -> target(row, self.transition_targets[row_index])
+        OmegaTransitionTargetKind::Block{first, end} -> return self.emit_transition_body(first, end)
         OmegaTransitionTargetKind::Terminal -> return self.emit_unit_return()
     }
     machine result(expression: i32) {
@@ -3704,7 +3713,7 @@ machine OmegaScalarCompiler::check_case_transition(
         self.effect_count = entry_effects;
         self.pattern_scope = 0;
         transition checked {
-            1 -> arm(cursor + 1, wildcard)
+            1 -> arm(self.next_transition_offset(state_index, cursor), wildcard)
             _ -> return 0
         }
     }
@@ -3802,7 +3811,7 @@ machine OmegaScalarCompiler::emit_predicate_transition(
             (self.tape.emit_rx_label(13, 0, next) == 1) &&
             (self.emit_transition_target(row_index) == 1) &&
             (self.tape.define_label(next) == 1) {
-            true -> arm(cursor + 1)
+            true -> arm(self.next_transition_offset(state_index, cursor))
             _ -> return 0
         }
     }
@@ -3834,7 +3843,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
         }
     }
     machine row(cursor: i32, subject: i32, row_index: i32) {
-        transition cursor + 1 == last {
+        transition self.next_transition_offset(state_index, cursor) == last {
             true -> return self.emit_transition_target(row_index)
             _ -> guard(cursor, subject, row_index)
         }
@@ -3895,7 +3904,7 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
     machine target(cursor: i32, subject: i32, row_index: i32, next: i32) {
         transition (self.emit_transition_target(row_index) == 1) &&
             (self.tape.define_label(next) == 1) {
-            true -> arm(cursor + 1, subject)
+            true -> arm(self.next_transition_offset(state_index, cursor), subject)
             _ -> return 0
         }
     }
@@ -4915,63 +4924,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine check_local(index: i32, state_index: i32, statement_offset: i32,
         local: OmegaLocalDataStatementSyntax) {
-        let kind: i32 = self.scalar_type(source, local.type_reference);
-        let array_row: i32 = self.indexable_array_row(kind, 0);
-        let array_local: i32 = (array_row >= 0) && ((local.has_initial_value == 1) ||
-            (self.zero_array_element(source, self.array_element_kind(source, array_row)) == 1));
-        transition ((kind > 0) && (kind != 2) && (kind < 200000)) || array_local ||
-            ((omega_slice_element(kind) > 0) && (local.is_mutable == 0) && (local.has_initial_value == 1)) {
-            true -> local_name(index, state_index, statement_offset, local)
-            _ -> incomplete(4, local.start)
-        }
-    }
-
-    machine local_name(index: i32, state_index: i32, statement_offset: i32,
-        local: OmegaLocalDataStatementSyntax) {
-        transition self.value_cell(source, state_index, statement_offset,
-            local.name.start, local.name.end) < 0 {
-            true -> local_scope(index, state_index, statement_offset, local)
-            _ -> reject(10, 4, local.name.start)
-        }
-    }
-
-    machine local_scope(index: i32, state_index: i32, statement_offset: i32,
-        local: OmegaLocalDataStatementSyntax) {
-        transition self.resolve_machine(source, local.name.start, local.name.end) < 0 {
-            true -> local_value(index, state_index, statement_offset, local)
-            _ -> incomplete(4, local.name.start)
-        }
-    }
-
-    machine local_value(index: i32, state_index: i32, statement_offset: i32,
-        local: OmegaLocalDataStatementSyntax) {
-        let local_index: i32 = self.parser.statements[
-            self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset].item_index;
-        self.local_befores[local_index] = statement_offset;
-        let kind: i32 = self.scalar_type(source, local.type_reference);
-        transition (local.has_initial_value == 0) && (self.uninhabited_type(kind) == 1) {
-            true -> reject(-1, 4, local.start)
-            _ -> local_storage(index, state_index, statement_offset, local, local_index, kind)
-        }
-    }
-    machine local_storage(index: i32, state_index: i32, statement_offset: i32,
-        local: OmegaLocalDataStatementSyntax, local_index: i32, kind: i32) {
-        transition self.require_cell(source, state_index, 16384 + local_index, kind) {
-            1 -> local_initial_value(index, state_index, statement_offset, local)
-            _ -> return
-        }
-    }
-    machine local_initial_value(index: i32, state_index: i32, statement_offset: i32,
-        local: OmegaLocalDataStatementSyntax) {
-        transition local.has_initial_value {
-            0 -> next_statement(index, state_index, statement_offset + 1)
-            _ -> local_check_initial(index, state_index, statement_offset, local)
-        }
-    }
-    machine local_check_initial(index: i32, state_index: i32, statement_offset: i32,
-        local: OmegaLocalDataStatementSyntax) {
-        let kind: i32 = self.scalar_type(source, local.type_reference);
-        transition self.check_local_initial_value(source, index, state_index, statement_offset, local, kind) {
+        transition self.check_declared_local(source, index, state_index, statement_offset, local) {
             1 -> next_statement(index, state_index, statement_offset + 1)
             _ -> return
         }
@@ -5200,7 +5153,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.transition_anchor = row.start;
         transition true {
             true -> transition_run_end(index, state_index, statement_offset,
-                statement_offset + 1, row.has_subject, row.subject)
+                self.next_transition_offset(state_index, statement_offset), row.has_subject, row.subject)
         }
     }
 
@@ -5236,7 +5189,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
                     cursor].item_index];
         transition (row.has_subject == has_subject) && (row.subject == subject) {
             true -> transition_run_end(index, state_index, statement_offset,
-                cursor + 1, has_subject, subject)
+                self.next_transition_offset(state_index, cursor), has_subject, subject)
             _ -> incomplete(4, self.transition_anchor)
         }
     }
@@ -5297,7 +5250,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         arm: i32, covered: i32, row_index: i32) {
         let checked: i32 = self.check_guarded_transition(source, index, state_index, first, row_index, -1);
         transition checked {
-            1 -> predicate_arm(index, state_index, first, last, arm + 1, covered)
+            1 -> predicate_arm(index, state_index, first, last, self.next_transition_offset(state_index, arm), covered)
             _ -> return
         }
     }
@@ -5416,7 +5369,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm;
         let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index, default_truth);
         transition checked {
-            1 -> dynamic_arm(index, state_index, first, last, arm + 1, covered)
+            1 -> dynamic_arm(index, state_index, first, last, self.next_transition_offset(state_index, arm), covered)
             _ -> return
         }
     }
@@ -5551,8 +5504,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine arm_advance(index: i32, state_index: i32, run_end: i32, arm: i32,
         selected: i32, matched: i32, row_index: i32) {
         transition (matched == 1) && (selected < 0) {
-            true -> scan_arm(index, state_index, run_end, arm + 1, row_index)
-            _ -> scan_arm(index, state_index, run_end, arm + 1, selected)
+            true -> scan_arm(index, state_index, run_end, self.next_transition_offset(state_index, arm), row_index)
+            _ -> scan_arm(index, state_index, run_end, self.next_transition_offset(state_index, arm), selected)
         }
     }
 
@@ -5937,8 +5890,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaStatementKind::MatchEnd -> emit_match_end(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::Call ->
                 emit_call_statement(index, state_index, statement_offset)
-            OmegaStatementKind::Transition ->
-                emit_statements(index, state_index, statement_offset + 1)
+            OmegaStatementKind::Transition -> emit_terminal(index, state_index)
             OmegaStatementKind::LocalData ->
                 emit_local(index, state_index, statement_offset)
             OmegaStatementKind::Assembly -> emit_assembly_statement(index, state_index, statement_offset, row.item_index)
@@ -5985,24 +5937,10 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine emit_local(index: i32, state_index: i32, statement_offset: i32) {
-        let local_index: i32 = self.parser.statements[
+        let local: i32 = self.parser.statements[
             self.parser.machine_states[self.local_state_row(state_index)].first_statement + statement_offset].item_index;
-        self.local_befores[local_index] = statement_offset;
-        transition self.parser.local_data_statements[local_index].has_initial_value {
-            0 -> emit_local_zero(index, state_index, statement_offset, local_index)
-            _ -> emit_local_value(index, state_index, statement_offset, local_index)
-        }
-    }
-    machine emit_local_zero(index: i32, state_index: i32, statement_offset: i32, local_index: i32) {
-        transition self.emit_zero_cell(16384 + local_index) {
+        transition self.emit_declared_local(local, statement_offset) {
             1 -> emit_statements(index, state_index, statement_offset + 1)
-            _ -> emission_failure()
-        }
-    }
-    machine emit_local_value(index: i32, state_index: i32, statement_offset: i32, local_index: i32) {
-        transition (self.emit_value(self.parser.local_data_statements[local_index].initial_value) == 1) &&
-            (self.emit_value_store(16384 + local_index) == 1) {
-            true -> emit_statements(index, state_index, statement_offset + 1)
             _ -> emission_failure()
         }
     }
@@ -6017,15 +5955,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             self.parser.expressions[instruction].payload2, instruction) }
     }
     machine emit_store(index: i32, state_index: i32, statement_offset: i32, target: i32, value: i32) {
-        transition (self.emit_place_address(target) == 1) &&
-            (self.emit_save_address(49152 + target) == 1) &&
-            (self.emit_value(value) == 1) &&
-            (self.tape.emit_rr(2, 2, 0) == 1) &&
-            (self.emit_restore_address(49152 + target) == 1) &&
-            (self.tape.emit_rr(2, 1, 0) == 1) &&
-            (self.tape.emit_rr(2, 0, 2) == 1) &&
-            (self.emit_store_at(self.place_types[target], self.place_value_size(target)) == 1) {
-            true -> emit_statements(index, state_index, statement_offset + 1)
+        transition self.emit_checked_store(target, value) {
+            1 -> emit_statements(index, state_index, statement_offset + 1)
             _ -> emission_failure()
         }
     }
@@ -8842,6 +8773,7 @@ machine OmegaScalarCompiler::pure_transition_target(@mutable self, row: OmegaTra
     transition row.target_kind {
         OmegaTransitionTargetKind::Result -> return self.pure_value(row.result_expression)
         OmegaTransitionTargetKind::Machine -> return self.pure_arguments(row.first_argument, row.argument_count)
+        OmegaTransitionTargetKind::Block{first, end} -> return 0
         OmegaTransitionTargetKind::Terminal -> return 1
     }
 }

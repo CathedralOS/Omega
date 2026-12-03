@@ -6067,8 +6067,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTransitionTarget,
             self.scan.token_start, self.scan.token_end) }
     }
-    // Empty braces explicitly complete the arm with Unit. The next token
-    // after the opening brace must close the target.
+    // Empty braces complete with Unit. A nonempty target owns an ordinary
+    // lexical statement scope followed by an optional result expression.
     machine begin_terminal_target() {
         self.transition_target_kind = OmegaTransitionTargetKind::Terminal;
         self.transition_target_start = self.scan.token_start;
@@ -6078,24 +6078,23 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine terminal_target_close() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> terminal_target_punctuation()
-            _ -> bad_terminal_target()
+            _ -> begin_transition_body()
         }
     }
     machine terminal_target_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::RightBrace -> finish_terminal_target()
-            _ -> bad_terminal_target()
+            _ -> begin_transition_body()
         }
+    }
+    machine begin_transition_body() {
+        self.transition_target_kind = OmegaTransitionTargetKind::Block(self.statement_count + 1, self.statement_count + 1);
+        transition true { true -> retain_transition_statement(self.scan.token_start) }
     }
     machine finish_terminal_target() {
         self.transition_target_end = self.scan.token_end;
         transition true { true -> retain_transition_statement(self.scan.next_cursor) }
     }
-    machine bad_terminal_target() {
-        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTransitionTargetClose,
-            self.scan.token_start, self.scan.token_end) }
-    }
-
     machine retain_transition_target_name() {
         transition self.pending_callee == self.scan.token_start {
             true -> retain_transition_acknowledgements()
@@ -6453,6 +6452,40 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine retain_block_result(expression: i32) {
+        transition self.statements[self.active_arm_scope].kind {
+            OmegaStatementKind::Transition -> finish_transition_body(expression, self.statements[self.active_arm_scope].item_index)
+            _ -> finish_match_body(expression)
+        }
+    }
+    machine finish_transition_body(expression: i32, target: i32) {
+        let first: i32 = self.active_arm_scope + 1;
+        transition (first == self.statement_count) && (expression >= 0) {
+            true -> simple_block(expression, target)
+            _ -> statement_block(expression, target, first)
+        }
+    }
+    machine simple_block(expression: i32, target: i32) {
+        self.transition_statements[target].target_kind = OmegaTransitionTargetKind::Result;
+        transition true { true -> close_transition_body(expression, target) }
+    }
+    machine statement_block(expression: i32, target: i32, first: i32) {
+        self.statements[self.statement_count].kind = OmegaStatementKind::ArmResult;
+        self.statements[self.statement_count].item_index = expression;
+        self.statement_count = self.statement_count + 1;
+        self.transition_statements[target].target_kind = OmegaTransitionTargetKind::Block(first, self.statement_count);
+        transition true { true -> close_transition_body(-1, target) }
+    }
+    machine close_transition_body(expression: i32, target: i32) {
+        self.transition_statements[target].result_expression = expression;
+        self.transition_statements[target].target.end = self.scan.token_end;
+        self.arm_scope_ends[self.active_arm_scope] = self.statement_count;
+        self.active_arm_scope = -1;
+        self.transition_has_subject = self.transition_statements[target].has_subject;
+        self.transition_subject_expression = self.transition_statements[target].subject;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(65) }
+    }
+    machine finish_match_body(expression: i32) {
         self.statements[self.statement_count].kind = OmegaStatementKind::ArmResult;
         self.statements[self.statement_count].item_index = expression;
         self.statement_count = self.statement_count + 1;
@@ -6818,7 +6851,14 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.transition_statement_count = self.transition_statement_count + 1;
         self.statement_count = self.statement_count + 1;
         self.cursor = resume_cursor;
-        transition true { true -> scan_semantic(65) }
+        transition self.transition_target_kind {
+            OmegaTransitionTargetKind::Block{first, end} -> enter_transition_scope()
+            _ -> scan_semantic(65)
+        }
+    }
+    machine enter_transition_scope() {
+        self.active_arm_scope = self.statement_count - 1;
+        transition true { true -> resume_state_body() }
     }
 
     // After a complete arm, only a comma or the closing brace may follow.

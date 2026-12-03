@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,632,662 bytes with SHA-256
-`103e8bdbcf718d3fc29b689f3a0153495c2b4353d45a45585d3ae15d34d35455`.
+The manifest materializes 1,640,579 bytes with SHA-256
+`012b2a6645e6a5a20af55eb3788e8e8c32c607a70540b75faf81221b2c568559`.
 The manifest itself is 3,249 bytes, SHA-256
-`c8be151d587edfd2e6df0eecf495be60b22215e007d6a130e48c22c3a77d7e73`;
+`cb4652e94fa5b045ac72fdcb7decb26670d4f760b124555070d82195cbb85b35`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1056,6 +1056,13 @@ Like the product scalar lowerer, the isolated Alpha adapter accepts a
 parameterless entry returning either an ordinary byte or Unit. A normally
 returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
+A braced transition arm can initialize locals, assign to checked places and
+return a final expression. The arm owns its locals. Every arm must satisfy
+the declared result type and exit predicates, including arms skipped at
+runtime. A transfer to another machine with an outstanding exit proof
+still reports incomplete.
+[Transition checking](checking/transition_blocks.epsilon)
+
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)
 
