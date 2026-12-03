@@ -18,7 +18,7 @@ machine replace(destination: @write i32, value: i32) {
 }
 
 machine forward(destination: @write i32, value: i32) {
-    replace(@write destination, value);
+    replace(destination, value);
 }
 
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
