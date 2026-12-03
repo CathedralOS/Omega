@@ -43,7 +43,7 @@ requires count >= 1 requires count <= 16 requires window.length == count {
     }
     machine filled() { }
 }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     transition { _ -> blocks? probability(main, 0) }
     machine probability(main: @mutable Main, field: u64) requires field < 10 blocks? {
         let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.line[..]);
@@ -178,7 +178,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

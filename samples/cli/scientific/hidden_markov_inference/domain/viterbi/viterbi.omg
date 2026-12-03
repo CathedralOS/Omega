@@ -57,8 +57,8 @@ requires model.count >= 1 requires model.count <= 16 {
     }
     machine emission(model: @|inference|::Model, paths: @mutable Paths, result: @mutable |inference|::Inference, step: u64)
     requires model.count >= 1 requires model.count <= 16 requires step < 16 {
-        let symbol: u64 = model.observations[step];
-        transition symbol <= 1 { true -> symbol(model, paths, result, step, symbol), false -> finished() }
+        let observed_symbol: u64 = model.observations[step];
+        transition observed_symbol <= 1 { true -> symbol(model, paths, result, step, observed_symbol), false -> finished() }
     }
     machine symbol(model: @|inference|::Model, paths: @mutable Paths, result: @mutable |inference|::Inference, step: u64, symbol: u64)
     requires model.count >= 1 requires model.count <= 16 requires step < 16 requires symbol <= 1 {

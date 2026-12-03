@@ -23,23 +23,27 @@ invokes |console|::Console
     machine digits(reader: @mutable |input|::Reader, value: i64) {
         transition { _ -> seek(reader, value as i64 + |numeric_policy|::Wrapping, 1) }
     }
-    machine seek(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) {
-        transition divisor > 0 && divisor <= value / 10 {
+    machine seek(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64)
+    requires divisor >= 1 && divisor <= 1000000000000000000
+    {
+        transition divisor <= 100000000000000000 && divisor <= (value as - |numeric_policy|::Wrapping) / 10 {
             true -> seek(reader, value, divisor * 10),
             _ -> ready(reader, value, divisor)
         }
     }
-    machine ready(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) {
+    machine ready(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64)
+    requires divisor >= 1 && divisor <= 1000000000000000000
+    {
         transition divisor > 0 {
             true -> emit(reader, value, divisor),
             _ -> {}
         }
     }
-    machine emit(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping)
-    requires divisor > 0
+    machine emit(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64)
+    requires divisor >= 1 && divisor <= 1000000000000000000
     {
-        let byte: i64 in |numeric_policy|::Wrapping = (value / divisor) % 10 + 48;
-        |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_wrapping(byte as - |numeric_policy|::Wrapping));
+        let byte: i64 = ((value as - |numeric_policy|::Wrapping) / divisor) % 10 + 48;
+        |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_wrapping(byte));
         transition divisor > 1 {
             true -> ready(reader, value, divisor / 10),
             _ -> {}
