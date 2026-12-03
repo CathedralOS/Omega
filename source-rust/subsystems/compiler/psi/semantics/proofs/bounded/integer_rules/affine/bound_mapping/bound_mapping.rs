@@ -398,7 +398,9 @@ fn push_wrapping_evidence(
     operand: &ScalarTerm,
     literal: i128,
 ) -> Result<(), IntegerAffineBoundConversionError> {
-    let endpoint = if literal > 0 {
+    // Existing unsigned zero-add certificates cite the upper carrier bound.
+    let upper = literal > 0 || (literal == 0 && integer_type.sign() == IntegerSign::Unsigned);
+    let endpoint = if upper {
         integer_type.maximum_big()
     } else {
         integer_type.minimum_big()
@@ -407,7 +409,7 @@ fn push_wrapping_evidence(
     let headroom =
         ScalarTerm::integer_literal(integer_type, endpoint.sub(&BigInt::from_i128(literal)))
             .map_err(|_| IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
-    let evidence = if literal > 0 {
+    let evidence = if upper {
         Proposition::LessOrEqual(operand.clone(), headroom)
     } else {
         Proposition::LessOrEqual(headroom, operand.clone())
