@@ -314,10 +314,10 @@ pub(crate) fn request(
     let application = if nominal_application {
         let captured = crate::expressions::capture_product_operands::capture(
             source, typed, exposure, occurrences, operand,
-            u32::try_from(original_position).map_err(|_| {
+            crate::expressions::capture_product_operands::Operand::Designated(u32::try_from(original_position).map_err(|_| {
                 Diagnostic::error("Build static argument position exceeds u32")
                     .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
-            })?,
+            })?),
         )?;
         inputs.extend(captured.inputs);
         Some(std::sync::Arc::new(captured.graph))

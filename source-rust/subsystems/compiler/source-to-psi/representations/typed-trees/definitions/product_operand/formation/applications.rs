@@ -714,6 +714,72 @@ fn bound(
     }
 }
 
+/// Prepare the closed data occurrence that supplies a deferred Product member.
+/// The same operand lowering checks each argument against the data telescope
+/// as it does for nominal types nested in Product provider requests.
+pub fn prepare_member_owner(
+    program: &mut TypedTrees,
+    graph: &ProductStaticOperandGraph,
+    author: SymbolHandle,
+    occurrence: source_text::SourceSpan,
+) -> Result<TypeReferenceHandle, String> {
+    let mut prepare = || -> Formed<TypeReferenceHandle> {
+        let root = graph
+            .operands
+            .try_get(graph.root)
+            .ok_or(unserved("a member selector without its data owner"))?;
+        let application = graph
+            .applications
+            .try_get(root.application)
+            .ok_or(unserved("a member selector without its data application"))?;
+        if !application.lifetimes.is_empty() {
+            return Err(unserved("a Product owner with explicit lifetime arguments"));
+        }
+        let names = graph
+            .names
+            .span(root.path)
+            .ok_or(unserved("a member selector without its owner path"))?;
+        let name = names
+            .last()
+            .ok_or(unserved("a member selector with an empty owner path"))?;
+        let path = names
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<Vec<_>>()
+            .join("::");
+        let source = crate::source_state::product_operand::ProductSourceLookups::new(program);
+        let mut lower = Lower {
+            program,
+            graph,
+            source: Some(&source),
+            environment: None,
+            helper: author,
+            selecting_operand: occurrence,
+            nodes: 0,
+        };
+        let owner = lower.symbol(name, &path, SymbolKind::Data)?;
+        let arguments = graph.static_arguments.span_or_empty(application.arguments);
+        let Closed::Type(reference) =
+            lower.applied_arguments(owner, name, arguments, Lower::argument)?
+        else {
+            return Err(unserved("a member selector whose supplier is not a type"));
+        };
+        if !crate::source_state::data_applications::prepare(lower.program, reference)
+            .map_err(Stop::Rejected)?
+        {
+            return Err(unserved("a member selector with an open data application"));
+        }
+        Ok(reference)
+    };
+    prepare().map_err(|stop| match stop {
+        Stop::Open => {
+            "a Product member query needs its helper's closed static environment".to_owned()
+        }
+        Stop::Unserved(reason) => format!("no product route yet: {reason}"),
+        Stop::Rejected(reason) => reason,
+    })
+}
+
 /// Forms the application `operand` describes and keeps it with the program.
 /// `Ok(None)`: the request as authored names a helper parameter and has no
 /// environment yet, so there is no application to keep; its shape was

@@ -20,6 +20,7 @@ use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolHandle;
 
 mod applications;
+pub use applications::prepare_member_owner;
 
 const INCOMPLETE_REQUIREMENT: &str = "Product requirement has no complete prepared application";
 

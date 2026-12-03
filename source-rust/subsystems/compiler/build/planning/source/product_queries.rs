@@ -89,12 +89,12 @@ impl PlanningSource {
                 inputs
             }
         };
-        let declarations = if let Some(existing) = self
+        let index = if let Some(existing) = self
             .query_declarations
             .iter()
-            .find(|prepared| prepared.inputs == inputs)
+            .position(|prepared| prepared.inputs == inputs)
         {
-            existing.declarations.clone()
+            existing
         } else {
             let assembled = self.deferred.assemble_query(
                 &inputs,
@@ -124,15 +124,20 @@ impl PlanningSource {
                 inputs: inputs.clone(),
                 base_inputs,
                 frontier,
-                declarations: declarations.clone(),
+                declarations,
             });
-            declarations
+            self.query_declarations.len() - 1
         };
         let authors = self
             .query_authors
             .as_deref()
             .ok_or_else(|| refusal("Product query lost its authored source occurrence".into()))?;
-        let description = describe(&declarations, authors, query).map_err(refusal)?;
+        let description = describe(
+            &mut self.query_declarations[index].declarations,
+            authors,
+            query,
+        )
+        .map_err(refusal)?;
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);
         }
@@ -141,12 +146,17 @@ impl PlanningSource {
 }
 
 fn describe(
-    source: &ProductDeclarations,
+    source: &mut ProductDeclarations,
     author: &SourceMap,
     query: &BuildProductQuery,
 ) -> Result<BuildProductDescription, String> {
     let (occurrence, selecting) =
         source.rejoin_product_query_origin(author, query.occurrence, query.selecting_machine)?;
+    let graph = query
+        .selection
+        .as_deref()
+        .and_then(|request| request.operands.first())
+        .and_then(|operand| operand.application.as_deref());
     match query.operation {
         TerminalBuildQueryOperation::Parameter => source
             .describe_parameter(
@@ -157,6 +167,8 @@ fn describe(
             .map(BuildProductDescription::Parameter),
         TerminalBuildQueryOperation::Field => source
             .describe_field(
+                author,
+                graph,
                 occurrence,
                 selecting.ok_or("field query lost its author")?,
                 &query.path,
@@ -164,6 +176,8 @@ fn describe(
             .map(BuildProductDescription::Field),
         TerminalBuildQueryOperation::Case => source
             .describe_case(
+                author,
+                graph,
                 occurrence,
                 selecting.ok_or("case query lost its author")?,
                 &query.path,

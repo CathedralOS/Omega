@@ -327,8 +327,57 @@ impl ProductDeclarations {
         )
     }
 
+    fn prepare_member_owner(
+        &mut self,
+        authored: &crate::source_inputs::SourceMap,
+        graph: Option<&crate::declaration_selection::product_operands::ProductStaticOperandGraph>,
+        path: &[u8],
+        author: SymbolHandle,
+        occurrence: SourceSpan,
+    ) -> Result<Option<crate::source_state::types::TypeReferenceHandle>, String> {
+        let Some(graph) = graph else {
+            return Ok(None);
+        };
+        if graph.selected_member_path()?.as_bytes() != path {
+            return Err("Product member path differs from its original static application".into());
+        }
+        let mut graph = graph.clone();
+        let receiving = self
+            .typed
+            .symbols
+            .source_map()
+            .ok_or("Product member query lost its source inventory")?;
+        let mut missing = false;
+        graph.remap_source_spans(|span| {
+            match authored
+                .file_at(span)
+                .and_then(|original| receiving.rejoined_source_id(original))
+            {
+                Some(selected) => SourceSpan::new(selected, span.span),
+                None => {
+                    missing = true;
+                    span
+                }
+            }
+        });
+        if missing {
+            return Err(
+                "an applied Product member lost the source correspondence of an argument".into(),
+            );
+        }
+        crate::source_state::product_operand::formation::prepare_member_owner(
+            std::sync::Arc::make_mut(&mut self.typed),
+            &graph,
+            author,
+            occurrence,
+        )
+        .map(Some)
+    }
+
     pub fn describe_field(
-        &self,
+        &mut self,
+        authored: &crate::source_inputs::SourceMap,
+        graph: Option<&crate::declaration_selection::product_operands::ProductStaticOperandGraph>,
         occurrence: SourceSpan,
         selecting: SourceSpan,
         path: &[u8],
@@ -349,9 +398,11 @@ impl ProductDeclarations {
         )?;
         let author = crate::source_state::product_operand::ProductRequestAuthors::new(program)
             .resolve(selecting)?;
+        let owner = self.prepare_member_owner(authored, graph, path, author, occurrence)?;
         crate::source_state::reflection::construction::product_field_description_identity(
-            program,
+            self.typed.as_ref(),
             selected,
+            owner,
             author,
             occurrence,
             path_text(path, "field")?,
@@ -359,7 +410,9 @@ impl ProductDeclarations {
     }
 
     pub fn describe_case(
-        &self,
+        &mut self,
+        authored: &crate::source_inputs::SourceMap,
+        graph: Option<&crate::declaration_selection::product_operands::ProductStaticOperandGraph>,
         occurrence: SourceSpan,
         selecting: SourceSpan,
         path: &[u8],
@@ -380,9 +433,11 @@ impl ProductDeclarations {
         )?;
         let author = crate::source_state::product_operand::ProductRequestAuthors::new(program)
             .resolve(selecting)?;
+        let owner = self.prepare_member_owner(authored, graph, path, author, occurrence)?;
         crate::source_state::reflection::construction::product_case_description_identity(
-            program,
+            self.typed.as_ref(),
             selected,
+            owner,
             author,
             occurrence,
             path_text(path, "case")?,
