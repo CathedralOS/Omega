@@ -167,6 +167,7 @@ data OmegaScalarCompiler {
     slice_ranges: [OmegaSliceRange; 16384];
     slice_subranges: [OmegaSliceSubrange; 16384];
     construction: OmegaConstructionDirectory;
+    names: OmegaDeclarationIndex;
     entry_unit: i32;
     exit_service: i32;
     exit_result: i32;
@@ -4067,7 +4068,9 @@ machine OmegaScalarCompiler::compile_process_entry(@mutable self, source: @[u8],
 }
 
 machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
+    self.names.active = 0;
     self.compile_closed_units(source, entry_unit, entry);
+    self.names.active = 0;
     transition self.status {
         OmegaScalarCompilationStatus::Complete -> return
         _ -> failed()
@@ -4146,6 +4149,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // A memberless service names an effect. An operation-bearing boundary
     // also needs checked requirements and selection, outside this profile.
     machine check_roots() {
+        self.index_product_declarations(source);
         transition self.check_service_declarations(source) {
             1 -> check_ordinary_roots()
             _ -> return
@@ -4544,25 +4548,18 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine machine_types(index: i32) {
         transition self.check_signatures(source, index) {
-            1 -> check_duplicate(index, 0)
+            1 -> check_duplicate(index, self.declaration_name(OmegaDeclarationKind::Machine, index))
             _ -> return
         }
     }
 
-    machine check_duplicate(index: i32, previous: i32) {
-        transition previous < index {
-            true -> compare_name(index, previous)
-            _ -> check_declarations(index + 1)
-        }
-    }
-
-    machine compare_name(index: i32, previous: i32) {
-        let name: OmegaRelativeSpan = self.declaration_name(OmegaDeclarationKind::Machine, index);
-        let other: OmegaRelativeSpan = self.declaration_name(OmegaDeclarationKind::Machine, previous);
-        transition (self.parser.sources.unit_at(name.start) == self.parser.sources.unit_at(other.start)) &&
-            (self.span_equals(source, name.start, name.end, source[other.start..other.end]) == 1) {
+    machine check_duplicate(index: i32, name: OmegaRelativeSpan) {
+        let unit: i32 = self.parser.sources.unit_at(name.start);
+        let previous: i32 = self.matching_declaration(source, unit, unit, name.start,
+            name.end, OmegaDeclarationKind::Machine, index);
+        transition previous >= 0 {
             true -> duplicate_arity(index, previous, name.start)
-            _ -> check_duplicate(index, previous + 1)
+            _ -> check_declarations(index + 1)
         }
     }
 
