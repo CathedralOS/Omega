@@ -128,6 +128,23 @@ fn field_geometry(
         return Err("nested layout policy must finish before its containing schema".into());
     }
     match typed.type_reference_table.type_reference(reference) {
+        // A reference to concrete data stores a target pointer. A scalar loan
+        // may also carry a storage codec; a slice carries length. Neither
+        // obtains the record-reference footprint from its pointee's size.
+        TypeReferenceNode::Reference { referee, .. }
+            if typed
+                .closed_data_field_definition(*referee)
+                .is_some_and(|data| {
+                    data.supply_mode == language_core::DataSupplyMode::CheckedShape
+                        && data.quotient.is_none()
+                        && data.package_parameters.is_empty()
+                }) =>
+        {
+            Ok(StorageGeometry {
+                byte_size: target.pointer_size,
+                byte_alignment: target.pointer_alignment,
+            })
+        }
         TypeReferenceNode::FixedArray { element_type, .. } => {
             let element = field_geometry(typed, *element_type, target, depth + 1)?;
             let length = typed
@@ -196,8 +213,6 @@ fn field_geometry(
             }
             .map_err(|error| format!("nested default field geometry: {error:?}"))
         }
-        // Reference and slice storage must come from the same representation
-        // selection as native emission; target pointer width alone is not one.
         _ => Err("layout field needs an established fixed representation".into()),
     }
 }

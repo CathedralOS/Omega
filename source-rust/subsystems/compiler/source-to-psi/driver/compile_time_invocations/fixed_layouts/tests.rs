@@ -262,6 +262,44 @@ fn an_applied_policy_must_supply_the_record_callers_exact_lifetime() {
 }
 
 #[test]
+fn a_borrowed_record_field_uses_the_target_pointer_extent() {
+    let typed = with_reflection(
+        r#"
+        use {omega}/language/core/layout.omg;
+        data Payload [copy] { a: u64; b: u64; c: u64; }
+        data Packet<'a> [copy] { witness: @'a Payload; }
+        data ScalarLoan<'a> [copy] { witness: @'a u64; }
+        machine main() {}
+    "#,
+    )
+    .unwrap();
+    let data = |name: &str| {
+        typed
+            .data_definitions()
+            .iter()
+            .find(|data| data.name.as_str() == name)
+            .unwrap()
+    };
+    for pointer_size in [4, 8] {
+        let target = layout_plans::LayoutTargetFacts {
+            profile: "record-borrow".into(),
+            pointer_size,
+            pointer_alignment: pointer_size,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        };
+        let fields = super::reflection::record_fields(&typed, data("Packet"), &target).unwrap();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(
+            (fields[0].byte_size, fields[0].byte_alignment),
+            (pointer_size, pointer_size)
+        );
+        assert!(super::reflection::record_fields(&typed, data("ScalarLoan"), &target).is_err());
+    }
+}
+
+#[test]
 fn a_fresh_record_literal_constructs_its_selected_storage() {
     let source = AUTHORED.replace(
         "let mutable value: |layout|::LayoutStorage<Pair, PairLayout>;",
