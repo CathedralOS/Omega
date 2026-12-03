@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "expects the `string` data type but got `Other` in the `return value` position"
+    "constant constructor selects a different nominal carrier than its declared destination `string`"
   ]
 }
