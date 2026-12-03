@@ -338,7 +338,9 @@ impl ProductDeclarations {
         let Some(graph) = graph else {
             return Ok(None);
         };
-        if graph.selected_member_path()?.as_bytes() != path {
+        if crate::source_state::product_operand::formation::selected_member_path(graph)?.as_bytes()
+            != path
+        {
             return Err("Product member path differs from its original static application".into());
         }
         let mut graph = graph.clone();

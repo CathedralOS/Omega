@@ -70,11 +70,13 @@ pub(crate) fn description_request(
             selected,
             crate::expressions::capture_product_operands::Operand::ReflectedMember,
         )?;
-        member_path = capture.graph.selected_member_path().map_err(|reason| {
-            Diagnostic::error(reason)
-                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
-                .with_source_span(span)
-        })?;
+        member_path =
+            crate::source_state::product_operand::formation::selected_member_path(&capture.graph)
+                .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+                    .with_source_span(span)
+            })?;
         inputs = capture.inputs;
         Some(std::sync::Arc::new(capture.graph))
     } else {

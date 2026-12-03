@@ -187,53 +187,6 @@ pub struct ProductDeclarationOperand {
     pub application: Option<std::sync::Arc<super::product_operands::ProductStaticOperandGraph>>,
 }
 
-impl super::product_operands::ProductStaticOperandGraph {
-    /// The declaration-only part of a member selector. Arguments stay in this
-    /// graph and are checked against the selected owner's parameter telescope.
-    pub fn selected_member_path(&self) -> Result<String, &'static str> {
-        let head = self
-            .operands
-            .try_get(self.root)
-            .ok_or("a member selector lost its owner")?;
-        let application = self
-            .applications
-            .try_get(head.application)
-            .ok_or("a member selector lost its owner application")?;
-        let member = self
-            .operands
-            .try_get(application.member)
-            .ok_or("an applied owner must select its case or field")?;
-        if head.integer.is_some()
-            || head.projection.is_some()
-            || head.structural_type.is_valid()
-            || member.application.is_valid()
-            || member.integer.is_some()
-            || member.projection.is_some()
-            || member.structural_type.is_valid()
-        {
-            return Err(
-                "a member selector requires a data application followed by its case or field path",
-            );
-        }
-        let owner_names = self
-            .names
-            .span(head.path)
-            .ok_or("a member selector lost its owner path")?;
-        let member_names = self
-            .names
-            .span(member.path)
-            .ok_or("a member selector lost its member path")?;
-        if owner_names.is_empty() || member_names.is_empty() {
-            return Err("a member selector has an empty owner or member path");
-        }
-        Ok(owner_names
-            .iter()
-            .chain(member_names)
-            .map(|name| name.text.as_str())
-            .collect::<Vec<_>>()
-            .join("::"))
-    }
-}
 impl ProductDeclarationOperand {
     fn remap_source_spans(
         &mut self,
