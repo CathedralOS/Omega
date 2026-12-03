@@ -143,7 +143,7 @@
   (pattern EpsilonPattern) (caseValue EpsilonResolvedSumCase)
   (continuation EpsilonContinuation) (otherwise Bytes) (coordinate Int)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match caseValue
         ((EpsilonResolvedSumCaseSyntax caseStart caseEnd caseName caseParams)
           (match pattern
@@ -185,7 +185,7 @@
       (match arm
         ((EpsilonArmSyntax armStart armEnd pattern continuation)
           (match context
-            ((EpsilonDeltaContextAt source catalog references declaration)
+            ((EpsilonDeltaContextAt source catalog references declaration writes)
               (match (epsilon_runtime_find_complete_transition_pattern pattern references)
                 (NoEpsilonTransitionPatternKind (EpsilonDeltaInternal armStart))
                 ((OneEpsilonTransitionPatternKind kind)
@@ -207,7 +207,7 @@
   (ownerName EpsilonName) (ownerEnd Int) (members EpsilonDataMemberList)
   (arms EpsilonArmList) (coordinate Int) (subjectText Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_delta_stored_sum_arms context ownerName ownerEnd members arms coordinate)
         ((EpsilonDeltaCompiled armText)
           (let valid Bytes (epsilon_delta_stored_sum_valid source catalog ownerName members
@@ -223,7 +223,7 @@
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let coordinate Int (epsilon_expression_start subject)
     (match context
-      ((EpsilonDeltaContextAt source catalog references declaration)
+      ((EpsilonDeltaContextAt source catalog references declaration writes)
         (match (epsilon_runtime_find_transition_subject terminal references)
           (NoEpsilonTransitionSubjectReference (EpsilonDeltaInternal coordinate))
           ((OneEpsilonTransitionSubjectReference kind)

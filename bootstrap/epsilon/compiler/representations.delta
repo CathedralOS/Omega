@@ -7,8 +7,12 @@
 
 ; Keep source custody and resolved operations in named semantic records rather
 ; than another numeric opcode protocol. The checker remains their only owner.
+(data EpsilonDeltaWrittenParameters
+  (NoEpsilonDeltaWrites)
+  (MoreEpsilonDeltaWrites Int EpsilonDeltaWrittenParameters))
+
 (data EpsilonDeltaContext
-  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration))
+  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration EpsilonDeltaWrittenParameters))
 
 (data EpsilonDeltaCallTarget
   (EpsilonDeltaMachineTarget Bytes)
