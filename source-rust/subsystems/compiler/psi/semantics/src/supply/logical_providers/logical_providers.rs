@@ -258,10 +258,18 @@ fn selected_logical_providers(
                 if schema.surface.receiver_applications.is_empty() {
                     return true;
                 }
-                let Some(service_id) = module
-                    .boundary_machine(candidate.row.boundary)
-                    .and_then(|declaration| declaration.owning_service)
-                else {
+                let Some(boundary) = module.boundary_machine(candidate.row.boundary) else {
+                    return false;
+                };
+                // A member-specific schema names the exact requirement
+                // declaration. Its slot application distinguishes overloads,
+                // while the boundary itself retains its declaring service.
+                if boundary.declaration.as_ref().is_some_and(|checked| {
+                    checked.source.semantic_declaration == schema.declaration
+                }) {
+                    return true;
+                }
+                let Some(service_id) = boundary.owning_service else {
                     return true;
                 };
                 let Some(service_identity) = module

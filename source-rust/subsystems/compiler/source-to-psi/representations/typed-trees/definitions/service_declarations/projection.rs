@@ -523,18 +523,7 @@ pub fn from_boundary_token<'program>(
             "the token must project one original requirement",
         ));
     };
-    let requirement = method.requirement_identity;
-    let application = scope
-        .portable_application_identity(program)
-        .and_then(|identity| program.type_identity_text(identity))
-        .ok_or_else(|| {
-            projection_failure(
-                program,
-                symbol,
-                "the token receiver has no exact application",
-            )
-        })?;
-    let application = identities.intern(&application);
+    let application = method.requirement_identity;
     let package = method.requirement_owner_package_identity;
     let trait_name = identities.intern(&method.requirement_owner);
     Ok(ProjectedServiceSurface {
@@ -551,7 +540,7 @@ pub fn from_boundary_token<'program>(
                 trait_package_identity: package,
                 argument_identities: Vec::new(),
                 lifetime_argument_identities: Vec::new(),
-                requirement_identities: vec![requirement],
+                requirement_identities: vec![application],
             }],
             identities,
             methods,
