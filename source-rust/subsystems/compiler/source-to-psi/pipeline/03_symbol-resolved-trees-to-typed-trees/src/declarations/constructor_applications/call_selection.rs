@@ -701,22 +701,45 @@ fn select_overload(
             .then_some(requirement));
     }
     let mut selected = None;
+    let mut landed_anonymous = false;
     for (candidate, parameters) in headers {
         let mut compatible = true;
+        let mut anonymous = false;
         for (argument, expected) in call.arguments.iter().zip(&parameters) {
-            let actual = infer_at_destination(
+            // An anonymous numeric literal lands at the selected explicit
+            // parameter (numeric_values.md, "Literal landing and
+            // destinations"); it has no type of its own to compare. Its
+            // value is judged where it lands, after selection.
+            if crate::source_state::closed_numeric::has_anonymous_numeric_results(
+                program, *argument,
+            ) && numeric_scalar_destination(program, *expected)
+            {
+                anonymous = true;
+                continue;
+            }
+            // An operator expression's type is its selected operator's
+            // declared result, which constructor inference does not compute.
+            let actual = match infer_at_destination(
                 program,
                 *argument,
                 *expected,
                 &mut Vec::new(),
                 Some(mutated),
-            )?;
+            )? {
+                Some(actual) => Some(actual),
+                None => operand_types.get(program, caller, *argument),
+            };
             compatible &= actual.is_some_and(|actual| same_closed_type(program, actual, *expected));
         }
         if !compatible {
             continue;
         }
         if selected.is_some_and(|previous| previous != candidate) {
+            // Two families admitting the same anonymous literal differ only
+            // by where it would land; that choice stays open here.
+            if anonymous || landed_anonymous {
+                return Ok(None);
+            }
             return Err(Diagnostic::error(
                 "the complete argument types select more than one declared machine",
             )
@@ -724,8 +747,33 @@ fn select_overload(
             .with_refusal_kind(diagnostics::TypingRefusalKind::CallOverloadAmbiguous));
         }
         selected = Some(candidate);
+        landed_anonymous = anonymous;
     }
     Ok(selected)
+}
+
+/// A plain fixed integer or float carrier, where an anonymous numeric literal
+/// can land without any domain cast.
+fn numeric_scalar_destination(program: &TypedTrees, formal: TypeReferenceHandle) -> bool {
+    use crate::source_state::types::TypeReferenceNode;
+    let types = &program.type_reference_table;
+    if !types.contains_type_reference(formal) {
+        return false;
+    }
+    let TypeReferenceNode::Named { symbol, .. } = types.type_reference(formal) else {
+        return false;
+    };
+    matches!(
+        program
+            .symbols
+            .builtin_type_atom(*symbol)
+            .and_then(symbols::PrimitiveType::from_builtin_atom),
+        Some(
+            symbols::PrimitiveType::Integer(_)
+                | symbols::PrimitiveType::F32
+                | symbols::PrimitiveType::F64
+        )
+    )
 }
 
 fn fixed_nominal_head(

@@ -116,6 +116,13 @@ pub enum DeferredRequest {
     /// Collisions reject rather than selecting by priority"
     /// (`data_and_literals.md`), so no machine can have that name.
     CaseCalledAsMachine,
+    /// A call written `Data::name(..)`, qualified by a data declaration,
+    /// whose name resolves to nothing. A violation: "data does not own
+    /// machine declarations" (`data_and_literals.md`), and codecs are
+    /// "ordinary checked library-machine requirements" rather than
+    /// compiler-synthesized members (`codecs.md`), so no machine can be
+    /// reached through the data name.
+    MachineCalledOnData,
     /// Applying these static arguments violates the selected declaration.
     InvalidStaticApplication,
     /// A written type name that selects no declaration of any kind where it
@@ -136,6 +143,7 @@ impl DeferredRequest {
                 | Self::UndeclaredValueName
                 | Self::UndeclaredTypeName
                 | Self::CaseCalledAsMachine
+                | Self::MachineCalledOnData
                 | Self::CallResultDomainMismatch
                 | Self::InvalidStaticApplication
         )
@@ -208,6 +216,11 @@ impl DeferredRequest {
             Self::CaseCalledAsMachine => {
                 "this call names a case of a sum, and a case is not a machine: a sum value is \
                  written as a case literal, `Sum::Case { .. }`"
+            }
+            Self::MachineCalledOnData => {
+                "this call is qualified by a data declaration, and data does not own machine \
+                 declarations: call the machine through the module or package that declares it, \
+                 such as a codec library's `encode`"
             }
         }
     }

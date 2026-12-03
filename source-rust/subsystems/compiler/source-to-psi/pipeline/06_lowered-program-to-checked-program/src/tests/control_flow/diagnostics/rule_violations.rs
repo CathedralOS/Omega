@@ -370,3 +370,28 @@ fn a_case_called_like_a_machine_is_rejected() {
         "this call names a case of a sum, and a case is not a machine",
     );
 }
+
+/// data_and_literals.md: "data does not own machine declarations", and
+/// codecs.md: codecs are "ordinary checked library-machine requirements",
+/// not members the compiler synthesizes on a data declaration. The twin
+/// calls the same machine through its declaring scope.
+#[test]
+fn a_machine_called_through_a_data_declaration_is_rejected() {
+    let program = |call: &str| {
+        format!(
+            "data Frame {{ #0 code: u32; }}
+machine encode(frame: @Frame, out: @mutable u32) {{              $out = frame.code; }}
+machine pick() {{
+    let frame: Frame = Frame {{ code: 7 }};
+                 let mutable out: u32 = 0;
+    {call}(@frame, @mutable out);
+}}
+"
+        )
+    };
+    accepted(&program("encode"));
+    rejected(
+        &program("Frame::encode"),
+        "this call is qualified by a data declaration, and data does not own machine declarations",
+    );
+}

@@ -1,10 +1,12 @@
 # wire_slice_decode
 
-First sample decoding a borrowed `@[u8]` wire member:
-`#0 bytes: @[u8]` synthesizes `Blob::encode`/`Blob::decode`;
-decode stores a `{ptr, len}` descriptor viewing the decode
-buffer in place (zero-copy, no allocator) and reports
-through a `WireVerdict` sum whose `Invalid` case is ZII.
+A borrowed byte slice round-trips through the core compact-binary library:
+`|compact_binary|::write_blob` writes a length varint then the bytes, and
+`read_blob` returns a view of the decode buffer in place (zero-copy, no
+allocator). Re-encoding the view reproduces the same three-byte frame.
 
-Compile-checked only: no standard-library dependency and no
-`Main::exit` — run a check target, not native.
+Codecs are ordinary library machines
+([codecs](../../../../wiki/spec/layouts/codecs.md)); a data declaration owns
+no compiler-synthesized `decode`.
+
+Compile-checked only: no `Main::exit`, so run a check target, not native.
