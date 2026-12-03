@@ -119,10 +119,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,478,550 bytes with SHA-256
-`85ce17b1bfbe4785a54095c88908326ab94a5bad073b16a9e0f33a0aacaf8c08`.
+The manifest materializes 1,479,274 bytes with SHA-256
+`c55988f3028547373ef2da31338034b311444f0066cec041c9310b9c450b243c`.
 The manifest itself is 3,249 bytes, SHA-256
-`3a5ea184232d19219d14c9f62b4811916d9e72e7ffeed7d31d40bfc094184330`;
+`5a4a17b3b96c769bd8d7e65a23cefb0a1fba3ab50303b78a5d91e9ff7791b601`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -669,8 +669,10 @@ at file byte 14,466. [Storage test](../../../tests/bootstrap/conformance/omega/i
 Index bounds come from literals, immutable snapshots, declared scalar-field
 upper bounds, or explicit checked machine entry requirements. The requirement
 profile supports `true`, conjunction, and unsigned formal or projected-field
-bounds against a literal using `<`, `<=`, `>` and `>=`. Each retained entry bound
-records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
+bounds against a literal using `<`, `<=`, `>` and `>=`. An exact unsigned addition by a literal translates both endpoints. For
+example, a checked `i + 3` is at least three, and `i < 100` also bounds the
+result by 102. The caller must first establish that the addition fits its carrier.
+Each retained entry bound records an inclusive minimum and an optional inclusive maximum. Every call and transfer must discharge the exact target
 requirements; unsupported predicates cannot disappear. A selected Boolean guard can establish bounds at a nested call or transfer.
 A call in a sibling argument preserves comparisons on integer literals and
 immutable by-value integers. Comparisons on borrowed storage require a fresh
