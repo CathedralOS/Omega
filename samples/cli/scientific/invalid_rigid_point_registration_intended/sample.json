@@ -1,4 +1,4 @@
 {
   "role": "intended-invalid",
-  "rejection_contains": ["cannot prove index", "within length 48", "coordinate::entry"]
+  "rejection_contains": ["cannot prove index", "within length 48", "machine `coordinate` state `entry`"]
 }
