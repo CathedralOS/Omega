@@ -12,79 +12,8 @@ mod cleanup_delta;
 pub(crate) mod completion;
 pub(crate) mod structural_return;
 
-pub(crate) mod block_bindings {
-    mod execution;
-    #[cfg(test)]
-    mod tests;
-
-    use super::cleanup_delta::{CleanupFrontier, CleanupHomes, ProjectedTransfers};
-    use crate::boundary::structural_inputs::case_membership::{
-        case_projection_with_checked_membership_is_active, stored_case_at_projection,
-    };
-    use crate::engine::custody::{
-        AffineFrontier, StructuralHomes, bind_active_retained_arguments,
-        bind_active_structural_arguments, bind_affine_frontier, bind_arguments,
-        projected_ownership_claims, resolve_single_structural_argument, verified_structural_place,
-        whole_path_discard,
-    };
-    use crate::storage::runtime_rows::RuntimeRows;
-    use crate::storage::scalar_storage::ScalarCell;
-    use std::collections::{BTreeMap, BTreeSet};
-
-    use semantic_vocabulary::{
-        BlockId, ClaimId, EdgeId, PlaceId, StructuralPlaceKind, StructuralTypeId, ValueId,
-    };
-    use terminal_psi::{
-        StructuralAccess, StructuralAffineDiscard, StructuralArgument, StructuralMultiplicity,
-        StructuralParameterDeclaration, StructuralTypeShape,
-    };
-
-    use crate::boundary::errors::{TerminalInterpretError, malformed};
-    use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
-    use crate::engine::execution::{LiveClaim, TerminalExecution};
-    use crate::storage::byte_sequences::binding::ByteSequenceBinding;
-    use terminal_semantics::{borrowed_storage_parameter, view_descriptor_parameter};
-
-    pub(super) enum CleanupExit<'a> {
-        Successor,
-        Return,
-        ReturnStructural(PlaceId, &'a [terminal_psi::StructuralResultClaimBinding]),
-    }
-
-    pub(crate) struct BlockBindings {
-        scalars: RuntimeRows<ValueId, TerminalScalarValue>,
-        structural: RuntimeRows<PlaceId, TerminalStructuralValue>,
-        aggregate_backings: RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>,
-        byte_sequences: RuntimeRows<PlaceId, ByteSequenceBinding>,
-        primitive_loans: RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>,
-        element_views: RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
-        owned_sources: BTreeSet<PlaceId>,
-        claims: BTreeMap<ClaimId, LiveClaim>,
-        pub(crate) projected_sources: BTreeSet<PlaceId>,
-        affine_destinations: BTreeSet<StructuralAffineDiscard>,
-        aggregate_payload: crate::storage::record::storage::ConstructorStorage,
-        identity_cursor: Option<u64>,
-    }
-
-    impl Default for BlockBindings {
-        fn default() -> Self {
-            Self {
-                scalars: RuntimeRows::new(None),
-                structural: RuntimeRows::new(None),
-                aggregate_backings: RuntimeRows::new(None),
-                byte_sequences: RuntimeRows::new(None),
-                primitive_loans: RuntimeRows::new(None),
-                element_views: RuntimeRows::new(None),
-                owned_sources: BTreeSet::new(),
-                claims: BTreeMap::new(),
-                projected_sources: BTreeSet::new(),
-                affine_destinations: BTreeSet::new(),
-                aggregate_payload: crate::storage::record::storage::ConstructorStorage::new(None),
-                identity_cursor: None,
-            }
-        }
-    }
-}
+#[path = "block_bindings/block_bindings.rs"]
+pub(crate) mod block_bindings;
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::results::meter_status;

@@ -27,6 +27,7 @@ use crate::execution::TerminalFilesystemDelegation;
 
 pub(super) mod linux;
 pub(super) mod private_posix;
+#[path = "windows/windows.rs"]
 mod windows;
 pub(super) use linux::LinuxFilesystemWrite;
 pub(super) use windows::mapped::WindowsFilesystemImport;

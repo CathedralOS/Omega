@@ -7,7 +7,7 @@ and [structural ownership](../../../wiki/spec/terminal-psi/ownership.md) rules.
 The crate also owns the live storage ledgers under `memory/`: the
 [extent ledger](memory/extents/) (`extents`), the
 [live access checks](memory/storage_access/) (`storage_access`) and the
-[layout materializer](memory/materialization/mod.rs) (`storage_materialization`).
+[layout materializer](memory/materialization/materialization.rs) (`storage_materialization`).
 The host runtime reaches the first two as `terminal_interpreter::extents` and
 `terminal_interpreter::storage_access`.
 
@@ -49,11 +49,11 @@ bytes are decoded once; in-process callers borrow a sealed Terminal artifact
 view. Both build instances of the same execution engine. Loading does not
 verify proofs.
 
-- [execution.rs](instructions/execution.rs) is the engine: the live state
-  and the resumable dispatch loop.
-- [Call frames](instructions/calls.rs) bind calls and save the caller's live
+- [execution.rs](instructions/execution/execution.rs) resumes a program and dispatches each
+  operation. [state.rs](instructions/execution/state.rs) holds its live execution state.
+- [Call frames](instructions/calls/calls.rs) bind calls and save the caller's live
   state.
-- [Custody](memory/custody.rs) checks and transfers structural ownership
+- [Custody](memory/custody/custody.rs) checks and transfers structural ownership
   and claims.
 - [primitives.rs](memory/primitives.rs) allocates local
   identities for the whole execution and holds host reservations. Record copies
@@ -208,7 +208,7 @@ site. Each later change confirms the verdict for the sites it moves.
 | 5. Static numeric conversion (part of 6) | An operation index, argument index or dispatch slot fits `u32` or `usize`. | Mostly: decoders bound counts by the remaining input, but no single function states the bound. | No. | Move to preparation with the result-kind pass, or fold into the table indexes of family 3. |
 | 6. Run-time bounds and arithmetic (368, includes 5) | Byte offsets, lengths, extents, element indexes and checked arithmetic on actual values. | No. | Yes. | Keep. The spec requires the interpreter to enforce actual bounds and operand safety. |
 | 7. Live storage, claims and loans (140) | A result place is not already in use, claims and loans are live, restorations match, reservations exist. | No. | Yes. | Keep: storage liveness and access permissions. |
-| 8. Host and provider input (625) | Values, storage, effects and results that the host or a provider supplies (`embedding/boundary_*.rs`, `memory/providers.rs`, `embedding/instance/storage_observation`). | No. | Yes. | Keep. Host adapters must enforce what they rely on. Declaration-dependent parts of a boundary's signature can move to preparation with family 3. |
+| 8. Host and provider input (625) | Values, storage, effects and results that the host or a provider supplies (`embedding/boundary_*.rs`, `memory/providers/providers.rs`, `embedding/instance/storage_observation`). | No. | Yes. | Keep. Host adapters must enforce what they rely on. Declaration-dependent parts of a boundary's signature can move to preparation with family 3. |
 | 9. Operand and stored type agreement (449) | Operand types agree with each other and with the result; a stored field cell has the scalar type the operation names; element counts match. | Not on the bytes route; the checker types every operation. | Mostly no. Stored cell type is static for checked programs. | Same as family 2: one typing pass in preparation, then delete. A few of these sites compare actual stored contents and stay; each change names them. |
 
 Order of work: the claim roster is prepared once per program. The two
@@ -276,7 +276,7 @@ Owned inputs follow their normal transfer rules. An opaque identity cannot
 supply materialized storage, reference companions, write-only access or a
 borrowed result; those need their own carriers and are refused. A bare
 borrowed entry annotation supplies no host storage either. See
-[component arguments](instructions/calls.rs).
+[component arguments](instructions/calls/component_arguments/component_arguments.rs).
 
 A component receiving a mutable byte slice borrows the caller's original array
 cells for that invocation. The slice retains its bounds and element addresses
@@ -346,7 +346,7 @@ accounting.
   transfer reservations without charging again.
 - Root activations and suspended call headers each reserve one
   cell before creation. The shared frame capture in
-  [calls.rs](instructions/calls.rs) handles scalar, structural and
+  [calls.rs](instructions/calls/calls.rs) handles scalar, structural and
   cleanup calls; return restores the caller and releases its saved header. The
   root activation stays reserved through result readback until close. A
   refused capture keeps its outgoing cleanup continuation, including byte
@@ -434,7 +434,7 @@ it rewrites `0 < remaining` as the unsigned premise `1 <= remaining` and checks
 exact subtraction before creating resumable state. Running here grants no
 native, fixed-work, provider-installation or mixed-work authority.
 
-[terminators.rs](instructions/terminators.rs) captures every selected
+[terminators.rs](instructions/terminators/terminators.rs) captures every selected
 operand before cleanup and before installing all successor bindings at once.
 Affine inputs move once; Unrestricted descriptors stay reusable. Rebinding changes the descriptor place,
 not its referent or field backing. Missing or duplicate owners and overlapping transfer
@@ -655,7 +655,7 @@ route does not itself implement source-owned construction or native storage.
 
 ## Boundary responses
 
-[boundary_effects.rs](embedding/boundary_effects.rs) tells Unit, scalar and opaque
+[boundary_effects.rs](embedding/boundary_effects/boundary_effects.rs) tells Unit, scalar and opaque
 structural values apart from an explicit `Crash(Trap | Abort)` response. A
 host crash is accepted only if the program published a crash route with the
 same cause, judged against the invocation's already evaluated scalar inputs; a

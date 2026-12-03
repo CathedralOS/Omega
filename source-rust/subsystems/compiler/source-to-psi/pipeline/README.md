@@ -3,7 +3,7 @@
 Psi has eight stage directories, from file lexing through publication. The
 lexer, parser, resolver, type checker, typed preparation and lowering each
 have a Cargo entry point. The source compilation coordinator owns the
-resolution and typing loop for deferred bodies. [Source driver](../source_to_psi.rs)
+resolution and typing loop for deferred bodies. [Source driver](../driver/driver.rs)
 
 ## Follow the compilation route
 

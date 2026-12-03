@@ -1,4 +1,72 @@
-use super::*;
+/*
+    Resumable Terminal Psi execution state, step dispatch loop, capability
+    preflight, atomic and scalar operations, and content transformations.
+
+    We step through verified blocks and operations under the sponsor's work
+    meter, enforce admitted projection capabilities, and evaluate integer,
+    boolean, IEEE floating-point, and atomic operations.
+*/
+
+pub(crate) mod atomic_operations;
+pub(crate) mod capabilities;
+pub(crate) mod content_transformations;
+pub(crate) mod native_code_layouts;
+pub(crate) mod scalar_operations;
+
+mod processor_state;
+mod startup;
+
+use crate::boundary::effects::original_storage::{OriginalByteCell, OriginalStorageAllocation};
+use crate::boundary::effects::{TerminalEffect, TerminalEffectHandler, TerminalRuntimeSupplies};
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::results::meter_status;
+use crate::boundary::results::{TerminalCrash, TerminalExecutionResult, TerminalExecutionStatus};
+use crate::boundary::structural_inputs::access_views::{
+    AccessViewOccurrence, establish_access_view_inputs,
+};
+use crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage;
+use crate::boundary::structural_inputs::case_membership::StructuralCaseContents;
+use crate::boundary::structural_inputs::{TerminalEstablishedErasedField, scalar_fields};
+use crate::boundary::values::{
+    StructuralByteSequenceRuntimeField, StructuralRuntimePlace, StructuralScalarRuntimeField,
+};
+use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
+use crate::embedding::instance::{ComponentBindings, TerminalProcessExitAdmission};
+use crate::embedding::program::ProgramDeclarations;
+use crate::engine::custody::{
+    bind_affine_frontier, bind_arguments, bind_entry_claims, bind_structural_arguments,
+    bind_structural_primitive_values, verified_structural_place,
+};
+use crate::storage::activation_storage::RuntimeActivationStorage;
+use crate::storage::byte_sequences::binding::ByteSequenceBinding;
+use crate::storage::provider_storage::RuntimeProviderStorage;
+use crate::storage::reference::{AggregateBacking, ReferenceReferent};
+use crate::storage::runtime_rows::RuntimeRows;
+use crate::storage::scalar_array::initialization::ArrayInitialization;
+use crate::storage::scalar_storage::ScalarStorageRows;
+use crate::storage::structural_identities::LocalStructuralIdentities;
+use crate::storage::structural_storage::HostStructuralPayload;
+use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
+use semantic_vocabulary::{
+    BlockId, BoundaryMachineId, ClaimId, EdgeId, IntegerType, IntegerValue, MachineId, PlaceId,
+    StructuralTypeId, ValueId,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use terminal_psi::{
+    StructuralAffineDiscard, StructuralMultiplicity, StructuralOperationResult,
+    StructuralPathSegment, StructuralTypeDeclaration, TerminalAccessViewInput, Terminator,
+};
+use terminal_semantics::validate_empty_erased_invocation_inputs;
+use terminal_work::ExecutionMeter;
+
+mod state;
+pub use state::TerminalExecution;
+pub(crate) use state::{
+    CleanupContinuation, CompletedReturn, FailedReturn, LiveClaim, OperationFlow,
+    ResultClaimOrigin, SuspendedCall, SuspendedCallResult, TerminatorFlow, dispatched_operation,
+    frame_field_mut, operation_kind,
+};
+
 use terminal_psi::OperationKind;
 
 macro_rules! dispatch_operations {

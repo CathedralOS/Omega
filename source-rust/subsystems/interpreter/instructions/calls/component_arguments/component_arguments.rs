@@ -1,4 +1,43 @@
-use super::*;
+use crate::engine::custody::validate_boundary_requirements;
+use std::collections::{BTreeMap, BTreeSet};
+
+use semantic_vocabulary::{BlockId, ClaimId, MachineId, PlaceId};
+use terminal_psi::{
+    BoundaryMachineDeclaration, CompletionReceipt, StructuralAccess, StructuralAffineDiscard,
+    StructuralArgument, StructuralMultiplicity,
+};
+
+use super::component_empty_arguments::{SharedEmptyArgument, empty_record};
+use super::component_scalar_arguments::LentScalarArgument;
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
+use crate::embedding::program::TerminalProgram;
+use crate::engine::execution::TerminalExecution;
+use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBinding};
+
+pub(crate) struct PreparedComponentArguments {
+    pub(crate) custody: ComponentInputCustody,
+    pub(crate) remaining_affine: BTreeSet<StructuralAffineDiscard>,
+    pub(crate) remaining_claims: BTreeMap<ClaimId, crate::engine::execution::LiveClaim>,
+    pub(crate) retired_sources: Vec<PlaceId>,
+    pub(crate) borrowed_mutations: Vec<StructuralRuntimePlace>,
+}
+
+pub(crate) struct ComponentInputCustody {
+    pub(crate) source: Option<crate::boundary::effects::byte_buffers::BoundaryArguments>,
+    pub(crate) values: Vec<TerminalStructuralValue>,
+    pub(crate) contents: Vec<crate::TerminalStructuralContents>,
+    byte_arguments: BTreeMap<usize, ComponentByteInput>,
+    opaque_arguments: Vec<usize>,
+    scalar_arguments: Vec<LentScalarArgument>,
+    empty_arguments: Vec<SharedEmptyArgument>,
+    _scalar_scope: Option<crate::storage::scalar_storage::ScalarLoanScope>,
+}
+
+enum ComponentByteInput {
+    Shared(ByteSequenceView),
+    Mutable(crate::component_byte_loans::ComponentByteArray),
+}
 
 impl ComponentByteInput {
     fn range(
@@ -426,7 +465,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 self.consume_affine_call_argument(&mut remaining_affine, argument)?;
             }
         }
-        let retired_sources = super::super::frames::transferred_call_sources(
+        let retired_sources = super::frames::transferred_call_sources(
             arguments,
             &receiver.structural_parameters,
             &self.structural_values,

@@ -47,10 +47,13 @@ macro_rules! handle_effect_requires_dispatch {
     };
 }
 
+#[path = "clock/clock.rs"]
 pub(super) mod clock;
 mod embedding;
+#[path = "filesystem/filesystem.rs"]
 mod filesystem;
 mod io;
+#[path = "native_provider/native_provider.rs"]
 mod native_provider;
 mod numerics;
 mod process;

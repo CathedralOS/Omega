@@ -8,6 +8,7 @@
 */
 
 pub(crate) mod boundary_predicates;
+#[path = "byte_buffers/byte_buffers.rs"]
 pub(crate) mod byte_buffers;
 pub(crate) mod crash_outcome;
 pub(crate) mod normal_qualifications;

@@ -1,4 +1,59 @@
-use super::*;
+/*
+    Machine and component call preparation, argument staging, saved caller
+    frames, and checked-provider boundary calls for the Terminal Psi engine.
+
+    We prepare scalar, structural, and component arguments, reserve and capture
+    suspended caller frames, and restore caller state upon callee completion.
+*/
+
+pub(crate) mod arguments;
+pub(crate) mod boundary_calls;
+pub(crate) mod component_calls;
+pub(crate) mod component_contents;
+pub(crate) mod component_empty_arguments;
+pub(crate) mod component_scalar_arguments;
+pub(crate) mod frames;
+#[cfg(test)]
+mod port_output_tests;
+
+#[path = "component_arguments/component_arguments.rs"]
+pub(crate) mod component_arguments;
+
+pub(crate) use component_arguments::{ComponentCallScope, ComponentInputCustody};
+
+use crate::boundary::effects::results::TerminalEffectResult;
+use crate::boundary::effects::{TerminalEffect, TerminalEffectHandler, TerminalEffectRejection};
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::results::TerminalExecutionStatus;
+use crate::boundary::values::StructuralRuntimePlace;
+use crate::engine::custody::{
+    bind_active_structural_arguments, bind_arguments, bind_boundary_arguments, complete_claims,
+    remove_affine_root, validate_boundary_requirements,
+};
+use crate::engine::execution::{
+    OperationFlow, SuspendedCall, SuspendedCallResult, TerminalExecution, dispatched_operation,
+    operation_kind,
+};
+use crate::storage::runtime_rows::RuntimeRows;
+use std::collections::{BTreeMap, BTreeSet};
+use terminal_psi::{
+    ClaimTransfer, OperationKind, StructuralAccess, StructuralMultiplicity, TerminalMachineResult,
+};
+
+pub(crate) struct PendingBoundaryCall {
+    pub(crate) site: crate::boundary::results::TerminalEffectWait,
+    pub(crate) park: Option<crate::suspension::ParkOccurrence>,
+    arguments: crate::boundary::effects::byte_buffers::BoundaryArguments,
+    remaining_claims: BTreeMap<semantic_vocabulary::ClaimId, crate::engine::execution::LiveClaim>,
+    effect: TerminalEffect,
+}
+
+impl PendingBoundaryCall {
+    /// The request the provider was polled with while the guest waited.
+    pub(crate) const fn effect(&self) -> &TerminalEffect {
+        &self.effect
+    }
+}
 
 fn select_positions<T: Clone>(
     rows: &[T],

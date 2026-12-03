@@ -18,6 +18,7 @@ standard output/error is copied into `TerminalRuntimeObservation`.
 
 mod components;
 mod entry;
+#[path = "host_imports/host_imports.rs"]
 mod host_imports;
 pub use entry::{EstablishedEntry, establish as establish_host_entry, establish_private_entry_ram};
 pub use host_imports::{HostContext, bind_numeric_import_slot};
@@ -557,7 +558,7 @@ mod containment_tests {
     #[test]
     fn an_untrusted_artifact_runs_only_with_containable_grants() {
         let bytes = include_bytes!(
-            "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
         let received =
             Arc::new(terminal_codec::CanonicalTerminalArtifact::from_bytes(bytes).unwrap());

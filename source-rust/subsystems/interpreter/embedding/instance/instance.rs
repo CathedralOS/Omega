@@ -9,6 +9,7 @@ mod errors;
 pub use errors::{TerminalBindingRejection, TerminalInstanceCloseError, TerminalInstanceError};
 pub(crate) mod discard;
 pub use discard::{TerminalDiscardStatus, TerminalOutstandingCustody};
+#[path = "storage_observation/storage_observation.rs"]
 pub(crate) mod storage_observation;
 pub use storage_observation::{
     TerminalObservationRoot, TerminalStorageObservationError, TerminalStorageObservationValue,
