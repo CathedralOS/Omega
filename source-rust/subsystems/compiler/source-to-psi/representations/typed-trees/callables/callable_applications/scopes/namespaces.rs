@@ -256,11 +256,12 @@ impl TypedTrees {
         {
             return Err("named application changed its requirement or supplying owner");
         }
+        let supplier = self.named_receiver_supplier(call, source.lexical_owner)?;
         if lifetimes.len() != selected.lifetime_parameters.len()
             || lifetimes.iter().any(|argument| {
                 crate::source_state::type_identity::lifetime_parameter_identity(
                     self,
-                    source.lexical_owner,
+                    supplier,
                     argument.as_str(),
                 )
                 .is_none()
@@ -274,7 +275,7 @@ impl TypedTrees {
                                 *argument,
                             ),
                             &[],
-                            source.lexical_owner,
+                            supplier,
                         )
                         .is_none()
             })
@@ -282,7 +283,7 @@ impl TypedTrees {
             return Err("named application lost a complete map argument in its supplying scope");
         }
         let scope = self
-            .applied_requirement_scope(source.lexical_owner, call.requirement_application)
+            .applied_requirement_scope(supplier, call.requirement_application)
             .ok_or("named application lost its complete trait application")?;
         self.named_conformance_member_at(receiver.symbol, call.target_symbol, Some(scope))
     }
@@ -306,16 +307,38 @@ impl TypedTrees {
             return Ok(None);
         }
         let source = self.static_machine_application(call.authored_machine_application);
+        let supplier = self.named_receiver_supplier(call, source.lexical_owner)?;
         let identity = crate::source_state::type_identity::portable_applied_index_identity(
             self,
             crate::source_state::type_identity::IndexIdentityArgument::TypeReference(
                 call.requirement_application,
             ),
-            source.lexical_owner,
+            supplier,
             &[],
         )
         .ok_or("named application lost its complete capture identity")?;
-        Ok(Some((source.lexical_owner, identity)))
+        Ok(Some((supplier, identity)))
+    }
+
+    fn named_receiver_supplier(
+        &self,
+        call: &TableCallExpression,
+        lexical_owner: SymbolHandle,
+    ) -> Result<SymbolHandle, &'static str> {
+        let receiver = self
+            .expression_table
+            .name_path_node(call.receiver)
+            .ok_or("named application lost its receiver")?;
+        if !receiver.static_application.is_valid() {
+            return Ok(lexical_owner);
+        }
+        let mut operand = self
+            .expression_table
+            .static_member(receiver.static_application)
+            .cloned()
+            .ok_or("named application lost its retained receiver operand")?;
+        operand.type_reference = call.requirement_application;
+        self.static_operand_region_supplier(&operand, lexical_owner)
     }
 
     /// Retain the actual map constructor bindings and source scope before

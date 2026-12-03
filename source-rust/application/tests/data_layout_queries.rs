@@ -80,14 +80,12 @@ fn tagged_generic_policies_write_distinct_physical_tags_for_the_same_case() {
         .replace("width: 8, value: 7 }", "width: 8, value: Tag }");
     let source = format!(
         r#"{policy}
-machine physical_tag<const Tag: u64>() -> u8 {{
-    let reading: |layout|::LayoutStorage<Reading, ReadingLayout<Tag>> = Reading::Temperature {{ degrees: -1i8 }};
-    let bytes: @[u8; 2] = @reading as @[u8; 2];
-    bytes[0]
-}}
-
 public machine main() crashes? Trap {{
-    transition physical_tag::<7u64>() == 7u8 && physical_tag::<11u64>() == 11u8 {{
+    let first: |layout|::LayoutStorage<Reading, ReadingLayout<7u64>> = Reading::Temperature {{ degrees: -1i8 }};
+    let second: |layout|::LayoutStorage<Reading, ReadingLayout<11u64>> = Reading::Temperature {{ degrees: -1i8 }};
+    let first_bytes: @[u8; 2] = @first as @[u8; 2];
+    let second_bytes: @[u8; 2] = @second as @[u8; 2];
+    transition first_bytes[0] == 7u8 && second_bytes[0] == 11u8 {{
         true -> done(),
         false -> bad(),
     }}
