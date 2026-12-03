@@ -3566,10 +3566,35 @@ public machine materialize_stream_stubs_for_file(
             true -> |arena|::seed_builtin_types(prog),
             _ -> {}
         };
+        match orig_decls < 512 {
+            true -> finalize_stub_mach_rets(src, prog, sidx, cur_fid, orig_decls + 1),
+            _ -> {}
+        };
         match orig_members < 512 {
             true -> finalize_stub_fields(src, prog, sidx, cur_fid, orig_members + 1, @bloom),
             _ -> {}
         };
+    }
+
+    machine finalize_stub_mach_rets(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, did: u64) terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step_mr(src, prog, sidx, cur_fid, did),
+            _ -> {}
+        }
+        machine step_mr(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur_fid: u64, did: u64)
+        requires did < 512 terminates? {
+            let d: |arena|::Decl = prog.decls[did];
+            match d.kind == |arena|::DECL_MACHINE && d.body_len == 0 && d.ret_type_len == 0 && d.byte_size == 100 && d.const_val != 0 {
+                true -> {
+                    let rhash: u64 = d.const_val;
+                    prog.decls[did].const_val = 0;
+                    let rdid: u64 = find_or_mat_data_by_hash(src, prog, sidx, cur_fid, rhash);
+                    prog.decls[did].byte_size = match rdid > 0 && rdid < 512 { true -> (100 + rdid), _ -> 0 };
+                },
+                _ -> {}
+            };
+            transition { _ -> finalize_stub_mach_rets(src, prog, sidx, cur_fid, did + 1) }
+        }
     }
 
     machine find_decl_by_hash(src: @[u8], prog: @|arena|::ProgramArena, want_hash: u64, k: u64) -> u64 terminates? {
@@ -3840,7 +3865,8 @@ public machine materialize_stream_stubs_for_file(
                 _ -> 1
             };
             let is_arr_c: bool = e.kind == |arena|::DECL_CONST && e.ret_ty == 6;
-            let cval: u64 = match e.kind == |arena|::DECL_CONST && !is_arr_c {
+            let is_data_ret: bool = e.kind == |arena|::DECL_MACHINE && e.ret_ty == 100 && e.const_val != 0;
+            let cval: u64 = match (e.kind == |arena|::DECL_CONST && !is_arr_c) || is_data_ret {
                 true -> e.const_val,
                 _ -> 0
             };
@@ -4382,6 +4408,7 @@ public machine materialize_stream_stubs_for_file(
 
 public const STREAM_MODE_CHECK: u8 = 1;
 public const STREAM_MODE_BUILD: u8 = 2;
+public const STREAM_MODE_SCAN: u8  = 3;
 
 public const STREAM_FAIL_NONE: u8  = 0;
 public const STREAM_FAIL_IO: u8    = 1;
@@ -4390,11 +4417,13 @@ public const STREAM_FAIL_LOWER: u8 = 3;
 public const STREAM_FAIL_CHECK: u8 = 4;
 public const STREAM_FAIL_EMIT: u8  = 5;
 
-public data StreamPassStats [copy] {
+public data StreamPassStats {
     pass2_files: u64;
     pass2_machines: u64;
     pass3_machines: u64;
     pass4_machines: u64;
+    fail_machines: u64;
+    fail_files: u64;
     total_code_bytes: u64;
     main_did: u64;
     out_overflowed: bool;
@@ -4403,22 +4432,43 @@ public data StreamPassStats [copy] {
     fail_err_kind: u8;
     fail_pos: u64;
     ok: bool;
+    file_fail_stage: [u8; 256];
+    file_fail_err: [u8; 256];
+    file_fail_pos: [u64; 256];
+    file_fail_cnt: [u16; 256];
+    file_pass_cnt: [u16; 256];
 }
 
-public machine stream_pass_stats_init() -> StreamPassStats terminates? {
-    StreamPassStats {
-        pass2_files: 0,
-        pass2_machines: 0,
-        pass3_machines: 0,
-        pass4_machines: 0,
-        total_code_bytes: 0,
-        main_did: 0,
-        out_overflowed: false,
-        fail_file_idx: 0,
-        fail_stage: STREAM_FAIL_NONE,
-        fail_err_kind: 0,
-        fail_pos: 0,
-        ok: true
+public machine reset_stream_pass_stats(stats: @mutable StreamPassStats) terminates? {
+    stats.pass2_files = 0;
+    stats.pass2_machines = 0;
+    stats.pass3_machines = 0;
+    stats.pass4_machines = 0;
+    stats.fail_machines = 0;
+    stats.fail_files = 0;
+    stats.total_code_bytes = 0;
+    stats.main_did = 0;
+    stats.out_overflowed = false;
+    stats.fail_file_idx = 0;
+    stats.fail_stage = STREAM_FAIL_NONE;
+    stats.fail_err_kind = 0;
+    stats.fail_pos = 0;
+    stats.ok = true;
+    clear_f(stats, 0);
+    machine clear_f(stats: @mutable StreamPassStats, i: u64) terminates? {
+        transition i < 256 {
+            true -> step_c(stats, i),
+            _ -> {}
+        }
+    }
+    machine step_c(stats: @mutable StreamPassStats, i: u64)
+    requires i < 256 terminates? {
+        stats.file_fail_stage[i] = 0;
+        stats.file_fail_err[i] = 0;
+        stats.file_fail_pos[i] = 0;
+        stats.file_fail_cnt[i] = 0;
+        stats.file_pass_cnt[i] = 0;
+        transition { _ -> clear_f(stats, i + 1) }
     }
 }
 
@@ -4440,7 +4490,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    stats = stream_pass_stats_init();
+    reset_stream_pass_stats(stats);
     |emit|::reset_output(out);
     let mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
@@ -4517,15 +4567,22 @@ reaches |fsauth|::FilesystemContentRead
     }
 
     machine finish_all(mode: u8, target: u8, out: @mutable |emit|::OutputBuffer, stats: @mutable StreamPassStats) -> bool terminates? {
-        match mode == STREAM_MODE_BUILD && !stats.out_overflowed && out.len > 0 {
+        let do_emit: bool = mode == STREAM_MODE_BUILD || mode == STREAM_MODE_SCAN;
+        match do_emit && !stats.out_overflowed && out.len > 0 {
             true -> {
                 stats.total_code_bytes = out.len;
                 let _p: bool = |native|::patch_calls(target, out);
             },
-            _ -> {}
+            _ -> {
+                match do_emit && stats.out_overflowed && stats.total_code_bytes <= 1073741824 && out.len <= 65536 {
+                    true -> { stats.total_code_bytes = stats.total_code_bytes + out.len; },
+                    _ -> {}
+                };
+            }
         };
-        stats.ok = true;
-        true
+        let all_ok: bool = stats.fail_machines == 0 && stats.fail_files == 0;
+        stats.ok = all_ok;
+        all_ok
     }
 
     machine run_one_file(
@@ -4562,10 +4619,16 @@ reaches |fsauth|::FilesystemContentRead
             true -> blocks? open_file_p2(pool, sidx, fidx, pkg_id, fhash, @dpath[0..dlen], mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats),
             _ -> fail_p2(stats, fidx, STREAM_FAIL_IO, 0, 0)
         };
-        transition ok {
+        let is_scan: bool = mode == STREAM_MODE_SCAN;
+        let file_failed: bool = !ok || stats.file_fail_stage[fidx] != 0;
+        transition ok || is_scan {
             true -> {
-                match stats.pass2_files < MAX_LOADED_FILES {
+                match !file_failed && stats.pass2_files < MAX_LOADED_FILES {
                     true -> { stats.pass2_files = stats.pass2_files + 1; },
+                    _ -> {}
+                };
+                match file_failed && stats.fail_files < MAX_LOADED_FILES {
+                    true -> { stats.fail_files = stats.fail_files + 1; },
                     _ -> {}
                 };
                 blocks? file_topo_loop(pool, sidx, mode, target, disable_opt, rounds + 1, done_mask_set(done_mask, fidx), ts, prog, mt, ir, cs, out, stats)
@@ -4574,11 +4637,43 @@ reaches |fsauth|::FilesystemContentRead
         }
     }
 
+    machine record_file_fail(stats: @mutable StreamPassStats, fidx: u64, st: u8, ek: u8, pos: u64) terminates? {
+        match fidx < 256 {
+            true -> do_rec(stats, fidx, st, ek, pos),
+            _ -> {}
+        };
+        machine do_rec(stats: @mutable StreamPassStats, fidx: u64, st: u8, ek: u8, pos: u64)
+        requires fidx < 256 terminates? {
+            match stats.file_fail_stage[fidx] == 0 {
+                true -> {
+                    stats.file_fail_stage[fidx] = st;
+                    stats.file_fail_err[fidx] = ek;
+                    stats.file_fail_pos[fidx] = pos;
+                },
+                _ -> {}
+            };
+            match stats.file_fail_cnt[fidx] < 65535 {
+                true -> { stats.file_fail_cnt[fidx] = stats.file_fail_cnt[fidx] + 1; },
+                _ -> {}
+            };
+            match stats.fail_machines < 1000000000 {
+                true -> { stats.fail_machines = stats.fail_machines + 1; },
+                _ -> {}
+            };
+        }
+    }
+
     machine fail_p2(stats: @mutable StreamPassStats, fidx: u64, st: u8, ek: u8, pos: u64) -> bool terminates? {
-        stats.fail_file_idx = fidx;
-        stats.fail_stage = st;
-        stats.fail_err_kind = ek;
-        stats.fail_pos = pos;
+        record_file_fail(stats, fidx, st, ek, pos);
+        match stats.fail_stage == 0 {
+            true -> {
+                stats.fail_file_idx = fidx;
+                stats.fail_stage = st;
+                stats.fail_err_kind = ek;
+                stats.fail_pos = pos;
+            },
+            _ -> {}
+        };
         stats.ok = false;
         false
     }
@@ -5092,7 +5187,7 @@ reaches |fsauth|::FilesystemContentRead
             true -> run_one_machine(pool, src, fidx, did, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats),
             _ -> true
         };
-        transition ok {
+        transition ok || mode == STREAM_MODE_SCAN {
             true -> walk_decls(pool, src, fidx, pkg_id, lim, did + 1, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats),
             _ -> false
         }
@@ -5159,7 +5254,8 @@ reaches |fsauth|::FilesystemContentRead
         stats: @mutable StreamPassStats
     ) -> bool
     requires fidx < MAX_LOADED_FILES, did < 512 terminates? {
-        let chk_ok: bool = match mode == STREAM_MODE_BUILD {
+        let do_emit: bool = mode == STREAM_MODE_BUILD || mode == STREAM_MODE_SCAN;
+        let chk_ok: bool = match do_emit {
             true -> |popt|::run_psi_opt_pipeline(prog, ir, cs, |popt|::OPT_ALL_CORE, disable_opt).ok,
             _ -> |chk|::check_machine(prog, ir, cs)
         };
@@ -5170,9 +5266,15 @@ reaches |fsauth|::FilesystemContentRead
                     true -> { stats.pass3_machines = stats.pass3_machines + 1; },
                     _ -> {}
                 };
-                match mode == STREAM_MODE_BUILD {
+                match do_emit {
                     true -> run_pass4(fidx, did, target, prog, ir, cs, out, stats),
-                    _ -> true
+                    _ -> {
+                        match stats.file_pass_cnt[fidx] < 65535 {
+                            true -> { stats.file_pass_cnt[fidx] = stats.file_pass_cnt[fidx] + 1; },
+                            _ -> {}
+                        };
+                        true
+                    }
                 }
             }
         }
@@ -5205,6 +5307,10 @@ reaches |fsauth|::FilesystemContentRead
             true -> {
                 match stats.pass4_machines < 1000000000 {
                     true -> { stats.pass4_machines = stats.pass4_machines + 1; },
+                    _ -> {}
+                };
+                match stats.file_pass_cnt[fidx] < 65535 {
+                    true -> { stats.file_pass_cnt[fidx] = stats.file_pass_cnt[fidx] + 1; },
                     _ -> {}
                 };
                 true
