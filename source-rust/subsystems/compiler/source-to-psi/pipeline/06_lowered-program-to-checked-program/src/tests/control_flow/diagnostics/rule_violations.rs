@@ -395,3 +395,44 @@ machine pick() {{
         "this call is qualified by a data declaration, and data does not own machine declarations",
     );
 }
+
+/// patterns.md, "Coverage and domain tests": "Finite case coverage includes
+/// ... pure case-union domains". A final case-union domain arm covers the
+/// cases the earlier arms leave; the twin's domain leaves one uncovered.
+#[test]
+fn a_final_case_union_domain_arm_closes_a_case_dispatch() {
+    let program = |union: &str| {
+        format!(
+            "data Command {{ case None; case Quit; case Move(dx: i32); case Say(volume: i32); }}\n\
+             domain Command::Interactive requires self in {union};\n\
+             machine route(command: Command) -> u32 {{\n    transition command {{\n        \
+             Command::None -> 0u32,\n        Command::Quit -> 1u32,\n        \
+             Command::Interactive -> 2u32\n    }}\n}}\n"
+        )
+    };
+    accepted(&program("Command::Move | Command::Say"));
+    let uncovered = program("Command::Move");
+    let refusal = std::panic::catch_unwind(|| violations(&uncovered))
+        .expect_err("typing refuses the uncovered case before lowering");
+    let message = refusal
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .unwrap_or_default();
+    assert!(
+        message.contains("does not cover `Command::Say`"),
+        "{message}"
+    );
+}
+
+/// state_contracts.md, "Unreachable branches": an arm after an unconditional
+/// arm can never run, and that is "an advisory diagnostic, not an inherent
+/// language error". Its crash obligation demands no fresh proof.
+#[test]
+fn an_arm_after_an_unconditional_arm_is_accepted_as_unreachable() {
+    accepted(
+        "machine issue(value: u64) -> u64 { value }\n\
+         machine forbidden() -> u64 crashes? Trap { crash Trap; }\n\
+         machine choose(value: u64) -> u64 crashes? Trap {\n    transition {\n        \
+         _ -> issue(value),\n        _ -> forbidden()\n    }\n}\n",
+    );
+}
