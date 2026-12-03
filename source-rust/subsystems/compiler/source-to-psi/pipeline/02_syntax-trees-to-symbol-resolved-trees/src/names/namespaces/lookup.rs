@@ -225,6 +225,11 @@ pub(crate) fn alias_case_carrier<'name>(
     None
 }
 
+/// Whether `data` declares a case named `case`.
+pub(crate) fn data_declares_case(symbols: &SymbolTable, data: SymbolHandle, case: &str) -> bool {
+    child_symbol_by_kinds(symbols, data, &[SymbolKind::Variant], case).is_valid()
+}
+
 /// A constructor name, or a case qualified through a transparent alias.
 pub(crate) fn constructor_type_through_aliases<'name>(
     symbols: &SymbolTable,

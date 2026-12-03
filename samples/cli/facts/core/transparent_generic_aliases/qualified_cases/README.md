@@ -6,12 +6,12 @@ The imported `Chosen<T [copy]> = Choice<T>` constructs and matches Some42 and Em
 
 On the current source, the case names resolve through the alias's expansion
 to `Choice` in stage 02, and each twin is rejected by the ordinary carrier
-check: "requires `Choice` with `T = u64`, but this value carries `bool`". Eight
-of the nine places pass. The [const name](const_name/README.md) pair is still
-refused while evaluating `PICKED`. A constant of `Choice<u64>` written as
-`Choice::Some { .. }` now checks; one written through the alias,
-`Chosen::Some { .. }`, still has no closed `Choice<u64>` record when its
-initializer is evaluated at compile time.
+check: "requires `Choice` with `T = u64`, but this value carries `bool`". All
+nine places pass, including the [const name](const_name/README.md) pair:
+constant evaluation selects `Chosen::Some` and `Chosen::Empty` as `Choice`'s
+cases, the payloadless `EMPTY` value lands at its declared `Choice<u64>`, and
+the invalid twin's evaluation reads that applied result and reports the same
+carrier mismatch.
 
 Linux x86-64 reference acceptance: [41401809299](https://github.com/CathedralOS/Omega/actions/runs/41401809299), actual source `6defc740839f0ca4b7d99d970e6d2d1f806a8837`. Both sample and corpus positive observations have native exit0 / Terminal exit0 / agreement; both negative observations match the unchanged authored diagnostic. CLI SHA256 `0475ef8fb6050da588346b66f711b6cb5a6c8a330bc7d208e8e61c403d16fc47`, corpus runner `dfa28e0eaaf293704fae96b9787d61811bf6361992b8dd799d2cc8ba96788007`, opt1. Preparation174.943s; checking8.798s, native/Terminal7.982s and sample pair21.408s.
 

@@ -674,6 +674,19 @@ fn collect_cohort_const_destinations(
                 constant.symbol,
             ));
         }
+        // The materialized value is its own expression and lands at the same
+        // declared carrier: a payloadless generic case names its application
+        // only through this destination.
+        if constant.declared_type.is_valid()
+            && constant.materialized_initializer != constant.authored_initializer
+            && needs_destination(program, constant.materialized_initializer)
+        {
+            destinations.push((
+                constant.materialized_initializer,
+                constant.declared_type,
+                constant.symbol,
+            ));
+        }
     }
     for (_, node) in program
         .type_reference_table

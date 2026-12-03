@@ -270,6 +270,11 @@ pub(super) fn prepare_into(
         declaration,
         &mut body.machine,
     )?;
+    // The caller returns the request's instantiated result. An applied
+    // generic data result is read through its application row.
+    if probe.data_application_definition(result_type).is_none() {
+        typed_trees::data_applications::prepare(probe, result_type)?;
+    }
     body.state.return_type = result_type;
     let actuals = arguments::materialize(
         probe,
