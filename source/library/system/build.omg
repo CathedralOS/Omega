@@ -1897,29 +1897,29 @@ machine configure_cpu_topology(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
             object: "libc.so.6", symbol: "sysconf", version: "GLIBC_2.17"
         } });
-    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fopen>(builder, linux_x86_64,
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::open_topology>(builder, linux_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
-            object: "libc.so.6", symbol: "fopen", version: "GLIBC_2.2.5"
+            object: "libc.so.6", symbol: "__open_2", version: "GLIBC_2.7"
         } });
-    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fopen>(builder, linux_arm64,
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::open_topology>(builder, linux_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
-            object: "libc.so.6", symbol: "fopen", version: "GLIBC_2.17"
+            object: "libc.so.6", symbol: "__open_2", version: "GLIBC_2.17"
         } });
-    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fread>(builder, linux_x86_64,
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::read>(builder, linux_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
-            object: "libc.so.6", symbol: "fread", version: "GLIBC_2.2.5"
+            object: "libc.so.6", symbol: "read", version: "GLIBC_2.2.5"
         } });
-    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fread>(builder, linux_arm64,
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::read>(builder, linux_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
-            object: "libc.so.6", symbol: "fread", version: "GLIBC_2.17"
+            object: "libc.so.6", symbol: "read", version: "GLIBC_2.17"
         } });
-    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fclose>(builder, linux_x86_64,
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::close>(builder, linux_x86_64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
-            object: "libc.so.6", symbol: "fclose", version: "GLIBC_2.2.5"
+            object: "libc.so.6", symbol: "close", version: "GLIBC_2.2.5"
         } });
-    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fclose>(builder, linux_arm64,
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::close>(builder, linux_arm64,
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
-            object: "libc.so.6", symbol: "fclose", version: "GLIBC_2.17"
+            object: "libc.so.6", symbol: "close", version: "GLIBC_2.17"
         } });
 
     // macOS (ARM64 and x86-64): /usr/lib/libSystem.B.dylib

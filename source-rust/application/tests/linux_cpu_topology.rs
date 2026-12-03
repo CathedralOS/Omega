@@ -46,14 +46,14 @@ public machine main() reaches |wait|::WaitWake + |process_exit|::ProcessExit cra
             (
                 "host.c",
                 r#"#define _GNU_SOURCE
-#include <stdio.h>
+#include <fcntl.h>
 #include <string.h>
 #include <unistd.h>
 long sysconf(int key) { return key == _SC_NPROCESSORS_ONLN ? 4 : -1; }
-FILE *fopen(const char *path, const char *mode) {
+int __open_2(const char *path, int flags) {
     static const char root[] = "/sys/devices/system/cpu/";
-    if (strncmp(path, root, sizeof root - 1) || strcmp(mode, "r")) return NULL;
-    return fopen64(path + sizeof root - 1, mode);
+    if (strncmp(path, root, sizeof root - 1) || flags != (O_RDONLY | O_CLOEXEC)) return -1;
+    return openat(AT_FDCWD, path + sizeof root - 1, flags);
 }
 "#,
             ),
@@ -103,7 +103,14 @@ FILE *fopen(const char *path, const char *mode) {
     }
     fs::write(dir.join("cpu12/topology/thread_siblings_list"), "12\n").unwrap();
     assert_eq!(query(), Some(2));
-    fs::remove_file(dir.join("cpu8/topology/thread_siblings_list")).unwrap();
+    let siblings = dir.join("cpu8/topology/thread_siblings_list");
+    fs::write(&siblings, "0-2,8").unwrap();
+    assert_eq!(
+        query(),
+        Some(4),
+        "a truncated sibling list uses the fallback"
+    );
+    fs::remove_file(siblings).unwrap();
     assert_eq!(
         query(),
         Some(4),
