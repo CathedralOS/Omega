@@ -9515,7 +9515,7 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
     machine names(index: i32) {
         transition index < self.parser.const_count {
             true -> check_name(index, self.declaration_name(OmegaDeclarationKind::Const, index))
-            _ -> evaluate(0)
+            _ -> evaluate(0, self.parser.unit_index)
         }
     }
     machine check_name(index: i32, name: OmegaRelativeSpan) {
@@ -9533,28 +9533,37 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
             _ -> rejected(10, name.start)
         }
     }
-    machine evaluate(index: i32) {
+    // Declaration order groups constants by file. The sweep owns its parser
+    // cursor until all constants finish. A recursive initializer must resume
+    // in its own file because its remaining expression rows are local.
+    machine evaluate(index: i32, resume_unit: i32) {
         transition index < self.parser.const_count {
-            true -> eval_one(index)
-            _ -> return 1
+            true -> eval_one(index, resume_unit)
+            _ -> finish(resume_unit)
         }
     }
-    machine eval_one(index: i32) {
-        transition self.eval_const_decl(source, index) {
-            1 -> evaluate(index + 1)
+    machine eval_one(index: i32, resume_unit: i32) {
+        transition self.eval_const_decl(source, index, -1) {
+            1 -> evaluate(index + 1, resume_unit)
             _ -> return 0
+        }
+    }
+    machine finish(resume_unit: i32) {
+        transition (self.construction.active == 1) && (resume_unit >= 0) {
+            true -> return self.select_construction_unit(source, resume_unit)
+            _ -> return 1
         }
     }
     machine rejected(code: i32, offset: i32) { self.record_reject(code, 4, offset); return 0; }
 }
 
 machine OmegaScalarCompiler::eval_const_decl(
-    @mutable self, source: @[u8], index: i32
+    @mutable self, source: @[u8], index: i32, resume_unit: i32
 ) -> i32 {
     transition self.const_states[index] {
         2 -> return 1
         1 -> cycle()
-        _ -> load(self.parser.unit_index)
+        _ -> load(resume_unit)
     }
     machine cycle() {
         self.record_reject(-1, 4, self.declaration_name(OmegaDeclarationKind::Const, index).start);
@@ -9754,7 +9763,7 @@ machine OmegaScalarCompiler::eval_const_expr(
         }
     }
     machine path_eval(name: OmegaRelativeSpan, target: i32) {
-        transition self.eval_const_decl(source, target) {
+        transition self.eval_const_decl(source, target, self.parser.unit_index) {
             1 -> path_type(name, target)
             _ -> return 0
         }
