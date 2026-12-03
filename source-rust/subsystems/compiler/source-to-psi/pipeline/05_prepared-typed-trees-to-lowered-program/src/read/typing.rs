@@ -10,6 +10,7 @@ pub(in crate::read) mod nominal_applications;
 pub(crate) mod quotients;
 pub(in crate::read) mod record_transport;
 pub(in crate::read) mod reflection;
+#[path = "typing/signature/signature.rs"]
 pub(in crate::read) mod signature;
 pub(in crate::read) mod static_contexts;
 pub(crate) mod templates;

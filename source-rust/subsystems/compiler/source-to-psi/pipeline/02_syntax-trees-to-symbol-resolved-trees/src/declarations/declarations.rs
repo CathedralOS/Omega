@@ -20,6 +20,7 @@ mod builtin_type_names;
 mod callable_types;
 mod constructor_aliases;
 pub(crate) mod declaration_selection;
+#[path = "declared_types/declared_types.rs"]
 pub(crate) mod declared_types;
 pub(super) mod dispatches;
 #[path = "generic_data/generic_data.rs"]
@@ -30,6 +31,7 @@ pub(crate) mod machine_equations;
 mod nested_data_types;
 mod static_type_arguments;
 pub(crate) mod trait_defaults;
+#[path = "type_equations/type_equations.rs"]
 pub(crate) mod type_equations;
 
 use crate::source_inputs::SourceMap;

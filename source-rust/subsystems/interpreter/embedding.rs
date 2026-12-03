@@ -5,6 +5,7 @@
 pub(crate) mod adapters;
 #[path = "embedding/boundary_effects/boundary_effects.rs"]
 pub(crate) mod boundary_effects;
+#[path = "embedding/boundary_inputs/boundary_inputs.rs"]
 pub(crate) mod boundary_inputs;
 #[path = "embedding/boundary_storage_inputs/boundary_storage_inputs.rs"]
 pub(crate) mod boundary_storage_inputs;

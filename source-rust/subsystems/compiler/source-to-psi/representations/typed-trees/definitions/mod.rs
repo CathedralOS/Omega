@@ -5,6 +5,7 @@ pub mod compiler_intrinsics;
 pub(crate) mod declaration_reflection;
 pub mod declarations;
 pub(crate) mod declared_bindings;
+#[path = "native_locators/native_locators.rs"]
 pub mod native_locators;
 pub(crate) mod numeric_declarations;
 pub(crate) mod operator_declarations;

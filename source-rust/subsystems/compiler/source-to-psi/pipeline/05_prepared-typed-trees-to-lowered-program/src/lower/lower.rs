@@ -61,6 +61,7 @@ macro_rules! continuing {
 mod calls;
 pub(crate) use calls::publish_write_frames;
 mod content_equations;
+#[path = "control/control.rs"]
 mod control;
 mod join_reads;
 pub(crate) mod machine_order;

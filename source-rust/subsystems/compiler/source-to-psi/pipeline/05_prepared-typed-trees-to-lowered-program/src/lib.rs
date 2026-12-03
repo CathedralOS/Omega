@@ -81,12 +81,16 @@ use typed_trees::source_state;
 
 // Stage orchestration: compilation (single entry) -> elaboration -> read/body/lower.
 mod body;
+#[path = "callables/callables.rs"]
 mod callables;
 mod canonical;
 #[path = "compilation/compilation.rs"]
 mod compilation;
+#[path = "components/components.rs"]
 mod components;
+#[path = "declare/declare.rs"]
 mod declare;
+#[path = "elaboration/elaboration.rs"]
 mod elaboration;
 mod identity_tables;
 #[path = "lower/lower.rs"]
@@ -96,6 +100,7 @@ mod policy;
 #[path = "publication/publication.rs"]
 mod publication;
 mod qualifications;
+#[path = "read/read.rs"]
 mod read;
 mod references;
 mod shared;

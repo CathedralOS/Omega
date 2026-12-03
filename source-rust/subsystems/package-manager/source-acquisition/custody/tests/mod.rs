@@ -18,7 +18,7 @@ use crate::git::executable::*;
 use crate::git::git_command::reconciliation::*;
 use crate::limits::*;
 #[cfg(unix)]
-use crate::local::operations::*;
+use crate::local::resolve_local_source_snapshot;
 use crate::snapshot::{construction::*, permissions::*, publication::*};
 use crate::test_support::*;
 use crate::tree::filesystem::*;

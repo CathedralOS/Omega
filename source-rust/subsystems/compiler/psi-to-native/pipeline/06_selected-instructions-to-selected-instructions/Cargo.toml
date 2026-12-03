@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+path = "optimize_selected_instructions.rs"
+
 [dependencies]
 selected-body = { path = "../../representations/selected-instructions/published" }
 selected-body-issuer = { path = "../../representations/selected-instructions/published/issuer" }

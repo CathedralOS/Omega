@@ -768,6 +768,7 @@ pub(crate) fn close_typed_cohort(
         &mut lowerer.typed_trees,
         cohort,
     );
+    progress::settle_machine_ranking_defaults(&mut lowerer.typed_trees, cohort);
     Ok(())
 }
 

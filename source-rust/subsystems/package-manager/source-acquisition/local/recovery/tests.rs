@@ -14,7 +14,7 @@ use super::{
 };
 use crate::PrimaryGitChoices;
 use crate::SourceResolver;
-use crate::local::operations::resolve_local_source_snapshot;
+use crate::local::resolve_local_source_snapshot;
 use crate::snapshot::permissions::make_tree_owner_writable;
 use crate::test_support::{create_private_dir_all, temp_root};
 use std::fs;

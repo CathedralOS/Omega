@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+path = "numeric_literals.rs"
+
 [dependencies]
 bignum = { path = "../../../../foundation/bignum" }
 record-storage = { path = "../../../../foundation/record-storage" }

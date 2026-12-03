@@ -605,3 +605,64 @@ fn a_theorem_over_another_float_format_cannot_supply_the_alias() {
         "{report}"
     );
 }
+
+#[test]
+fn computed_unsigned_ranking_uses_its_carrier_and_checks_each_obligation() {
+    const BUILD: &str = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "rank" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#;
+    const BOUND: &str = "requires at <= 4u64";
+    const DESCENDING: &str = " -> |nat|::Nat::Descending";
+    for (entry_bound, view, next, rejection) in [
+        (BOUND, "", "at + 1u64", None),
+        (BOUND, DESCENDING, "at + 1u64", None),
+        (
+            BOUND,
+            "",
+            "at",
+            Some("removing strict rank edges leaves a control cycle"),
+        ),
+        (
+            "",
+            "",
+            "at + 1u64",
+            Some("exact arithmetic in machine `advance` state `entry` may overflow `u64`"),
+        ),
+    ] {
+        let source = format!(
+            r#"use {{omega}}/language/core/nat.omg;
+machine advance(at: u64) -> u64
+{entry_bound}
+terminates by 4u64 - at{view} {{
+    transition at < 4u64 {{
+        true -> advance({next}),
+        _ -> at
+    }}
+}}
+public machine main() crashes? Trap {{
+    let answer: u64 = advance(0u64);
+    transition answer == 4u64 {{ true -> ok(), _ -> failed() }}
+    machine ok() {{}}
+    machine failed() crashes Trap {{ crash Trap; }}
+}}"#
+        );
+        let project = project::stage(
+            "computed-rank",
+            &[("build.omg", BUILD), ("main.omg", &source)],
+        );
+        let output = project::omega(
+            project.path(),
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        let report = String::from_utf8_lossy(&output.stderr);
+        match rejection {
+            Some(reason) => {
+                assert_eq!(output.status.code(), Some(1), "{report}");
+                assert!(report.contains(reason), "{report}");
+            }
+            None => assert!(output.status.success(), "{report}"),
+        }
+    }
+}

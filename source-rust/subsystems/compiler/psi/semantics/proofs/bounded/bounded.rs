@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "admission/admission.rs"]
 pub(crate) mod admission;
 #[path = "bounded_denotation/bounded_denotation.rs"]
 mod bounded_denotation;
@@ -29,7 +30,7 @@ pub use mismatch::StatementMismatch;
 mod proof;
 pub(crate) mod term_matchers;
 
-pub use admission::evidence::{
+pub use admission::{
     AcceptedFact, AcceptedFactRoute, AdmissionEvidence, AdmissionKind, AuthorizedAdmission,
     CertificateEnvelope, EvidenceError, EvidenceRoute, Obligation, ObligationClass,
     ProofSystemMarker, verify_obligation, verify_obligation_with_machine_parameters,

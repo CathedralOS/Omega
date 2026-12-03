@@ -16,7 +16,7 @@
 //! with a fractional intermediate rejects at an implicit computational integer
 //! landing"). Lowering's own test is
 //! `wholly_anonymous_arithmetic_lands_exactly_or_is_refused` in
-//! `pipeline/05_prepared-typed-trees-to-lowered-program/src/read.rs`.
+//! `pipeline/05_prepared-typed-trees-to-lowered-program/src/read/read.rs`.
 
 use super::{program, support};
 

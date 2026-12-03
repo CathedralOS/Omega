@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,411,919 bytes with SHA-256
-`b94856694702bb16b73c934f8ff1086beffa2435730b9899bdafb11080c973b0`.
+The manifest materializes 1,427,715 bytes with SHA-256
+`da4e12fd6a1b692e9eb00de198042afc086889c1fa3d88f40e648b5f8f065dc6`.
 The manifest itself is 3,249 bytes, SHA-256
-`f575766c237be8e3466c81536c6d9de2fe8e6a4fac8d70e045e174498a2c0887`;
+`5ed247381ec69a2ea7e19c2a714e4c331b526d8d9693b6576ab59d94b5ede3d8`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -275,7 +275,7 @@ A signature census runs before bodies resolve calls or transfers. Unsupported
 overload families refuse; identical admitted signatures reject as duplicates
 regardless of binder spelling. Every body and arm is checked, including those
 unreachable from the selected entry. Machine clauses beyond the requirements
-and the crash and blocking ceilings described below, receivers,
+and the crash and blocking ceilings described below,
 other runtime carriers/policies, arithmetic beyond the checked unsigned families below,
 and other dynamic subjects remain explicit coverage boundaries. Nested declarations use canonical `machine`; the retired `state`
 alias is no longer accepted. The spelling `state` remains an ordinary identifier.
@@ -304,6 +304,12 @@ can use the authored entry bound or an immutable snapshot to prove the other
 operand fits. The upper limit is the carrier maximum minus the addend. Entry
 predicates and branch guards retain both words of a wide endpoint, including
 the borrow across a low zero word in a strict comparison.
+
+An integer value match evaluates its subject once and tries literal patterns
+in source order. Every arm and the fallback must produce the expected type.
+The math kernel uses this form to dispatch on term tags in
+`term_subterm_count` and `whnf_focus_slot`.
+[Integer match regressions](../../../tests/bootstrap/independent/integer_matches.py)
 
 A selected Boolean match or transition arm can use its predicate for exact
 arithmetic and fixed-array indexing. The final match fallback can use the last
@@ -396,14 +402,22 @@ edge lies on a cycle, where preserving another caller on each turn could
 accumulate frames. [Terminal backing](checking/terminal_backing.epsilon) ·
 [Execution and refusal tests](../../../tests/bootstrap/independent/terminal_backing.py)
 
-The [invocation checker](checking/invocation_cycles.epsilon) groups states
-that can call or transfer back to each other. In this bootstrap profile a cycle
-containing an ordinary call or a transfer between machine owners needs
-`terminates?` on each participating state. An unrelated machine's annotation
-cannot discharge that obligation. Same-owner cycles consisting entirely of
-terminal transitions keep their existing admission rule. The bounded checker
-returns `Incomplete` for ordinary recursion whose termination would require a
-separate proof. [Cycle tests](../../../tests/bootstrap/independent/invocation_cycles.py)
+The [invocation checker](checking/invocation_cycles.epsilon) groups states that
+can call or transfer back to each other. A machine with `terminates by n` can
+use the canonical natural order of a plain unsigned parameter. Within the same
+package, a terminal transfer can pass its original entry value or subtract a
+positive literal after proving the subtraction cannot underflow. Every cycle
+must contain a strict decrease. The checker detects cycles made entirely of
+equal transfers, including a smaller cycle within a larger component. A
+transfer that needs to retain its caller's frame cannot close a ranked cycle.
+
+Other ranking views and ranked ordinary calls currently return `Incomplete`.
+For unranked cycles containing an ordinary call or a cross-owner transfer the
+existing bootstrap rule requires every member to declare `terminates?`.
+Unranked same-owner terminal cycles retain their previous treatment.
+[Natural ranking](checking/natural_ranking.epsilon) ·
+[Ranked cycles](../../../tests/bootstrap/independent/natural_rank_cycles.py) ·
+[Invocation tests](../../../tests/bootstrap/independent/invocation_cycles.py)
 
 The acyclic emission profile uses fixed addresses. The
 [activation frame tests](../../../tests/bootstrap/independent/activation_frames.py)
@@ -471,21 +485,19 @@ This closed slice projects the primitive operators and the fixed core policy
 comparison and arithmetic families specified by [numeric values](../../../wiki/spec/language/numeric_values.md#policy-domains);
 it does not claim general
 operator-declaration or package/core admission. Imports, custom operators and
-user domains remain unsupported. Core comparisons publish `crashes none`,
-including on Trapping operands. Evaluating either operand can still call a
-machine that publishes `Trap` or perform Trapping arithmetic. The compiler
-propagates those effects through calls and terminal transitions.
-Each nested machine can declare its own unguarded crash ceiling. A disconnected
-helper still satisfies its own contract and contributes no route to its owner.
-An unguarded `crashes Trap` permits that route and publishes it to callers.
-Private checked bodies infer an omitted ceiling. Public bodies with an omitted
-ceiling and bodies declaring `crashes none` must discharge it. An explicit
-`crash Trap;` terminates the current activation abnormally, using Alpha's
-division-by-zero trap. The compiler checks unused declarations as well as
-the selected entry. A forbidden unconditional first crash in an unconstrained
-entry rejects, including an uncalled nested entry. Possible routes needing a path proof still return Incomplete,
-as do guarded clauses and Abort. Full product effect admission remains open.
-[Effect admission](../../../wiki/spec/language/effects.md)
+user domains remain unsupported. Core comparisons are crash-free, including comparisons on
+Trapping operands. Evaluating an operand can still contribute a crash route.
+
+An omitted crash clause promises crash-free execution at each public, private
+and nested entry. `crashes? Trap` and `crashes? Abort` publish separate
+possible causes. Ordinary calls and terminal transfers propagate those causes
+through the checked graph. An unused helper must meet its own promise.
+A single unconditional `crash Trap;` establishes the stronger `crashes Trap`
+guarantee and executes as an Alpha trap. Guarded routes, execution of Abort,
+and more general proofs of guaranteed crashing remain incomplete.
+[Crash contracts](../../../wiki/spec/language/effects.md#guarded-crashes) ·
+[Executable checks](../../../tests/bootstrap/independent/crash_routes.py)
+
 A bare `blocks` or `blocks true` publishes a possible block on the machine
 that declares it. A public machine with an omitted bound and any machine
 declaring `blocks false` promise that their bodies cannot block. Private
@@ -564,7 +576,11 @@ checked selectors and element stride as a record field.
 
 A machine taking `@[u8]` can read the live length of a shared byte slice.
 A literal index needs a proved lower bound on that length. A scalar index
-can also carry the declared requirement `index < bytes.length`. A half-open
+can also carry the declared requirement `index < bytes.length`. A narrow
+unsigned index can use `(index as u64) < bytes.length`. Callers discharge
+that requirement for the same index and slice. This licenses the read even
+when the slice length exceeds the maximum value of the index carrier. Any
+arithmetic on the narrow index still needs its own overflow proof. A half-open
 endpoint can use `index <= bytes.length`; it still needs a strict bound for
 a byte read. Two parameters with the same plain `u8`, `u32` or `u64` type
 may require `start <= index` or
@@ -805,16 +821,18 @@ The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
 proof obligations.
 
-An ordinary `trait` retains its ordered typed static parameters. For example,
-`trait Calling<const Policy: CallingPolicy> {}` preserves the parameter name
-and declared type. The parser rejects repeated parameter names and the retired
-`Policy satisfies CallingPolicy` binder. The compiler still reports incomplete
-for an ordinary trait until it can check and publish its contract.
+Ordinary traits, free machines, and nested machine states retain their ordered
+typed static parameters. For example, `posix_console_read_byte<const Raw:
+PosixConsoleRawOperations>()` in `source/library/system/console.omg` owns a
+parameter named `Raw` with that declared type. Nested states and sibling
+declarations own separate parameter ranges and may reuse a name. A duplicate
+within a list and the retired `Policy satisfies CallingPolicy` binder are syntax
+errors. Executable construction reports incomplete at a machine's first
+static binder until it can check and instantiate its arguments.
 [Typed static parameters](../../../wiki/spec/language/generics.md#typed-static-parameters)
-govern the source spelling. The installed `std/calling.omg` still uses the
-retired binder. Its migration belongs to `TYPED-STATIC-PARAMETERS` in
-[TASKS.md](../../../TASKS.md), alongside the product compiler's checks on callers
-such as `Calling<LinuxX86_64CallingPolicy>`.
+
+Free and nested machines use the same parser for a ranking subject and its
+optional view. The clause ends before the next header clause or body.
 
 An ordinary `trait` retains each bodyless machine signature in
 its declaring trait's range. `ConsoleByteOperations` and
@@ -850,8 +868,7 @@ declarations across a package edge and runs the resulting tape on Alpha.
 A boundary may declare one terminal operation taking an ordinary `i32` and
 returning a fieldless record whose sole default predicate is the literal
 `false`. The checker resolves its result under the boundary's source unit.
-Its requirement publishes the owner's service reach, `crashes none` and
-`terminates`. Both statement and expression calls check the single signed status argument.
+Its requirement publishes the owner's service reach and promises crash-free termination. Both statement and expression calls check the single signed status argument.
 Wrong arity or a mismatched value rejects at the call or argument. Calling
 the uninstalled requirement with a well-typed status returns `Incomplete` at
 its boundary keyword.
@@ -888,28 +905,25 @@ type. [Published no-return](../../../wiki/spec/language/state_contracts.md#publi
 A source-ordered machine-clause ledger retains exact
 non-generic `satisfies Trait::requirement` bindings and nonempty `reaches`
 ceilings over comma- or plus-separated service identifiers. It also retains
-the cause or empty spelling of each unguarded crash clause. A satisfying clause
+the modality and single named cause of each unguarded crash clause. A satisfying clause
 may additionally own the exact `via`, `Binding`, and `CompilerIntrinsic` spans
 for the payload-free closed external binding. That form terminates one bodyless
 external-leaf machine with its canonical empty implicit entry. The ledger also
-retains the private ranking witness `terminates by <path> -> <View::Path>;` as
-separate source-ordered subject and view paths plus exact `by` and arrow spans;
-it does not confuse that form with bare `terminates;`, which authors the public
-eventual-terminal guarantee. Tuple or non-path subjects, an omitted or
-argumented view, ranking ranges, the bare guarantee on ordinary machines,
+retains the private ranking witness `terminates by <path>` with its authored
+subject and exact `by` span. An explicit `-> View::Path` adds the view's
+members and arrow span. Tuple and non-path subjects, argumented views, rank ranges,
 generic satisfies arguments, aliases, other external binding cases, and empty or
 installation-bound reach rows remain incomplete. The parameter list
-retains canonical optional `const` and leading
-`mutable`, consuming or borrowed `self`, and shared/mutable/write-only
+retains optional `const`, leading `mutable`, and shared/mutable/write-only
 binding-reference forms. Omega writes these as `@T`, `@mutable T` and
 `@write T`. Borrow expressions use the same `@` marker. Binary `&`
 computes bitwise AND.
-Non-receiver parameters retain `name: Type`. Non-receiver parameter types, data
+Machine parameters retain `name: Type`. The parser rejects the retired `self` receiver. Parameter types, data
 fields, case-payload fields, and immediate machine return types share one engine
 for bare named/Self/Unit, outer references, unqualified domains, inclusive
 literal ranges, and nested fixed arrays and slices. References may retain an
-exact explicit lifetime, and general `Self` uses the same `SelfType` base as
-receivers. Every parameter row records its canonical const/mutable/self flags;
+exact explicit lifetime. The type `Self` retains its own syntax node. Every
+parameter row records its const and mutability flags;
 the owning implicit or explicit state owns the optional return node.
 
 The retained nonempty-body slices include ordinary semicolon-terminated call
@@ -1474,7 +1488,7 @@ collision, and cycle checks. Unsupported non-scalar or type-scoped constants
 For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
 `resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,
 `construction/units.epsilon`, and `scalar_compilation.epsilon` now:
-- accept `#7584` default `crashes none` / `terminates` omission on `ProcessExit`
+- accept the crash-free and terminating defaults on `ProcessExit`
   declarations and providers and allow optional `terminates?` on trait/boundary
   requirement headers, `"blocks"` after `requires` expressions, and proper
   nested-state header dispatch (`resume_machine_header()`) after parameterized

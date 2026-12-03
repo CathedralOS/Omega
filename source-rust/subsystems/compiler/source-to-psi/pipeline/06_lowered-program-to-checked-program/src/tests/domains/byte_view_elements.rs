@@ -317,16 +317,45 @@ machine use(byte: u8) { }",
     assert_eq!(found, [true]);
 }
 
-/// Byte indices use the length carrier's `u64`; another width still refuses
-/// before any indexing obligation is published.
+/// Plain fixed-width integer byte indices convert to `u64`: narrower unsigned
+/// widths widen losslessly, signed selectors must prove `0 <= index`, and
+/// every selector still owes `index < path.length` while non-integers refuse.
 #[test]
-fn a_byte_view_index_of_another_width_is_refused_by_name() {
+fn fixed_width_byte_view_indices_require_nonnegativity_and_bounds() {
     assert_eq!(
         verdict(
             "machine build_entry(path: @[u8], index: u8) requires path.length > 255 { use(path[index]); }
 machine use(byte: u8) { }"
         ),
-        "typing byte view index that is not a u64 while reading the body of `build_entry`"
+        "accepted"
+    );
+    assert_eq!(
+        verdict(
+            "machine build_entry(path: @[u8], index: u8) requires path.length > 100 { use(path[index]); }
+machine use(byte: u8) { }"
+        ),
+        "rejected"
+    );
+    assert_eq!(
+        verdict(
+            "machine build_entry(path: @[u8], index: i32) requires 0 <= index && index < path.length { use(path[index]); }
+machine use(byte: u8) { }"
+        ),
+        "accepted"
+    );
+    assert_eq!(
+        verdict(
+            "machine build_entry(path: @[u8], index: i32) requires index < path.length { use(path[index]); }
+machine use(byte: u8) { }"
+        ),
+        "rejected"
+    );
+    assert_eq!(
+        verdict(
+            "machine build_entry(path: @[u8], index: bool) requires path.length > 2 { use(path[index]); }
+machine use(byte: u8) { }"
+        ),
+        "typing byte view index that is not a plain fixed integer while reading the body of `build_entry`"
     );
 }
 

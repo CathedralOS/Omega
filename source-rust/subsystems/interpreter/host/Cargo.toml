@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+path = "host.rs"
+
 [dependencies]
 component-description = { path = "../../compiler/psi-to-native/verification/component-description" }
 native-behavior-exclusions = { path = "../../compiler/psi-to-native/verification/behavior-exclusions" }

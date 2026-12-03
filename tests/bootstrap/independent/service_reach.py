@@ -126,17 +126,17 @@ def terminal_cases():
                 (2, 1, b'boundary trait ProcessExit'), service=terminal.replace(b'return_code: i32', b'return_code: u32'))
     yield trial('missing-requirement-reach', import_exit + marker, (2, 1, b'boundary trait ProcessExit'),
                 service=terminal.replace(b'reaches\n        ProcessExit', b'reaches none'))
-    stop = b'machine stop()->|never|::Never crashes Trap {crash Trap;}\n'
-    relay = b'machine relay()->|never|::Never crashes Trap {stop();}\n'
-    dispatch = (b'machine choose(stop_now:bool)->u8 crashes Trap {'
+    stop = b'machine stop()->|never|::Never crashes? Trap {crash Trap;}\n'
+    relay = b'machine relay()->|never|::Never crashes? Trap {stop();}\n'
+    dispatch = (b'machine choose(stop_now:bool)->u8 crashes? Trap {'
                 b'transition stop_now {true -> stopped(), _ -> ordinary()} '
-                b'machine stopped()->u8 crashes Trap {relay();} machine ordinary()->u8{42}}\n')
+                b'machine stopped()->u8 crashes? Trap {relay();} machine ordinary()->u8{42}}\n')
     body = import_never + stop + relay + dispatch
-    yield trial('uninhabited-untaken', body + b'machine main()->u8 crashes Trap {choose(false)}', None)
-    yield trial('uninhabited-taken', body + b'machine main()->u8 crashes Trap {choose(true)}', 'trap')
-    yield trial('uninhabited-value-context', import_never + stop + b'machine main()->u8 crashes Trap {stop()}', 'trap')
-    yield trial('uninhabited-unrelated-name', b'data Void requires false {}\nmachine fail()->Void crashes Trap '
-                b'{crash Trap;} machine main()->u8 crashes Trap {fail();}', 'trap')
+    yield trial('uninhabited-untaken', body + b'machine main()->u8 crashes? Trap {choose(false)}', None)
+    yield trial('uninhabited-taken', body + b'machine main()->u8 crashes? Trap {choose(true)}', 'trap')
+    yield trial('uninhabited-value-context', import_never + stop + b'machine main()->u8 crashes? Trap {stop()}', 'trap')
+    yield trial('uninhabited-unrelated-name', b'data Void requires false {}\nmachine fail()->Void crashes? Trap '
+                b'{crash Trap;} machine main()->u8 crashes? Trap {fail();}', 'trap')
     yield trial('zero-uninhabited', import_never + b'machine main()->u8 {let mutable value:|never|::Never;42}', (1, 0, b'let'))
     yield trial('construct-uninhabited', import_never + b'machine wrong()->|never|::Never {|never|::Never {}} machine main()->u8{42}',
                 (1, 0, b'|never|::Never {}'))
@@ -154,7 +154,7 @@ def terminal_cases():
 
     yield trial('pure-unit-entry', b'machine main(){}', 0, standalone=True)
     yield trial('unit-entry-calls-helper', b'machine helper(){} machine main(){helper();}', 0)
-    yield trial('unit-entry-trap', b'machine main() crashes Trap {crash Trap;}', 'trap')
+    yield trial('unit-entry-trap', b'machine main() crashes? Trap {crash Trap;}', 'trap')
     yield trial('unit-entry-uninstalled', import_exit + b'machine main() reaches |process_exit|::ProcessExit {|process_exit|::ProcessExit::exit_process(16);}',
                 (2, 1, b'boundary trait ProcessExit'))
     yield trial('entry-requires-parameter', b'machine main(value:u8){}', (2, 0, b'machine main'))
@@ -262,8 +262,8 @@ def byte_output_cases():
     yield trial('full-positive-mask', b'machine f(x:i32)->i32{x & 0x7FFF_FFFF} '
                 b'machine main()->u8 {transition f(-1)==2147483647i32 && f(-2147483648)==0 '
                 b'{true -> yes(), _ -> no()} machine yes()->u8{42} machine no()->u8{9}}', 42)
-    yield trial('zero-mask-still-evaluates', b'machine fail()->i32 crashes Trap {crash Trap;} '
-                b'machine main()->u8 crashes Trap {(0i32 & fail()) as u8}', 'trap')
+    yield trial('zero-mask-still-evaluates', b'machine fail()->i32 crashes? Trap {crash Trap;} '
+                b'machine main()->u8 crashes? Trap {(0i32 & fail()) as u8}', 'trap')
     yield trial('unproved-byte-cast', b'machine f(x:i32)->u8{x as u8} machine main()->u8{f(7)}', (2, b'x as'))
     yield trial('nine-bit-mask', b'machine f(x:i32)->u8{(x & 0x1FF) as u8} machine main()->u8{f(7)}', (2, b'(x &'))
     yield trial('noncontiguous-mask', b'machine f(x:i32)->u8{(x & 0xAA) as u8} machine main()->u8{f(7)}', (2, b'&'))

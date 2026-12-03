@@ -52,8 +52,8 @@ public data FieldLayoutSource {
 }
 
 // A schema: numbered fields follow stable identity order; unnumbered fields
-// follow declaration order. At most
-// 32 fields in the pilot slice (plan validation rejects more).
+// follow declaration order. At most 64 record fields in the pilot slice
+// (matching `LayoutPlan.entries`; plan validation rejects more).
 // A schema field's SHAPE fact -- what a grammar policy needs to choose a
 // placement (a scalar varint-encodes; text/nested/repeated payloads are
 // length-prefixed). ZII: the zero case is Scalar.
@@ -76,11 +76,11 @@ public data SchemaCase requires payload_field_count <= 32, retired_payload_ident
     retired_payload_identity_count: u64;
 }
 
-public data Schema requires field_count <= 32, retired_field_identity_count <= 32,
+public data Schema requires field_count <= 64, retired_field_identity_count <= 64,
     case_count <= 32, retired_case_identity_count <= 32 {
-    fields: [SchemaField; 32];
+    fields: [SchemaField; 64];
     field_count: u64;
-    retired_field_identities: [u64; 32];
+    retired_field_identities: [u64; 64];
     retired_field_identity_count: u64;
     cases: [SchemaCase; 32];
     case_count: u64;

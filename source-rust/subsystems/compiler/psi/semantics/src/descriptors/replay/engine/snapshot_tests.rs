@@ -2860,6 +2860,130 @@ fn opaque_contents_follow_the_reference_to_their_actual_input() {
 }
 
 #[test]
+fn indexed_opaque_array_write_exports_incoming_contents_and_refuses_mismatched_type() {
+    use crate::descriptors::descriptor_lifetimes::DescriptorFlowStep;
+    use crate::descriptors::descriptor_results::DescriptorContentsTransfer;
+    use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, ScalarTerm, ScalarType, ValueId};
+    let selector = Some(Box::new(ScalarTerm::value(
+        ValueId::new(1).unwrap(),
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+    )));
+    let t1 = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::TypeParameter,
+        ..scalar_type(1)
+    };
+    let t2 = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::TypeParameter,
+        ..scalar_type(2)
+    };
+    let arr1 = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::FixedArray {
+            element: t1.id,
+            length: terminal_psi::ArrayExtent::Literal(2),
+        },
+        ..scalar_type(3)
+    };
+    let arr2 = StructuralTypeDeclaration {
+        shape: StructuralTypeShape::FixedArray {
+            element: t2.id,
+            length: terminal_psi::ArrayExtent::Literal(2),
+        },
+        ..scalar_type(4)
+    };
+    let types = [t1.clone(), t2.clone(), arr1.clone(), arr2.clone()];
+    let build = |source_place: PlaceId, source_type: StructuralTypeId| {
+        let dest = location(1);
+        let entry = (BlockId::new(1).unwrap(), 0);
+        let mut machine = bare_machine(
+            MachineId::new(1).unwrap(),
+            vec![
+                DescriptorPlace {
+                    producer: None,
+                    place: dest.root,
+                    definition: DescriptorDefinition::Parameter {
+                        position: 0,
+                        access: StructuralAccess::MutableBorrow,
+                        structural_type: arr1.id,
+                    },
+                },
+                DescriptorPlace {
+                    producer: None,
+                    place: PlaceId::new(2).unwrap(),
+                    definition: DescriptorDefinition::Parameter {
+                        position: 1,
+                        access: StructuralAccess::SharedBorrow,
+                        structural_type: arr2.id,
+                    },
+                },
+            ],
+            BTreeMap::from([(dest.root, arr1.id), (PlaceId::new(2).unwrap(), arr2.id)]),
+            BTreeSet::new(),
+        );
+        machine.normal_exits = vec![entry];
+        machine.flow.insert(entry, DescriptorFlowStep::default());
+        machine.contents_transfers.insert(
+            entry,
+            vec![DescriptorContentsTransfer {
+                source: DescriptorContentsQuery {
+                    root: source_place,
+                    steps: vec![
+                        DescriptorContentsStep::Element {
+                            element: source_type,
+                            selector: selector.clone(),
+                        },
+                        DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents),
+                    ],
+                },
+                destination: DescriptorContentsQuery::from_location(&DescriptorLocation {
+                    root: dest.root,
+                    path: vec![
+                        DescriptorPathSegment::FixedIndex(0),
+                        DescriptorPathSegment::UnknownContents,
+                    ],
+                }),
+                removes_source: false,
+            }],
+        );
+        machine
+    };
+
+    let same = [build(PlaceId::new(1).unwrap(), t1.id)];
+    let mut replay = Replay::with_slot_kind(&types, &same, DescriptorSlotKind::BorrowedStorage);
+    let summary = replay.summary(MachineId::new(1).unwrap(), 0).unwrap();
+    let effects = summary.effects.observed().unwrap();
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].parameter, 0);
+    assert_eq!(
+        effects[0].steps,
+        vec![
+            DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(0)),
+            DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents),
+        ]
+    );
+    assert!(effects[0].origins.iter().any(|origin| matches!(
+        origin,
+        DescriptorStoredOrigin::IncomingContents {
+            position: 0,
+            steps,
+            projection,
+        } if *projection == Projection::new(&[])
+            && steps
+                == &vec![
+                    DescriptorContentsStep::Element {
+                        element: t1.id,
+                        selector: selector.clone(),
+                    },
+                    DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents),
+                ]
+    )));
+
+    let mismatched = [build(PlaceId::new(2).unwrap(), t2.id)];
+    let mut replay =
+        Replay::with_slot_kind(&types, &mismatched, DescriptorSlotKind::BorrowedStorage);
+    assert!(replay.summary(MachineId::new(1).unwrap(), 0).is_none());
+}
+
+#[test]
 fn an_opaque_arrival_keeps_its_input_loan_observations() {
     use crate::descriptors::descriptor_lifetimes::{
         DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, DescriptorFlowStep,

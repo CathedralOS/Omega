@@ -2407,10 +2407,9 @@ commitments and the resulting finite rows. Runtime callable ceilings stay finite
 an installed root cannot retain unresolved static projections.
 
 Canonical identities include these distinctions. An old empty bound cannot be
-reinterpreted as an open one. The [migration](../../../../../../wiki/drafts/designs/deferred_callback_reach.md#implementation)
-must update the reach schema, wire-field tables, commitments and codecs together,
-with exact round-trip and refusal coverage. Source omission alone cannot recover
-an absent dependency from a previously published interface.
+reinterpreted as an open one. Schema, wire-field tables, commitments and codecs
+move together, with exact round-trip and refusal coverage. Source omission alone
+cannot recover an absent dependency from a previously published interface.
 
 ### Generic operational contracts
 

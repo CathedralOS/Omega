@@ -353,7 +353,12 @@ data OmegaTraitSyntax {
 
 // A typed static parameter owns its declared type. Later checking determines
 // whether that type describes a value, callable, or implementation.
-data OmegaTraitStaticParameterSyntax {
+data OmegaStaticParameterOwner {
+    case Trait;
+    case Machine;
+}
+
+data OmegaStaticParameterSyntax {
     name: OmegaRelativeSpan;
     type_reference: i32;
 }
@@ -410,7 +415,7 @@ data OmegaTypeConsumer {
     case LocalData;
     case Cast;
     case DomainCarrier;
-    case TraitStaticParameter;
+    case StaticParameter;
     case ConstValue;
 }
 
@@ -540,14 +545,13 @@ data OmegaMachineParameterSyntax {
     type_reference: i32;
     is_const: i32;
     is_mutable: i32;
-    is_self: i32;
 }
 
 data OmegaMachineClauseKind {
     case Satisfies;
     case Reaches;
-    case CrashesTrap;
-    case CrashesNone;
+    case MayCrash;
+    case MustCrash;
     case Blocks;
     case BlocksFalse;
     case Terminates;
@@ -564,8 +568,8 @@ data OmegaExternalBindingKind {
 // and retains each authored component separately. Reaches owns one or more
 // source-ordered service identifiers. Invokes owns one synchronous-entry name
 // per authored row. An unguarded crash clause owns its
-// single cause or none spelling. Terminates owns one path-shaped
-// subject in first_member/member_count and one qualified ranking-view path in
+// single Trap or Abort cause. Terminates owns one path-shaped
+// subject in first_member/member_count and an optional ranking-view path in
 // first_view_member/view_member_count; it is a private witness, not the bare
 // public termination guarantee. EventualTermination retains that bare keyword
 // on a bodyless boundary requirement. All forms reuse the path-member arena and
@@ -867,7 +871,9 @@ data OmegaExpressionConsumer {
     case TransitionResult;
 }
 
-// A nested match can allocate arms while its parent is still being parsed.
+// Arms are linked because nested matches may allocate rows between siblings.
+// Match.payload2 holds the integer scrutinee or -1 for Boolean predicates.
+// condition denotes a literal in the first form and a predicate in the second.
 data OmegaValueMatchArm {
     condition: i32;
     value: i32;
@@ -881,6 +887,7 @@ data OmegaMatchExpressionFrame {
     start: i32;
     subject: i32;
     guarded: i32;
+    integer_subject: i32;
     first_arm: i32;
     last_arm: i32;
     reading_false_arm: i32;
@@ -955,15 +962,15 @@ data OmegaExpressionSyntax {
 }
 
 data OmegaMachineStateSyntax {
-    first_reach_clause: i32;
-    reach_clause_count: i32;
+    first_header_clause: i32;
+    header_clause_count: i32;
     // An explicit nested ceiling is independent of the enclosing machine.
     block_bound: i32;
-    // 0 = omitted, 1 = crashes none, 2 = crashes Trap.
-    crash_bound: i32;
     may_diverge: i32;
     name_kind: OmegaMachineStateNameKind;
     name: OmegaRelativeSpan;
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     first_parameter: i32;
     parameter_count: i32;
     has_return_type: i32;
@@ -1106,11 +1113,11 @@ data OmegaParseDiagnosticCode {
     case RetiredDomainSubject;
     case ExpectedLifetimeSeparator;
     case DuplicateLifetimeBinder;
-    case ExpectedTraitStaticParameter;
-    case ExpectedTraitStaticParameterColon;
-    case ExpectedTraitStaticParameterType;
-    case ExpectedTraitStaticParameterEnd;
-    case DuplicateTraitStaticParameter;
+    case ExpectedStaticParameter;
+    case ExpectedStaticParameterColon;
+    case ExpectedStaticParameterType;
+    case ExpectedStaticParameterEnd;
+    case DuplicateStaticParameter;
     case RetiredTraitEvidenceBinder;
     case ExpectedInvokesBinding;
     case ClauseNotAdmitted;
@@ -1226,8 +1233,8 @@ data OmegaParser {
     // Each retained static parameter owns at least one type node.
     trait_parents: [OmegaTraitParentSyntax; 16384];
     trait_parent_count: i32;
-    trait_static_parameters: [OmegaTraitStaticParameterSyntax; 16384];
-    trait_static_parameter_count: i32;
+    static_parameters: [OmegaStaticParameterSyntax; 16384];
+    static_parameter_count: i32;
     // Both trait kinds publish one distinct root, after the whole body closes.
     pending_trait: OmegaTraitSyntax;
     pending_trait_is_boundary: i32;
@@ -1390,15 +1397,18 @@ data OmegaParser {
     machine_first_state: i32;
     machine_first_clause: i32;
     machine_clause_end: i32;
-    state_first_reach_clause: i32;
+    state_first_header_clause: i32;
     assembly_name: OmegaRelativeSpan;
     assembly_operation: OmegaExpressionKind;
     assembly_first_operand: i32;
     assembly_first_member: i32;
+    state_first_static_parameter: i32;
+    active_static_first: i32;
+    static_list_owner: OmegaStaticParameterOwner;
     state_first_parameter: i32;
     state_first_requirement: i32;
     state_block_bound: i32;
-    state_crash_bound: i32;
+    crash_modality: OmegaMachineClauseKind;
     state_may_diverge: i32;
     machine_parameter_has_more: i32;
     machine_path_member_count: i32;
@@ -1423,7 +1433,6 @@ data OmegaParser {
     machine_parameter_is_const: i32;
     machine_parameter_is_leading_mutable: i32;
     machine_parameter_is_mutable: i32;
-    machine_parameter_is_self: i32;
     machine_parameter_has_binding_reference: i32;
     machine_parameter_binding_access: OmegaReferenceAccess;
     type_base_kind: OmegaTypeBaseKind;

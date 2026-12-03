@@ -2,8 +2,8 @@
 
 This private operation gives each value of the selected-instruction program a physical
 home (register view) and recovers from register pressure as the build allows.
-Start at [stage_register_allocation](register_allocation.rs), which runs the
-steps; [lib.rs](../lib.rs) lists every module and its re-exports. The earlier
+Start at [stage_register_allocation](../../allocate_registers.rs) for the allocation steps.
+The [allocation module](mod.rs) groups the procedures used by that stage. The earlier
 selected-to-selected stage owns rewrites and reusable control-flow analyses;
 allocation does not rerun it. The [optimization overview](../../../../README.md#optimization-phases)
 gives the stage order.
