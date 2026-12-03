@@ -251,6 +251,9 @@ data OmegaScalarCompiler {
     pattern_field_slots: [i32; 16384];
     pattern_scope: i32;
     // Set only while checking one target of a checked Boolean transition.
+    // One signed edge per flattened statement: +(test+1) is its true arm,
+    // -(test+1) is its fallback, and zero is outside any statement match.
+    enclosing_match_edges: [i32; 16384];
     value_guard: OmegaBranchFact;
     operand_facts: [OmegaBranchFact; 128];
     operand_fact_count: i32;
@@ -4602,8 +4605,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine state_body(index: i32, state_index: i32) {
         transition self.parser.machine_states[self.local_state_row(state_index)].statement_count {
             0 -> missing_terminal(index, state_index)
-            _ -> check_statement(index, state_index, 0)
+            _ -> with_match_edges(index, state_index)
         }
+    }
+    machine with_match_edges(index: i32, state_index: i32) {
+        self.index_statement_match_edges(self.parser.machine_states[self.local_state_row(state_index)]);
+        transition true { true -> check_statement(index, state_index, 0) }
     }
 
     // A body ending after its last statement completes with Unit. That is
@@ -8454,6 +8461,14 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine guarded() {
         transition self.guard_bound(root, offset, minimum, maximum, guard, truth) {
             1 -> return 1
+            _ -> match_arm()
+        }
+    }
+    machine match_arm() {
+        transition (field < 0) && (offset == 0) &&
+            (self.immutable_integer_cell(state_index, root, kind) == 1) &&
+            (self.statement_arm_interval(state_index, before, root, minimum, maximum) == 1) {
+            true -> return 1
             _ -> preserved()
         }
     }
@@ -8551,16 +8566,8 @@ machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i3
         _ -> return 0
     }
     machine binding(state: OmegaMachineStateSyntax) {
-        transition (offset == 0) && (root >= state.first_parameter) && (root < state.first_parameter + state.parameter_count) {
-            true -> formal(self.parameter_types[root])
-            _ -> next(0)
-        }
-    }
-    machine formal(kind: i32) {
-        // A scalar received by value has no writable place when its binding
-        // is immutable. Nested branches can still mutate other parameters.
-        transition ((omega_unsigned_width(kind) > 0) || (kind == 33)) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
+        transition (offset == 0) && (root >= state.first_parameter) && (root < state.first_parameter + state.parameter_count) &&
+            (self.immutable_integer_cell(state_index, root, self.parameter_types[root]) == 1) {
             true -> return 1
             _ -> next(0)
         }

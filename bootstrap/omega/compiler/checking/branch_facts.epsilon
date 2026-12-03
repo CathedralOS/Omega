@@ -81,3 +81,67 @@ machine OmegaScalarCompiler::check_short_circuit_operand(@mutable self, source: 
     }
     machine ordinary() { return self.check_value(source, owner, state, before, row.right, 1); }
 }
+
+// MatchEnd already identifies its own MatchTest. A lookup jumps directly
+// from an inner region to its parent, independent of the number of writes.
+machine OmegaScalarCompiler::index_statement_match_edges(@mutable self, body: OmegaMachineStateSyntax) {
+    transition true { true -> next(body.first_statement, 0) }
+    machine next(index: i32, edge: i32) {
+        transition index < body.first_statement + body.statement_count { true -> record(index, edge) _ -> return }
+    }
+    machine record(index: i32, edge: i32) {
+        self.enclosing_match_edges[index] = edge;
+        let statement: OmegaStatementSyntax = self.parser.statements[index];
+        transition statement.kind {
+            OmegaStatementKind::MatchTest -> next(index + 1, index + 1)
+            OmegaStatementKind::MatchOtherwise -> next(index + 1, -1 - statement.item_index)
+            OmegaStatementKind::MatchEnd -> next(index + 1, self.enclosing_match_edges[statement.item_index])
+            _ -> next(index + 1, edge)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::immutable_integer_cell(@mutable self, state: i32, root: i32, kind: i32) -> i32 {
+    transition (omega_unsigned_width(kind) > 0) || (kind == 33) {
+        true -> storage(self.parser.machine_states[self.local_state_row(state)])
+        _ -> return 0
+    }
+    machine storage(body: OmegaMachineStateSyntax) {
+        transition (root >= body.first_parameter) && (root < body.first_parameter + body.parameter_count) {
+            true -> return (self.parameter_types[root] == kind) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
+            _ -> local()
+        }
+    }
+    machine local() {
+        transition (root >= 16384) && (root < 32768) {
+            true -> return (self.cell_types[root] == kind) && (self.parser.local_data_statements[root - 16384].is_mutable == 0)
+            _ -> return 0
+        }
+    }
+}
+
+// Only an immutable by-value integer retains a learned interval across
+// arbitrary intervening statements. Borrowed storage still owes a write check.
+machine OmegaScalarCompiler::statement_arm_interval(@mutable self, state: i32, before: i32, root: i32,
+    minimum: i32, maximum: i32) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (before >= 0) && (before < body.statement_count) {
+        true -> next(self.enclosing_match_edges[body.first_statement + before])
+        _ -> return 0
+    }
+    machine next(edge: i32) {
+        transition edge > 0 { true -> inspect(edge - 1, 1) _ -> fallback(edge) }
+    }
+    machine fallback(edge: i32) {
+        transition edge < 0 { true -> inspect(-1 - edge, 0) _ -> return 0 }
+    }
+    machine inspect(test: i32, truth: i32) {
+        let condition: i32 = self.parser.statements[test].item_index;
+        transition (self.pure_value(condition) == 1) && (self.predicate_implies(
+            OmegaGuardGoal::Interval(root, 0, minimum, maximum), condition, truth) == 1) {
+            true -> return 1
+            _ -> next(self.enclosing_match_edges[test])
+        }
+    }
+}
