@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,704,352 bytes with SHA-256
-`4ba06e78eb7bd482955712f0fd507f7401c9f2309dbb5a8cd5e62e2ca52832a4`.
+The manifest materializes 1,704,459 bytes with SHA-256
+`55f88cb06e7e7f2762c2c1afc26807a830947a1a7508fa649857384cdd763e9a`.
 The manifest itself is 9,874 bytes, SHA-256
-`aa508b86dc58307e49a09b21e1cd4517d2465e8ceb77b8867b056f97afa4788b`;
+`8e9f0c9b57977330c8120d6ffdfac672119ffdbc6adc9992210d2c37eaea45c0`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -407,6 +407,8 @@ A selected Boolean match or transition arm can use its predicate for exact
 arithmetic and fixed-array indexing. The final match fallback can use the last
 failed predicate. The checker scopes this fact to evaluation of the arm and
 requires its predicate and operands to preserve the compared values.
+An unproved entry bound points at the invoking call or terminal target.
+An unsupported entry predicate points at its authored requirement.
 [Branch checking](checking/branch_facts.epsilon) ·
 [Production universe-level walk](../../../tests/bootstrap/independent/branch_facts.py)
 

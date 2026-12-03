@@ -310,7 +310,7 @@ def quoted_byte_cases(packet):
         yield "quoted-image-original-" + name, packet([helpers + main], ["main.omg"])[0], 42
 
     for name, source, at, status in [
-        ("short", b'machine main()->u8{read("ab",2)}' + index, b"machine main", 2),
+        ("short", b'machine main()->u8{read("ab",2)}' + index, b'read("ab"', 2),
         ("invalid-escape", br'machine main()->u8{first("\q")}' + first, br"\q", 1),
         ("immutable", b'data Cell{value:u8;}machine main()->u8{write("a")}machine write(x:@mutable Cell)->u8{x.value=7;42}', b'"a"', 2),
     ]:
@@ -604,7 +604,7 @@ def evaluated_guard_cases(encode):
     read = b"machine read(bytes:@[u8],i:u64)->u8 requires i<bytes.length {bytes[i]}}"
     cases = [
         ("guard-call-preserved-slice", signature + b"requires i<bytes.length " + transfer + read + array, 42),
-        ("guard-call-without-bound", signature + transfer + read + array, (2, b"machine choose")),
+        ("guard-call-without-bound", signature + transfer + read + array, (2, b"read(bytes,i)")),
     ]
     header = (b"data Cell{value:u8;}"
               b"machine dirty(c:@mutable Cell)->bool{c.value=2;true}"
@@ -621,12 +621,12 @@ def evaluated_guard_cases(encode):
                b"transition dirty(c){true->use(c),_ ->7}}"
                b"machine use(c:@mutable Cell)->u8 requires c.value<2 {42}}"
                b"machine main()->u8{let mutable cell:Cell;drive(@mutable cell)}")
-    cases.append(("guard-call-overlapping-write", overlap, (2, b"machine drive")))
+    cases.append(("guard-call-overlapping-write", overlap, (2, b"use(c)")))
     # A left conjunct was true before dirty wrote its referent. The target
     # must not recover it from the Boolean value of the whole condition.
     old = overlap.replace(b" requires c.value<2 {transition dirty(c)",
                           b" {transition c.value<2 && dirty(c)")
-    cases.append(("guard-call-stale-conjunct", old, (2, b"machine drive")))
+    cases.append(("guard-call-stale-conjunct", old, (2, b"use(c)")))
     for name, source, expected in cases:
         packet, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
         if isinstance(expected, tuple):
@@ -831,36 +831,38 @@ def parameter_order_cases(encode):
         ("order-slice-first-byte", dispatcher + entry, 42),
         ("order-slice-endpoint", dispatcher + entry.replace(b",0,0)", b",1,1)"), 7),
         ("order-slice-empty", dispatcher + entry.replace(b"@path[..]", b"@path[0..0]"), 7),
-        ("order-slice-inverted", dispatcher + entry.replace(b",0,0)", b",1,0)"), (2, b"machine main")),
-        ("order-slice-past-end", dispatcher + entry.replace(b",0,0)", b",0,2)"), (2, b"machine main")),
+        ("order-slice-inverted", dispatcher + entry.replace(b",0,0)", b",1,0)"), (2, b"scan(@path")),
+        ("order-slice-past-end", dispatcher + entry.replace(b",0,0)", b",0,2)"), (2, b"scan(@path")),
         ("order-slice-end-is-not-byte", signature + bounded + b"{path[index]}" + entry, (2, b"path[index]")),
     ]
     receiver = b"machine take(a:u64,b:u64)->u8 requires a<=b {42}"
     caller = b"machine pass(x:u64,y:u64)->u8 "
     main = b"machine main()->u8{pass(0,1)}"
+    samples.append(("unsupported-entry-predicate", caller + b"requires x+1 {42}" + main,
+                    (2, b"requires x+1")))
     for name, requirements, arguments, expected in [
         ("order-scalar-forward", b"requires x<=y ", b"x,y", 42),
         ("order-scalar-reverse-spelling", b"requires y>=x ", b"x,y", 42),
         ("order-scalar-strict-implies-inclusive", b"requires x<y ", b"x,y", 42),
         ("order-scalar-reflexive", b"", b"x,x", 42),
-        ("order-scalar-reversed-actuals", b"requires x<=y ", b"y,x", (2, b"machine pass")),
-        ("order-scalar-unproved", b"", b"x,y", (2, b"machine pass")),
+        ("order-scalar-reversed-actuals", b"requires x<=y ", b"y,x", (2, b"take(")),
+        ("order-scalar-unproved", b"", b"x,y", (2, b"take(")),
     ]:
         samples.append((name, caller + requirements + b"{take(" + arguments + b")}" + receiver + main, expected))
     guard = caller + b"{transition x>y {false->take(x,y),_ ->7}" + receiver + b"}"
     samples.append(("order-scalar-negative-guard", guard + main, 42))
-    samples.append(("order-scalar-wrong-direction", guard.replace(b"x>y", b"x<y") + main, (2, b"machine pass")))
+    samples.append(("order-scalar-wrong-direction", guard.replace(b"x>y", b"x<y") + main, (2, b"take(")))
     samples.append(("order-scalar-inclusive-is-not-strict", caller + b"requires x<=y {take(x,y)}" +
-                    receiver.replace(b"a<=b", b"a<b") + main, (2, b"machine pass")))
+                    receiver.replace(b"a<=b", b"a<b") + main, (2, b"take(")))
     samples.append(("order-scalar-effectful-argument", caller + b"requires x<=y {take(x,copy(y))}" + receiver +
-                    b"machine copy(n:u64)->u64{n}" + main, (2, b"machine pass")))
+                    b"machine copy(n:u64)->u64{n}" + main, (2, b"take(")))
     two = b"machine choose(left:@[u8],right:@[u8],n:u64)->u8 requires n<=left.length {"
     two_entry = (b"machine main()->u8{let a:[u8;1]=[42];let b:[u8;1]=[7];"
                  b"choose(@a[..],@b[..],1)}")
     end = b"machine end(path:@[u8],n:u64)->u8 requires n<=path.length {42}"
     samples.append(("order-slice-forward", two + b"end(left,n)}" + end + two_entry, 42))
     samples.append(("order-slice-wrong-length", two + b"end(right,n)}" + end + two_entry,
-                    (2, b"machine choose")))
+                    (2, b"end(right,n)")))
     # The construction application's has_build_file passes a u32 unit and
     # limit. Its nested file machine requires unit < limit on that arrival.
     for carrier in (b"u32", b"u8"):
@@ -872,7 +874,7 @@ def parameter_order_cases(encode):
         samples.append((stem + "-unit-limit", sig + body + invoke, 42))
         samples.append((stem + "-empty", sig + body + invoke.replace(b"(0,1)", b"(1,1)"), 7))
         samples.append((stem + "-wrong-pair", sig + body.replace(b"file(unit,limit)", b"file(limit,unit)") +
-                        invoke, (2, b"machine search")))
+                        invoke, (2, b"file(limit,unit)")))
         step = (b"machine step(unit:" + carrier + b",limit:" + carrier + b")->" + carrier +
                 b" requires unit<limit {unit+1}")
         use = b"machine main()->u8{let next:" + carrier + b"=step(254,255);transition next==255{true->42,_ ->7}}"
@@ -891,9 +893,9 @@ def parameter_order_cases(encode):
            b"transition next==4294967295{true->42,_ ->7}}")
     samples.append(("order-u32-last-successor", top, 42))
     mixed = b"machine wrong(unit:u8,limit:u32)->u8 requires unit<limit {42}machine main()->u8{wrong(0,1)}"
-    samples.append(("order-unsigned-carrier-mismatch", mixed, (2, b"machine wrong")))
+    samples.append(("order-unsigned-carrier-mismatch", mixed, (2, b"requires ")))
     narrow = b"machine wrong(path:@[u8],index:u32)->u8 requires index<path.length {42}" + entry.replace(b"scan(@path[..],0,0)", b"wrong(@path[..],0)")
-    samples.append(("order-narrow-index-slice-length", narrow, (2, b"machine wrong")))
+    samples.append(("order-narrow-index-slice-length", narrow, (2, b"requires ")))
     for name, source, expected in samples:
         packet, _, _, rows = encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
         if isinstance(expected, tuple):
@@ -909,7 +911,7 @@ def parameter_order_cases(encode):
         client = b"use limits.omg;" + caller + b"requires x<=y {|limits|::take(" + actuals + b")}" + main
         packet, _, _, rows = encode([("app", 0)], [], [(0, client), (0, provider)], 0,
                                     b"main", paths=["main.omg", "limits.omg"])
-        expected = 42 if accepted else struct.pack("<BII", 0, 2, rows[0][1] + client.index(b"machine pass"))
+        expected = 42 if accepted else struct.pack("<BII", 0, 2, rows[0][1] + client.index(b"|limits|::take("))
         yield name, packet, expected
 
 
@@ -1247,19 +1249,19 @@ def slice_conjunction_sources():
         ("slice-guard-conjunction", b"index<left.length && index<right.length", 42),
         ("slice-guard-reversed-conjunction", b"index<right.length && index<left.length", 42),
         ("slice-guard-nested-conjunction", b"true && (index<left.length && index<right.length)", 42),
-        ("slice-guard-disjunction", b"index<left.length || index<right.length", (2, b"machine choose")),
-        ("slice-guard-wrong-slice", b"index<left.length && index<left.length", (2, b"machine choose")),
+        ("slice-guard-disjunction", b"index<left.length || index<right.length", (2, b"read(left,right,")),
+        ("slice-guard-wrong-slice", b"index<left.length && index<left.length", (2, b"read(left,right,")),
     ]
     for name, guard, expected in guards:
         source = signature + guard + b"{true->read(left,right,index),_ ->0}" + read + main
         yield name, source, expected
     source = (signature + b"index<left.length && index<right.length{true->0,_ ->read(left,right,index)}" + read + main)
-    yield "slice-guard-false-arm", source, (2, b"machine choose")
+    yield "slice-guard-false-arm", source, (2, b"read(left,right,")
     source = (signature + b"index<left.length && index<right.length{true->read(left,right,index),_ ->0}" + read + main)
     yield "slice-guard-empty-right", source.replace(b"@right[..]", b"@right[0..0]"), 0
     signature_other = b"machine choose(left:@[u8],right:@[u8],index:u64,other:u64)->u8{transition "
     source = (signature_other + b"index<left.length && index<right.length{true->read(left,right,other),_ ->0}" + read + main.replace(b"@right[..],0)", b"@right[..],0,0)"))
-    yield "slice-guard-wrong-index", source, (2, b"machine choose")
+    yield "slice-guard-wrong-index", source, (2, b"read(left,right,")
 
 
 def slice_conjunction_cases(encode):
@@ -1310,9 +1312,9 @@ def successor_order_sources():
     for name, args, condition, expected in [
         ("slice-successor-endpoint", b"start,index+1", b"a<b && b<=path.length", 42),
         ("slice-successor-equal-endpoints", b"index+1,index+1", b"a<=b && b<=path.length", 42),
-        ("slice-successor-equal-is-not-strict", b"index+1,index+1", b"a<b", (2, b"machine step")),
-        ("slice-successor-cannot-read-end", b"start,index+1", b"b<path.length", (2, b"machine step")),
-        ("slice-successor-order-reversed", b"index+1,start", b"a<=b", (2, b"machine step")),
+        ("slice-successor-equal-is-not-strict", b"index+1,index+1", b"a<b", (2, b"finish(path,")),
+        ("slice-successor-cannot-read-end", b"start,index+1", b"b<path.length", (2, b"finish(path,")),
+        ("slice-successor-order-reversed", b"index+1,start", b"a<=b", (2, b"finish(path,")),
     ]:
         yield name, prefix + args + b")}" + callee + condition + b"{42}}" + entry, expected
 
