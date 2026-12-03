@@ -2289,6 +2289,7 @@ reaches |fsauth|::FilesystemContentRead
         let item_s: u64 = |index|::skip_ws_and_comments(@pool.buf[0 .. win_end], cur, win_end);
         transition {
             item_s >= win_end && eof -> finish_file(pool, fidx, win_len, fid, has_items, ts, prog, sidx),
+            item_s >= win_end && cur > META_CAP -> blocks? refill_after_flush(pool, fidx, file, cur, win_len, fid, has_items, ts, prog, sidx),
             item_s >= win_end -> blocks? refill_after_flush(pool, fidx, file, win_end, win_len, fid, has_items, ts, prog, sidx),
             item_s >= META_CAP && item_s < win_end -> blocks? scan_next_item(pool, fidx, file, item_s, win_len, eof, fid, has_items, ts, prog, sidx),
             _ -> false
@@ -3999,7 +4000,7 @@ public machine materialize_stream_stubs_for_file(
             let eff_s: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_start[i], _ -> imp.alias_start };
             let eff_l: u64 = match prog.mods.imp_eff_alias_len[i] > 0 { true -> prog.mods.imp_eff_alias_len[i], _ -> imp.alias_len };
             transition imp.file_id == cur_fid && eff_l > 0 && eff_l == as_l && |arena|::fnv1a_span(src, eff_s, eff_l) == |arena|::fnv1a_span(src, as_s, as_l) {
-                true -> mat_from_imp(src, prog, sidx, cur_pkg, i, ns, nl, with_fields),
+                true -> mat_from_imp(src, prog, sidx, cur_fid, cur_pkg, i, as_s, as_l, ns, nl, with_fields),
                 _ -> find_imp(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, i + 1)
             }
         }
@@ -4007,8 +4008,11 @@ public machine materialize_stream_stubs_for_file(
             src: @[u8],
             prog: @mutable |arena|::ProgramArena,
             sidx: @|arena|::StreamDeclIndex,
+            cur_fid: u64,
             cur_pkg: u16,
             i: u64,
+            as_s: u64,
+            as_l: u64,
             ns: u64,
             nl: u64,
             with_fields: bool
@@ -4024,7 +4028,7 @@ public machine materialize_stream_stubs_for_file(
                 true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, 0, tgt_pkg != cur_pkg),
                 _ -> 0
             };
-            match slot > 0 && slot < 8192 {
+            transition slot > 0 && slot < 8192 {
                 true -> {
                     let tfid: u64 = ensure_stub_file(src, prog, tgt_pkg, rel_s, rel_l);
                     match tfid > 0 && tfid < 64 {
@@ -4032,8 +4036,8 @@ public machine materialize_stream_stubs_for_file(
                         _ -> {}
                     };
                 },
-                _ -> {}
-            };
+                _ -> fallback_alias_ex(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, false)
+            }
         }
         machine fallback_alias(
             src: @[u8],
@@ -4047,10 +4051,25 @@ public machine materialize_stream_stubs_for_file(
             nl: u64,
             with_fields: bool
         ) terminates? {
+            fallback_alias_ex(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, true)
+        }
+        machine fallback_alias_ex(
+            src: @[u8],
+            prog: @mutable |arena|::ProgramArena,
+            sidx: @|arena|::StreamDeclIndex,
+            cur_fid: u64,
+            cur_pkg: u16,
+            as_s: u64,
+            as_l: u64,
+            ns: u64,
+            nl: u64,
+            with_fields: bool,
+            need_imp: bool
+        ) terminates? {
             let ah: u64 = |arena|::fnv1a_span(src, as_s, as_l);
             let aidx1: u64 = |arena|::stream_alias_lookup(sidx, ah);
             transition aidx1 > 0 && aidx1 <= 64 {
-                true -> mat_from_saved(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, aidx1 - 1),
+                true -> mat_from_saved(src, prog, sidx, cur_fid, cur_pkg, as_s, as_l, ns, nl, with_fields, need_imp, aidx1 - 1),
                 _ -> {}
             }
         }
@@ -4065,6 +4084,7 @@ public machine materialize_stream_stubs_for_file(
             ns: u64,
             nl: u64,
             with_fields: bool,
+            need_imp: bool,
             aidx: u64
         ) requires aidx < 64 terminates? {
             let ae: |arena|::StreamAliasEntry = sidx.cur_aliases[aidx];
@@ -4072,23 +4092,28 @@ public machine materialize_stream_stubs_for_file(
             let slot: u64 = |arena|::stream_decl_lookup(sidx, ae.target_pkg_id, ae.target_file_hash, nh, 0, ae.target_pkg_id != cur_pkg);
             match slot > 0 && slot < 8192 {
                 true -> {
-                    let tfid: u64 = ensure_stub_file(src, prog, ae.target_pkg_id, as_s, as_l);
-                    match tfid > 0 && tfid < 64 && prog.import_count < 127 {
+                    let tfid: u64 = ensure_stub_file(src, prog, cur_pkg, as_s, as_l);
+                    match tfid > 0 && tfid < 64 {
                         true -> {
-                            let imp_ok: bool = |arena|::push_import(prog, |arena|::Import {
-                                file_id: cur_fid, path_start: as_s, path_len: as_l, alias_start: as_s, alias_len: as_l
-                            }, as_s);
-                            match imp_ok && prog.import_count > 0 && prog.import_count < 128 {
+                            match need_imp && prog.import_count < 127 {
                                 true -> {
-                                    let iid: u64 = prog.import_count;
-                                    prog.mods.dirty = 1;
-                                    prog.mods.imp_root_start[iid] = 0;
-                                    prog.mods.imp_root_len[iid] = 0;
-                                    prog.mods.imp_rel_start[iid] = as_s;
-                                    prog.mods.imp_rel_len[iid] = as_l;
-                                    prog.mods.imp_eff_alias_start[iid] = as_s;
-                                    prog.mods.imp_eff_alias_len[iid] = as_l;
-                                    prog.mods.file_pkg_id[tfid] = cur_pkg;
+                                    let imp_ok: bool = |arena|::push_import(prog, |arena|::Import {
+                                        file_id: cur_fid, path_start: as_s, path_len: as_l, alias_start: as_s, alias_len: as_l
+                                    }, as_s);
+                                    match imp_ok && prog.import_count > 0 && prog.import_count < 128 {
+                                        true -> {
+                                            let iid: u64 = prog.import_count;
+                                            prog.mods.dirty = 1;
+                                            prog.mods.imp_root_start[iid] = 0;
+                                            prog.mods.imp_root_len[iid] = 0;
+                                            prog.mods.imp_rel_start[iid] = as_s;
+                                            prog.mods.imp_rel_len[iid] = as_l;
+                                            prog.mods.imp_eff_alias_start[iid] = as_s;
+                                            prog.mods.imp_eff_alias_len[iid] = as_l;
+                                            prog.mods.file_pkg_id[tfid] = cur_pkg;
+                                        },
+                                        _ -> {}
+                                    };
                                 },
                                 _ -> {}
                             };
@@ -4780,6 +4805,7 @@ reaches |fsauth|::FilesystemContentRead
                 true -> run_batch_p234(pool, sidx, fidx, pkg_id, fhash, win_len, fid, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats),
                 _ -> true
             },
+            item_s >= win_end && cur > META_CAP -> blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, cur, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats),
             item_s >= win_end -> blocks? refill_p2(pool, sidx, fidx, pkg_id, fhash, file, win_end, win_len, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats),
             item_s >= META_CAP && item_s < win_end -> blocks? scan_item_p2(pool, sidx, fidx, pkg_id, fhash, file, item_s, win_len, eof, fid, has_items, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats),
             _ -> false

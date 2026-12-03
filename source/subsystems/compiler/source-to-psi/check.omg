@@ -3251,6 +3251,9 @@ machine same_val_source(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool terminates
                     || (same_leaf_source(ir, i1.arg0, i2.arg1) && same_leaf_source(ir, i1.arg1, i2.arg0))),
             i1.op == |fir|::OP_SUB_TRAP && i2.op == |fir|::OP_SUB_TRAP
                 -> (same_leaf_source(ir, i1.arg0, i2.arg0) && same_leaf_source(ir, i1.arg1, i2.arg1)),
+            i1.op == |fir|::OP_MUL_TRAP && i2.op == |fir|::OP_MUL_TRAP
+                -> ((same_leaf_source(ir, i1.arg0, i2.arg0) && same_leaf_source(ir, i1.arg1, i2.arg1))
+                    || (same_leaf_source(ir, i1.arg0, i2.arg1) && same_leaf_source(ir, i1.arg1, i2.arg0))),
             _ -> false
         }
     }
@@ -3353,7 +3356,9 @@ machine has_rel_lt(ir: @|fir|::FlatIR, cs: @CheckState, idx_v: u64, len_v: u64) 
         let la: DecomposedOff = decompose_add_const(ir, cs, lhs);
         let rb: DecomposedOff = decompose_add_const(ir, cs, rhs);
         let q_plus_rb: SmOpt = sm_add_checked(qi.off, rb.off);
-        let lhs_ok: bool = same_val_source(ir, lhs, idx_v) || (same_leaf_source(ir, la.base, qi.base) && sm_le(qi.off, la.off));
+        let lhs_ok: bool = same_val_source(ir, lhs, idx_v)
+            || (same_leaf_source(ir, la.base, qi.base) && sm_le(qi.off, la.off))
+            || (cs.rel_le_count > 0 && has_rel_le(ir, cs, idx_v, lhs));
         let rhs_ok: bool = same_val_source(ir, rhs, len_v) || (cs.rel_le_count > 0 && has_rel_le(ir, cs, rhs, len_v));
         let shifted_ok: bool = same_leaf_source(ir, la.base, qi.base)
             && q_plus_rb.ok && sm_le(q_plus_rb.val, la.off)
@@ -10253,7 +10258,7 @@ requires slot < 16 terminates? {
             true -> PSTATE_INIT,
             _ -> match merged_init == 0 {
                 true -> match old_ps == PSTATE_UNINIT && cs.place_state[i] == PSTATE_UNINIT { true -> PSTATE_UNINIT, _ -> PSTATE_MOVED },
-                _ -> PSTATE_PARTIAL
+                _ -> match old_ps == PSTATE_UNINIT && cs.place_state[i] == PSTATE_UNINIT { true -> PSTATE_UNINIT, _ -> PSTATE_PARTIAL }
             }
         };
         let new_live: u8 = match both_live { true -> 1, _ -> 0 };
