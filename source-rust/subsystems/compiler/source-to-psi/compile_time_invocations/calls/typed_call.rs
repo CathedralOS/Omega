@@ -129,9 +129,9 @@ pub(super) fn prepare_into(
         path.static_application = probe.expression_table.insert_static_member(selection);
         call.receiver = probe.expression_table.insert(ExpressionNode::Name(path));
         *probe.expression_table.expression_mut(concrete) = ExpressionNode::Call(call);
-        // The call runs in the generated machine, but the explicit selection
-        // was supplied by the declaration that requested this invocation.
-        probe.retain_call_static_argument_context(concrete, supplier)?;
+        // The retained selection and its applied signature keep the original
+        // supplier. The call application's owner is the generated machine.
+        probe.retain_call_static_argument_context(concrete, caller.symbol)?;
         call = probe
             .expression_table
             .call_node(concrete)
