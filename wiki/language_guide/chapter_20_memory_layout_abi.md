@@ -142,9 +142,12 @@ says whether the table is also passed to it. A firmware allocation operation
 may use the table only for lookup; an object protocol may pass it as a receiver.
 A separate receiver is an ordinary explicit argument, not an implicit `self`.
 
-The caller still needs a valid readable table and the admitted contract that
-justifies calling the function. A readable address or matching record layout
-does not grant that trust. See
+For example, startup can pass a component a borrowed `Gate` table. If the
+admitted entry contract promises that its `write` field implements the write
+operation, the component can forward the borrow to a helper and call that
+operation through the field. Startup supplies the promised implementation.
+Omega checks the arguments, the lifetime of the borrow and the caller’s reach
+and resource authority. A separately assembled `Gate` needs its own evidence.
 [function-table bindings](../spec/build/foreign_bindings.md#function-table-bindings).
 
 For example, a UEFI entry adapter can lend a memory manager the authority to
