@@ -23,10 +23,10 @@ no observation can produce.
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
-| packed Epsilon evaluator closure | 619,106 | `3d26372f478a772bbabb0b21278447980e1786341d02fa04c06f1702bca62d61` |
-| canonical entry `interpreter.delta` | 6,359 | `ac1aec4e83098c77b288c434c8d51dd1650882b04e878414f23c0589141d37ea` |
+| packed Epsilon evaluator closure | 618,447 | `3bac50d1fe8ec170de0eeb3dad0dbfeec130e5eb334846628746914b7c3aef51` |
+| canonical entry `interpreter.delta` | 6,359 | `8eda747dfaffbac6645ca213110d40c372ebfef6af57a365d4c9c0102c44e89f` |
 | Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
-| canonical evaluator receipt | 705,363 | `4058a0f564f6acbba870b7bb06aa51e51b6731c9fa2dd6fd241574f6872c7fb7` |
+| canonical evaluator receipt | 704,958 | `d4093d809aba9d143bd7fb74cd7854438c0e8bceda29cc064b977d805e92e140` |
 
 The entry embeds the digest of the evaluator's ordered library sources. To build
 the executable Delta subject, concatenate the packed library and
@@ -47,7 +47,7 @@ The edge consumes one Gamma evaluator request whose sealed input is the
 complete EREQ envelope:
 
 ```text
-0..4    little-endian u32 receipt length = 705,363
+0..4    little-endian u32 receipt length = 704,958
 4..     exact canonical receipt bytes
 ...     sealed input = the EREQ v1 envelope:
 
