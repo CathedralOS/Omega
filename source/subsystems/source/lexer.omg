@@ -205,7 +205,9 @@ machine push_token(ts: @mutable TokenStream, kind: u16, start: u64, len: u64) ->
     machine write_tok(ts: @mutable TokenStream, kind: u16, start: u64, len: u64) -> bool
     requires ts.count < 4095 terminates? {
         let next: u64 = ts.count + 1;
-        ts.tokens[next] = Token { kind: kind, start: start, len: len };
+        ts.tokens[next].kind = kind;
+        ts.tokens[next].start = start;
+        ts.tokens[next].len = len;
         ts.count = next;
         true
     }
@@ -1094,7 +1096,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     machine check_ident(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
     requires start < idx, idx < src.length terminates? {
         let c: u8 = src[idx];
-        let ok: bool = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95;
+        let ok: bool = (c >= 97 && c <= 122) || c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90);
         transition {
             ok && idx + 1 < src.length -> check_ident(src, start, idx + 1, ts),
             ok -> emit_ident(src, start, idx + 1, ts),
@@ -1111,7 +1113,11 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     machine do_push_go(src: @[u8], start: u64, end: u64, kind: u16, ts: @mutable TokenStream) -> bool
     requires ts.count < 4095, start <= end, end <= src.length terminates? {
         let next: u64 = ts.count + 1;
-        ts.tokens[next] = Token { kind: kind, start: start, len: end - start };
+        // Write fields directly to avoid a stack-temp Token literal whose 2-byte `kind`
+        // store followed by an 8-byte qword reload triggers a Zen 4 STLF stall per token.
+        ts.tokens[next].kind = kind;
+        ts.tokens[next].start = start;
+        ts.tokens[next].len = end - start;
         ts.count = next;
         transition end < src.length {
             true -> dispatch(src, end, ts),
@@ -1173,16 +1179,14 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool terminate
     machine check_int(src: @[u8], start: u64, idx: u64, ts: @mutable TokenStream) -> bool
     requires start <= idx, idx < src.length terminates? {
         let c: u8 = src[idx];
-        let is_ic: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
-        let non_dec: bool = is_non_decimal_prefix(src, start, idx);
-        let dot_digit: bool = c == 46 && !non_dec && idx + 1 < src.length && is_digit(src[idx + 1]);
-        let exp_sign: bool = (c == 101 || c == 69) && !non_dec && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45);
         transition {
-            dot_digit -> check_float_frac(src, start, idx + 1, ts),
-            exp_sign -> check_float_exp_start(src, start, idx + 2, ts),
-            (c == 101 || c == 69) && !non_dec -> check_float_exp_start(src, start, idx + 1, ts),
-            is_ic && idx + 1 < src.length -> check_int(src, start, idx + 1, ts),
-            is_ic -> emit_int_or_flt(src, start, idx + 1, ts),
+            c >= 48 && c <= 57 && idx + 1 < src.length -> check_int(src, start, idx + 1, ts),
+            c >= 48 && c <= 57 -> emit_int_or_flt(src, start, idx + 1, ts),
+            c == 46 && !is_non_decimal_prefix(src, start, idx) && idx + 1 < src.length && is_digit(src[idx + 1]) -> check_float_frac(src, start, idx + 1, ts),
+            (c == 101 || c == 69) && !is_non_decimal_prefix(src, start, idx) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45) -> check_float_exp_start(src, start, idx + 2, ts),
+            (c == 101 || c == 69) && !is_non_decimal_prefix(src, start, idx) -> check_float_exp_start(src, start, idx + 1, ts),
+            c >= 65 && c <= 122 && ((576460745995190270u64 >> ((c - 64) as u64)) & 1) != 0 && idx + 1 < src.length -> check_int(src, start, idx + 1, ts),
+            c >= 65 && c <= 122 && ((576460745995190270u64 >> ((c - 64) as u64)) & 1) != 0 -> emit_int_or_flt(src, start, idx + 1, ts),
             _ -> emit_int_or_flt(src, start, idx, ts)
         }
     }
@@ -1657,7 +1661,7 @@ public machine lex_slice_small(src: @[u8], ts: @mutable SmallTokenStream) -> boo
     machine check_ident(src: @[u8], start: u64, idx: u64, ts: @mutable SmallTokenStream) -> bool
     requires start < idx, idx < src.length terminates? {
         let c: u8 = src[idx];
-        let ok: bool = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95;
+        let ok: bool = (c >= 97 && c <= 122) || c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90);
         transition {
             ok && idx + 1 < src.length -> check_ident(src, start, idx + 1, ts),
             ok -> emit_ident(src, start, idx + 1, ts),
@@ -1674,7 +1678,9 @@ public machine lex_slice_small(src: @[u8], ts: @mutable SmallTokenStream) -> boo
     machine do_push_go(src: @[u8], start: u64, end: u64, kind: u16, ts: @mutable SmallTokenStream) -> bool
     requires ts.count < 127, start <= end, end <= src.length terminates? {
         let next: u64 = ts.count + 1;
-        ts.tokens[next] = Token { kind: kind, start: start, len: end - start };
+        ts.tokens[next].kind = kind;
+        ts.tokens[next].start = start;
+        ts.tokens[next].len = end - start;
         ts.count = next;
         transition end < src.length {
             true -> dispatch(src, end, ts),
