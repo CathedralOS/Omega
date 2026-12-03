@@ -88,6 +88,10 @@
 (data EpsilonRuntimeConsoleInput
   (EpsilonRuntimeConsoleInputAt Bytes Int))
 
+(data EpsilonRuntimeRootCheckpoints
+  (NoEpsilonRuntimeRootCheckpoints)
+  (MoreEpsilonRuntimeRootCheckpoints EpsilonRuntimeRoots EpsilonRuntimeRootCheckpoints))
+
 (data EpsilonRuntimeStore
   (EpsilonRuntimeStoreState Int EpsilonRuntimeRoots EpsilonRuntimeConsoleInput))
 
