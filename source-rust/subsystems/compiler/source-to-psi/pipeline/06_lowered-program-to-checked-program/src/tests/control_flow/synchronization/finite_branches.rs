@@ -338,3 +338,28 @@ fn a_computed_branch_releases_the_flag_on_its_blocking_path() {
     let blocked = safe.replace("(flag ^ mask) == 0u32", "(flag ^ mask) == 2u32");
     expect_unproved_progress_at(&blocked, "await_clear");
 }
+
+#[test]
+fn a_comparison_selected_on_one_path_can_only_skip_an_optional_release() {
+    let safe = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            let held: bool = input == 0;
+            let extra: bool = input == 1;
+            let initial: u32 = match held {{ true -> 1u32, false -> 0u32 }};
+            cell.word.store(initial, Publish);
+            let clear: bool = match held {{ true -> true, false -> extra }};
+            match clear {{ true -> {{ cell.word.store(0u32, Publish); }}, false -> {{}}, }};
+            await_clear(@cell);
+        }}"
+    );
+    for input in [0, 1, 2] {
+        super::execute_with_input(&safe, input);
+    }
+    let blocked = safe.replace(
+        "true -> true, false -> extra",
+        "true -> extra, false -> true",
+    );
+    expect_unproved_progress_at(&blocked, "await_clear");
+}
