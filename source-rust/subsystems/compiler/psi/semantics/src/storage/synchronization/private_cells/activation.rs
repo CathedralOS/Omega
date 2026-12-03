@@ -197,6 +197,13 @@ impl<'m> Frame<'m> {
             scalar_types: Rc::default(),
         })
     }
+    pub(super) fn forget_storage(&mut self) {
+        self.bindings.places = BranchFacts::default();
+        if let Some(arrival) = &mut self.arrival {
+            arrival.bindings.places = BranchFacts::default();
+        }
+    }
+
     pub(super) fn step(
         &mut self,
         module: &TerminalModule,
@@ -237,6 +244,12 @@ impl<'m> Frame<'m> {
                 bindings
                     .places
                     .insert(op.result.structural()?.place, memory.allocate(value));
+            }
+            OperationKind::EstablishPrimitiveLocal { value, .. } => {
+                let contents = bindings.values.get(value).copied().into();
+                bindings
+                    .places
+                    .insert(op.result.structural()?.place, memory.allocate(contents));
             }
             OperationKind::EstablishByteSequenceLiteral {
                 destination, bytes, ..
@@ -472,12 +485,17 @@ impl<'m> Frame<'m> {
                 let known = crate::inhabitation::known_scalar_value_with(&term, |id| {
                     bindings.values.get(&id)?.known_integer()
                 });
+                // A checked arithmetic obligation establishes that the operation
+                // returns. Its scalar value may still depend on external input.
                 if let Some(fact) = known.and_then(|(ty, bits)| ScalarFact::from_integer(ty, bits))
                 {
                     bindings.values.insert(result.id, fact);
                 } else if crate::goal_free_scalar_leaf_semantics(op, types)
                     .ok()?
                     .is_none()
+                    && crate::proof_bearing_scalar_leaf_semantics(op, types)
+                        .ok()?
+                        .is_none()
                 {
                     return None;
                 }

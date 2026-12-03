@@ -77,6 +77,12 @@ fn an_opaque_continuation_only_owes_progress_for_a_wait_that_can_block() {
         selected(&source),
         Some(ProgressFailure::UnprovedContinuation)
     );
+    let fresh = source.replace(
+        "await_change(@pair.first);",
+        "let mutable fresh: Signal; fresh.word.store(0, Publish); await_change(@fresh);",
+    );
+    assert_eq!(selected(&fresh), None);
+    reject_deadlock(&fresh.replace("fresh.word.store(0", "fresh.word.store(1"));
     let descriptor = source.replace(
         "await_change(@pair.first);",
         "let run: Wait = await_change; run(@pair.first);",
@@ -109,4 +115,21 @@ fn the_provider_alternative_cannot_erase_the_other_arms_wait() {
     );
     assert_eq!(selected(&source), Some(ProgressFailure::Unproved));
     expect_unproved_progress(&source.replace("store(0", "store(1"));
+}
+
+#[test]
+fn an_owned_provider_result_leaves_a_fresh_private_signal_under_the_callers_control() {
+    let source = format!(
+        "{AWAIT_CHANGE}
+        data Reply {{ case Empty; case Value(number: u32); }}
+        boundary trait Gate {{ machine read_value() -> Reply reaches none; }}
+        machine build_entry() reaches Gate terminates? {{
+            let _: Reply = Gate::read_value();
+            let mutable signal: Signal;
+            signal.word.store(0, Publish);
+            await_change(@signal);
+        }}"
+    );
+    assert_eq!(selected(&source), None);
+    reject_deadlock(&source.replace("store(0", "store(1"));
 }
