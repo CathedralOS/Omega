@@ -133,6 +133,11 @@ pub(super) enum Destination {
     Unit,
     Scalar(ValueId),
     Structural(PlaceId),
+    Step {
+        place: PlaceId,
+        returned: semantic_vocabulary::StructuralCaseId,
+        value: terminal_psi::TerminalIdentityIndex,
+    },
 }
 
 impl Destination {

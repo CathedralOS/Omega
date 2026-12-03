@@ -12,6 +12,7 @@ mod effects;
 pub use effects::NormalEffects;
 pub(super) use effects::{guard_locks, normal_effects};
 mod opaque_calls;
+mod owned_steps;
 mod readiness;
 pub use readiness::{PausedCall, ProgressStart};
 mod storage;
@@ -313,6 +314,30 @@ fn advance<'m>(
             return Some(blocked(frame.machine.id, *operation, cause));
         }
         if let Some(op) = frame.block.operations.get(frame.position) {
+            if let Some(call) = op.declared_invocation()
+                && let terminal_psi::TargetMachineCallable::Boundary(boundary) = call.callee
+                && let Some(row) = module.boundary_machine(boundary)
+                && let Some(transfer) = owned_steps::transfer(module, row, &call, op, frame, memory)
+            {
+                match transfer {
+                    Ok(Some(child)) => {
+                        if stack
+                            .iter()
+                            .any(|active| active.machine.id == child.machine.id)
+                        {
+                            return Some(blocked(
+                                child.machine.id,
+                                op.id,
+                                ProgressFailure::Unproved,
+                            ));
+                        }
+                        stack.push(Rc::new(child));
+                    }
+                    Ok(None) => {}
+                    Err(cause) => return Some(blocked(frame.machine.id, op.id, cause)),
+                }
+                return Some(Advance::Continue);
+            }
             let (selected, arguments, structural_arguments) =
                 if let Some(call) = op.declared_invocation() {
                     (
@@ -502,6 +527,34 @@ fn advance<'m>(
         let frame = stack.pop()?;
         if let Some(caller) = stack.last_mut() {
             match (frame.return_to, &frame.block.terminator) {
+                (
+                    Destination::Step {
+                        place,
+                        returned,
+                        value,
+                    },
+                    term,
+                ) => {
+                    let output = match term {
+                        Terminator::ReturnUnit { .. } => storage::Stored::Unknown,
+                        Terminator::Return { value, .. } => {
+                            frame.bindings.values.get(value).copied().into()
+                        }
+                        Terminator::ReturnStructural { source, .. } => {
+                            memory.get(frame.bindings.places.get(source)?)
+                        }
+                        _ => return None,
+                    };
+                    let root = caller.bindings.places.get(&place)?;
+                    let field = memory.project(
+                        root.clone(),
+                        &[
+                            terminal_psi::StructuralPathSegment::Case(returned),
+                            terminal_psi::StructuralPathSegment::Field(value),
+                        ],
+                    )?;
+                    memory.set(&field, output);
+                }
                 (Destination::Unit, Terminator::ReturnUnit { .. }) => {}
                 (Destination::Scalar(dest), Terminator::Return { value, .. }) => {
                     if let Some(value) = frame.bindings.values.get(value) {

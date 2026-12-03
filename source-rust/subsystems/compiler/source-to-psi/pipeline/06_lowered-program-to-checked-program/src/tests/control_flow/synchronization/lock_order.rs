@@ -630,7 +630,7 @@ machine build_entry() terminates? {
 }
 
 #[test]
-fn concurrent_prepared_activations_enforce_protocol_composition_for_completion_promises() {
+fn stepped_workers_require_the_signal_before_the_waiting_step() {
     let template = r#"
 use {omega}/language/core/activation.omg;
 use {omega}/language/core/task.omg;
@@ -751,7 +751,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         "mutually dependent completion promises across prepared activations must reject with unproved progress: {verdict:?}"
     );
 
-    // 2. Cyclic request/reply (W1 publishes a then waits b; W2 waits a then publishes b; both 0) -> ACCEPTED.
+    // The requester waits for its reply before the caller can step the responder.
     let request_reply = template
         .replace("INITIAL_B", "0")
         .replace("FIRST_WORKER", "pub_a_then_wait_b");
@@ -762,8 +762,8 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     )
     .unwrap();
     assert!(
-        matches!(verdict, RouteVerdict::Accepted(_)),
-        "cyclic request/reply protocol across prepared activations must pass: {verdict:?}"
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|fact| matches!(fact.source, crate::ObligationSource::SynchronizationProgress(_)))),
+        "the later step cannot publish a reply before the requester returns: {verdict:?}"
     );
 
     // 3. Pre-initialized signal (b initialized to 1 before preparing W1 and W2) -> ACCEPTED.
@@ -779,6 +779,22 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
     assert!(
         matches!(verdict, RouteVerdict::Accepted(_)),
         "pre-initialized signal enabling W1 must pass: {verdict:?}"
+    );
+
+    // The same initial state enables only the worker that waits for b.
+    let reversed = template
+        .replace("INITIAL_B", "1")
+        .replace("u8, wait_a_then_pub_b", "u8, wait_b_then_pub_a")
+        .replace("FIRST_WORKER", "wait_a_then_pub_b");
+    let verdict = judge_build_published(
+        &reversed,
+        &core,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|fact| matches!(fact.source, crate::ObligationSource::SynchronizationProgress(_)))),
+        "the first worker waits on a, which the second worker has yet to publish: {verdict:?}"
     );
 }
 

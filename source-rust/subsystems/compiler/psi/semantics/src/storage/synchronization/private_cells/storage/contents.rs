@@ -27,6 +27,11 @@ pub(in super::super) enum Stored {
         value: Rc<Self>,
     },
     Reference(Location),
+    Ready {
+        worker: terminal_psi::TerminalPreparedActivationEntry,
+        argument: Location,
+        retained: Location,
+    },
     /// A result returned by a checked lock constructor. Within an order
     /// summary its selected cleanup consumes this exact acquisition.
     Guard(usize),
@@ -301,6 +306,27 @@ impl Stored {
             }
             (Self::Scalar(a), Self::Scalar(b)) if a == b => {}
             (Self::Guard(a), Self::Guard(b)) if a == b => {}
+            (
+                Self::Ready {
+                    worker,
+                    argument,
+                    retained,
+                },
+                Self::Ready {
+                    worker: right,
+                    argument: other_arg,
+                    retained: other_stack,
+                },
+            ) if worker == right => {
+                let (mut argument, mut retained) = (argument.clone(), retained.clone());
+                borrow(&mut argument, other_arg);
+                borrow(&mut retained, other_stack);
+                *self = Self::Ready {
+                    worker: *worker,
+                    argument,
+                    retained,
+                };
+            }
             (Self::Reference(a), Self::Reference(b)) => {
                 let mut home = a.clone();
                 borrow(&mut home, b);
