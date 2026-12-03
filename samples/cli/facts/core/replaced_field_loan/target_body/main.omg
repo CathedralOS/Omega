@@ -41,7 +41,7 @@ X86Consume satisfies SelectedConsume {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
-        store(@mutable message.body, 41)
+        store(message.body, 41)
     }
 }
 
@@ -50,7 +50,7 @@ ArmConsume satisfies SelectedConsume {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
-        store(@mutable message.body, 41)
+        store(message.body, 41)
     }
 }
 

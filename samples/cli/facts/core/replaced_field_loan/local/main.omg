@@ -17,7 +17,7 @@ machine exercise() -> bool {
     let sibling: Cell = Cell { value: 7 };
     let mutable message: Message = Message { body: @mutable original };
     let replaced: bool = replace(@mutable message, @mutable incoming);
-    let written: bool = store(@mutable message.body, 41);
+    let written: bool = store(message.body, 41);
     replaced && written && original.value == 17 && incoming.value == 41 && sibling.value == 7
 }
 machine main() crashes? Trap {
