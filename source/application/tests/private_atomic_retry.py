@@ -26,7 +26,11 @@ def check(rust, omega, directory, source, held):
     )
     lines = hosted.stdout.splitlines()
     if held:
-        valid = len(lines) == 1 and lines[0].startswith("FAIL check main.omg ") and "synchronization deadlock" in lines[0]
+        valid = (
+            len(lines) == 1
+            and lines[0].startswith("FAIL check main.omg err=234 stage=check ")
+            and "synchronization deadlock" in lines[0]
+        )
     else:
         valid = lines == ["OK check main.omg"]
     if not valid:
@@ -48,6 +52,9 @@ def main():
         check(rust, omega, directory, ordered, False)
         check(rust, omega, directory, released, False)
         check(rust, omega, directory, released.replace(release, ""), True)
+        for condition, held in (("true", False), ("false", True)):
+            conditional_release = f"match {condition} {{ true -> {{ {release} }}, _ -> {{}} }};"
+            check(rust, omega, directory, released.replace(release, conditional_release), held)
 
 
 if __name__ == "__main__":
