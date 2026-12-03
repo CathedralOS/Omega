@@ -370,3 +370,23 @@ ensures result == 0u64
 machine main() {}";
     Program::of(explicit_branch).judged_floor_only().accepted();
 }
+
+#[test]
+fn disjoint_bounds_beyond_128_bits_prove_a_strict_guarantee() {
+    let valid = "machine separated(low: u257, high: u257)
+requires low <= 340282366920938463463374607431768211456u257
+requires high >= 340282366920938463463374607431768211457u257
+ensures low < high {}
+machine main() { separated(0u257, 340282366920938463463374607431768211457u257); }";
+    Program::of(valid).judged_floor_only().accepted();
+    let touching = valid.replace(
+        "high >= 340282366920938463463374607431768211457",
+        "high >= 340282366920938463463374607431768211456",
+    );
+    let rejection = Program::of(&touching).judged_floor_only().rejected();
+    assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
+    assert!(
+        rejection.unproved[0].starts_with("NormalGuarantee"),
+        "{rejection:?}"
+    );
+}
