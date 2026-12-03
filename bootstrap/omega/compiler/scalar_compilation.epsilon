@@ -8014,8 +8014,7 @@ machine OmegaScalarCompiler::check_index(
         }
     }
     machine selector(first_loan: i32) {
-        transition self.check_value(source, self.state_owners[state_index], state_index, before,
-            self.index_plans[expression].selector, 64) {
+        transition self.check_integer_index(source, state_index, before, self.index_plans[expression].selector) {
             1 -> selector_bound(first_loan)
             _ -> failed(first_loan)
         }
@@ -8045,6 +8044,20 @@ machine OmegaScalarCompiler::check_index(
 
 // A fixed index must fit on every path that evaluates it. Keep the branch
 // proof inside the selected arm and match the index by its parameter identity.
+// An index keeps its authored integer carrier. Untyped literals take the
+// ordinary count context. The projection still proves the interval on the
+// checked value before the emitter can use it as a byte offset.
+machine OmegaScalarCompiler::check_integer_index(
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
+) -> i32 {
+    let owner: i32 = self.state_owners[state_index];
+    let kind: i32 = self.expression_type(source, owner, state_index, before, expression);
+    transition (omega_unsigned_width(kind) > 0) || (kind == 33) {
+        true -> return self.check_value(source, owner, state_index, before, expression, kind)
+        _ -> return self.check_value(source, owner, state_index, before, expression, 64)
+    }
+}
+
 machine OmegaScalarCompiler::check_index_bound(
     @mutable self, source: @[u8], expression: i32, selector: i32
 ) -> i32 {
