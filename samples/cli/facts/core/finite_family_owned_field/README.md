@@ -47,3 +47,7 @@ The [earlier full-row run](https://github.com/CathedralOS/Omega/actions/runs/418
 The shared call-effect repair in [PR #1826](https://github.com/CathedralOS/Omega/pull/1826) is a prerequisite. A known call with no required write slots now records that empty list explicitly, while unknown call effects still refuse. The [focused Linux run](https://github.com/CathedralOS/Omega/actions/runs/41860200412) exercised the local field case and retained the relevant refusal controls.
 
 The Source records update only the corrected target pair. The other sixteen Source entries retain their earlier observations. Host execution remains in the linked reports; no duplicate per-host record rows are added. The parent task remains open for target eligibility and const-only bridges. No language-design decision is needed.
+
+## Open owner question
+
+The root of each program enters `Owned` through an ordinary cast in `main`. Whether a content-bearing domain without backing authority may introduce content that way is [owner question 1](../../../../../OWNER_QUESTIONS.md#open-questions). Until it is ruled, the checker refuses these programs without a verdict.

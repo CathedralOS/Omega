@@ -79,3 +79,7 @@ It does not establish a new numeric-width, argument-count or ownership mechanism
 renew unrelated historical row claims, or close the target/native migration
 parent tasks. Windows/Linux native execution and native trap controls remain
 unverified here; wrong-selection controls execute in Terminal Psi.
+
+## Open owner question
+
+The root of each program enters `Owned` through an ordinary cast in the support package's `issue`. Whether a content-bearing domain without backing authority may introduce content that way is [owner question 1](../../../../../OWNER_QUESTIONS.md#open-questions). Until it is ruled, the checker refuses these programs without a verdict.
