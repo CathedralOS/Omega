@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use register_model::{RegisterClass, RegisterViewId};
 use selected_instructions::SelectedBlockId;
 
@@ -104,9 +106,10 @@ pub fn compute(
             let cand_key = (candidates.as_ptr(), candidates.len());
             if spans.len() > fragment_offset
                 && (last_candidates_ptr == Some(cand_key)
-                    || spans
-                        .last()
-                        .is_some_and(|span| span.candidates.as_slice() == candidates))
+                    || spans.last().is_some_and(|span| {
+                        Arc::ptr_eq(&span.candidates, candidates)
+                            || span.candidates.as_ref() == candidates.as_ref()
+                    }))
             {
                 spans.last_mut().expect("current fragment has a span").end = end;
             } else {
@@ -114,7 +117,7 @@ pub fn compute(
                     block: fragment.block,
                     start: point,
                     end,
-                    candidates: candidates.to_vec(),
+                    candidates: Arc::clone(candidates),
                 });
             }
             last_candidates_ptr = Some(cand_key);
