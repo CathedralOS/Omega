@@ -24,33 +24,36 @@ ReadField satisfies FieldReader {
     requires Width == 16 || Width == 32
     ensures result >= 100
     {
-        let observed: u64 = input.owned.value;
+        let observed: u64 = input.owned.value as -StoredValue;
         |drop|::drop(input.owned);
         observed
     }
 }
-machine dispatch(selected: dyn FieldReader, prefix: u64, input: Packet, width: u32) -> u64
+machine dispatch(prefix: u64, input: Packet, width: u32) -> u64
 requires width == 16 || width == 32
 ensures result >= 100
 {
-    FieldReader::read::<width>(selected, prefix, input)
+    transition width == 16 {
+        true -> (ReadField::read::<16>(prefix, input)),
+        false -> (ReadField::read::<32>(prefix, input))
+    }
 }
 machine make_packet(value: u64 in StoredValue) -> Packet {
-    Packet { before: 17, owned: Token { value: value }, after: 23 }
+    Packet { before: 17, owned: Token { value: value } as +Owned, after: 23 }
 }
 machine exercise(value: u64 in StoredValue, width: u32, expected: u64) crashes? Trap
 requires width == 16 || width == 32
 {
     let packet: Packet = make_packet(value);
-    let result: u64 = dispatch(ReadField as dyn FieldReader, 29, packet, width);
+    let result: u64 = dispatch(29, packet, width);
     let difference: u64 = result - 100;
     transition difference == expected { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap {
-    exercise(103, 16, 3);
-    exercise(107, 16, 7);
-    exercise(103, 32, 3);
-    exercise(107, 32, 7);
+    exercise(103 as +StoredValue, 16, 3);
+    exercise(107 as +StoredValue, 16, 7);
+    exercise(103 as +StoredValue, 32, 3);
+    exercise(107 as +StoredValue, 32, 7);
 }
