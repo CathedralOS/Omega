@@ -2,7 +2,7 @@
 
 A multi-variant Outcome sum carries its active payload value <= 50 across the place so matching Outcome::Ready adds 10 within result <= 60.
 
-Every place declares copyable `data Outcome [copy] { case Empty; case Ready(value: u64) requires value <= 50; }` and transports the sum across the designated place. Destructuring `Outcome::Ready { value }` evaluates `value + 10` under postcondition `ensures result <= 60`. The test validates `Outcome::Ready { value: 32 }` yields `42` and `Outcome::Empty {}` yields `0`, exiting with 0. Only the transport mechanism of the sum value changes across places.
+Each place transports a copyable `Outcome`. Its data-level `requires` admits `Empty` or a `Ready` whose `value <= 50`. Destructuring `Outcome::Ready { value }` evaluates `value + 10` under postcondition `ensures result <= 60`. The test validates `Outcome::Ready { value: 32 }` yields `42` and `Outcome::Empty {}` yields `0`, exiting with 0. Only the transport mechanism of the sum value changes across places.
 
 ## Places
 
@@ -39,7 +39,7 @@ The recorded 0 exit is discriminating:
 - The oracles were proved to discriminate before they were recorded. Rewriting the transported payload from `32` to `31` in each place — so the same program reaches the same destructuring and merely compares `41` where the caller requires `42` — makes both engines trap: `native signal 5` beside `interp crash: Trap (host presentation agrees)`, exit `255`. An exit-0 oracle that could not be broken by a corrupted payload would have pinned nothing.
 - In every reject twin, the payload bound is widened from `value <= 50` to `value <= 80`. Because `value + 10` can evaluate up to 90, the compiler fails proof checking and rejects compilation with `cannot prove ensures contract for exit from ...: result <= 60`. None reaches native execution.
 
-Check all nine invalid twins with:
+The sample gate also checks each twin against every diagnostic line in its `expected.txt`. To inspect the raw diagnostics locally, run:
 
 ```sh
 for twin in samples/cli/facts/core/case_payload_transport/invalid_*; do
