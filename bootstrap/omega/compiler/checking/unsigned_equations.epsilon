@@ -132,7 +132,7 @@ machine OmegaScalarCompiler::prove_equation(@mutable self, state: i32,
     term: i32, result: i32, first: i32, count: i32, target: i32, stable_only: i32) -> i32 {
     transition stable_only { 0 -> direct() _ -> return 0 }
     machine direct() {
-        transition self.match_equation_term(state, term, OmegaEquationValue::Checked(result), first, count, target) {
+        transition self.match_equation_term(state, term, OmegaEquationValue::Checked(result), OmegaEquationBindings::Call(first, count, target)) {
             1 -> return 1
             _ -> constant(self.interval_literal(result))
         }
@@ -156,7 +156,7 @@ machine OmegaScalarCompiler::prove_equation(@mutable self, state: i32,
         }
     }
     machine inherited(slot: i32, index: i32, root: i32, previous: i32) {
-        transition (root == slot) && (self.match_equation_term(state, term, OmegaEquationValue::Captured(previous), first, count, target) == 1) {
+        transition (root == slot) && (self.match_equation_term(state, term, OmegaEquationValue::Captured(previous), OmegaEquationBindings::Call(first, count, target)) == 1) {
             true -> return 1
             _ -> prior(slot, index + 1)
         }
@@ -217,33 +217,52 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
     }
 }
 
-machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term: i32, actual: OmegaEquationValue, first: i32,
-    count: i32, target: i32) -> i32 {
+data OmegaEquationBindings {
+    case Current;
+    case Call(first: i32, count: i32, target: i32);
+}
+
+machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term: i32, actual: OmegaEquationValue,
+    bindings: OmegaEquationBindings) -> i32 {
     let head: OmegaEquationHead = self.equation_head(state, actual);
     transition self.equation_terms[term] {
         OmegaEquationTerm::Constant{value} -> constant(head, value)
-        OmegaEquationTerm::Parameter{slot} -> argument(head, self.equation_argument(slot, first, count, target))
+        OmegaEquationTerm::Parameter{slot} -> parameter(head, slot)
         OmegaEquationTerm::Addition{left, right} -> addition(head, left, right)
         OmegaEquationTerm::Product{left, right} -> product(head, left, right)
     }
     machine constant(node: OmegaEquationHead, expected: i32) {
         transition node { OmegaEquationHead::Constant{value} -> return value == expected _ -> return 0 }
     }
+    machine parameter(head: OmegaEquationHead, slot: i32) {
+        transition bindings {
+            OmegaEquationBindings::Current -> return (self.immutable_integer_cell(state, slot, 32) == 1) && (self.equation_is_cell(head, slot) == 1)
+            OmegaEquationBindings::Call{first, count, target} -> argument(head, self.equation_argument(slot, first, count, target))
+        }
+    }
     machine argument(head: OmegaEquationHead, expression: i32) {
         transition expression >= 0 {
-            true -> operand(head, self.equation_head(state, OmegaEquationValue::Checked(expression)))
+            true -> actual_operand(head, expression)
             _ -> return 0
         }
     }
-    machine operand(head: OmegaEquationHead, node: OmegaEquationHead) {
-        transition node {
+    // Two uses of the same immutable local refer to the same snapshot even
+    // when its initializer is a composite value.
+    machine actual_operand(head: OmegaEquationHead, expression: i32) {
+        transition actual {
+            OmegaEquationValue::Checked{other} -> same_place(head, expression, self.same_sum_operand(state, expression, other))
+            _ -> expanded(head, expression)
+        }
+    }
+    machine same_place(head: OmegaEquationHead, expression: i32, same: i32) {
+        transition same { 1 -> return 1 _ -> expanded(head, expression) }
+    }
+    machine expanded(head: OmegaEquationHead, expression: i32) {
+        transition self.equation_head(state, OmegaEquationValue::Checked(expression)) {
             OmegaEquationHead::Constant{value} -> constant(head, value)
-            OmegaEquationHead::Cell{slot} -> cell(head, slot)
+            OmegaEquationHead::Cell{slot} -> return self.equation_is_cell(head, slot)
             _ -> return 0
         }
-    }
-    machine cell(node: OmegaEquationHead, expected: i32) {
-        transition node { OmegaEquationHead::Cell{slot} -> return slot == expected _ -> return 0 }
     }
     machine addition(node: OmegaEquationHead, left: i32, right: i32) {
         transition node { OmegaEquationHead::Addition{x, y} -> children(left, right, x, y) _ -> return 0 }
@@ -252,9 +271,29 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
         transition node { OmegaEquationHead::Product{x, y} -> children(left, right, x, y) _ -> return 0 }
     }
     machine children(left: i32, right: i32, x: OmegaEquationValue, y: OmegaEquationValue) {
-        return (self.match_equation_term(state, left, x, first, count, target) == 1) &&
-            (self.match_equation_term(state, right, y, first, count, target) == 1);
+        transition (self.match_equation_term(state, left, x, bindings) == 1) &&
+            (self.match_equation_term(state, right, y, bindings) == 1) {
+            true -> return 1
+            _ -> swapped(left, right, x, y)
+        }
     }
+    // Commuting two atoms costs two comparisons regardless of tree depth.
+    machine swapped(left: i32, right: i32, x: OmegaEquationValue, y: OmegaEquationValue) {
+        return (self.atomic_equation_term(left) == 1) && (self.atomic_equation_term(right) == 1) &&
+            (self.match_equation_term(state, left, y, bindings) == 1) && (self.match_equation_term(state, right, x, bindings) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::atomic_equation_term(@mutable self, term: i32) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Parameter{slot} -> return 1
+        OmegaEquationTerm::Constant{value} -> return 1
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::equation_is_cell(@mutable self, node: OmegaEquationHead, expected: i32) -> i32 {
+    transition node { OmegaEquationHead::Cell{slot} -> return slot == expected _ -> return 0 }
 }
 
 // Evaluate only nonnegative inputs whose exact product or sum also fits the

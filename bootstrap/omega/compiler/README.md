@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,666,522 bytes with SHA-256
-`204746b988536b83f36d24570feb54fff6322eefb8f8e07d4c836bea61a3fe67`.
+The manifest materializes 1,670,505 bytes with SHA-256
+`3df764257bb5ed00c6fced22e250433f1b4884b25435f3f564e66859158588fe`.
 The manifest itself is 3,249 bytes, SHA-256
-`fb82847202e3742e79ed529806e2614e8cf43faf851de876f9e6871705e57079`;
+`c0aff819844358ff249dba81646a22384d53a0ef4ca33877c15ca0a75e3ab62b`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -537,6 +537,12 @@ For plain `u32` and `u64`, a [three-operand bound](../../../tests/bootstrap/inde
 such as `a + b <= limit` also proves the sum fits its carrier. Callers can
 supply the bound using the checked remaining capacity `limit - b`. Equality
 requires both directions or an exact subtraction with the same operands.
+For expressions such as `((pos + groups + member) as u64) < view.length`,
+the bootstrap compiler retains the checked arithmetic and the identity of
+the slice. A strict bound permits a read at that index. An inclusive bound
+permits the index to reach the end. A caller can forward either fact across
+source files when the operands and the slice match. See the
+[slice extent checks](../../../tests/bootstrap/independent/slice_extent_bounds.py).
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
