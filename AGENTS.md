@@ -359,8 +359,9 @@ with `< /dev/null` on non-interactive `omega` invocations so
 background processes never hang on open stdin:
 
 ```bash
+# Default to release when building `omega` to compile or run Omega programs.
 # Let mbx place the worktree target so it can rebuild it after collection.
-CARGO_PROFILE_DEV_OPT_LEVEL=1 mbx build -p omega < /dev/null
+mbx build --release -p omega < /dev/null
 
 # Run the tests on the code you changed, then the small area around it:
 mbx test -p <crate> --test <test> < /dev/null
