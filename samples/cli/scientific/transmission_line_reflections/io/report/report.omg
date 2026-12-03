@@ -12,11 +12,11 @@ invokes |console|::Console
 {
     transition value < 0 {
         true -> negative(value),
-        false -> digits(value, 100000000000)
+        false -> digits(value, 100000000000 as + |numeric_policy|::Saturating)
     }
     machine negative(value: i64 in |numeric_policy|::Saturating) {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(0 - value, 100000000000) }
+        transition { _ -> digits(0 - value, 100000000000 as + |numeric_policy|::Saturating) }
     }
     machine digits(value: i64 in |numeric_policy|::Saturating, divisor: i64 in |numeric_policy|::Saturating)
     requires divisor >= 1

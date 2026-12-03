@@ -15,7 +15,7 @@ public data ScoreCell { bytes: [u8; 4]; }
 public machine read_score_byte(rows: @[ScoreCell; 2], index: u64, dynamic: bool) -> u64 in |numeric_policy|::Wrapping {
     transition index < 2 {
         true -> choose_score_cell(rows, index, dynamic),
-        _ -> (0)
+        _ -> (0 as + |numeric_policy|::Wrapping)
     }
     machine choose_score_cell(rows: @[ScoreCell; 2], index: u64, dynamic: bool) -> u64 in |numeric_policy|::Wrapping {
         transition dynamic {
@@ -29,7 +29,7 @@ public machine read_score_byte(rows: @[ScoreCell; 2], index: u64, dynamic: bool)
     machine score_bytes(value: @[u8; 4], index: u64) -> u64 in |numeric_policy|::Wrapping {
         transition index < 4 {
             true -> score_scalar(@value[index]),
-            _ -> (0)
+            _ -> (0 as + |numeric_policy|::Wrapping)
         }
     }
     machine score_scalar(value: @u8) -> u64 in |numeric_policy|::Wrapping { $value as u64 + |numeric_policy|::Wrapping }

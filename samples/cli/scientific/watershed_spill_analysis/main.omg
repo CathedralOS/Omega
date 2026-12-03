@@ -12,7 +12,7 @@ data Main { }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable raster: |raster|::Raster;
-    transition { _ -> blocks? read(main, @mutable raster, 0) }
+    transition { _ -> blocks? read(main, @mutable raster, 0 as + |numeric_policy|::Wrapping) }
     machine read(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
@@ -34,7 +34,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine store(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
-        raster.heights[count] = (value as + |numeric_policy|::Wrapping) - 48;
+        raster.heights[count as - |numeric_policy|::Wrapping] = (value as + |numeric_policy|::Wrapping) - 48;
         transition { _ -> blocks? read(main, raster, count + 1) }
     }
     machine finish_input(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping) terminates? {

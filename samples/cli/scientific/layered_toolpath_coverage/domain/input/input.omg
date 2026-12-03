@@ -8,7 +8,7 @@ machine digit() -> i32 in |numeric_policy|::Wrapping reaches |process_authority|
     machine read() -> i32 in |numeric_policy|::Wrapping blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
-            |console|::ByteRead::Error -> (0 - 1),
+            |console|::ByteRead::Error -> (0 (- 1) as + |numeric_policy|::Wrapping),
             |console|::ByteRead::Eof -> (0 - 1),
             |console|::ByteRead::Byte { value } -> classify(value)
         }
@@ -23,7 +23,7 @@ machine digit() -> i32 in |numeric_policy|::Wrapping reaches |process_authority|
     machine number(value: i32) -> i32 in |numeric_policy|::Wrapping {
         transition value >= 48 && value <= 57 {
             true -> ((value as i32 + |numeric_policy|::Wrapping) - 48),
-            _ -> (0 - 1)
+            _ -> (0 (- 1) as + |numeric_policy|::Wrapping)
         }
     }
 }
@@ -54,17 +54,17 @@ public machine load(job: @mutable |model|::Job) -> bool reaches |process_authori
     transition job.width >= 1 && job.width <= 8 && job.height >= 1 && job.height <= 8
         && job.layers >= 1 && job.layers <= 4 && job.orientation >= 0
         && job.orientation <= 1 && job.stride >= 1 && job.stride <= 2 {
-        true -> clear(job, 0),
+        true -> clear(job, 0 as + |numeric_policy|::Wrapping),
         _ -> false
     }
     machine clear(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
         transition index >= 0 && index < 256 {
             true -> zero(job, index),
-            _ -> cell(job, 0)
+            _ -> cell(job, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine zero(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
-        job.mask[index] = 0;
+        job.mask[index as - |numeric_policy|::Wrapping] = 0;
         job.covered[index] = 0;
         transition { _ -> clear(job, index + 1) }
     }
@@ -92,7 +92,7 @@ public machine load(job: @mutable |model|::Job) -> bool reaches |process_authori
         }
     }
     machine store(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
-        job.mask[index] = value as - |numeric_policy|::Wrapping;
+        job.mask[index as - |numeric_policy|::Wrapping] = value as - |numeric_policy|::Wrapping;
         transition { _ -> cell(job, index + 1) }
     }
 }

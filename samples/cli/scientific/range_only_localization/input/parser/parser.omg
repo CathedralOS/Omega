@@ -5,7 +5,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // parser bounds magnitude before accumulation, rejects extra fields and any
 // non-decimal byte, and accepts space, tab, CR, LF as separators.
 public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool terminates? {
-    transition { _ -> scan(bytes, problem, 0, 0, 0, false, false, false) }
+    transition { _ -> scan(bytes, problem, 0, 0, 0 as + |numeric_policy|::Wrapping, false, false, false) }
     machine scan(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool terminates? {
         transition cursor < bytes.length {
@@ -40,7 +40,7 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool t
     requires cursor < bytes.length terminates?
     {
         transition {
-            !started -> scan(bytes, problem, cursor + 1, field, 0, false, false, false),
+            !started -> scan(bytes, problem, cursor + 1, field, 0 as + |numeric_policy|::Wrapping, false, false, false),
             digit_seen && field < 17 -> store(bytes, problem, cursor, field, magnitude, negative),
             _ -> (false)
         }
@@ -59,7 +59,7 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool t
     requires cursor < bytes.length && field < 17 terminates?
     {
         problem.values[field] = value;
-        transition { _ -> scan(bytes, problem, cursor + 1, field + 1, 0, false, false, false) }
+        transition { _ -> scan(bytes, problem, cursor + 1, field + 1, 0 as + |numeric_policy|::Wrapping, false, false, false) }
     }
     machine finish(problem: @mutable |model|::Problem, field: u64, magnitude: i32 in |numeric_policy|::Wrapping,
         negative: bool, started: bool, digit_seen: bool) -> bool {

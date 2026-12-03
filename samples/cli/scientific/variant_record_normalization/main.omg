@@ -21,7 +21,7 @@ data Application {
     rejected: u64 in |numeric_policy|::Wrapping;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main(main: @mutable Main)(reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates?) as + |numeric_policy|::Wrapping {
     let mutable application: Application;
     |console|::Console::write_line("VARIANT_NORMALIZATION|1");
     transition { _ -> read(@mutable application) }
@@ -30,7 +30,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line[..]);
         transition result {
             |console|::LineReadResult::Error { count } -> exit(74),
-            |console|::LineReadResult::LineComplete { count } -> process(application, @line, count, false),
+            |console|::Line(ReadResult::LineComplete) as + |numeric_policy|::Wrapping { count } -> process(application, @line, count as + |numeric_policy|::Wrapping, false),
             |console|::LineReadResult::EndOfInput { count } -> eof(application, @line, count),
             |console|::LineReadResult::Full { count } -> overflow(application),
             |console|::LineReadResult::Invalid -> overflow(application)
@@ -95,8 +95,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 machine consume(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
     transition input.valid {
         true -> select(application, input),
-        _ -> 1
-    }
+        _ -> 1 as + |numeric_policy|::Wrapping     }
     machine select(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition input.kind == 0 {
             true -> reference(application, input),
@@ -105,7 +104,7 @@ machine consume(application: @mutable Application, input: @|input|::Input) -> u6
     }
     machine reference(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping {
         transition application.locked {
-            true -> 2,
+            true -> 2 as + |numeric_policy|::Wrapping,
             _ -> contig_reference(application, input)
         }
     }
@@ -117,25 +116,25 @@ machine consume(application: @mutable Application, input: @|input|::Input) -> u6
     }
     machine first_reference(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping {
         transition application.first_defined {
-            true -> 2,
+            true -> 2 as + |numeric_policy|::Wrapping,
             _ -> store_first(application, input)
         }
     }
     machine store_first(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping {
         application.first_reference = input.removed;
         application.first_defined = true;
-        (0)
+        (0 as + |numeric_policy|::Wrapping)
     }
     machine second_reference(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping {
         transition application.second_defined {
-            true -> 2,
+            true -> 2 as + |numeric_policy|::Wrapping,
             _ -> store_second(application, input)
         }
     }
     machine store_second(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping {
         application.second_reference = input.removed;
         application.second_defined = true;
-        (0)
+        (0 as + |numeric_policy|::Wrapping)
     }
     machine variant(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping terminates? {
         application.locked = true;
@@ -147,14 +146,12 @@ machine consume(application: @mutable Application, input: @|input|::Input) -> u6
     machine first(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition application.first_defined {
             true -> first_run(application, input),
-            _ -> 2
-        }
+            _ -> 2 as + |numeric_policy|::Wrapping         }
     }
     machine second(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition application.second_defined {
             true -> second_run(application, input),
-            _ -> 2
-        }
+            _ -> 2 as + |numeric_policy|::Wrapping         }
     }
     machine first_run(application: @mutable Application, input: @|input|::Input) -> u64 in |numeric_policy|::Wrapping terminates? {
         let reference: |sequence|::Sequence = application.first_reference;
@@ -180,17 +177,16 @@ machine consume(application: @mutable Application, input: @|input|::Input) -> u6
         let action: u64 in |numeric_policy|::Wrapping = |ledger|::add(@mutable application.ledger, @result.canonical);
         transition action < 2 {
             true -> emit(input, result, action),
-            _ -> 6
-        }
+            _ -> 6 as + |numeric_policy|::Wrapping         }
     }
     machine emit(input: @|input|::Input, result: @|normalization|::Normalization, action: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         |console|::Console::write("CANON|"); |report|::variant_row(@result.canonical); |report|::separator(); |report|::number(action); |report|::newline();
-        (0)
+        (0 as + |numeric_policy|::Wrapping)
     }
 }
 
 machine render_ledger(ledger: @|ledger|::Ledger) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
-    transition { _ -> row(ledger, 0) }
+    transition { _ -> row(ledger, 0 as + |numeric_policy|::Wrapping) }
     machine row(ledger: @|ledger|::Ledger, index: u64 in |numeric_policy|::Wrapping) terminates? {
         transition index < ledger.count && index < 32 {
             true -> read(ledger, index),
@@ -198,7 +194,7 @@ machine render_ledger(ledger: @|ledger|::Ledger) reaches |process_exit|::Process
         }
     }
     machine read(ledger: @|ledger|::Ledger, index: u64 in |numeric_policy|::Wrapping) terminates? {
-        let variant: |normalization|::Variant = ledger.variants[index];
+        let variant: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
         |console|::Console::write("MERGE|"); |report|::number(index); |report|::separator(); |report|::variant_row(@variant); |report|::newline();
         transition { _ -> pairs(ledger, index, @variant, 0) }
     }
@@ -209,7 +205,7 @@ machine render_ledger(ledger: @|ledger|::Ledger) reaches |process_exit|::Process
         }
     }
     machine compare(ledger: @|ledger|::Ledger, index: u64 in |numeric_policy|::Wrapping, variant: @|normalization|::Variant, previous: u64 in |numeric_policy|::Wrapping) terminates? {
-        let other: |normalization|::Variant = ledger.variants[previous];
+        let other: |normalization|::Variant = ledger.variants[previous as - |numeric_policy|::Wrapping];
         transition other.contig == variant.contig && other.position <= variant.position + variant.removed
             && variant.position <= other.position + other.removed {
             true -> emit(ledger, index, variant, previous),

@@ -10,8 +10,8 @@ public machine number(value: f64) reaches |process_authority|::StandardOutput in
     let integer: i64 in |numeric_policy|::Wrapping = scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
     |console|::Console::write(" ");
     transition integer < 0 { true -> negative(integer), false -> positive(integer) }
-    machine negative(value: i64 in |numeric_policy|::Wrapping) terminates? { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000, false) } }
-    machine positive(value: i64 in |numeric_policy|::Wrapping) terminates? { transition { _ -> digit(value, 1000000000000000000, false) } }
+    machine negative(value: i64 in |numeric_policy|::Wrapping) terminates? { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000 as + |numeric_policy|::Wrapping, false) } }
+    machine positive(value: i64 in |numeric_policy|::Wrapping) terminates? { transition { _ -> digit(value, 1000000000000000000 as + |numeric_policy|::Wrapping, false) } }
     machine digit(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool) requires place > 0 terminates? {
         let character: i64 in |numeric_policy|::Wrapping = value / place;
         transition character != 0 || started || place == 1 { true -> write(value, place, character), false -> advance(value, place, false) }

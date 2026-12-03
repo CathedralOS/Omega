@@ -47,7 +47,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.overlap = converted_overlap as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
         application.window = converted_window as - |numeric_policy|::Saturating;
         application.length = converted_length as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
-        application.index = 0;
+        application.index = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? read(application) }
     }
     machine read(application: @mutable Application) blocks? terminates? {
@@ -58,7 +58,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         transition value.valid { true -> blocks? store(application, value.value), _ -> invalid(application) }
     }
     machine store(application: @mutable Application, value: f64) blocks? terminates? {
-        application.samples[application.index] = value * 0.001 * application.gain + application.offset;
+        application.samples[application.index as - |numeric_policy|::Wrapping] = value * 0.001 * application.gain + application.offset;
         application.index = application.index + 1;
         transition { _ -> blocks? read(application) }
     }
@@ -67,19 +67,19 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         transition complete { true -> initialize(application), _ -> invalid(application) }
     }
     machine initialize(application: @mutable Application) terminates? {
-        application.index = 0; application.start = 0; application.segments = 0;
+        application.index = 0 as + |numeric_policy|::Wrapping; application.start = 0; application.segments = 0;
         transition { _ -> clear(application) }
     }
     machine clear(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < 64 { true -> zero(application), _ -> segment(application) }
     }
     machine zero(application: @mutable Application) terminates? {
-        application.density[application.index] = 0.0;
+        application.density[application.index as - |numeric_policy|::Wrapping] = 0.0;
         application.index = application.index + 1;
         transition { _ -> clear(application) }
     }
     machine segment(application: @mutable Application) terminates? {
-        application.index = 0; application.energy = 0.0;
+        application.index = 0 as + |numeric_policy|::Wrapping; application.energy = 0.0;
         transition application.start + application.size <= application.length { true -> window(application), _ -> report(application) }
     }
     machine window(application: @mutable Application) terminates? {
@@ -95,14 +95,14 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         let position: f64 = |float_operations|::F64::from_i32(application.index as - |numeric_policy|::Wrapping);
         let size: f64 = |float_operations|::F64::from_i32(application.size as - |numeric_policy|::Wrapping);
         let weight: f64 = match application.window == 0 { true -> 1.0, _ -> 0.5 - 0.5 * |math|::cos(6.283185307179586 * position / size) };
-        application.real[application.index] = application.samples[source] * weight;
+        application.real[application.index] = application.samples[source as - |numeric_policy|::Wrapping] * weight;
         application.imaginary[application.index] = 0.0;
         application.energy = application.energy + weight * weight;
         application.index = application.index + 1;
         transition { _ -> window(application) }
     }
     machine transform(application: @mutable Application) terminates? {
-        application.index = 0;
+        application.index = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> reverse(application) }
     }
     machine reverse(application: @mutable Application) terminates? {
@@ -117,18 +117,18 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     {
         // Real-valued input resets every imaginary entry to zero each segment.
         // Bit reversal therefore needs to permute only the real entries.
-        let temporary: f64 = application.real[application.index];
+        let temporary: f64 = application.real[application.index as - |numeric_policy|::Wrapping];
         application.real[application.index] = application.real[reversed]; application.real[reversed] = temporary;
         transition { _ -> next_reverse(application) }
     }
     machine next_reverse(application: @mutable Application) terminates? { application.index = application.index + 1; transition { _ -> reverse(application) } }
-    machine stages(application: @mutable Application) terminates? { application.width = 2; transition { _ -> stage(application) } }
+    machine stages(application: @mutable Application) terminates? { application.width = 2 as + |numeric_policy|::Wrapping; transition { _ -> stage(application) } }
     machine stage(application: @mutable Application) terminates? {
-        application.group = 0;
+        application.group = 0 as + |numeric_policy|::Wrapping;
         transition application.width <= application.size { true -> group(application), _ -> accumulate_start(application) }
     }
     machine group(application: @mutable Application) terminates? {
-        application.butterfly = 0;
+        application.butterfly = 0 as + |numeric_policy|::Wrapping;
         transition application.group < application.size { true -> butterfly(application), _ -> next_stage(application) }
     }
     machine butterfly(application: @mutable Application) terminates? {
@@ -147,7 +147,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     {
         let angle: f64 = -6.283185307179586 * |float_operations|::F64::from_i32(application.butterfly as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32(application.width as - |numeric_policy|::Wrapping);
         let cosine: f64 = |math|::cos(angle); let sine: f64 = |math|::sin(angle);
-        let real: f64 = application.real[second] * cosine - application.imaginary[second] * sine;
+        let real: f64 = application.real[second as - |numeric_policy|::Wrapping] * cosine - application.imaginary[second] * sine;
         let imaginary: f64 = application.real[second] * sine + application.imaginary[second] * cosine;
         let before_real: f64 = application.real[first]; let before_imaginary: f64 = application.imaginary[first];
         application.real[first] = before_real + real; application.imaginary[first] = before_imaginary + imaginary;
@@ -157,13 +157,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine next_group(application: @mutable Application) terminates? { application.group = application.group + application.width; transition { _ -> group(application) } }
     machine next_stage(application: @mutable Application) terminates? { application.width = application.width * 2; transition { _ -> stage(application) } }
-    machine accumulate_start(application: @mutable Application) terminates? { application.index = 0; transition { _ -> accumulate(application) } }
+    machine accumulate_start(application: @mutable Application) terminates? { application.index = 0 as + |numeric_policy|::Wrapping; transition { _ -> accumulate(application) } }
     machine accumulate(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index <= application.size / 2 && application.index < 64 { true -> power(application), _ -> next_segment(application) }
     }
     machine power(application: @mutable Application) terminates? {
         let multiplier: f64 = match application.index == 0 || application.index == application.size / 2 { true -> 1.0, _ -> 2.0 };
-        let real: f64 = application.real[application.index]; let imaginary: f64 = application.imaginary[application.index];
+        let real: f64 = application.real[application.index as - |numeric_policy|::Wrapping]; let imaginary: f64 = application.imaginary[application.index];
         application.density[application.index] = application.density[application.index] + multiplier * (real * real + imaginary * imaginary) / (application.sampling * application.energy);
         application.index = application.index + 1;
         transition { _ -> accumulate(application) }
@@ -175,7 +175,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine report(application: @mutable Application) terminates? {
         |report|::field(@mutable application.reader, "segments=", |float_operations|::F64::from_i32(application.segments as - |numeric_policy|::Wrapping));
-        application.index = 0;
+        application.index = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> bin(application) }
     }
     machine bin(application: @mutable Application) terminates? {
@@ -183,14 +183,14 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine output(application: @mutable Application) terminates? {
         |report|::field(@mutable application.reader, "frequency_microhz=", 1000000.0 * application.sampling * |float_operations|::F64::from_i32(application.index as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32(application.size as - |numeric_policy|::Wrapping));
-        |report|::field(@mutable application.reader, "density_nano=", 1000000000.0 * application.density[application.index] / |float_operations|::F64::from_i32(application.segments as - |numeric_policy|::Wrapping));
+        |report|::field(@mutable application.reader, "density_nano=", 1000000000.0 * application.density[application.index as - |numeric_policy|::Wrapping] / |float_operations|::F64::from_i32(application.segments as - |numeric_policy|::Wrapping));
         application.index = application.index + 1;
         transition { _ -> bin(application) }
     }
     machine done(application: @mutable Application) { |process_exit|::ProcessExit::exit_process(0); }
 }
 machine reverse_bits(value: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
-    transition { _ -> bits(value, size, 0) }
+    transition { _ -> bits(value, size, 0 as + |numeric_policy|::Wrapping) }
     machine bits(value: i32 in |numeric_policy|::Wrapping, size: i32 in |numeric_policy|::Wrapping, result: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition size > 1 { true -> bits(value / 2, size / 2, result * 2 + value % 2), _ -> result }
     }

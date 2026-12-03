@@ -21,7 +21,7 @@ terminates?
     let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition observed {
         |console|::ByteRead::Byte { value } -> identifier(value),
-        _ -> (Request { valid: false, identifier: 0, horizon: 0 })
+        _ -> (Request { valid: false, identifier: 0 as + |numeric_policy|::Saturating, horizon: 0 })
     }
     machine identifier(value: i32) -> Request blocks? terminates? {
         transition value >= 48 && value <= 53 {
@@ -76,5 +76,5 @@ terminates?
             false -> invalid()
         }
     }
-    machine invalid() -> Request { (Request { valid: false, identifier: 0, horizon: 0 }) }
+    machine invalid() -> Request { (Request { valid: false, identifier: 0 as + |numeric_policy|::Saturating, horizon: 0 }) }
 }

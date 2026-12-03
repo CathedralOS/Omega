@@ -2,10 +2,10 @@
 // The adjoint reverses that offset; asymmetric kernels must preserve this sign.
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public machine convolve(input: @[f64; 32], output: @mutable [f64; 32], kernel: @[f64; 5], length: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, adjoint: bool) terminates? {
-    transition { _ -> row(input, output, kernel, length, width, adjoint, 0) }
+    transition { _ -> row(input, output, kernel, length, width, adjoint, 0 as + |numeric_policy|::Wrapping) }
     machine row(input: @[f64; 32], output: @mutable [f64; 32], kernel: @[f64; 5], length: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, adjoint: bool, index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < length && index < 32 && length >= 8 && length <= 32 {
-            true -> coefficient(input, output, kernel, length, width, adjoint, index, 0, 0.0),
+            true -> coefficient(input, output, kernel, length, width, adjoint, index, 0 as + |numeric_policy|::Wrapping, 0.0),
             _ -> {}
         }
     }
@@ -26,18 +26,18 @@ public machine convolve(input: @[f64; 32], output: @mutable [f64; 32], kernel: @
     }
     machine accumulate(input: @[f64; 32], output: @mutable [f64; 32], kernel: @[f64; 5], length: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, adjoint: bool, index: i32 in |numeric_policy|::Wrapping, tap: i32 in |numeric_policy|::Wrapping, total: f64, source: i32 in |numeric_policy|::Wrapping)
     requires source >= 0 && source < 32 && tap >= 0 && tap < 5 terminates? {
-        transition { _ -> coefficient(input, output, kernel, length, width, adjoint, index, tap + 1, total + kernel[tap] * convolution_sample(input, source)) }
+        transition { _ -> coefficient(input, output, kernel, length, width, adjoint, index, tap + 1, total + kernel[tap as - |numeric_policy|::Wrapping] * convolution_sample(input, source)) }
     }
     machine store(input: @[f64; 32], output: @mutable [f64; 32], kernel: @[f64; 5], length: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, adjoint: bool, index: i32 in |numeric_policy|::Wrapping, total: f64) terminates? {
         transition index >= 0 && index < 32 { true -> stored(input, output, kernel, length, width, adjoint, index, total), _ -> {} }
     }
     machine stored(input: @[f64; 32], output: @mutable [f64; 32], kernel: @[f64; 5], length: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, adjoint: bool, index: i32 in |numeric_policy|::Wrapping, total: f64)
     requires index >= 0 && index < 32 terminates? {
-        output[index] = total;
+        output[index as - |numeric_policy|::Wrapping] = total;
         transition { _ -> row(input, output, kernel, length, width, adjoint, index + 1) }
     }
 }
 // Array access is a source proof obligation, including for other callers.
 public machine convolution_sample(input: @[f64; 32], source: i32 in |numeric_policy|::Wrapping) -> f64
 requires source >= 0 && source < 32
-{ input[source] }
+{ input[source as - |numeric_policy|::Wrapping] }

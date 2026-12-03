@@ -73,7 +73,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.switch_step = main.input.values[7];
         main.steps = main.input.values[8];
         main.previous = (main.input.values[9] as f64) / 1000.0;
-        main.step = 0;
+        main.step = 0 as + |numeric_policy|::Wrapping;
         main.last_bad = -1;
         main.first_recovered = -1;
         main.overload_count = 0;
@@ -112,7 +112,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine finish(main: @mutable Main) terminates? {
         let settled: i32 in |numeric_policy|::Wrapping = match main.equilibrium.unique && main.equilibrium.stable && main.last_bad < main.steps {
             true -> (main.last_bad + 1),
-            false -> (-1)
+            false -> ((-1) as + |numeric_policy|::Wrapping)
         };
         |console|::Console::write("M,");
         |output|::integer(settled as - |numeric_policy|::Wrapping);

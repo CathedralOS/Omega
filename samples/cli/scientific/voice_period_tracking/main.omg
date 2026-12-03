@@ -57,7 +57,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine store(main: @mutable Main, value: i32) blocks? terminates? {
         let sample: i32 in |numeric_policy|::Wrapping = (value as + |numeric_policy|::Wrapping) - 48;
-        main.samples[main.length] = sample;
+        main.samples[main.length as - |numeric_policy|::Wrapping] = sample;
         main.minimum = match sample < main.minimum { true -> sample, _ -> main.minimum };
         main.maximum = match sample > main.maximum { true -> sample, _ -> main.maximum };
         main.length = main.length + 1;

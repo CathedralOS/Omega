@@ -9,11 +9,11 @@ invokes |console|::Console terminates?
 {
     transition value < 0 {
         true -> negative(value),
-        false -> digits(value, 1000000000000000000, false)
+        false -> digits(value, 1000000000000000000 as + |numeric_policy|::Wrapping, false)
     }
     machine negative(value: i64 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write("-");
-        transition { _ -> digits(-value, 1000000000000000000, false) }
+        transition { _ -> digits(-value, 1000000000000000000 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
     requires divisor >= 1 terminates?

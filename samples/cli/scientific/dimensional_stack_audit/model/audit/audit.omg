@@ -36,7 +36,7 @@ public machine bounded(value: i32 in |numeric_policy|::Saturating, limit: i32 in
     value >= 0 - limit && value <= limit
 }
 public machine valid(assembly: @Assembly) -> bool terminates? {
-    transition bounded(assembly.temperature_low, 100 as + |numeric_policy|::Saturating) && bounded(assembly.temperature_high, 100)
+    transition bounded(assembly.temperature_low, 100 as + |numeric_policy|::Saturating) && bounded(assembly.temperature_high, 100 as + |numeric_policy|::Saturating)
         && assembly.temperature_low <= assembly.temperature_high
         && bounded(assembly.gauge_a_low, 10) && bounded(assembly.gauge_a_high, 10)
         && assembly.gauge_a_low <= assembly.gauge_a_high
@@ -53,7 +53,7 @@ public machine valid(assembly: @Assembly) -> bool terminates? {
     machine item(assembly: @Assembly, index: u32) -> bool requires index < 3 terminates? {
         let value: Contributor = assembly.contributors[index];
         transition bounded(value.nominal, 1000 as + |numeric_policy|::Saturating) && value.tolerance >= 0 && value.tolerance <= 100
-            && bounded(value.thermal, 10) && bounded(value.gauge_a, 10) && bounded(value.gauge_b, 10) {
+            && bounded(value.thermal, 10 as + |numeric_policy|::Saturating) && bounded(value.gauge_a, 10) && bounded(value.gauge_b, 10) {
             true -> scan(assembly, index + 1),
             false -> (false)
         }
@@ -86,7 +86,7 @@ public machine calculate(assembly: @Assembly, audit: @mutable Audit) terminates?
     transition span == 3 { true -> begin(assembly, audit), false -> uncounted(audit) }
     machine begin(assembly: @Assembly, audit: @mutable Audit) terminates? {
         audit.nominal = 0 as + |numeric_policy|::Saturating;
-        audit.radius = 0;
+        audit.radius = 0 as + |numeric_policy|::Saturating;
         audit.thermal = 0;
         audit.gauge_a = 0;
         audit.gauge_b = 0;

@@ -105,7 +105,7 @@ terminates?
     }
     machine advance(input: @mutable Input, finished: bool) blocks? terminates? {
         input.index = input.index + 1;
-        input.magnitude = 0;
+        input.magnitude = 0 as + |numeric_policy|::Wrapping;
         input.digits = 0;
         input.negative = false;
         input.active = false;

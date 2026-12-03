@@ -100,7 +100,7 @@ machine commit(input: Inputs) -> Inputs {
         };
         changed.values[slot] = value as - |numeric_policy|::Wrapping;
         changed.count = changed.count + 1;
-        changed.magnitude = 0;
+        changed.magnitude = 0 as + |numeric_policy|::Wrapping;
         changed.negative = false;
         changed.started = false;
         changed.digits = false;

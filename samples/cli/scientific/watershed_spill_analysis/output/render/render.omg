@@ -14,12 +14,12 @@ public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process
         transition { _ -> digit(value % 10) }
     }
     machine digit(value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping);
+        |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping as - |numeric_policy|::Wrapping);
     }
 }
 
 public machine grid(values: @[i32 in |numeric_policy|::Wrapping; 25]) reaches |process_authority|::StandardOutput terminates? {
-    transition { _ -> cell(values, 0) }
+    transition { _ -> cell(values, 0 as + |numeric_policy|::Wrapping) }
     machine cell(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 0 && index < 25 {
             true -> emit(values, index),
@@ -27,7 +27,7 @@ public machine grid(values: @[i32 in |numeric_policy|::Wrapping; 25]) reaches |p
         }
     }
     machine emit(values: @[i32 in |numeric_policy|::Wrapping; 25], index: i32 in |numeric_policy|::Wrapping) terminates? {
-        number(values[index]);
+        number(values[index as - |numeric_policy|::Wrapping]);
         transition index % 5 == 4 {
             true -> newline(values, index),
             _ -> space(values, index)

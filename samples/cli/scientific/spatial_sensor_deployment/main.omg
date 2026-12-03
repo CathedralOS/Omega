@@ -38,7 +38,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // Four decimal digits keep the certificate format bounded and inspectable.
 machine number(main: @mutable Main, value: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((((value / 1000) % 10) as i32) + 48);
-    |console|::Console::write_byte((((value / 100) % 10) as i32) + 48);
+    |console|::Console::write_byte((((value / 100) % 10) as - |numeric_policy|::Wrapping as i32) + 48);
     |console|::Console::write_byte((((value / 10) % 10) as i32) + 48);
     |console|::Console::write_byte(((value % 10) as i32) + 48);
 }

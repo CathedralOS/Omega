@@ -89,7 +89,7 @@ invokes |console|::Console terminates?
         }
     }
     machine zero(solver: @mutable Solver) terminates? {
-        report(solver, 0, 0);
+        report(solver, 0 as + |numeric_policy|::Wrapping, 0);
         transition { _ -> scan(solver, 0) }
     }
     machine scan(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) terminates? {

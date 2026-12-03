@@ -80,7 +80,7 @@ public machine visit(plan: @|model|::Plan, tour: @mutable |model|::Tour, event: 
         }
     }
     machine unload_a(tour: @mutable |model|::Tour) -> bool {
-        travel(tour, 0);
+        travel(tour, 0 as + |numeric_policy|::Saturating);
         tour.dropped_a = true;
         tour.load = tour.load - 1;
         true
@@ -92,7 +92,7 @@ public machine visit(plan: @|model|::Plan, tour: @mutable |model|::Tour, event: 
         }
     }
     machine unload_b(tour: @mutable |model|::Tour) -> bool {
-        travel(tour, 0);
+        travel(tour, 0 as + |numeric_policy|::Saturating);
         tour.dropped_b = true;
         tour.load = tour.load - 1;
         true

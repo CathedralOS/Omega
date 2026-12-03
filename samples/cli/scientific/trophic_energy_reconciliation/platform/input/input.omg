@@ -10,13 +10,13 @@ blocks?
 crashes? Trap
 terminates?
 {
-    transition { _ -> blocks? scan(0, false, 0) }
+    transition { _ -> blocks? scan(0 as + |numeric_policy|::Saturating, false, 0) }
     machine scan(accumulated: i32 in |numeric_policy|::Saturating, seen: bool, digits: u64) -> i32 in |numeric_policy|::Saturating blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Eof -> finish(accumulated, seen),
             |console|::ByteRead::Byte { value } -> blocks? classify(accumulated, seen, digits, value),
-            _ -> (-1)
+            _ -> ((-1) as + |numeric_policy|::Saturating)
         }
     }
     machine classify(accumulated: i32 in |numeric_policy|::Saturating, seen: bool, digits: u64, byte: i32) -> i32 in |numeric_policy|::Saturating blocks? terminates? {
@@ -34,7 +34,7 @@ terminates?
     machine digit(accumulated: i32 in |numeric_policy|::Saturating, digits: u64, byte: i32) -> i32 in |numeric_policy|::Saturating blocks? terminates? {
         transition byte >= 48 && byte <= 57 && digits < 4 {
             true -> blocks? accumulate(accumulated, digits, byte),
-            false -> (-1)
+            false -> ((-1) as + |numeric_policy|::Saturating)
         }
     }
     machine accumulate(accumulated: i32 in |numeric_policy|::Saturating, digits: u64, byte: i32) -> i32 in |numeric_policy|::Saturating
@@ -42,11 +42,11 @@ terminates?
         let next: i32 in |numeric_policy|::Saturating = accumulated * 10 + (byte as + |numeric_policy|::Saturating) - 48;
         transition next <= 1000 {
             true -> blocks? scan(next, true, digits + 1),
-            false -> (-1)
+            false -> ((-1) as + |numeric_policy|::Saturating)
         }
     }
     machine finish(accumulated: i32 in |numeric_policy|::Saturating, seen: bool) -> i32 in |numeric_policy|::Saturating {
-        transition seen { true -> (accumulated), false -> (-1) }
+        transition seen { true -> (accumulated), false -> ((-1) as + |numeric_policy|::Saturating) }
     }
 }
 
