@@ -82,9 +82,32 @@ machine OmegaScalarCompiler::bounded_wide_bits(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     let bits: i32 = self.wide_bits(expression);
-    transition (bits > 31) && (self.prove_ceiling(source, state_index, before, expression, 2147483647) == 1) {
-        true -> return 31
-        _ -> return bits
+    transition bits <= 31 {
+        true -> narrow(0, bits)
+        _ -> small(bits)
+    }
+    machine small(bits: i32) {
+        transition self.prove_ceiling(source, state_index, before, expression, 2147483647) {
+            1 -> narrow(0, 31)
+            _ -> return bits
+        }
+    }
+    // The upper endpoint is already proved. At most five further interval
+    // checks tighten it to the narrowest bit count this checker establishes.
+    machine narrow(low: i32, high: i32) {
+        transition low < high { true -> probe(low, high, (low + high) / 2) _ -> return high }
+    }
+    machine probe(low: i32, high: i32, middle: i32) {
+        transition middle == 0 {
+            true -> check(low, high, middle, 0)
+            _ -> check(low, high, middle, omega_subword_ceiling(middle))
+        }
+    }
+    machine check(low: i32, high: i32, middle: i32, ceiling: i32) {
+        transition self.prove_ceiling(source, state_index, before, expression, ceiling) {
+            1 -> narrow(low, middle)
+            _ -> narrow(middle + 1, high)
+        }
     }
 }
 
