@@ -11658,7 +11658,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaPunctuationKind::Plus -> cast_domain_marker(OmegaCastKind::AddDomain)
             OmegaPunctuationKind::Minus -> cast_domain_marker(OmegaCastKind::RemoveDomain)
             OmegaPunctuationKind::LeftBracket -> begin_type_array()
-            OmegaPunctuationKind::At -> type_reference_or_recast()
+            OmegaPunctuationKind::At -> begin_type_reference()
             OmegaPunctuationKind::LeftParen -> begin_unit_type()
             OmegaPunctuationKind::Hash -> incomplete_root()
             _ -> type_missing_failure(
@@ -11679,20 +11679,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.cast_type_reference = 0;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(81) }
-    }
-
-    machine type_reference_or_recast() {
-        transition self.type_consumer {
-            OmegaTypeConsumer::Cast -> type_reference_cast_depth()
-            _ -> begin_type_reference()
-        }
-    }
-
-    machine type_reference_cast_depth() {
-        transition self.type_array_depth == 0 {
-            true -> incomplete_root()
-            _ -> begin_type_reference()
-        }
     }
 
     machine begin_unit_type() {

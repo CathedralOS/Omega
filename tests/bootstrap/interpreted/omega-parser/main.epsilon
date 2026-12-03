@@ -259,8 +259,7 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("machine p() { x = self { tag: 1 }; }");
     self.check_incomplete(23, 24);
 
-    self.parser.parse_view("machine p() { x = value as @u8; }");
-    self.check_incomplete(27, 28);
+    self.check_recast_target("machine p() { x = value as @u8; }");
 
     self.parser.parse_view("data Bound [copy] requires self.b > 0 requires self.b in Positive requires b <= (3 + 6) || false { b: u32; } data Plain { value: u32; } data Flag requires ready { ready: bool; }");
     self.check_requirement_owners();
@@ -2010,4 +2009,20 @@ machine Main::check_attached_name(@mutable self, source: @[u8], symbol: @[u8], f
     self.check_span(source, row.bound_operator, symbol);
     self.check_span(source, row.file_qualifier, file);
     self.check_span(source, self.parser.members[row.first_path_member], name);
+}
+
+machine Main::check_recast_target(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.cast_expression_count == 1;
+    let target: OmegaTypeReferenceSyntax =
+        self.parser.type_references[self.parser.cast_expressions[0].target_type];
+    transition target.kind {
+        OmegaTypeReferenceKind::Reference -> pointee(target)
+        _ -> self.console.exit_process(1)
+    }
+    machine pointee(target: OmegaTypeReferenceSyntax) {
+        assert target.payload1 == 0;
+        self.check_type_name(source, target.payload0, "u8");
+    }
 }

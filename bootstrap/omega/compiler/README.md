@@ -128,10 +128,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,559,397 bytes with SHA-256
-`d40151bed894453e43ceef6f6f78eec2615a84e71affce32c5e7b35c91c828cb`.
+The manifest materializes 1,562,224 bytes with SHA-256
+`37183e1ddf3365d1a6e82788632c37a94e5f09d123e8f419cde5d6f34b079e6d`.
 The manifest itself is 3,249 bytes, SHA-256
-`8c6040451613169fb109beb373007bad67646c016801f272e496df02dbb2f63c`;
+`878de582b05f72b651d0bc32a3c0e21c8c8e04203f211b787143bfa6e49e302e`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -669,6 +669,13 @@ the live length in two words. The caller retains the shared loan through
 argument evaluation. The storage test forwards the final two bytes of the
 construction input and reads the last byte through a nested call.
 [Shared slice checking](checking/shared_slices.epsilon) · [Alpha slice emission](alpha/shared_slices.epsilon)
+
+For a shared fixed-array parameter `block: @[T; N]`, `block as @[T]`
+yields a descriptor spanning the same `N` elements. An explicit borrow of an
+owned array place can form the same view. Both use the checked range's backing,
+element stride, loan and return provenance. The parser retains other reference
+cast targets for later checking. General layout reinterpretation and mutable
+slice results remain outside this construction profile.
 
 A shared incoming slice can also be narrowed with pure, checked `u64`
 endpoints. The compiler proves `start <= end <= source.length` for that exact

@@ -150,17 +150,7 @@ machine OmegaScalarCompiler::check_slice_range(
         }
     }
     machine available(collection: i32, lo: i32, hi: i32) {
-        transition self.retain_array_slice_loan(source, collection) {
-            1 -> retain(collection, lo, hi)
-            _ -> return 0
-        }
-    }
-    machine retain(collection: i32, lo: i32, hi: i32) {
-        self.slice_ranges[expression].collection = collection;
-        self.slice_ranges[expression].start = lo;
-        self.slice_ranges[expression].length = hi - lo;
-        self.value_kinds[expression] = OmegaCheckedValueKind::SharedSliceRange;
-        return 1;
+        return self.retain_fixed_slice(source, expression, collection, lo, hi);
     }
     machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
@@ -759,4 +749,76 @@ machine OmegaScalarCompiler::check_quoted_bytes(@mutable self, expression: i32, 
         return 1;
     }
     machine unsupported() { self.record_incomplete(4, self.parser.expressions[expression].payload0); return 0; }
+}
+
+// A full array view and a checked constant range share the same descriptor,
+// source loan and return provenance. Casting an owned array does not borrow it.
+machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
+    state: i32, before: i32, expression: i32, cast: OmegaCastExpressionSyntax, target: i32) -> i32 {
+    let operand: OmegaExpressionSyntax = self.parser.expressions[cast.value];
+    transition operand.kind {
+        OmegaExpressionKind::Borrow -> borrowed(operand)
+        OmegaExpressionKind::Path -> existing_reference()
+        _ -> unsupported()
+    }
+    machine borrowed(operand: OmegaExpressionSyntax) {
+        transition operand.payload1 == 0 {
+            true -> borrowed_place(operand.payload0)
+            _ -> unsupported()
+        }
+    }
+    machine borrowed_place(collection: i32) {
+        transition self.check_place(source, state, before, collection) {
+            1 -> array(collection, self.fixed_array_row(self.place_types[collection]))
+            _ -> return 0
+        }
+    }
+    machine existing_reference() {
+        transition self.check_index_base(source, state, before, cast.value) {
+            1 -> reference_root(self.place_roots[cast.value])
+            _ -> return 0
+        }
+    }
+    machine reference_root(slot: i32) {
+        transition (self.place_indirect[cast.value] == 1) && (slot >= 0) && (slot < 16384) &&
+            (omega_array_reference_row(self.parameter_types[slot]) >= 0) {
+            true -> array(cast.value, self.indexable_array_row(self.place_types[cast.value], 0))
+            _ -> other_operand()
+        }
+    }
+    machine other_operand() {
+        transition self.fixed_array_row(self.place_types[cast.value]) >= 0 { true -> invalid() _ -> unsupported() }
+    }
+    machine array(collection: i32, array: i32) {
+        transition array >= 0 {
+            true -> element(collection, array)
+            _ -> unsupported()
+        }
+    }
+    machine element(collection: i32, array: i32) {
+        transition self.array_element_kind(source, array) == omega_slice_element(target) {
+            true -> extent(collection, self.array_count(source, array))
+            _ -> unsupported()
+        }
+    }
+    machine extent(collection: i32, length: i32) {
+        transition length > 0 {
+            true -> return self.retain_fixed_slice(source, expression, collection, 0, length)
+            _ -> unsupported()
+        }
+    }
+    machine invalid() { self.record_reject(-1, 4, cast.start); return 0; }
+    machine unsupported() { self.record_incomplete(4, cast.start); return 0; }
+}
+
+machine OmegaScalarCompiler::retain_fixed_slice(@mutable self, source: @[u8],
+    expression: i32, collection: i32, lo: i32, hi: i32) -> i32 {
+    transition self.retain_array_slice_loan(source, collection) { 1 -> retain() _ -> return 0 }
+    machine retain() {
+        self.slice_ranges[expression].collection = collection;
+        self.slice_ranges[expression].start = lo;
+        self.slice_ranges[expression].length = hi - lo;
+        self.value_kinds[expression] = OmegaCheckedValueKind::SharedSliceRange;
+        return 1;
+    }
 }
