@@ -17,6 +17,7 @@ data OmegaCheckedValueKind {
     case ForwardedReference;
     case ExactAddition;
     case ExactWordArithmetic;
+    case ExactWideArithmetic;
     case TrappingArithmetic;
     case WrappingArithmetic;
     case NullaryCase;
@@ -2305,16 +2306,37 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine exact_operator(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
-        transition (expected == 64) && (self.allow_recursion == 1) {
-            true -> u64_checked_arith(row)
+        transition expected == 64 {
+            true -> wide_operator(row)
             _ -> exact_operator_strict(row, left, right)
         }
     }
-    machine u64_checked_arith(row: OmegaBinaryExpressionSyntax) {
+    machine wide_operator(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> wide_operands(row)
+            OmegaBinaryOperatorKind::Multiply -> wide_operands(row)
+            OmegaBinaryOperatorKind::Subtract -> subtract_operands(row)
+            _ -> constant()
+        }
+    }
+    machine wide_operands(row: OmegaBinaryExpressionSyntax) {
         transition (self.check_value(source, owner, state_index, before, row.left, 64) == 1) &&
             (self.check_value(source, owner, state_index, before, row.right, 64) == 1) {
-            true -> retain(OmegaCheckedValueKind::ExactWordArithmetic, self.parser.expressions[expression].payload0)
+            true -> check_wide(row)
             _ -> return 0
+        }
+    }
+    machine check_wide(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> wide_sum(row)
+            _ -> return self.check_exact_wide(source, state_index, before, expression, row)
+        }
+    }
+    machine wide_sum(row: OmegaBinaryExpressionSyntax) {
+        transition (self.interval_literal(row.right) == 1) &&
+            (self.formal_successor_bound(source, state_index, before, row.left) == 1) {
+            true -> retain(OmegaCheckedValueKind::ExactAddition, self.parser.expressions[expression].payload0)
+            _ -> return self.check_exact_wide(source, state_index, before, expression, row)
         }
     }
     machine exact_operator_strict(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
@@ -3320,6 +3342,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::SharedByteRead -> return self.emit_shared_byte_read(expression)
         OmegaCheckedValueKind::LowBits -> return self.emit_low_bits(expression)
         OmegaCheckedValueKind::ExactSubtraction -> word(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::ExactWideArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::WrappingArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::ExactAddition -> addition(self.parser.binary_expressions[self.value_payloads[expression]])
