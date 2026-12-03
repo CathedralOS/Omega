@@ -1139,14 +1139,27 @@ public const SIMD_PK_VPCMPEQB: u64                    = 56; // 0xFF where left[i
 public const SIMD_PK_VPCMPGTB: u64                    = 57; // 0xFF where (left[i] as i8) > (right[i] as i8), else 0x00
 public const SIMD_PK_VPAND_U8X16: u64                 = 58; // bitwise AND across 16 packed byte lanes
 public const SIMD_PK_VPMOVMSKB: u64                   = 59; // extract bit 7 of each of 16 bytes into u32 bits 0..15
+// Packed u32x4 logical/shift/load/unpack sub-ops (SHA-256 4-way SIMD):
+public const SIMD_PK_VPSLLD: u64                      = 60;
+public const SIMD_PK_VPSRLD: u64                      = 61;
+public const SIMD_PK_VPAND_U32X4: u64                 = 62;
+public const SIMD_PK_VPANDN_U32X4: u64                = 63;
+public const SIMD_PK_VPXOR_U32X4: u64                 = 64;
+public const SIMD_PK_VPOR_U32X4: u64                  = 65;
+public const SIMD_PK_VLOAD_LE_U32X4: u64              = 66;
+public const SIMD_PK_VPUNPCKLDQ_U32X4: u64            = 67;
+public const SIMD_PK_VPUNPCKHDQ_U32X4: u64            = 68;
+public const SIMD_PK_VPUNPCKLQDQ_U32X4: u64           = 69;
+public const SIMD_PK_VPUNPCKHQDQ_U32X4: u64           = 70;
 
 // Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary, 5 = binary+shift, 0 = invalid.
 public machine simd_pk_shape(pk: u64) -> u64 terminates? {
     transition pk {
         8 -> 1, 16 -> 1, 17 -> 1, 28 -> 1, 29 -> 1, 30 -> 1, 31 -> 1, 32 -> 1, 42 -> 1, 44 -> 1, 45 -> 1,
-        46 -> 1, 47 -> 1, 48 -> 1, 49 -> 1, 50 -> 1, 59 -> 1,
+        46 -> 1, 47 -> 1, 48 -> 1, 49 -> 1, 50 -> 1, 59 -> 1, 66 -> 1,
         56 -> 2, 57 -> 2, 58 -> 2,
-        15 -> 3, 21 -> 3, 43 -> 3,
+        62 -> 2, 63 -> 2, 64 -> 2, 65 -> 2, 67 -> 2, 68 -> 2, 69 -> 2, 70 -> 2,
+        15 -> 3, 21 -> 3, 43 -> 3, 60 -> 3, 61 -> 3,
         40 -> 4, 53 -> 4, 54 -> 4,
         55 -> 5,
         _ -> match pk >= 1 && pk <= 45 { true -> 2, _ -> 0 }
