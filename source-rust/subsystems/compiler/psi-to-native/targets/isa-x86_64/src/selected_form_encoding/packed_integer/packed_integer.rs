@@ -657,23 +657,47 @@ fn spec(
                 operands,
                 3,
             )?;
-            let mut instructions = vec![
-                Insn::LoadUnaligned {
-                    destination_xmm: 0,
-                    base: left,
-                },
-                Insn::LoadUnaligned {
-                    destination_xmm: 1,
-                    base: right,
-                },
-            ];
-            instructions.extend(signed_word_distance(0, 1, 0, 2));
-            instructions.push(Insn::StoreUnaligned {
-                base: dst,
-                source_xmm: 0,
-            });
             Ok(mem_spec(
-                instructions,
+                vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: left,
+                    },
+                    Insn::LoadUnaligned {
+                        destination_xmm: 1,
+                        base: right,
+                    },
+                    // Keep the memory form on SSE2. XMM2 starts as a copy
+                    // of the left input so it can hold twice the minimum.
+                    Insn::XorPacked {
+                        destination_xmm: 2,
+                        source_xmm: 2,
+                    },
+                    Insn::BitwiseOrPacked {
+                        destination_xmm: 2,
+                        source_xmm: 0,
+                    },
+                    Insn::MinWordsSigned {
+                        destination_xmm: 2,
+                        source_xmm: 1,
+                    },
+                    Insn::AddWords {
+                        destination_xmm: 2,
+                        source_xmm: 2,
+                    },
+                    Insn::AddWords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                    Insn::SubWords {
+                        destination_xmm: 0,
+                        source_xmm: 2,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
                 operands,
                 &["xmm0", "xmm1", "xmm2"],
                 BINARY_MEM,
