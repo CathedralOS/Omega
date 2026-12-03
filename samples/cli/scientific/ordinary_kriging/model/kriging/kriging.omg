@@ -81,7 +81,7 @@ terminates by row -> |nat|::Nat::IncreasingTo(8) {
 }
 machine training_columns(problem: @mutable Problem, row: u64, column: u64) requires row < 8
 terminates by column -> |nat|::Nat::IncreasingTo(8) {
-        transition column < problem.count && column < 8 { true -> cell(problem, row, column), false -> done() }
+    transition column < problem.count && column < 8 { true -> cell(problem, row, column), false -> done() }
     machine cell(problem: @mutable Problem, row: u64, column: u64) requires row < 8, column < 8
     terminates by column -> |nat|::Nat::IncreasingTo(8) {
         let value: f64 = kernel(problem.x[row], problem.y[row], problem.x[column], problem.y[column], problem.range);
@@ -112,7 +112,7 @@ terminates by row -> |nat|::Nat::IncreasingTo(9) {
 }
 machine assemble_columns(problem: @mutable Problem, row: u64, column: u64) requires row < 9, problem.count <= 8
 terminates by column -> |nat|::Nat::IncreasingTo(9) {
-        transition column <= problem.count && column < 9 { true -> select(problem, row, column), false -> rhs(problem, row) }
+    transition column <= problem.count && column < 9 { true -> select(problem, row, column), false -> rhs(problem, row) }
     machine select(problem: @mutable Problem, row: u64, column: u64) requires row < 9, column < 9, problem.count <= 8
     terminates by column -> |nat|::Nat::IncreasingTo(9) {
         transition {
@@ -252,24 +252,24 @@ terminates by row -> |nat|::Nat::IncreasingTo(8) {
     transition row < problem.count && row < 8 { true -> compute(problem, query, row, multiplier), false -> done() }
     machine compute(problem: @mutable Problem, query: u64, row: u64, multiplier: f64) requires query < 8, row < 8
     terminates by row -> |nat|::Nat::IncreasingTo(8) {
-        residual_columns(problem, query, row, 0, multiplier, multiplier, magnitude(multiplier));
+        residual_columns(problem, query, row, 0, multiplier, magnitude(multiplier));
         transition { _ -> residual_rows(problem, query, row + 1, multiplier) }
     }
     machine done() { }
 }
-machine residual_columns(problem: @mutable Problem, query: u64, row: u64, column: u64, multiplier: f64, value: f64, scale: f64) requires query < 8, row < 8
+machine residual_columns(problem: @mutable Problem, query: u64, row: u64, column: u64, value: f64, scale: f64) requires query < 8, row < 8
 terminates by column -> |nat|::Nat::IncreasingTo(8) {
-    transition column < problem.count && column < 8 { true -> add(problem, query, row, column, multiplier, value, scale), false -> store(problem, query, row, multiplier, value, scale) }
-    machine add(problem: @mutable Problem, query: u64, row: u64, column: u64, multiplier: f64, value: f64, scale: f64) requires query < 8, row < 8, column < 8
+    transition column < problem.count && column < 8 { true -> add(problem, query, row, column, value, scale), false -> store(problem, query, row, value, scale) }
+    machine add(problem: @mutable Problem, query: u64, row: u64, column: u64, value: f64, scale: f64) requires query < 8, row < 8, column < 8
     terminates by column -> |nat|::Nat::IncreasingTo(8) {
         let term: f64 = problem.covariance[row * 8 + column] * problem.weights[query * 8 + column];
-        transition { _ -> residual_columns(problem, query, row, column + 1, multiplier, value + term, scale + magnitude(term)) }
+        transition { _ -> residual_columns(problem, query, row, column + 1, value + term, scale + magnitude(term)) }
     }
-    machine store(problem: @mutable Problem, query: u64, row: u64, multiplier: f64, value: f64, scale: f64) requires query < 8, row < 8 {
+    machine store(problem: @mutable Problem, query: u64, row: u64, value: f64, scale: f64) requires query < 8, row < 8 {
         let residual: f64 = magnitude(value - problem.cross[row]) / (1.0 + scale + magnitude(problem.cross[row]));
-        transition residual > problem.system_residuals[query] { true -> replace(problem, query, row, multiplier, residual), false -> done() }
+        transition residual > problem.system_residuals[query] { true -> replace(problem, query, residual), false -> done() }
     }
-    machine replace(problem: @mutable Problem, query: u64, row: u64, multiplier: f64, residual: f64) requires query < 8 {
+    machine replace(problem: @mutable Problem, query: u64, residual: f64) requires query < 8 {
         problem.system_residuals[query] = residual; transition { _ -> done() }
     }
     machine done() { }
