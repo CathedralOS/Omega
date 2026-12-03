@@ -21,7 +21,6 @@ pub(super) struct FunctionFlow {
     edge_targets: Vec<u32>,
     edge_sub_offsets: Vec<u32>,
     edge_subs: Vec<(VirtualRegisterId, VirtualRegisterId)>,
-    pub(super) can_use_unit_masks: bool,
     valid_register_bits: Vec<u64>,
 }
 
@@ -348,7 +347,6 @@ impl FunctionFlow {
             edge_targets,
             edge_sub_offsets,
             edge_subs,
-            can_use_unit_masks,
             valid_register_bits,
         };
         if !include_virtual

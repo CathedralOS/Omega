@@ -263,9 +263,7 @@ pub(crate) fn infer(
                     publications.extend(proposals);
                 }
             }
-            for proposal in publications {
-                scope.summarize(proposal)?;
-            }
+            scope.summarize_batch(publications)?;
         }
     } else {
         let mut remaining = machines.into_iter().peekable();
@@ -316,9 +314,7 @@ pub(crate) fn infer(
             if let Ok(analyses) = analyses {
                 scope.put_reusable_analyses(analyses.into_reusable());
             }
-            for proposal in publications {
-                scope.summarize(proposal)?;
-            }
+            scope.summarize_batch(publications)?;
         }
     }
     if !only_changed {
