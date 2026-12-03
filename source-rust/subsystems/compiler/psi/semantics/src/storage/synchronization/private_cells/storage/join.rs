@@ -44,8 +44,7 @@ impl<'a> Arrivals<'a> {
         contents.join_with(
             &self.right.get(right),
             &mut Location::join,
-            &self.left.conditions,
-            &self.right.conditions,
+            Some((self.left, self.right)),
         );
         self.selections.push(Selection {
             left: left.clone(),
@@ -57,12 +56,11 @@ impl<'a> Arrivals<'a> {
     }
 
     pub(in super::super) fn value(&mut self, left: &mut Stored, right: &Stored) {
-        let (left_facts, right_facts) = (&*self.left.conditions, &*self.right.conditions);
+        let arrivals = (self.left, self.right);
         left.join_with(
             right,
             &mut |left, right| self.place(left, right),
-            left_facts,
-            right_facts,
+            Some(arrivals),
         );
     }
 

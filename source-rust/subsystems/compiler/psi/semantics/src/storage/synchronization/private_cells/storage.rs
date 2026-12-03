@@ -101,8 +101,7 @@ impl Storage {
     pub(super) fn unsigned_extent(
         &self,
         scalar_type: semantic_vocabulary::ScalarType,
-        min: u64,
-        max: u64,
+        views: &Views,
     ) -> Option<super::super::progress::ScalarFact> {
         use super::super::progress::ScalarFact;
         if !matches!(scalar_type, semantic_vocabulary::ScalarType::Integer(ty)
@@ -110,6 +109,7 @@ impl Storage {
         {
             return None;
         }
+        let (min, max) = views.lengths();
         if min == max {
             return ScalarFact::from_integer(
                 scalar_type,
@@ -117,7 +117,9 @@ impl Storage {
             );
         }
         Some(ScalarFact::BoundedUnsigned {
-            occurrence: self.fresh_identity(),
+            occurrence: views
+                .length_identity()
+                .unwrap_or_else(|| self.fresh_identity()),
             scalar_type,
             min,
             max,

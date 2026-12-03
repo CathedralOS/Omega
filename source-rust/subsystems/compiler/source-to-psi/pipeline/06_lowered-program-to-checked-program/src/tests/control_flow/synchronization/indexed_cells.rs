@@ -245,3 +245,29 @@ fn a_wait_observes_the_bounds_of_a_stored_slice_length() {
     execute_with_input(&source, 1);
     expect_unproved_progress(&source.replace(r#""ab""#, r#""a""#));
 }
+
+#[test]
+fn reading_an_immutable_slice_twice_preserves_its_length() {
+    let source = format!(
+        r#"{AWAIT_CHANGE}
+        machine length(text: @[u8]) -> u64 {{ text.length }}
+        machine build_entry(choice: u32) terminates? {{
+            let first: @[u8] = match choice == 0 {{ true -> "ab", false -> "cde" }};
+            let second: @[u8] = first;
+            let mutable signal: Signal;
+            signal.word.store(1, Publish);
+            match length(first) == length(second) {{
+                true -> {{ signal.word.store(0, Publish); }},
+                false -> {{}},
+            }};
+            await_change(@signal);
+        }}"#
+    );
+    execute_with_input(&source, 0);
+    execute_with_input(&source, 1);
+    let independent = source.replace(
+        "let second: @[u8] = first;",
+        r#"let second: @[u8] = match choice == 1 { true -> "ab", false -> "cde" };"#,
+    );
+    expect_unproved_progress(&independent);
+}
