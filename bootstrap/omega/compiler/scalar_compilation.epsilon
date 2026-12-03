@@ -2756,6 +2756,18 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine carrier_cast(row: OmegaCastExpressionSyntax, target: i32) {
+        transition omega_slice_element(target) > 0 {
+            true -> slice_cast(row, target)
+            _ -> integer_cast(row, target)
+        }
+    }
+    machine slice_cast(row: OmegaCastExpressionSyntax, target: i32) {
+        transition target == expected {
+            true -> return self.check_array_view_cast(source, state_index, before, expression, row, target)
+            _ -> rejected(row.start)
+        }
+    }
+    machine integer_cast(row: OmegaCastExpressionSyntax, target: i32) {
         transition (omega_unsigned_width(target) > 0) || (target == 33) {
             true -> carrier_result(row, target)
             _ -> unsupported(row.start)
