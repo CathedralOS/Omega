@@ -62,7 +62,9 @@ pub(super) fn substitute_binding(
 ) -> Option<LockBinding> {
     let resolve = |target: &LockResource| match target {
         LockResource::Formal(subject) => substitute_in_bindings(subject, caller_actuals),
-        local @ LockResource::Local { .. } => Some(LockTargets::One(local.clone())),
+        LockResource::Local { .. } | LockResource::ProviderResult { .. } => {
+            Some(LockTargets::One(target.clone()))
+        }
     };
     Some(match binding {
         LockBinding::Resource(targets) => LockBinding::Resource(targets.remap(resolve)?),

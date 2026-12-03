@@ -1057,7 +1057,40 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             Some(SelectedCall::ImportedEffects(_, None)) => {
                 // Imported NormalEffects without lock-order or protocol events.
             }
-            Some(SelectedCall::PendingProvider) => {}
+            Some(SelectedCall::PendingProvider) => {
+                // Only declared result borrows depend on the future selection.
+                // The lifetime group identifies the field but cannot name its backing lock.
+                if let TargetMachineCallable::Boundary(slot) = call.callee
+                    && let Some(result) = op.result.structural()
+                    && let Some(row) = self.module.boundary_machine(slot)
+                    && row
+                        .declaration
+                        .as_ref()
+                        .is_some_and(|decl| decl.execution == CheckedBoundaryExecution::Provider)
+                    && let Some(groups) = &row.result_lifetimes
+                {
+                    let fields = groups
+                        .iter()
+                        .filter(|group| !group.inputs.is_empty())
+                        .flat_map(|group| &group.results)
+                        .map(|field| {
+                            let subject = LockResource::ProviderResult {
+                                machine: machine.id,
+                                operation: op.id,
+                                path: field.clone(),
+                            };
+                            (field.clone(), LockTargets::One(subject))
+                        })
+                        .collect();
+                    places.insert(
+                        result.place,
+                        LockBinding::Record {
+                            fields,
+                            guard: None,
+                        },
+                    );
+                }
+            }
             Some(SelectedCall::UnresolvedImport) | None => {
                 if !held.is_empty() {
                     // Ignore inert boundary calls that cannot touch any lock.

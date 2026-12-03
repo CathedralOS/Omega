@@ -80,6 +80,13 @@ impl LockSubject {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LockResource {
     Formal(LockSubject),
+    /// Before provider installation a returned reference has a symbolic subject.
+    /// Composition checks the same operations again with the selected body's origins.
+    ProviderResult {
+        machine: MachineId,
+        operation: OperationId,
+        path: Vec<StructuralPathSegment>,
+    },
     Local {
         allocation: usize,
         path: Vec<StructuralPathSegment>,
@@ -106,23 +113,20 @@ impl LockResource {
         }) {
             return None;
         }
-        Some(match self {
-            Self::Formal(subject) => Self::Formal(subject.extended(suffix)?),
-            Self::Local { allocation, path } => {
-                let mut extended = path.clone();
-                extended.extend_from_slice(suffix);
-                Self::Local {
-                    allocation: *allocation,
-                    path: extended,
-                }
+        let mut extended = self.clone();
+        match &mut extended {
+            Self::Formal(subject) => subject.path.extend_from_slice(suffix),
+            Self::Local { path, .. } | Self::ProviderResult { path, .. } => {
+                path.extend_from_slice(suffix);
             }
-        })
+        }
+        Some(extended)
     }
 
     pub(super) fn as_formal(&self) -> Option<&LockSubject> {
         match self {
             Self::Formal(subject) => Some(subject),
-            Self::Local { .. } => None,
+            Self::Local { .. } | Self::ProviderResult { .. } => None,
         }
     }
 }
