@@ -5,6 +5,7 @@ data OmegaGuardGoal {
     case IndexedCeiling(expression: i32, maximum: i32);
     case WordCeiling(root: i32, offset: i32, low: i32, high: i32);
     case SumCeiling(left: i32, right: i32, maximum: i32);
+    case FieldOrder(left: i32, root: i32, offset: i32, field: i32, strictness: i32);
     case SumWithinCarrier(left: i32, right: i32, width: i32);
 }
 
@@ -112,6 +113,9 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
             return (self.guard_place(subject, root, offset) == 1) && (self.literal_below_ceiling(other, low, high, strict) == 1)
         OmegaGuardGoal::SumCeiling{left, right, maximum} ->
             return self.guard_sum_ceiling(left, right, maximum, subject, other, strict)
+        OmegaGuardGoal::FieldOrder{left, root, offset, field, strictness} ->
+            return (strict >= strictness) && (self.guard_scalar_field(subject, left, 0, -1) == 1) &&
+                (self.guard_scalar_field(other, root, offset, field) == 1)
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             return self.prove_sum_from_difference(left, right, width, subject, other)
     }

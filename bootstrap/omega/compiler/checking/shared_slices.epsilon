@@ -511,7 +511,7 @@ machine OmegaScalarCompiler::parameter_order(
         }
     }
     machine identity(index: i32, row: OmegaEntryBound, evidence: i32) {
-        transition (evidence >= strict) && (row.root == left) && (row.right == right) && (row.right_offset == offset) {
+        transition (row.right_field < 0) && (evidence >= strict) && (row.root == left) && (row.right == right) && (row.right_offset == offset) {
             true -> return 1
             _ -> bound(index + 1)
         }
@@ -592,7 +592,7 @@ machine OmegaScalarCompiler::formal_successor_bound(
     machine pair(index: i32, cursor: i32, row: OmegaEntryBound) {
         // A u32 index can equal u32::MAX while its widened value is
         // below a larger slice's u64 length. Its u32 successor can overflow.
-        transition (row.root == index) && ((row.right_offset != 8) ||
+        transition (row.root == index) && ((row.right_field >= 0) || (row.right_offset != 8) ||
             (omega_integer_policy_carrier(self.parameter_types[index]) == 64)) &&
             (self.preserve_entry_place(state_index, before, row.right, row.right_offset) == 1) {
             true -> return 1
