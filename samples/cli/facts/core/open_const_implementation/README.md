@@ -17,7 +17,7 @@ and [another target body](target_body/main.omg). Each has `invalid/main.omg`
 beside it. Every twin changes only the construct's nested `Selected<Base + 4>`
 to `Selected<Base + 3>`; the required minimum, construct guarantee, and consuming
 subtraction remain unchanged. The [root](main.omg) retains its original source.
-Each positive binds all four hosted `ProgramEntry` targets and expects exit 0.
+Each positive binds all six hosted `ProgramEntry` targets and expects exit 0.
 
 The [field place](field/main.omg) surrounds the carried value with nonzero
 neighbor canaries and checks both neighbors after projection. The

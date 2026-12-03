@@ -23,8 +23,8 @@ must refuse because the u64 result's other four bytes have no placement.
 ## Canonical transport row
 
 Every positive below, including the root, declares `Expected exit: 0` and binds
-`ProgramEntry` for `windows_x86_64`, `linux_x86_64`, `macos_arm64` and
-`linux_arm64`.
+`ProgramEntry` for all six hosted targets. On Windows ARM64 the scalar result uses register
+`x0` through `AapcsValuePlan`.
 
 | Place | Positive | Width-4 reject twin |
 | --- | --- | --- |
@@ -45,9 +45,8 @@ The gate compares native and Psi observations for positive programs and
 checks each negative against its authored diagnostic.
 The nine width-4 placement twins must report
 `calling policy accepted an invalid plan: value 0 placement does not cover every source byte`.
-Four entry bindings establish authored target coverage, not native execution on
-unavailable hosts. Target compile observations and matching-host execution are
-recorded separately.
+The six entry bindings select the application entry on each target. Run the
+native executable on its matching host to verify its result.
 
 ## Linux x86-64 qualification
 
