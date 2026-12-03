@@ -1,7 +1,7 @@
 //! Resolve private scalar accesses to the allocation and element they observe. A
 //! byte field, a typed slice, and a direct array projection can select the same home.
 use super::{Bindings, Location, ScalarFact, Storage, Stored, field_location};
-use semantic_vocabulary::{IntegerValue, ValueId};
+use semantic_vocabulary::ValueId;
 use terminal_psi::{Operation, OperationKind, StructuralPathSegment};
 
 pub(super) enum Access {
@@ -131,13 +131,11 @@ impl Access {
             Self::Length(location) => {
                 let result = op.result.scalar()?;
                 if let Some(location) = location
-                    && let Stored::View { start, end, .. } = memory.get(&location)
+                    && let Stored::View(views) = memory.get(&location)
                 {
-                    let value = IntegerValue::Unsigned((end - start).into());
-                    bindings.values.insert(
-                        result.id,
-                        ScalarFact::from_integer(result.scalar_type, value)?,
-                    );
+                    let (min, max) = views.lengths();
+                    let length = memory.unsigned_extent(result.scalar_type, min, max)?;
+                    bindings.values.insert(result.id, length);
                 }
             }
         }

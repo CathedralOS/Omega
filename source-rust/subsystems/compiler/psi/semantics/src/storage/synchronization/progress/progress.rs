@@ -106,6 +106,14 @@ impl std::fmt::Display for PrivateWaitFailure {
 pub(super) enum ScalarFact {
     Literal(Scalar),
     EntryInput(ValueDeclaration),
+    /// The actual value is fixed for this observation. Two independent
+    /// observations with equal bounds can still produce different numbers.
+    BoundedUnsigned {
+        occurrence: usize,
+        scalar_type: ScalarType,
+        min: u64,
+        max: u64,
+    },
     /// One value returned to this activation. Distinct calls may return different bits.
     Observation {
         occurrence: usize,
@@ -142,7 +150,7 @@ impl ScalarFact {
     pub(super) fn literal(self) -> Option<Scalar> {
         match self {
             Self::Literal(value) => Some(value),
-            Self::EntryInput(_) | Self::Observation { .. } => None,
+            Self::EntryInput(_) | Self::Observation { .. } | Self::BoundedUnsigned { .. } => None,
         }
     }
 
@@ -150,7 +158,9 @@ impl ScalarFact {
         match self {
             Self::Literal(value) => value.scalar_type(),
             Self::EntryInput(input) => input.scalar_type,
-            Self::Observation { scalar_type, .. } => scalar_type,
+            Self::Observation { scalar_type, .. } | Self::BoundedUnsigned { scalar_type, .. } => {
+                scalar_type
+            }
         }
     }
 
@@ -172,6 +182,17 @@ impl ScalarFact {
                 value: IntegerValue::Signed(raw),
                 ..
             } => u64::try_from(raw).ok(),
+            _ => None,
+        }
+    }
+
+    fn unsigned_bounds(self) -> Option<(u128, u128)> {
+        match self {
+            Self::BoundedUnsigned { min, max, .. } => Some((min.into(), max.into())),
+            Self::Literal(Scalar::Integer {
+                value: IntegerValue::Unsigned(n),
+                ..
+            }) => Some((n, n)),
             _ => None,
         }
     }

@@ -187,6 +187,11 @@ fn a_private_wait_can_be_released_by_a_known_literal_byte() {
     execute_with_input(&branches, 0);
     execute_with_input(&branches, 1);
     reject_deadlock(&branches.replace("98u8", "99u8"));
+    let lengths = branches.replace(r#""cb""#, r#""cbz""#);
+    execute_with_input(&lengths, 0);
+    execute_with_input(&lengths, 1);
+    expect_unproved_progress(&lengths.replace("> 1u64", "== 2u64"));
+    expect_unproved_progress(&lengths.replace(r#""cbz""#, r#""caz""#));
 }
 
 #[test]

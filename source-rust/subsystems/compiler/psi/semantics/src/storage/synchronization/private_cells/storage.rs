@@ -4,9 +4,11 @@
 mod contents;
 mod join;
 mod location;
+mod views;
 pub(super) use join::Arrivals;
 use location::Allocation;
 pub(super) use location::Location;
+pub(super) use views::Views;
 
 use super::super::facts::BranchFacts;
 use crate::synchronization::progress::condition::Assumption;
@@ -96,6 +98,32 @@ impl Storage {
         }
     }
 
+    pub(super) fn unsigned_extent(
+        &self,
+        scalar_type: semantic_vocabulary::ScalarType,
+        min: u64,
+        max: u64,
+    ) -> Option<super::super::progress::ScalarFact> {
+        use super::super::progress::ScalarFact;
+        if !matches!(scalar_type, semantic_vocabulary::ScalarType::Integer(ty)
+            if ty.sign() == semantic_vocabulary::IntegerSign::Unsigned && ty.bits() == Some(64))
+        {
+            return None;
+        }
+        if min == max {
+            return ScalarFact::from_integer(
+                scalar_type,
+                semantic_vocabulary::IntegerValue::Unsigned(min.into()),
+            );
+        }
+        Some(ScalarFact::BoundedUnsigned {
+            occurrence: self.fresh_identity(),
+            scalar_type,
+            min,
+            max,
+        })
+    }
+
     fn fresh_identity(&self) -> usize {
         let id = self.next_identity.get();
         self.next_identity.set(id + 1);
@@ -172,13 +200,8 @@ impl Storage {
         for (i, segment) in path.iter().enumerate() {
             if let Segment::RuntimeIndex { index, .. } = segment {
                 let operand = bindings.values.get(index).copied();
-                location = if let Stored::View {
-                    backing,
-                    start,
-                    end,
-                } = self.get(&location)
-                {
-                    Self::index_in(backing, operand, start..end)?
+                location = if let Stored::View(views) = self.get(&location) {
+                    views.element(operand)?
                 } else {
                     let root_type = bindings.machine.structural_place_type(root)?;
                     let extent =
@@ -198,15 +221,10 @@ impl Storage {
         index: Option<super::super::progress::ScalarFact>,
         path: &[Segment],
     ) -> Option<Location> {
-        let Stored::View {
-            backing,
-            start,
-            end,
-        } = self.get(view)
-        else {
+        let Stored::View(views) = self.get(view) else {
             return None;
         };
-        self.project(Self::index_in(backing, index, start..end)?, path)
+        self.project(views.element(index)?, path)
     }
 
     pub(super) fn index(
@@ -255,18 +273,8 @@ impl Storage {
             match segment {
                 Segment::Field(_) => location.path.push(segment.clone()),
                 Segment::FixedIndex(index) => {
-                    if let Stored::View {
-                        backing,
-                        start,
-                        end,
-                    } = self.get(&location)
-                    {
-                        let physical = start.checked_add(*index)?;
-                        if physical >= end {
-                            return None;
-                        }
-                        location = backing;
-                        location.path.push(Segment::FixedIndex(physical));
+                    if let Stored::View(views) = self.get(&location) {
+                        location = views.fixed_element(*index)?;
                     } else {
                         location.path.push(segment.clone());
                     }
