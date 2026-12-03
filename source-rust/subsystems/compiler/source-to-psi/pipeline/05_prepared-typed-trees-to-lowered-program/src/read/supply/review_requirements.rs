@@ -94,10 +94,10 @@ impl Program<'_> {
                     self.typed, source,
                 ))
             || (!source.native_callback_parameters.is_empty() && !owner.is_boundary)
-            || source.is_default
+            || (source.is_default && owner.is_boundary)
         {
             return Err(
-                "public requirement review needs its complete parent lifetime, conformance, default, or callback contract"
+                "public requirement review needs its complete parent lifetime, conformance, boundary default, or callback contract"
                     .to_owned(),
             );
         }
@@ -185,15 +185,31 @@ impl Program<'_> {
         // Some headers publish reference groups during lowering.
         // Byte views can have declared lifetimes even when that
         // publication has no ordinary reference to record.
+        //
+        // A frontier can stay unresolved because the result is a template,
+        // such as `forward(value: Value) -> Value`. Returned borrows name only
+        // place parameters, so with none the record is the same for every
+        // instantiation; each closed use still forms its own frontier.
         let groups = if let Some(groups) = published_groups {
             groups.clone()
         } else {
-            self.declared_result_lifetimes(
+            match self.declared_result_lifetimes(
                 machine.unwrap_or(context),
                 signature,
                 &module.types.structural_types,
-            )?
-            .ok_or("public requirement result has an unresolved lifetime frontier")?
+            )? {
+                Some(groups) => groups,
+                None if (0..signature.parameters.len())
+                    .all(|position| !signature.is_place(position)) =>
+                {
+                    Vec::new()
+                }
+                None => {
+                    return Err(
+                        "public requirement result has an unresolved lifetime frontier".to_owned(),
+                    );
+                }
+            }
         };
         let mut returned_parameters = Vec::new();
         for group in groups {
