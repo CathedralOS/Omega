@@ -77,6 +77,27 @@ impl Copies {
             .iter()
             .filter_map(|member| self.member_classes.get(member).copied())
             .collect::<BTreeSet<_>>();
+        // Disjoint classes sort by their first member. Appending a class or
+        // extending one in place leaves every existing member's index valid.
+        let index = affected.first().copied().unwrap_or(self.classes.len());
+        if affected.len() <= 1
+            && self.classes[..index]
+                .last()
+                .is_none_or(|previous| previous.first() < members.first())
+        {
+            if index == self.classes.len() {
+                self.classes.push(BTreeSet::new());
+            }
+            for member in members {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    self.member_classes.entry(member)
+                {
+                    self.classes[index].insert(entry.key().clone());
+                    entry.insert(index);
+                }
+            }
+            return (self.member_classes.len() <= limit).then_some(());
+        }
         let mut classes = Vec::with_capacity(self.classes.len() + 1);
         for (index, existing) in std::mem::take(&mut self.classes).into_iter().enumerate() {
             if affected.contains(&index) {
@@ -516,4 +537,35 @@ pub(crate) fn overwrites_tag(write: &DescriptorLocation, subject: &DescriptorLoc
         return false;
     }
     overlaps(write, subject)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn locations(places: &[u64]) -> BTreeSet<DescriptorLocation> {
+        places
+            .iter()
+            .map(|place| DescriptorLocation::whole(PlaceId::new(*place).unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn copy_groups_agree_after_extensions_reordering_and_merges() {
+        let mut copies = Copies::default();
+        for group in [&[3, 6], &[8, 9], &[7, 8], &[1, 9], &[2, 10], &[3, 7]] {
+            copies.insert_class(locations(group), 8).unwrap();
+        }
+
+        let mut expected = Copies::default();
+        for group in [&[1, 3, 6, 7, 8, 9][..], &[2, 10]] {
+            let members = locations(group);
+            expected.insert_class(members.clone(), 8).unwrap();
+            for subject in &members {
+                assert_eq!(copies.equivalents(subject, 8).unwrap(), members);
+            }
+        }
+        assert!(copies == expected);
+        assert!(copies.insert_class(locations(&[11, 12]), 8).is_none());
+    }
 }
