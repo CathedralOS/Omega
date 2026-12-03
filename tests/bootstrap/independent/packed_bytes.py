@@ -34,6 +34,10 @@ PROGRAMS = (
     ('movemask-high-bits', f"""machine main()->u8 {{
          let bytes:[u8;16] = {array(MIXED)}; let mutable mask:[u32;1];
          asm {{ vpmovmskb mask, bytes }} match mask[0] == {MIXED_MASK}u32 {{true -> 42, _ -> 7}} }}""", 42),
+    ('default-array-elements', '''machine main()->u8 {
+         let mutable flags:[bool;3]; let mutable words:[i32;2]; let mutable bytes:[u8;9];
+         match !flags[2] && words[1] == 0i32 && bytes[8] == 0u8 {true -> 42, _ -> 7}
+     }''', 42),
     ('record-places', f"""data Buffer {{ exact:[u8;16]; saved:u32; mask:[u32;1]; }}
         machine main()->u8 {{ let mutable buf:Buffer; buf.saved = 99; buf.exact = {array(MIXED)};
         asm {{ vpmovmskb buf.mask, buf.exact }}

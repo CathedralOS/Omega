@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,394,429 bytes with SHA-256
-`e8153d9dd8a2b5fd212ba4cf2fe7553d7d133e9b7f975a35d79def62f2efd41c`.
+The manifest materializes 1,394,769 bytes with SHA-256
+`42d1a99665683584c5cf9a28298c9b97d096bfdd7064cb4fbc2b9deaa88ad8af`.
 The manifest itself is 3,249 bytes, SHA-256
-`8872247c9da5bb77fbc13452a83b1e99b40f29ec97ae41ccc5cc97df46fe215c`;
+`e2c9708b7db4b6d0c56f031643992297d31071cac246e608ca4140650554eb55`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -507,8 +507,8 @@ checked field offset. Whole-record stores copy exactly one element while the
 loan covers the parent array. Explicit shared or mutable removal of the array
 shell's `Trapping` domain preserves element types
 and closes its empty restoration debt. Reads use shared views and writes use
-mutable views; other reference attenuation remains unsupported. A bare `u64`
-array local without an initializer uses zero-initialized storage and the same
+mutable views; other reference attenuation remains unsupported. A bare fixed array of supported plain integers or Booleans
+without an initializer uses zero-initialized storage and the same
 checked selectors and element stride as a record field.
 
 A machine taking `@[u8]` can read the live length of a shared byte slice.
@@ -1388,6 +1388,14 @@ preserved single-unit `PathMembers` 16,384/16,385 boundary, and per-file
 multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
 `terminates?` / `blocks? |h|::w()` with positive and negative twins on a
 seed-built Alpha Epsilon evaluator.
+
+The hosted CLI's `slice_eq` uses two checked packed instructions. The Epsilon
+compiler reads `vpcmpeqb` inputs as sixteen byte lanes and writes 255 or 0 per
+lane. `vpmovmskb` packs bit 7 of each lane into the corresponding bit of a
+single `u32`. The Alpha realization uses byte loads and a temporary result so
+a destination can also be an input. The normal assignment checker handles
+writability and field projection. The independent `packed_bytes.py` cases
+execute the emitted tapes and cover wrong element types, counts and arities.
 
 ### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
 
