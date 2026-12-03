@@ -620,7 +620,7 @@ impl crate::source_state::TypedTrees {
         {
             return Err("selected call receiver lost its complete implementation tuple".into());
         }
-        self.static_operand_region_supplier(&operand, supplier)?;
+        let supplier = self.static_operand_region_supplier(&operand, supplier)?;
         Ok((operand, supplier))
     }
 
