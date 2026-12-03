@@ -8,7 +8,7 @@ data Sample [copy] {
 data Holder [copy] { sample: Sample; ready: bool; }
 data Main { holder: Holder; hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
-    main.holder = Holder { ready: true };
+    main.holder = Holder { ready: true, .. };
     transition main.holder.sample {
         Sample::Reading { value } -> ready(main, main.holder.ready),
         _ -> bad(main)
