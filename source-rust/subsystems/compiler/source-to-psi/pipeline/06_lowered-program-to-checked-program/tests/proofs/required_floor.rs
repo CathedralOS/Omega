@@ -378,15 +378,29 @@ requires low <= 340282366920938463463374607431768211456u257
 requires high >= 340282366920938463463374607431768211457u257
 ensures low < high {}
 machine main() { separated(0u257, 340282366920938463463374607431768211457u257); }";
-    Program::of(valid).judged_floor_only().accepted();
-    let touching = valid.replace(
-        "high >= 340282366920938463463374607431768211457",
-        "high >= 340282366920938463463374607431768211456",
+    let extra_bound = valid.replace(
+        "low <= 340282366920938463463374607431768211456u257",
+        "low <= 340282366920938463463374607431768211456u257 && low <= 340282366920938463463374607431768211473u257",
     );
-    let rejection = Program::of(&touching).judged_floor_only().rejected();
-    assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
-    assert!(
-        rejection.unproved[0].starts_with("NormalGuarantee"),
-        "{rejection:?}"
+    let exact = valid.replace("low <=", "low ==").replace(
+        "separated(0u257",
+        "separated(340282366920938463463374607431768211456u257",
     );
+    for source in [valid, &extra_bound, &exact] {
+        let verdict = Program::of(source).judged_floor_only();
+        assert!(
+            matches!(verdict, source::Verdict::Accepted),
+            "{source}\n{verdict:?}"
+        );
+        let touching = source.replace(
+            "high >= 340282366920938463463374607431768211457",
+            "high >= 340282366920938463463374607431768211456",
+        );
+        let rejection = Program::of(&touching).judged_floor_only().rejected();
+        assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
+        assert!(
+            rejection.unproved[0].starts_with("NormalGuarantee"),
+            "{rejection:?}"
+        );
+    }
 }

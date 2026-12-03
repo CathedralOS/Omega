@@ -136,17 +136,27 @@ impl Prover<'_> {
                 } else {
                     (r, l)
                 };
-            let reflexive = self.closed(weak(from.clone(), from.clone()))?;
-            proof = node(
-                weak(from.clone(), to.clone()),
-                ProofRule::IntegerOrderSubstitution {
-                    relation: Box::new(reflexive),
-                    equality: Box::new(proof),
-                    endpoint: 1,
-                },
-            );
+            let (from, to) = (from.clone(), to.clone());
+            proof = self.order_from_math_equality(proof, from, to)?;
         }
         Some(proof)
+    }
+
+    pub(in crate::proofs::prove) fn order_from_math_equality(
+        &self,
+        equality: ProofNode,
+        from: Term,
+        to: Term,
+    ) -> Option<ProofNode> {
+        let reflexive = self.closed(weak(from.clone(), from.clone()))?;
+        Some(node(
+            weak(from, to),
+            ProofRule::IntegerOrderSubstitution {
+                relation: Box::new(reflexive),
+                equality: Box::new(equality),
+                endpoint: 1,
+            },
+        ))
     }
 
     fn normalize_edge(&self, mut proof: ProofNode) -> Option<Segment> {
