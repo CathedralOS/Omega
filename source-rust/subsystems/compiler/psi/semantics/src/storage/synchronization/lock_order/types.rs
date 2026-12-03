@@ -216,6 +216,8 @@ pub struct LockOrderSummary {
     pub(in crate::storage::synchronization) returned_guard: Option<ReturnedGuardLock>,
     /// Ordered read-only signal waits and literal atomic signal publications.
     pub(in crate::storage::synchronization) protocol_events: Vec<ProtocolEvent<LockSubject>>,
+    /// A helper used a lock or signal whose identity could not be established at the call.
+    pub(in crate::storage::synchronization) unresolved_binding: Option<PrivateWaitFailure>,
     /// First unresolved call encountered while a lock may be held.
     pub unknown_while_holding: Option<(MachineId, OperationId)>,
     /// First unresolved runtime callback encountered anywhere in this machine
@@ -226,7 +228,8 @@ pub struct LockOrderSummary {
 impl LockOrderSummary {
     /// Whether this summary acquires, waits on, or constrains any formal lock or signal.
     pub fn has_lock_behavior(&self) -> bool {
-        !self.acquires.is_empty()
+        self.unresolved_binding.is_some()
+            || !self.acquires.is_empty()
             || !self.holds_on_return.is_empty()
             || !self.constraints.is_empty()
             || !self.held_while_unmasked.is_empty()

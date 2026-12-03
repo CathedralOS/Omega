@@ -41,6 +41,74 @@ fn acyclic_lock_order_passes_and_cycles_are_classified() {
 }
 
 #[test]
+fn helper_order_resolves_the_locks_stored_in_a_record() {
+    let (machine, operation) = id(1);
+    let place = PlaceId::new(1).unwrap();
+    let field = |n| StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(n));
+    let subject = |n| LockSubject {
+        parameter: 0,
+        path: vec![field(n), StructuralPathSegment::Referent],
+    };
+    let template = LockOrderSummary {
+        constraints: vec![LockOrderEdge {
+            before: subject(1),
+            after: subject(2),
+            machine,
+            operation,
+        }],
+        ..LockOrderSummary::default()
+    };
+    let mut places = Facts::default();
+    places.insert(
+        place,
+        LockBinding::Record {
+            fields: vec![(vec![field(1)], lock(4)), (vec![field(2)], lock(5))],
+            guard: None,
+        },
+    );
+    let mut constraints = Vec::new();
+    let apply = |places: &Facts<PlaceId, LockBinding>, constraints: &mut Vec<_>| {
+        apply_callee_summary(
+            &template,
+            &[StructuralArgument::whole(
+                place,
+                terminal_psi::StructuralAccess::Owned,
+            )],
+            places,
+            machine,
+            operation,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut MaskState::MayUnmasked,
+            &mut false,
+            &mut Vec::new(),
+            constraints,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+    };
+    apply(&places, &mut constraints).unwrap();
+    assert_eq!(constraints, vec![edge(4, 5, 1)]);
+
+    // A known first field cannot stand in for a missing second field.
+    places.insert(
+        place,
+        LockBinding::Record {
+            fields: vec![(vec![field(1)], lock(4))],
+            guard: None,
+        },
+    );
+    assert_eq!(
+        apply(&places, &mut Vec::new()),
+        Err(PrivateWaitFailure {
+            machine,
+            operation,
+            cause: ProgressFailure::Unproved,
+        })
+    );
+}
+
+#[test]
 fn concurrent_composition_detects_cross_participant_inversion_and_aliasing() {
     let (m1, o1) = id(1);
     let (m2, o2) = id(2);

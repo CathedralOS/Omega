@@ -126,19 +126,21 @@ pub(super) fn apply_callee_summary(
     all_constraints: &mut Vec<LockOrderEdge<LockResource>>,
     all_unmasked: &mut Vec<(LockResource, MachineId, OperationId)>,
     events: &mut Vec<ProtocolEvent<LockResource>>,
-) {
+) -> Result<(), PrivateWaitFailure> {
+    let unresolved = PrivateWaitFailure {
+        machine: caller_machine,
+        operation: call_op,
+        cause: ProgressFailure::Unproved,
+    };
+    if callee.unresolved_binding.is_some() {
+        return Err(unresolved);
+    }
     let held_before_call: Vec<LockResource> = held.iter().map(|(r, _)| r.clone()).collect();
-    let resolved_actuals: Vec<Option<LockResource>> = actuals
+    let bindings: Vec<_> = actuals
         .iter()
-        .map(|arg| {
-            if !matches!(arg.access, terminal_psi::reading_borrow_pair_pattern!())
-                && arg.access != StructuralAccess::Owned
-            {
-                return None;
-            }
-            resolve_reference_or_resource(places, arg.place, &arg.path)
-        })
+        .map(|arg| capture_argument_binding(places, arg))
         .collect();
+    let resolve = |subject: &LockSubject| substitute_in_bindings(subject, &bindings);
 
     // If the callee may enable interrupts, every lock currently held by the caller
     // becomes exposed to preemption.
@@ -151,16 +153,13 @@ pub(super) fn apply_callee_summary(
 
     // Substitute locks the callee itself held while unmasked.
     for (subject, m, o) in &callee.held_while_unmasked {
-        if let Some(target) = substitute_resource(subject, &resolved_actuals) {
-            insert_unmasked(all_unmasked, target, *m, *o);
-        }
+        let target = resolve(subject).ok_or(unresolved)?;
+        insert_unmasked(all_unmasked, target, *m, *o);
     }
 
     // Every lock currently held in the caller must strictly precede every lock the callee acquires.
     for acq in &callee.acquires {
-        let Some(after) = substitute_resource(acq, &resolved_actuals) else {
-            continue;
-        };
+        let after = resolve(acq).ok_or(unresolved)?;
         if !all_acquires.contains(&after) {
             all_acquires.push(after.clone());
         }
@@ -181,28 +180,12 @@ pub(super) fn apply_callee_summary(
     }
 
     // Substitute callee's internal strict ordering constraints into the caller's coordinates.
-    for edge in &callee.constraints {
-        if let (Some(before), Some(after)) = (
-            substitute_resource(&edge.before, &resolved_actuals),
-            substitute_resource(&edge.after, &resolved_actuals),
-        ) {
-            insert_edge(
-                all_constraints,
-                LockOrderEdge {
-                    before,
-                    after,
-                    machine: edge.machine,
-                    operation: edge.operation,
-                },
-            );
-        }
-    }
+    bind_constraints(all_constraints, &callee.constraints, resolve).map_err(|_| unresolved)?;
 
-    // Apply callee's definite release stores first (a release helper clears held locks).
+    // A definite store can release only the actual lock named by this formal.
     for (subject, scalar) in &callee.definite_stores {
-        if let Some(target) = substitute_resource(subject, &resolved_actuals) {
-            apply_atomic_store(&target, *scalar, held, def_stores);
-        }
+        let target = resolve(subject).ok_or(unresolved)?;
+        apply_atomic_store(&target, *scalar, held, def_stores);
     }
 
     // Update caller's interrupt mask state from the callee's effect.
@@ -214,93 +197,26 @@ pub(super) fn apply_callee_summary(
 
     // Add locks that remain held when the callee returns normally.
     for (subject, condition) in &callee.holds_on_return {
-        if let Some(target) = substitute_resource(subject, &resolved_actuals) {
-            if *mask == MaskState::MayUnmasked {
-                insert_unmasked(all_unmasked, target.clone(), caller_machine, call_op);
-            }
-            insert_held(held, target.clone(), *condition);
-            def_stores.retain(|(r, _)| r != &target);
+        let target = resolve(subject).ok_or(unresolved)?;
+        if *mask == MaskState::MayUnmasked {
+            insert_unmasked(all_unmasked, target.clone(), caller_machine, call_op);
         }
+        insert_held(held, target.clone(), *condition);
+        def_stores.retain(|(r, _)| r != &target);
     }
 
-    // Substitute ordered protocol signal events into the caller's coordinates.
-    if !callee.protocol_events.is_empty() {
-        let caller_bindings: Vec<Option<LockBinding>> = actuals
-            .iter()
-            .map(|arg| capture_argument_binding(places, arg))
-            .collect();
-        for event in &callee.protocol_events {
-            match event {
-                ProtocolEvent::AcquireLock {
-                    subject,
-                    while_value,
-                    machine,
-                    operation,
-                } => {
-                    if let Some(target) = substitute_resource(subject, &resolved_actuals)
-                        .or_else(|| substitute_in_bindings(subject, &caller_bindings))
-                    {
-                        events.push(ProtocolEvent::AcquireLock {
-                            subject: target,
-                            while_value: *while_value,
-                            machine: *machine,
-                            operation: *operation,
-                        });
-                    }
-                }
-                ProtocolEvent::WaitSignal {
-                    subject,
-                    while_value,
-                    held_locks,
-                    machine,
-                    operation,
-                } => {
-                    if let Some(target) = substitute_resource(subject, &resolved_actuals)
-                        .or_else(|| substitute_in_bindings(subject, &caller_bindings))
-                    {
-                        let mut combined_held = held_before_call.clone();
-                        for lock in held_locks {
-                            if let Some(mapped) = substitute_resource(lock, &resolved_actuals)
-                                .or_else(|| substitute_in_bindings(lock, &caller_bindings))
-                                && !combined_held.contains(&mapped)
-                            {
-                                combined_held.push(mapped);
-                            }
-                        }
-                        events.push(ProtocolEvent::WaitSignal {
-                            subject: target,
-                            while_value: *while_value,
-                            held_locks: combined_held,
-                            machine: *machine,
-                            operation: *operation,
-                        });
-                    }
-                }
-                ProtocolEvent::WriteSignal {
-                    subject,
-                    value,
-                    guaranteed,
-                } => {
-                    if let Some(target) = substitute_resource(subject, &resolved_actuals)
-                        .or_else(|| substitute_in_bindings(subject, &caller_bindings))
-                    {
-                        events.push(ProtocolEvent::WriteSignal {
-                            subject: target,
-                            value: *value,
-                            guaranteed: *guaranteed,
-                        });
-                    }
-                }
-                ProtocolEvent::MayResetSignal { subject } => {
-                    if let Some(target) = substitute_resource(subject, &resolved_actuals)
-                        .or_else(|| substitute_in_bindings(subject, &caller_bindings))
-                    {
-                        events.push(ProtocolEvent::MayResetSignal { subject: target });
-                    }
+    for event in &callee.protocol_events {
+        let mut mapped = event.bind(resolve).ok_or(unresolved)?;
+        if let ProtocolEvent::WaitSignal { held_locks, .. } = &mut mapped {
+            for lock in &held_before_call {
+                if !held_locks.contains(lock) {
+                    held_locks.push(lock.clone());
                 }
             }
         }
+        events.push(mapped);
     }
+    Ok(())
 }
 
 pub(super) fn bind_returned_guard(
