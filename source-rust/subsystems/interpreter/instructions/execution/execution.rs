@@ -21,12 +21,12 @@ use crate::boundary::effects::{TerminalEffect, TerminalEffectHandler, TerminalRu
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::results::meter_status;
 use crate::boundary::results::{TerminalCrash, TerminalExecutionResult, TerminalExecutionStatus};
+use crate::boundary::structural_inputs::TerminalEstablishedErasedField;
 use crate::boundary::structural_inputs::access_views::{
     AccessViewOccurrence, establish_access_view_inputs,
 };
 use crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage;
 use crate::boundary::structural_inputs::case_membership::StructuralCaseContents;
-use crate::boundary::structural_inputs::{TerminalEstablishedErasedField, scalar_fields};
 use crate::boundary::values::{
     StructuralByteSequenceRuntimeField, StructuralRuntimePlace, StructuralScalarRuntimeField,
 };
@@ -35,7 +35,6 @@ use crate::embedding::instance::{ComponentBindings, TerminalProcessExitAdmission
 use crate::embedding::program::ProgramDeclarations;
 use crate::engine::custody::{
     bind_affine_frontier, bind_arguments, bind_entry_claims, bind_structural_arguments,
-    bind_structural_primitive_values, verified_structural_place,
 };
 use crate::storage::activation_storage::RuntimeActivationStorage;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;

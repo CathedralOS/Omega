@@ -3,7 +3,7 @@
 /*
 We assign physical register homes and execute admitted register-pressure
 recovery over the selected instruction program. `stage_register_allocation`
-in `register_allocation.rs` consumes the `SelectedBody` from
+in `../../allocate_registers.rs` consumes the `SelectedBody` from
 selected instruction optimization. It carries the current program, its
 validated analyses and its `SelectedOptimizationRecord`. The entry point
 runs the allocation procedure the selected allocation-recovery catalog entry
@@ -28,7 +28,7 @@ fresh liveness, live-range, and legality checks before its homes are accepted.
 - Native stage 06 (`selected-instructions-to-selected-instructions`) supplies `SelectedBody`.
 - Native stage 08 (`register-homes-to-post-allocation-machine`) consumes the issued `allocated_body::AllocatedBody`; replay evidence stays with the driver.
 - Flat module layout:
-  - `register_allocation.rs`: the stage entrance: select the recovery catalog entry, take the legality analysis, run the procedure the entry names, admit the result.
+  - `../../allocate_registers.rs`: the stage entrance: select the recovery catalog entry, take the legality analysis, run the procedure the entry names, admit the result.
   - `assignment.rs`: baseline homes, the three allocation procedures, runtime-spill recovery, and post-allocation manifest staging.
   - `home_assignment/home_assignment.rs`: transition-free constraint solver and interference/early-clobber preparation (no home replay).
   - `rewrites.rs`: fixed-occurrence materialization, fixed-view segment-home staging, settlement-gap alignment, and active-resident rematerialization staging.
@@ -59,7 +59,6 @@ pub use publication_validation::AllocationPublicationValidationError;
 mod pressure_rematerialization_recovery;
 #[path = "reanalysis/reanalysis.rs"]
 mod reanalysis;
-mod register_allocation;
 mod rewrites;
 mod runtime_spill_and_split;
 mod selected_input;
@@ -84,7 +83,9 @@ pub use rewrites::{
 };
 pub use selected_input::ValidatedSelectedAnalysis;
 
-pub use register_allocation::{RegisterAllocationError, stage_register_allocation};
+pub(crate) use assignment::recovery::{
+    assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
+};
 
 pub(crate) use assignment::baseline::{
     OptimizedPostCopyRegisterHomeCustodyError, OptimizedRegisterHomeCustodyError,

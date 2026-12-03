@@ -37,4 +37,5 @@ pub(crate) mod dynamic_elf;
 pub(crate) mod entry_effects;
 #[path = "final_image_validation/final_image_validation.rs"]
 pub(crate) mod final_image_validation;
+#[path = "../../emit_executable_image.rs"]
 pub(crate) mod image_output;

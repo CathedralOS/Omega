@@ -2,7 +2,7 @@
 
 Placement writes the prologue, instruction rows and return epilogues into each
 function, then patches branches and joins the functions into one text section.
-The driver passes the resolved layout to [placement](src/lib.rs). The public contracts are
+The driver passes the resolved layout to [placement](src/place_function_text.rs). The public contracts are
 [optimization validation](../../../../../../wiki/spec/build/optimizations.md),
 [machine-state evidence](../../../../../../wiki/spec/build/machine_state_evidence.md),
 and [stack provisioning](../../../../../../wiki/spec/resources/storage.md).

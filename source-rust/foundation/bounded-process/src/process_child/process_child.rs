@@ -29,6 +29,7 @@ pub use resource_usage::ProcessResourceUsage;
 pub(crate) mod descriptors;
 pub(crate) mod limits;
 #[cfg(windows)]
+#[path = "windows/windows.rs"]
 pub(crate) mod windows;
 
 use crate::BoundedProcessPrepared;
