@@ -330,19 +330,27 @@ pub(super) fn intersect_stores(
     }
 }
 
+pub(super) struct JoinEdge<'a> {
+    pub(super) block: (MachineId, BlockId),
+    pub(super) previous: &'a [IncomingEdge],
+    pub(super) incoming: IncomingEdge,
+    pub(super) loop_header: bool,
+    pub(super) back_edge: bool,
+}
+
 /// Every predecessor must identify the field. Keep each possible target so later
 /// acquisitions cover either branch and definite releases require agreement.
 fn join_places(
     existing: &mut Facts<PlaceId, LockBinding>,
     incoming: &Facts<PlaceId, LockBinding>,
-    back_edge: bool,
+    edge: &JoinEdge,
 ) -> bool {
     let mut changed = false;
     // A loop can extend a carried reference by another field on each trip.
     // Without an iteration summary, forget that field when its targets grow
     // across a back edge. A stable set needs no widening.
     let join_targets = |targets: &mut LockTargets, others: &LockTargets| {
-        if back_edge
+        if edge.back_edge
             && others
                 .resources()
                 .iter()
@@ -350,16 +358,17 @@ fn join_places(
         {
             return None;
         }
-        Some(targets.include(others))
+        if edge.loop_header {
+            let forgot = targets.forget_edges();
+            return Some(targets.include(others) || forgot);
+        }
+        Some(targets.join_edge(others, edge.block, edge.previous, edge.incoming))
     };
     existing.retain(|place, binding| {
         let Some(other) = incoming.get(place) else {
             changed = true;
             return false;
         };
-        if binding == other {
-            return true;
-        }
         match (binding, other) {
             (
                 LockBinding::Record { fields, guard },
@@ -411,7 +420,7 @@ fn join_places(
 pub(super) fn propagate_edge(
     successor: &terminal_psi::Block,
     succ_idx: usize,
-    back_edge: bool,
+    edge: &JoinEdge,
     structural_arguments: &[StructuralArgument],
     caller_places: &Facts<PlaceId, LockBinding>,
     edge_held: &[(LockResource, SpinCondition)],
@@ -438,7 +447,7 @@ pub(super) fn propagate_edge(
         }
     }
     let mut changed = if reachable[succ_idx] {
-        join_places(&mut block_places[succ_idx], &incoming, back_edge)
+        join_places(&mut block_places[succ_idx], &incoming, edge)
     } else {
         reachable[succ_idx] = true;
         block_places[succ_idx] = incoming.into_owned();

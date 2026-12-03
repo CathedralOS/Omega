@@ -782,6 +782,7 @@ fn a_join_keeps_every_possible_lock_per_record_field() {
         let mut masks = [None];
         let mut queue = vec![];
         let mut queued = [false];
+        let mut arrivals = Vec::new();
         for (visit, other) in [alternatives[0], alternatives[1], alternatives[1]]
             .into_iter()
             .enumerate()
@@ -792,6 +793,7 @@ fn a_join_keeps_every_possible_lock_per_record_field() {
                     fields: vec![
                         (vec![field(1)], LockTargets::One(lock(1))),
                         (vec![field(2)], LockTargets::One(lock(other))),
+                        (vec![field(3)], LockTargets::One(lock(other - 1))),
                     ],
                     guard: None,
                 },
@@ -801,7 +803,13 @@ fn a_join_keeps_every_possible_lock_per_record_field() {
             propagate_edge(
                 &entry,
                 0,
-                false,
+                &JoinEdge {
+                    block: (id(1).0, target),
+                    previous: &arrivals,
+                    incoming: (other, 0),
+                    loop_header: false,
+                    back_edge: false,
+                },
                 &[],
                 &incoming,
                 &[],
@@ -815,6 +823,9 @@ fn a_join_keeps_every_possible_lock_per_record_field() {
                 &mut queue,
                 &mut queued,
             );
+            if !arrivals.contains(&(other, 0)) {
+                arrivals.push((other, 0));
+            }
             assert_eq!(queued[0], visit < 2);
             queue.clear();
             queued[0] = false;
@@ -824,9 +835,29 @@ fn a_join_keeps_every_possible_lock_per_record_field() {
             Some(LockTargets::One(lock(1)))
         );
         assert_eq!(
-            resolve_resource(&places[0], place, &[field(2)]),
-            Some(LockTargets::Several(vec![lock(2), lock(3)])),
+            resolve_resource(&places[0], place, &[field(2)])
+                .unwrap()
+                .resources(),
+            &[lock(2), lock(3)],
             "either reachable branch can supply this field"
         );
+        // These two fields select (A, B) or (B, C). They can never select (B, B).
+        let (machine, operation) = id(1);
+        let subject = |n| LockSubject {
+            parameter: 0,
+            path: vec![field(n)],
+        };
+        let order = LockOrderEdge {
+            before: subject(3),
+            after: subject(2),
+            machine,
+            operation,
+        };
+        let mut edges = Vec::new();
+        bind_constraints(&mut edges, &[order], |subject| {
+            resolve_resource(&places[0], place, &subject.path)
+        })
+        .unwrap();
+        assert_eq!(edges, vec![edge(1, 2, 1), edge(2, 3, 1)]);
     }
 }

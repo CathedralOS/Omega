@@ -227,6 +227,17 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             visit_order[block] = position;
         }
 
+        let mut loop_headers = vec![false; block_count];
+        for &i in &rpo_order {
+            for edge in crate::control_graph::feasible_bindings(&machine.blocks[i], conditions[i]) {
+                if let Some(&target) = block_indices.get(&edge.target)
+                    && visit_order[target] <= visit_order[i]
+                {
+                    loop_headers[target] = true;
+                }
+            }
+        }
+        let mut incoming_edges = vec![Vec::new(); block_count];
         // Allocate stable local IDs per (block_idx, op_idx) so revisiting a block
         // in the fixed-point worklist always produces the exact same LockResource ID.
         let mut next_alloc_base = vec![0usize; block_count];
@@ -658,7 +669,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 Terminator::Jump { .. }
                 | Terminator::Conditional { .. }
                 | Terminator::StructuralCase { .. } => {
-                    for edge in crate::control_graph::feasible_bindings(block, conditions[b_idx]) {
+                    for (arm, edge) in
+                        crate::control_graph::feasible_bindings(block, conditions[b_idx])
+                            .enumerate()
+                    {
                         let (mut cleaned_held, mut cleaned_stores);
                         let (edge_held, edge_stores) = if edge.cleanup_actions.is_empty() {
                             (&held, &def_stores)
@@ -676,10 +690,18 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         let Some(&successor) = block_indices.get(&edge.target) else {
                             continue;
                         };
+                        let incoming = (b_idx, arm);
+                        let join = JoinEdge {
+                            block: (machine.id, edge.target),
+                            previous: &incoming_edges[successor],
+                            incoming,
+                            loop_header: loop_headers[successor],
+                            back_edge: visit_order[successor] <= visit_order[b_idx],
+                        };
                         propagate_edge(
                             &machine.blocks[successor],
                             successor,
-                            visit_order[successor] <= visit_order[b_idx],
+                            &join,
                             edge.structural_arguments,
                             &places,
                             edge_held,
@@ -693,6 +715,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             &mut worklist,
                             &mut in_queue,
                         );
+                        if !incoming_edges[successor].contains(&incoming) {
+                            incoming_edges[successor].push(incoming);
+                        }
                     }
                 }
                 Terminator::Crash { .. }

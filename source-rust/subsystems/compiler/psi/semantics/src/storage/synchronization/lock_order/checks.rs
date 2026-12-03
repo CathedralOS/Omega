@@ -308,6 +308,9 @@ pub(super) fn bind_constraints(
         let after = resolve(&edge.after).ok_or(unresolved)?;
         for first in before.resources() {
             for second in after.resources() {
+                if !before.can_pair(first, &after, second) {
+                    continue;
+                }
                 insert_edge(
                     combined,
                     LockOrderEdge {

@@ -95,11 +95,47 @@ impl LockResource {
     }
 }
 
-/// A place may denote different established locks on different incoming paths.
+/// Predecessor block and successor position distinguish two edges from the same block.
+pub(super) type IncomingEdge = (usize, usize);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BranchTargets {
+    join: (MachineId, BlockId),
+    targets: Vec<LockResource>,
+    arms: Vec<(IncomingEdge, Vec<LockResource>)>,
+}
+
+impl BranchTargets {
+    fn add(&mut self, edge: IncomingEdge, locks: &[LockResource]) -> bool {
+        let arm = match self.arms.binary_search_by_key(&edge, |arm| arm.0) {
+            Ok(i) => &mut self.arms[i].1,
+            Err(i) => {
+                self.arms.insert(i, (edge, Vec::new()));
+                &mut self.arms[i].1
+            }
+        };
+        let mut changed = false;
+        for lock in locks {
+            if let Err(i) = arm.binary_search(lock) {
+                arm.insert(i, lock.clone());
+                changed = true;
+            }
+            if let Err(i) = self.targets.binary_search(lock) {
+                self.targets.insert(i, lock.clone());
+            }
+        }
+        changed
+    }
+}
+
+/// Preserve the selected incoming edge when two lock subjects share a choice.
+/// Only the most recent differing join is retained, so nested branches never
+/// require a table of paths through the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum LockTargets {
     One(LockResource),
     Several(Vec<LockResource>),
+    ByEdge(Box<BranchTargets>),
 }
 
 impl LockTargets {
@@ -107,21 +143,73 @@ impl LockTargets {
         match self {
             Self::One(lock) => std::slice::from_ref(lock),
             Self::Several(locks) => locks,
+            Self::ByEdge(branches) => &branches.targets,
         }
     }
 
     pub(super) fn exact(&self) -> Option<&LockResource> {
-        match self {
-            Self::One(lock) => Some(lock),
-            Self::Several(_) => None,
+        match self.resources() {
+            [lock] => Some(lock),
+            _ => None,
         }
+    }
+
+    pub(super) fn forget_edges(&mut self) -> bool {
+        if let Self::ByEdge(branches) = self {
+            *self = Self::Several(std::mem::take(&mut branches.targets));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn join_edge(
+        &mut self,
+        other: &Self,
+        join: (MachineId, BlockId),
+        previous: &[IncomingEdge],
+        edge: IncomingEdge,
+    ) -> bool {
+        if let Self::ByEdge(branches) = self
+            && branches.join == join
+        {
+            return branches.add(edge, other.resources());
+        }
+        if self == other {
+            return false;
+        }
+        let mut branches = BranchTargets {
+            join,
+            targets: Vec::new(),
+            arms: Vec::new(),
+        };
+        for &prior in previous {
+            branches.add(prior, self.resources());
+        }
+        branches.add(edge, other.resources());
+        *self = Self::ByEdge(Box::new(branches));
+        true
+    }
+
+    pub(super) fn can_pair(&self, left: &LockResource, other: &Self, right: &LockResource) -> bool {
+        if let (Self::ByEdge(a), Self::ByEdge(b)) = (self, other)
+            && a.join == b.join
+        {
+            return a.arms.iter().any(|(edge, targets)| {
+                targets.binary_search(left).is_ok()
+                    && b.arms
+                        .binary_search_by_key(edge, |arm| arm.0)
+                        .is_ok_and(|i| b.arms[i].1.binary_search(right).is_ok())
+            });
+        }
+        true
     }
 
     pub(super) fn include(&mut self, incoming: &Self) -> bool {
         if self == incoming {
             return false;
         }
-        let mut changed = false;
+        let mut changed = self.forget_edges();
         for lock in incoming.resources() {
             match self {
                 Self::One(old) if old != lock => {
@@ -137,12 +225,26 @@ impl LockTargets {
                     }
                 }
                 Self::One(_) => {}
+                Self::ByEdge(_) => unreachable!(),
             }
         }
         changed
     }
 
     pub(super) fn remap(&self, resolve: impl Fn(&LockResource) -> Option<Self>) -> Option<Self> {
+        if let Self::ByEdge(branches) = self {
+            let mut mapped = BranchTargets {
+                join: branches.join,
+                targets: Vec::new(),
+                arms: Vec::with_capacity(branches.arms.len()),
+            };
+            for (edge, targets) in &branches.arms {
+                for target in targets {
+                    mapped.add(*edge, resolve(target)?.resources());
+                }
+            }
+            return Some(Self::ByEdge(Box::new(mapped)));
+        }
         let (first, rest) = self.resources().split_first()?;
         let mut mapped = resolve(first)?;
         for target in rest {
@@ -152,6 +254,9 @@ impl LockTargets {
     }
 
     pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
+        if suffix.is_empty() {
+            return Some(self.clone());
+        }
         self.remap(|target| target.extended(suffix).map(Self::One))
     }
 }

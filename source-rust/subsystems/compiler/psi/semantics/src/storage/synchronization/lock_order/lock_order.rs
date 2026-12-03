@@ -24,12 +24,12 @@ use checks::{
     signal_wait, substitute_resource,
 };
 use transfer::{
-    apply_callee_summary, apply_store_to_targets, bind_returned_guard, capture_argument_binding,
-    declared_callee_may_crash, intersect_stores, match_record_field, must_execute_without_crash,
-    propagate_edge, resolve_callback_targets, resolve_resource, rpo_reachable_blocks,
-    substitute_binding, substitute_in_bindings, union_held,
+    JoinEdge, apply_callee_summary, apply_store_to_targets, bind_returned_guard,
+    capture_argument_binding, declared_callee_may_crash, intersect_stores, match_record_field,
+    must_execute_without_crash, propagate_edge, resolve_callback_targets, resolve_resource,
+    rpo_reachable_blocks, substitute_binding, substitute_in_bindings, union_held,
 };
-use types::LockTargets;
+use types::{IncomingEdge, LockTargets};
 
 use super::composition::{
     CapacityPool, ParticipantProtocol, PoolId, ProtocolComposition, ProtocolStep, SignalId,
