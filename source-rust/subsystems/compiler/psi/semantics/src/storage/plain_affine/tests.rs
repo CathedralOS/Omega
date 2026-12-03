@@ -3518,3 +3518,32 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
         Err(Error::Unconsumed { .. })
     ));
 }
+#[test]
+fn an_indexed_move_cannot_drop_a_live_logical_claim() {
+    let mut types = transfer_only_types(true);
+    types[0].shape = terminal_psi::StructuralTypeShape::FixedArray {
+        element: id(3),
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    let argument = StructuralArgument {
+        place: id(1),
+        path: vec![StructuralPathSegment::RuntimeIndex {
+            index: id(1),
+            obligation: id(1),
+        }],
+        access: StructuralAccess::Owned,
+    };
+    let machine = transferring(&[id(1)], &[id(3)], vec![argument.clone()]);
+    let (mut flow, mut state) =
+        claims::Flow::new(&machine, &types, claims::Mode::Publish, |_| false).unwrap();
+    assert_eq!(state.live().count(), 2);
+    let before = state.clone();
+    assert!(matches!(
+        flow.successor(&mut state, &machine, id(2), &[argument]),
+        Err(Error::Unsupported {
+            detail: "owned claim transport requires an exact inline path",
+            ..
+        })
+    ));
+    assert_eq!(state, before);
+}
