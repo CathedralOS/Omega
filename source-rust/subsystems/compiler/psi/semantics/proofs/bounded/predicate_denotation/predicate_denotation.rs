@@ -15,6 +15,7 @@ use crate::{ProofError, ProofNode, check_certificate};
 use closed_predicates::PredicateBudget as Budget;
 
 pub(crate) use semantic_vocabulary::{scalar_term_binary_operands, scalar_term_unary_operand};
+use std::borrow::Cow;
 use std::iter::once;
 
 mod value_equalities;
@@ -241,15 +242,14 @@ fn substitute_value_equalities(
     equalities: &impl value_equalities::EqualityLookup,
     budget: &mut Budget,
 ) -> Result<Proposition, PredicateDenotationError> {
-    let (substituted, changed) =
-        value_equalities::proposition_with_changed(equalities, goal, budget, 0)?;
-    if changed {
+    let substituted = value_equalities::proposition_cow(equalities, goal, budget, 0)?;
+    if matches!(substituted, Cow::Owned(_)) {
         context
             .validate(&substituted)
             .map_err(PredicateDenotationError::Malformed)?;
     }
     budget.proposition(&substituted, 0)?;
-    Ok(substituted)
+    Ok(substituted.into_owned())
 }
 
 pub fn check_value_equality_denotation<'input>(
@@ -305,41 +305,46 @@ fn transport_denotation(
     equalities: &impl value_equalities::EqualityLookup,
     budget: &mut Budget,
 ) -> Result<Proposition, PredicateDenotationError> {
-    let (transported, changed) =
-        value_equalities::proposition_with_changed(equalities, proposition, budget, 0)?;
-    if changed {
+    let transported = value_equalities::proposition_cow(equalities, proposition, budget, 0)?;
+    if matches!(transported, Cow::Owned(_)) {
         context
             .validate(&transported)
             .map_err(PredicateDenotationError::Malformed)?;
     }
-    let normalized = normalize(&transported, budget, 0)?;
+    let (normalized, norm_changed) = normalize_cow(&transported, budget, 0)?;
     budget.proposition(&normalized, 0)?;
-    if normalized != transported {
+    if norm_changed {
         context
             .validate(&normalized)
             .map_err(PredicateDenotationError::Malformed)?;
     }
-    Ok(normalized)
+    match normalized {
+        Cow::Owned(p) => Ok(p),
+        Cow::Borrowed(_) => Ok(transported.into_owned()),
+    }
 }
 
-fn normalize(
-    proposition: &Proposition,
+fn normalize_cow<'a>(
+    proposition: &'a Proposition,
     budget: &mut Budget,
     depth: usize,
-) -> Result<Proposition, PredicateDenotationError> {
+) -> Result<(Cow<'a, Proposition>, bool), PredicateDenotationError> {
     budget.step(depth)?;
     if let Some(denotation) = closed_integer_relation(proposition) {
-        return Ok(denotation);
+        return Ok((Cow::Owned(denotation), true));
     }
     match proposition {
         // Two float literals are identical exactly when their bits are.
         Proposition::DeclarationIdentity(clause)
             if clause.raw_float_literal_identity().is_some() =>
         {
-            Ok(match clause.raw_float_literal_identity() {
-                Some(true) => Proposition::Truth,
-                _ => Proposition::Falsehood,
-            })
+            Ok((
+                Cow::Owned(match clause.raw_float_literal_identity() {
+                    Some(true) => Proposition::Truth,
+                    _ => Proposition::Falsehood,
+                }),
+                true,
+            ))
         }
         // An input is identical to itself.
         Proposition::DeclarationIdentity(clause)
@@ -347,26 +352,83 @@ fn normalize(
                 && clause.values.get(clause.left as usize)
                     == clause.values.get(clause.right as usize) =>
         {
-            Ok(Proposition::Truth)
+            Ok((Cow::Owned(Proposition::Truth), true))
         }
         Proposition::Equal(left, right) if left.scalar_type() == ScalarType::Boolean => {
-            boolean_equality(left, right, true, budget, depth + 1)
+            if boolean_atom(left)
+                && boolean_atom(right)
+                && !matches!(left, ScalarTerm::Boolean(_))
+                && !matches!(right, ScalarTerm::Boolean(_))
+                && left < right
+            {
+                budget.step(depth + 1)?;
+                return Ok((Cow::Borrowed(proposition), false));
+            }
+            let normalized = boolean_equality(left, right, true, budget, depth + 1)?;
+            let changed = &normalized != proposition;
+            Ok((Cow::Owned(normalized), changed))
         }
-        Proposition::Equal(left, right) => Ok(equality(left.clone(), right.clone())),
+        Proposition::Equal(left, right) => {
+            if left <= right {
+                Ok((Cow::Borrowed(proposition), false))
+            } else {
+                Ok((
+                    Cow::Owned(Proposition::Equal(right.clone(), left.clone())),
+                    true,
+                ))
+            }
+        }
         Proposition::Conjunction(children) | Proposition::Disjunction(children) => {
             let conjunction = matches!(proposition, Proposition::Conjunction(_));
-            let children = children
-                .iter()
-                .map(|child| normalize(child, budget, depth + 1))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(connective(children, conjunction))
+            let mut any_changed = false;
+            let mut owned: Option<Vec<Proposition>> = None;
+            let mut already_canonical = children.len() >= 2;
+            for (i, child) in children.iter().enumerate() {
+                let (c, child_changed) = normalize_cow(child, budget, depth + 1)?;
+                any_changed |= child_changed;
+                if already_canonical {
+                    let is_special =
+                        matches!(c.as_ref(), Proposition::Truth | Proposition::Falsehood)
+                            || (conjunction && matches!(c.as_ref(), Proposition::Conjunction(_)))
+                            || (!conjunction && matches!(c.as_ref(), Proposition::Disjunction(_)));
+                    if is_special || (i > 0 && &children[i - 1] >= c.as_ref()) {
+                        already_canonical = false;
+                    }
+                }
+                match (c, &mut owned) {
+                    (Cow::Borrowed(_), None) => {}
+                    (Cow::Borrowed(b), Some(vec)) => vec.push(b.clone()),
+                    (Cow::Owned(o), Some(vec)) => vec.push(o),
+                    (Cow::Owned(o), None) => {
+                        let mut vec = Vec::with_capacity(children.len());
+                        vec.extend(children[..i].iter().cloned());
+                        vec.push(o);
+                        owned = Some(vec);
+                    }
+                }
+            }
+            if !any_changed && already_canonical && owned.is_none() {
+                Ok((Cow::Borrowed(proposition), false))
+            } else {
+                let vec = owned.unwrap_or_else(|| children.clone());
+                let normalized = connective(vec, conjunction);
+                let changed = any_changed || &normalized != proposition;
+                Ok((Cow::Owned(normalized), changed))
+            }
         }
         Proposition::Implication {
             premise,
             conclusion,
         } => {
-            let mut premise = normalize(premise, budget, depth + 1)?;
-            let conclusion = normalize(conclusion, budget, depth + 1)?;
+            let (p, pc) = normalize_cow(premise, budget, depth + 1)?;
+            let (c, cc) = normalize_cow(conclusion, budget, depth + 1)?;
+            let negate_ieee = matches!(c.as_ref(), Proposition::Falsehood)
+                && matches!(p.as_ref(), Proposition::ScalarIeeeFloatComparison { .. });
+            if !pc && !cc && !negate_ieee {
+                return Ok((Cow::Borrowed(proposition), false));
+            }
+            let mut premise = p.into_owned();
+            let conclusion = c.into_owned();
             // IEEE comparison kinds include their exact logical complements.
             // Keep that predicate as the canonical leaf, including for NaN;
             // logical negation never reverses a positive order relation.
@@ -378,21 +440,35 @@ fn normalize(
                     right,
                 } = &mut premise
             {
-                Ok(Proposition::ScalarIeeeFloatComparison {
-                    kind: kind.negated(),
-                    format: *format,
-                    left: std::mem::replace(left, ScalarTerm::Boolean(false)),
-                    right: std::mem::replace(right, ScalarTerm::Boolean(false)),
-                })
+                Ok((
+                    Cow::Owned(Proposition::ScalarIeeeFloatComparison {
+                        kind: kind.negated(),
+                        format: *format,
+                        left: std::mem::replace(left, ScalarTerm::Boolean(false)),
+                        right: std::mem::replace(right, ScalarTerm::Boolean(false)),
+                    }),
+                    true,
+                ))
             } else {
-                Ok(Proposition::Implication {
-                    premise: Box::new(premise),
-                    conclusion: Box::new(conclusion),
-                })
+                Ok((
+                    Cow::Owned(Proposition::Implication {
+                        premise: Box::new(premise),
+                        conclusion: Box::new(conclusion),
+                    }),
+                    true,
+                ))
             }
         }
-        other => Ok(other.clone()),
+        other => Ok((Cow::Borrowed(other), false)),
     }
+}
+
+fn normalize(
+    proposition: &Proposition,
+    budget: &mut Budget,
+    depth: usize,
+) -> Result<Proposition, PredicateDenotationError> {
+    normalize_cow(proposition, budget, depth).map(|(p, _)| p.into_owned())
 }
 
 /// The denotation of a comparison between two integer literals on one closed carrier.

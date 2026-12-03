@@ -12,6 +12,8 @@ use selected_instructions::{
 mod control;
 mod flow;
 
+pub(crate) use flow::FunctionFlow;
+
 pub(crate) fn compute_terminal_liveness(
     selected: &impl crate::SelectedProgramView,
 ) -> Result<LivenessPlan, LivenessError> {
@@ -156,6 +158,15 @@ pub fn compute_function_units_filtered(
     Ok(UnitFunctionLiveness { blocks })
 }
 
+pub(crate) fn compute_function_flow(
+    function_index: usize,
+    function: &SelectedFunction,
+) -> Result<flow::FunctionFlow, LivenessError> {
+    reject_unsupported_constraints(function_index, function)?;
+    super::edge_values::validate_transports(function_index, function)?;
+    flow::FunctionFlow::compute(function_index, function)
+}
+
 pub(crate) fn compute_function(
     function_index: usize,
     function: &SelectedFunction,
@@ -167,9 +178,7 @@ fn compute_function_inner(
     function_index: usize,
     function: &SelectedFunction,
 ) -> Result<FunctionLiveness, LivenessError> {
-    reject_unsupported_constraints(function_index, function)?;
-    super::edge_values::validate_transports(function_index, function)?;
-    let mut flow = flow::FunctionFlow::compute(function_index, function)?;
+    let mut flow = compute_function_flow(function_index, function)?;
 
     let mut block_first_pos = Vec::with_capacity(function.blocks.len());
     let mut next_position = 0_u32;

@@ -6,17 +6,17 @@ use selected_instructions::{SelectedFunction, SelectedValueTransport, VirtualReg
 use super::{LivenessError, control};
 
 #[derive(Default)]
-pub(super) struct BlockFlow {
-    pub(super) virtual_entry: Vec<VirtualRegisterId>,
-    pub(super) virtual_exit: Vec<VirtualRegisterId>,
-    pub(super) unit_entry: Vec<RegisterUnitId>,
-    pub(super) unit_exit: Vec<RegisterUnitId>,
+pub(crate) struct BlockFlow {
+    pub(crate) virtual_entry: Vec<VirtualRegisterId>,
+    pub(crate) virtual_exit: Vec<VirtualRegisterId>,
+    pub(crate) unit_entry: Vec<RegisterUnitId>,
+    pub(crate) unit_exit: Vec<RegisterUnitId>,
     pub(super) unit_entry_mask: u128,
     pub(super) unit_exit_mask: u128,
 }
 
-pub(super) struct FunctionFlow {
-    pub(super) blocks: Vec<BlockFlow>,
+pub(crate) struct FunctionFlow {
+    pub(crate) blocks: Vec<BlockFlow>,
     edge_offsets: Vec<u32>,
     edge_targets: Vec<u32>,
     edge_sub_offsets: Vec<u32>,
@@ -735,7 +735,7 @@ impl FunctionFlow {
     }
 
     #[inline]
-    pub(super) fn edge_target_and_subs(
+    pub(crate) fn edge_target_and_subs(
         &self,
         block_index: usize,
         ordinal: usize,
@@ -752,7 +752,7 @@ impl FunctionFlow {
         bit_test(&self.valid_register_bits, destination.0)
     }
 
-    pub(super) fn incoming_argument(
+    pub(crate) fn incoming_argument(
         &self,
         function_index: usize,
         substitutions: &[(VirtualRegisterId, VirtualRegisterId)],

@@ -108,12 +108,18 @@ impl UnsealedRecoveryFacts {
                     Arc::clone(&self.range_functions[index]),
                 )
             } else {
-                let liveness = liveness::compute::compute_function(index, function)
+                let flow = liveness::compute::compute_function_flow(index, function)
                     .map_err(RecoveryReanalysisError::Liveness)?;
                 let ranges =
-                    live_ranges::compute::compute_function(index, function, &liveness, abi)
+                    live_ranges::compute::compute_function_from_flow(index, function, &flow, abi)
                         .map_err(RecoveryReanalysisError::Ranges)?;
-                (Arc::new(liveness), true, Arc::new(ranges))
+                let placeholder = selected_instructions::FunctionLiveness {
+                    machine: function.machine,
+                    entry_definitions: Vec::new(),
+                    operand_positions: arena::Arena::new(),
+                    blocks: Vec::new(),
+                };
+                (Arc::new(placeholder), false, Arc::new(ranges))
             };
             let legality = if function_unchanged && availability_unchanged {
                 Arc::clone(&self.legality_functions[index])
@@ -243,7 +249,30 @@ impl UnsealedRecoveryFacts {
         }
         let anchor_plan = anchor_selected.selected_plan();
         let next_plan = selected.selected_plan();
-        let liveness_functions = self.liveness_functions;
+        let mut liveness_functions = self.liveness_functions;
+        let unmaterialized: Vec<usize> = self
+            .liveness_materialized
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &materialized)| (!materialized).then_some(index))
+            .collect();
+        if !unmaterialized.is_empty() {
+            let compute_one = |index: usize| {
+                liveness::compute::compute_function(index, &next_plan.functions[index])
+                    .map(|live| (index, Arc::new(live)))
+            };
+            let computed: Vec<_> =
+                if unmaterialized.len() > 1 && worker_budget::current_workers() > 1 {
+                    use rayon::prelude::*;
+                    unmaterialized.into_par_iter().map(compute_one).collect()
+                } else {
+                    unmaterialized.into_iter().map(compute_one).collect()
+                };
+            for result in computed {
+                let (index, live) = result.map_err(|_| AllocationLegalityError::RootMismatch)?;
+                liveness_functions[index] = live;
+            }
+        }
         // A function whose body and range and legality rows are unchanged
         // keeps the anchor's counts instead of counting its rows again.
         let carried: Vec<bool> = next_plan
