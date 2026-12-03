@@ -17,7 +17,6 @@ pub(in super::super) enum Stored {
     Scalar(ScalarFact),
     Alternatives {
         pending_provider: bool,
-        includes_zero: bool,
         values: Vec<ScalarWitness>,
     },
     /// Reading the associated result tag can narrow this scalar. Ordinary
@@ -43,30 +42,58 @@ pub(in super::super) enum Stored {
     Unknown,
 }
 
-/// Facts are attached to the particular incoming scalar. Merging arrivals
-/// of the same scalar retains only requirements true on every such arrival.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resident {
+    Zero,
+    Value(ScalarFact),
+}
+
+impl Resident {
+    fn scalar(self, ty: ScalarType) -> Option<ScalarFact> {
+        match self {
+            Self::Zero => Scalar::zero(ty).map(ScalarFact::Literal),
+            Self::Value(value) => (value.ty() == ty).then_some(value),
+        }
+    }
+}
+
+/// Every condition on a resident held on every incoming path that supplied it.
 #[derive(Clone)]
 pub(in super::super) struct ScalarWitness {
-    value: ScalarFact,
+    value: Resident,
     when: Vec<Assumption>,
 }
 
 impl ScalarWitness {
+    fn possible(prior: &[Assumption], path: &[Assumption]) -> bool {
+        !prior
+            .iter()
+            .any(|fact| path.contains(&fact.selected(false)))
+    }
+
     fn record(
         values: &mut Vec<Self>,
-        value: ScalarFact,
+        value: Resident,
         prior: &[Assumption],
         path: &[Assumption],
+        other_path: &[Assumption],
     ) {
-        let relevant = |fact: &Assumption| value.literal().is_none() && fact.mentions(value);
+        if !Self::possible(prior, path) {
+            return;
+        }
         if let Some(existing) = values.iter_mut().find(|candidate| candidate.value == value) {
             existing
                 .when
                 .retain(|fact| prior.contains(fact) || path.contains(fact));
         } else {
+            // A branch can decide which constant was stored even when its
+            // condition mentions neither the constant nor the storage.
             let mut when = prior.to_vec();
-            for &condition in path.iter().filter(|fact| relevant(fact)) {
-                if !when.contains(&condition) {
+            for &condition in path {
+                let constrains_value = matches!(value, Resident::Value(v) if v.literal().is_none() && condition.mentions(v));
+                if (constrains_value || !other_path.contains(&condition))
+                    && !when.contains(&condition)
+                {
                     when.push(condition);
                 }
             }
@@ -142,10 +169,11 @@ impl Stored {
         match self {
             Self::Uniform(fill) => *fill,
             Self::Alternatives {
-                includes_zero: true,
                 pending_provider: true,
                 values,
-            } if values.is_empty() => FieldDefault::PendingOrZero,
+            } if matches!(values.as_slice(), [zero] if zero.value == Resident::Zero) => {
+                FieldDefault::PendingOrZero
+            }
             Self::Aggregate(record) => record.fill,
             _ => FieldDefault::Unknown,
         }
@@ -420,42 +448,41 @@ impl Stored {
                 | Self::Alternatives { .. },
             ) => {
                 let mut pending_provider = false;
-                let mut includes_zero = false;
                 let mut values = Vec::new();
-                for (item, path) in [(&*self, left_facts), (other, right_facts)] {
+                for (item, path, other_path) in [
+                    (&*self, left_facts, right_facts),
+                    (other, right_facts, left_facts),
+                ] {
+                    let mut record = |value, prior: &[Assumption]| {
+                        ScalarWitness::record(&mut values, value, prior, path, other_path);
+                    };
                     match item {
-                        Self::Uniform(FieldDefault::Zero) => includes_zero = true,
+                        Self::Uniform(FieldDefault::Zero) => record(Resident::Zero, &[]),
                         Self::Uniform(FieldDefault::PendingProvider) => pending_provider = true,
                         Self::Uniform(FieldDefault::PendingOrZero) => {
                             pending_provider = true;
-                            includes_zero = true;
+                            record(Resident::Zero, &[]);
                         }
-                        Self::Scalar(value) => {
-                            ScalarWitness::record(&mut values, *value, &[], path)
-                        }
+                        Self::Scalar(value) => record(Resident::Value(*value), &[]),
                         Self::Alternatives {
-                            includes_zero: zero,
                             values: alternatives,
                             pending_provider: pending,
                         } => {
-                            includes_zero |= zero;
                             pending_provider |= pending;
                             for witness in alternatives {
-                                ScalarWitness::record(
-                                    &mut values,
-                                    witness.value,
-                                    &witness.when,
-                                    path,
-                                );
+                                record(witness.value, &witness.when);
                             }
                         }
                         _ => unreachable!(),
                     }
                 }
-                *self = Self::Alternatives {
-                    pending_provider,
-                    includes_zero,
-                    values,
+                *self = if values.is_empty() && !pending_provider {
+                    Self::Unknown
+                } else {
+                    Self::Alternatives {
+                        pending_provider,
+                        values,
+                    }
                 };
             }
             _ => *self = Self::Unknown,
@@ -590,25 +617,40 @@ impl Stored {
         if let Self::Observed { value, .. } = self {
             return value.visit_witnesses(ty, visit);
         }
-        if let Self::Alternatives {
-            includes_zero,
-            values,
-            ..
-        } = self
-        {
-            if *includes_zero {
-                visit(ScalarFact::Literal(Scalar::zero(ty)?), &[]);
-            }
+        if let Self::Alternatives { values, .. } = self {
             for witness in values {
-                if witness.value.ty() != ty {
-                    return None;
-                }
-                visit(witness.value, &witness.when);
+                visit(witness.value.scalar(ty)?, &witness.when);
             }
         } else {
             visit(self.scalar(ty)?, &[]);
         }
         Some(())
+    }
+
+    /// A read on a selected branch can exclude values from its opposite arm.
+    pub(in super::super) fn under(mut self, path: &[Assumption]) -> Self {
+        if path.is_empty() {
+            return self;
+        }
+        match &mut self {
+            Self::Alternatives {
+                pending_provider,
+                values,
+            } => {
+                values.retain(|witness| ScalarWitness::possible(&witness.when, path));
+                if values.is_empty() && !*pending_provider {
+                    return Self::Unknown;
+                }
+            }
+            Self::Observed { value, .. } => {
+                if matches!(value.as_ref(), Self::Alternatives { .. }) {
+                    let resident = Rc::make_mut(value);
+                    *resident = std::mem::take(resident).under(path);
+                }
+            }
+            _ => {}
+        }
+        self
     }
 
     pub(in super::super) fn scalar(&self, ty: ScalarType) -> Option<ScalarFact> {
@@ -617,16 +659,13 @@ impl Stored {
             Self::Observed { value, .. } => value.scalar(ty),
             Self::Scalar(value) if value.ty() == ty => Some(*value),
             Self::Alternatives {
-                includes_zero,
                 values,
                 pending_provider: false,
             } => {
-                let value = if *includes_zero {
-                    ScalarFact::Literal(Scalar::zero(ty)?)
-                } else {
-                    values.first()?.value
-                };
-                (value.ty() == ty && values.iter().all(|candidate| candidate.value == value))
+                let value = values.first()?.value.scalar(ty)?;
+                values
+                    .iter()
+                    .all(|witness| witness.value.scalar(ty) == Some(value))
                     .then_some(value)
             }
             _ => None,

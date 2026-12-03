@@ -162,3 +162,30 @@ fn finite_branch_timing() {
         }
     }
 }
+
+#[test]
+fn complementary_branches_release_the_same_private_wait() {
+    let source = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            cell.word.store(1, Publish);
+            let enabled: bool = input == 0;
+            match enabled {{ true -> {{ cell.word.store(0, Publish); }}, false -> {{}}, }};
+            match enabled {{ true -> {{}}, false -> {{ cell.word.store(0, Publish); }}, }};
+            await_clear(@cell);
+        }}"
+    );
+    super::execute_with_input(&source, 0);
+    super::execute_with_input(&source, 1);
+    let incomplete = source.replace(
+        "true -> {}, false -> { cell.word.store(0, Publish); }",
+        "true -> { cell.word.store(0, Publish); }, false -> {}",
+    );
+    expect_unproved_progress_at(&incomplete, "await_clear");
+    let independent = source.replace(
+        "match enabled { true -> {}, false ->",
+        "match input == 1 { true -> {}, false ->",
+    );
+    expect_unproved_progress_at(&independent, "await_clear");
+}

@@ -48,6 +48,7 @@ pub(super) fn prepare<'m>(
                     Some(arm) => {
                         let value = arm == 0;
                         if let Some(test) = frame.bindings.predicate(*condition) {
+                            frame.bindings.predicates.insert(*condition, test);
                             memory.assume(test.selected(value));
                         }
                         frame
