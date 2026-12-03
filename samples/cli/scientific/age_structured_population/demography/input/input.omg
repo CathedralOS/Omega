@@ -4,13 +4,13 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Parsed [copy] { value: i64 in |numeric_policy|::Wrapping; valid: bool; }
 // One signed decimal per LF-delimited field. Ten digits bound accumulation;
 // malformed, empty, missing and overlong fields are rejected before forecasting.
-public machine read_number() -> Parsed reaches |process_authority|::StandardInput
+public machine read_number() -> Parsed terminates? reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap
 {
     transition { _ -> blocks? scan(0i64 as + |numeric_policy|::Wrapping, 0i32 as + |numeric_policy|::Wrapping, false, false) }
-    machine scan(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, sign: bool) -> Parsed blocks? {
+    machine scan(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, sign: bool) -> Parsed terminates? blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Eof -> finish(accumulated, digits, negative),
@@ -18,36 +18,36 @@ crashes? Trap
             _ -> Parsed { value: 0i64 as + |numeric_policy|::Wrapping, valid: false }
         }
     }
-    machine classify(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, sign: bool, byte: i32) -> Parsed blocks? {
+    machine classify(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, sign: bool, byte: i32) -> Parsed terminates? blocks? {
         transition byte == 10 {
             true -> finish(accumulated, digits, negative),
             false -> blocks? character(accumulated, digits, negative, sign, byte)
         }
     }
-    machine character(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, sign: bool, byte: i32) -> Parsed blocks? {
+    machine character(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, sign: bool, byte: i32) -> Parsed terminates? blocks? {
         transition byte == 45 && digits == 0 && !sign {
             true -> blocks? scan(accumulated, digits, true, true),
             false -> blocks? digit(accumulated, digits, negative, byte)
         }
     }
-    machine digit(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, byte: i32) -> Parsed blocks? {
+    machine digit(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, byte: i32) -> Parsed terminates? blocks? {
         transition byte >= 48 && byte <= 57 && digits < 10 {
             true -> blocks? accumulate(accumulated, digits, negative, byte),
             false -> Parsed { value: 0i64 as + |numeric_policy|::Wrapping, valid: false }
         }
     }
-    machine accumulate(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, byte: i32) -> Parsed blocks? {
+    machine accumulate(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool, byte: i32) -> Parsed terminates? blocks? {
         let next: i64 in |numeric_policy|::Wrapping = accumulated * 10 + (byte as i64 + |numeric_policy|::Wrapping) - 48;
         transition { _ -> blocks? scan(next, digits + 1, negative, true) }
     }
-    machine finish(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Parsed {
+    machine finish(accumulated: i64 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping, negative: bool) -> Parsed terminates? {
         transition negative {
             true -> Parsed { value: 0 - accumulated, valid: digits > 0 },
             false -> Parsed { value: accumulated, valid: digits > 0 }
         }
     }
 }
-public machine input_complete() -> bool reaches |process_authority|::StandardInput
+public machine input_complete() -> bool terminates? reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap

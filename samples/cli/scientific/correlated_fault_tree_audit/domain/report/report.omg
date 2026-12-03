@@ -4,30 +4,30 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Emit decimal digits through the standard byte writer. No fabricated UTF-8
 // domain or host-side formatter is required. All callers pass nonnegative sums.
-public machine number(value: i32) reaches |process_authority|::StandardOutput
+public machine number(value: i32) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    transition { _ -> scale(value, value, 1) }
+    transition { _ -> scale(value, value, 1 as + |numeric_policy|::Wrapping) }
     machine scale(value: i32,
-                remaining: i32, place: i32 in |numeric_policy|::Wrapping) {
+                remaining: i32, place: i32 in |numeric_policy|::Wrapping) terminates? {
         transition remaining >= 10 {
             true -> grow(value, remaining, place),
             _ -> emit(value, place)
         }
     }
     machine grow(value: i32,
-               remaining: i32, place: i32 in |numeric_policy|::Wrapping) {
+               remaining: i32, place: i32 in |numeric_policy|::Wrapping) terminates? {
         // An i32 has at most ten decimal digits, so place never exceeds 10^9.
         transition { _ -> scale(value, remaining / 10, place * 10) }
     }
-    machine emit(value: i32, place: i32 in |numeric_policy|::Wrapping) {
+    machine emit(value: i32, place: i32 in |numeric_policy|::Wrapping) terminates? {
         transition place > 0 {
             true -> digit(value, place),
             _ -> done()
         }
     }
     machine digit(value: i32, place: i32 in |numeric_policy|::Wrapping)
-    requires place > 0 {
+    requires place > 0  terminates? {
         |console|::Console::write_byte((((value as + |numeric_policy|::Wrapping) / place) + 48) as - |numeric_policy|::Wrapping);
         transition place > 1 {
             true -> rest(value, place),
@@ -35,8 +35,8 @@ invokes |console|::Console
         }
     }
     machine rest(value: i32, place: i32 in |numeric_policy|::Wrapping)
-    requires place > 1 {
+    requires place > 1  terminates? {
         transition { _ -> emit(((value as + |numeric_policy|::Wrapping) % place) as - |numeric_policy|::Wrapping, place / 10) }
     }
-    machine done() { }
+    machine done() terminates? { }
 }

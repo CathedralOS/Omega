@@ -6,7 +6,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Signed micro-units, ten decimal digits. No text format or math dependency.
 // Saturating conversion is explicit; the model inputs keep values below 1000.
 public machine print_micro(value: f64)
-reaches |process_authority|::StandardOutput
+terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     let landed: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value * 1000000.0);
@@ -15,27 +15,26 @@ invokes |console|::Console
         true -> negative(integer),
         false -> positive(integer)
     }
-    machine negative(integer: i32 in |numeric_policy|::Wrapping) {
+    machine negative(integer: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(0 - integer, 1000000000) }
+        transition { _ -> digits(0 - integer, 1000000000 as + |numeric_policy|::Wrapping) }
     }
-    machine positive(integer: i32 in |numeric_policy|::Wrapping) {
+    machine positive(integer: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(43);
-        transition { _ -> digits(integer, 1000000000) }
+        transition { _ -> digits(integer, 1000000000 as + |numeric_policy|::Wrapping) }
     }
-    machine digits(integer: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) {
+    machine digits(integer: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
         transition divisor > 0 {
             true -> emit(integer, divisor),
             false -> done()
         }
     }
     machine emit(integer: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
-    requires divisor > 0
-    {
+    requires divisor > 0 terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = integer / divisor;
         let remaining: i32 in |numeric_policy|::Wrapping = integer % divisor;
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> digits(remaining, divisor / 10) }
     }
-    machine done() { }
+    machine done() terminates? { }
 }

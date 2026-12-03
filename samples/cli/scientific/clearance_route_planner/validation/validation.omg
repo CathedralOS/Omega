@@ -4,15 +4,14 @@ use graph/graph.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Re-evaluate the emitted path, rather than trusting adjacency or stored cost.
 public machine route(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
-                  radius: i64 in |numeric_policy|::Wrapping) -> bool {
+                  radius: i64 in |numeric_policy|::Wrapping) -> bool terminates? {
     transition planner.route_count >= 2 && planner.route_count <= 6 {
         true -> endpoints(scene, planner, radius, planner.route_count - 1),
         false -> false
     }
     machine endpoints(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
                     radius: i64 in |numeric_policy|::Wrapping, last: i32 in |numeric_policy|::Wrapping) -> bool
-    requires last >= 0 && last < 6
-    {
+    requires last >= 0 && last < 6 terminates? {
         transition planner.route[0] == 1 && planner.route[last] == 0 {
             true -> segment(scene, planner, radius, 0, 0, 30000, 0),
             false -> false
@@ -20,7 +19,7 @@ public machine route(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
     }
     machine segment(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
                   position: i32 in |numeric_policy|::Wrapping, cost: i64 in |numeric_policy|::Wrapping,
-                  clearance: i64 in |numeric_policy|::Wrapping, mask: i32 in |numeric_policy|::Wrapping) -> bool {
+                  clearance: i64 in |numeric_policy|::Wrapping, mask: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position >= 0 && position < 6 && position < planner.route_count {
             true -> nodes(scene, planner, radius, position, cost, clearance, mask, planner.route[position]),
             false -> (cost == planner.distances[1] && clearance == planner.clearance)
@@ -28,7 +27,7 @@ public machine route(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
     }
     machine nodes(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
                 position: i32 in |numeric_policy|::Wrapping, cost: i64 in |numeric_policy|::Wrapping, clearance: i64 in |numeric_policy|::Wrapping,
-                mask: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping) -> bool {
+                mask: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition node >= 0 && node < 6 && position >= 0 && position < 6 {
             true -> unique(scene, planner, radius, position, cost, clearance, mask, node),
             false -> false
@@ -37,8 +36,7 @@ public machine route(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
     machine unique(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
                  position: i32 in |numeric_policy|::Wrapping, cost: i64 in |numeric_policy|::Wrapping, clearance: i64 in |numeric_policy|::Wrapping,
                  mask: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping) -> bool
-    requires node >= 0 && node < 6 && position >= 0 && position < 6
-    {
+    requires node >= 0 && node < 6 && position >= 0 && position < 6 terminates? {
         transition (mask & (1i32 << node)) == 0 {
             true -> next(scene, planner, radius, position, cost, clearance, mask | (1i32 << node), node),
             false -> false
@@ -46,7 +44,7 @@ public machine route(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
     }
     machine next(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
                position: i32 in |numeric_policy|::Wrapping, cost: i64 in |numeric_policy|::Wrapping, clearance: i64 in |numeric_policy|::Wrapping,
-               mask: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping) -> bool {
+               mask: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position + 1 < planner.route_count && position + 1 >= 0 && position + 1 < 6 {
             true -> previous(scene, planner, radius, position, cost, clearance, mask, node,
                              planner.route[position + 1]),
@@ -55,7 +53,7 @@ public machine route(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
     }
     machine previous(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
                    position: i32 in |numeric_policy|::Wrapping, cost: i64 in |numeric_policy|::Wrapping, clearance: i64 in |numeric_policy|::Wrapping,
-                   mask: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping) -> bool {
+                   mask: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition node >= 0 && node < 6 && other >= 0 && other < 6 {
             true -> measure(scene, planner, radius, position, cost, clearance, mask, node, other),
             false -> false
@@ -64,8 +62,7 @@ public machine route(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
     machine measure(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
                   position: i32 in |numeric_policy|::Wrapping, cost: i64 in |numeric_policy|::Wrapping, clearance: i64 in |numeric_policy|::Wrapping,
                   mask: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping) -> bool
-    requires node >= 0 && node < 6 && other >= 0 && other < 6
-    {
+    requires node >= 0 && node < 6 && other >= 0 && other < 6 terminates? {
         let observed: i64 in |numeric_policy|::Wrapping = |graph|::edge(scene, node, other, radius);
         let dx: i64 in |numeric_policy|::Wrapping = scene.x[node] - scene.x[other];
         let dy: i64 in |numeric_policy|::Wrapping = scene.y[node] - scene.y[other];
@@ -80,20 +77,20 @@ public machine route(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
 // A separating cut proves roadmap infeasibility. It explicitly includes start,
 // excludes goal, and has no physically admissible edge crossing to its complement.
 public machine cut(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
-                radius: i64 in |numeric_policy|::Wrapping) -> bool {
+                radius: i64 in |numeric_policy|::Wrapping) -> bool terminates? {
     transition (planner.witness & 1) == 1 && (planner.witness & 2) == 0 {
         true -> row(scene, planner, radius, 0),
         false -> false
     }
     machine row(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
-              radius: i64 in |numeric_policy|::Wrapping, from: i32 in |numeric_policy|::Wrapping) -> bool {
+              radius: i64 in |numeric_policy|::Wrapping, from: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition from >= 0 && from < 6 {
             true -> column(scene, planner, radius, from, 0),
             false -> true
         }
     }
     machine column(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
-                 from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping) -> bool {
+                 from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition to >= 0 && to < 6 && from >= 0 && from < 6 {
             true -> edge(scene, planner, radius, from, to),
             false -> row(scene, planner, radius, from + 1)
@@ -101,8 +98,7 @@ public machine cut(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
     }
     machine edge(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
                from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping) -> bool
-    requires from >= 0 && from < 6 && to >= 0 && to < 6
-    {
+    requires from >= 0 && from < 6 && to >= 0 && to < 6 terminates? {
         transition (planner.witness & (1i32 << from)) != 0 && (planner.witness & (1i32 << to)) == 0 {
             true -> crossing(scene, planner, radius, from, to),
             false -> column(scene, planner, radius, from, to + 1)
@@ -110,8 +106,7 @@ public machine cut(scene: @|fixtures|::Scene, planner: @|graph|::Planner,
     }
     machine crossing(scene: @|fixtures|::Scene, planner: @|graph|::Planner, radius: i64 in |numeric_policy|::Wrapping,
                    from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping) -> bool
-    requires from >= 0 && from < 6 && to >= 0 && to < 6
-    {
+    requires from >= 0 && from < 6 && to >= 0 && to < 6 terminates? {
         let clearance: i64 in |numeric_policy|::Wrapping = |graph|::edge(scene, from, to, radius);
         transition clearance < 0 {
             true -> column(scene, planner, radius, from, to + 1),
