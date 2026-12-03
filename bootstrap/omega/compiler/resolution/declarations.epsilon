@@ -397,7 +397,7 @@ machine OmegaScalarCompiler::check_data_lifetimes(@mutable self, source: @[u8]) 
         }
     }
     machine direct_type(index: i32, owner: OmegaDataSyntax, offset: i32) {
-        transition self.check_type_lifetimes(source, owner.first_lifetime, owner.lifetime_count, self.parser.data_fields[owner.first_field + offset].type_reference) {
+        transition self.check_type_lifetimes(source, OmegaLifetimeBinderSource::DataNames, owner.first_lifetime, owner.lifetime_count, self.parser.data_fields[owner.first_field + offset].type_reference) {
             1 -> direct(index, owner, offset + 1)
             _ -> return 0
         }
@@ -415,7 +415,7 @@ machine OmegaScalarCompiler::check_data_lifetimes(@mutable self, source: @[u8]) 
         }
     }
     machine payload_type(index: i32, owner: OmegaDataSyntax, offset: i32, row: OmegaDataCaseSyntax, field: i32) {
-        transition self.check_type_lifetimes(source, owner.first_lifetime, owner.lifetime_count, self.parser.data_payload_fields[row.first_payload_field + field].type_reference) {
+        transition self.check_type_lifetimes(source, OmegaLifetimeBinderSource::DataNames, owner.first_lifetime, owner.lifetime_count, self.parser.data_payload_fields[row.first_payload_field + field].type_reference) {
             1 -> payload(index, owner, offset, row, field + 1)
             _ -> return 0
         }
@@ -423,11 +423,12 @@ machine OmegaScalarCompiler::check_data_lifetimes(@mutable self, source: @[u8]) 
 }
 
 machine OmegaScalarCompiler::check_type_lifetimes(
-    @mutable self, source: @[u8], first: i32, count: i32, type_index: i32
+    @mutable self, source: @[u8], binders: OmegaLifetimeBinderSource, first: i32, count: i32, type_index: i32
 ) -> i32 {
     transition true { true -> visit(self.parser.type_references[type_index]) }
     machine visit(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
+            OmegaTypeReferenceKind::Applied -> constructor(row)
             OmegaTypeReferenceKind::NamedWithLifetimes -> arguments(row, 0)
             OmegaTypeReferenceKind::Named -> named(row, 0)
             OmegaTypeReferenceKind::Constrained -> inner(row)
@@ -435,6 +436,12 @@ machine OmegaScalarCompiler::check_type_lifetimes(
             OmegaTypeReferenceKind::Slice -> inner(row)
             OmegaTypeReferenceKind::Reference -> reference(row)
             _ -> return 1
+        }
+    }
+    machine constructor(row: OmegaTypeReferenceSyntax) {
+        transition self.check_type_lifetimes(source, binders, first, count, row.payload0) {
+            1 -> visit(self.parser.type_references[row.payload1])
+            _ -> return 0
         }
     }
     machine inner(row: OmegaTypeReferenceSyntax) {
@@ -447,7 +454,7 @@ machine OmegaScalarCompiler::check_type_lifetimes(
         }
     }
     machine reference_name(row: OmegaTypeReferenceSyntax) {
-        transition self.lifetime_in_scope(source, first, count, row.payload3, row.payload4) {
+        transition self.lifetime_in_scope(source, binders, first, count, row.payload3, row.payload4) {
             1 -> inner(row)
             _ -> return 0
         }
@@ -459,7 +466,7 @@ machine OmegaScalarCompiler::check_type_lifetimes(
         }
     }
     machine argument(row: OmegaTypeReferenceSyntax, offset: i32, name: OmegaRelativeSpan) {
-        transition self.lifetime_in_scope(source, first, count, name.start, name.end) {
+        transition self.lifetime_in_scope(source, binders, first, count, name.start, name.end) {
             1 -> arguments(row, offset + 1)
             _ -> return 0
         }
@@ -493,13 +500,25 @@ machine OmegaScalarCompiler::check_type_lifetimes(
 }
 
 machine OmegaScalarCompiler::lifetime_in_scope(
-    @mutable self, source: @[u8], first: i32, count: i32, start: i32, end: i32
+    @mutable self, source: @[u8], binders: OmegaLifetimeBinderSource, first: i32, count: i32, start: i32, end: i32
 ) -> i32 {
     transition true { true -> binder(0) }
     machine binder(offset: i32) {
         transition offset < count {
-            true -> compare(offset, self.parser.members[first + offset])
+            true -> select_binder(offset)
             _ -> invalid()
+        }
+    }
+    machine select_binder(offset: i32) {
+        transition binders {
+            OmegaLifetimeBinderSource::DataNames -> compare(offset, self.parser.members[first + offset])
+            OmegaLifetimeBinderSource::StaticParameters -> static_binder(offset, self.parser.static_parameters[first + offset])
+        }
+    }
+    machine static_binder(offset: i32, row: OmegaStaticParameterSyntax) {
+        transition row.kind {
+            OmegaStaticParameterKind::Lifetime -> compare(offset, row.name)
+            _ -> binder(offset + 1)
         }
     }
     machine compare(offset: i32, name: OmegaRelativeSpan) {
@@ -512,7 +531,25 @@ machine OmegaScalarCompiler::lifetime_in_scope(
 }
 
 machine OmegaScalarCompiler::check_requirement_lifetimes(@mutable self, source: @[u8], req: OmegaBoundaryRequirementSyntax) -> i32 {
-    transition true { true -> parameter(0) }
+    transition true { true -> binder(0) }
+    machine binder(offset: i32) {
+        transition offset < req.static_parameter_count {
+            true -> binder_type(offset, self.parser.static_parameters[req.first_static_parameter + offset])
+            _ -> parameter(0)
+        }
+    }
+    machine binder_type(offset: i32, row: OmegaStaticParameterSyntax) {
+        transition row.kind {
+            OmegaStaticParameterKind::Const -> check_binder_type(offset, row.type_reference)
+            _ -> binder(offset + 1)
+        }
+    }
+    machine check_binder_type(offset: i32, type_index: i32) {
+        transition self.check_type_lifetimes(source, OmegaLifetimeBinderSource::StaticParameters, req.first_static_parameter, offset, type_index) {
+            1 -> binder(offset + 1)
+            _ -> return 0
+        }
+    }
     machine parameter(offset: i32) {
         transition offset < req.parameter_count {
             true -> check(offset, self.parser.machine_parameters[req.first_parameter + offset])
@@ -520,14 +557,14 @@ machine OmegaScalarCompiler::check_requirement_lifetimes(@mutable self, source: 
         }
     }
     machine check(offset: i32, row: OmegaMachineParameterSyntax) {
-        transition self.check_type_lifetimes(source, req.first_lifetime, req.lifetime_count, row.type_reference) {
+        transition self.check_type_lifetimes(source, OmegaLifetimeBinderSource::StaticParameters, req.first_static_parameter, req.static_parameter_count, row.type_reference) {
             1 -> parameter(offset + 1)
             _ -> return 0
         }
     }
     machine result() {
         transition req.has_return_type {
-            1 -> return self.check_type_lifetimes(source, req.first_lifetime, req.lifetime_count, req.return_type)
+            1 -> return self.check_type_lifetimes(source, OmegaLifetimeBinderSource::StaticParameters, req.first_static_parameter, req.static_parameter_count, req.return_type)
             _ -> return 1
         }
     }

@@ -75,7 +75,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine checked_requirement(index: i32, row: OmegaBoundaryTraitSyntax, offset: i32, generic: i32, req: OmegaBoundaryRequirementSyntax) {
-        transition (req.lifetime_count > 0) && (generic < 0) {
+        transition (req.static_parameter_count > 0) && (generic < 0) {
             true -> requirements(index, row, offset + 1, req.name.start)
             _ -> requirements(index, row, offset + 1, generic)
         }
