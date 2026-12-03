@@ -45,6 +45,7 @@ fn capturing_a_call_result_or_adding_a_wildcard_closes_coverage() {
     for text in [
         "machine flag() -> bool { false } machine covered() { let value: bool = flag(); transition { value == true -> {}, value == false -> {} } }",
         "machine flag() -> bool { false } machine covered() { transition flag() { true -> {}, false -> {} } }",
+        "data Predicate = machine(value: @u64) -> bool; machine covered<const P: Predicate>(value: u64) { transition P(@value) { true -> {}, false -> {} } }",
         "machine flag() -> bool { false } machine covered() { transition { flag() == true -> {}, _ -> {} } }",
         "machine covered(value: u32) { transition { value == 0u32 -> {}, value != 0u32 -> {} } }",
     ] {
