@@ -9,21 +9,20 @@ SignedByte satisfies |layout|::FixedLayout<PortableByte> {
     let mutable entries: [|layout|::FieldEntry; 64];
     entries[0] = |layout|::FieldEntry {
         key: schema.fields[0].key,
-        representation: |layout|::FieldPlan::IntegerAt {
-            offset: 0, stored_width: 8, interpretation: |layout|::IntegerInterpretation::Signed,
-        },
+        representation: |layout|::FieldPlan::At { offset: 0 },
     };
     |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 1, size_is_dynamic: false, align: 1 }
 }
 }
-data PortableByte [copy] { value: i64; }
+data PortableByte [copy] { value: i8; }
+data Pair { packed: |layout|::LayoutStorage<PortableByte, SignedByte>; adjacent: u8; }
 data Memory { bytes: [u8; 2]; }
-machine store(destination: @mutable i64, value: i64) { $destination = value; }
+machine store(destination: @mutable i8, value: i64) { $destination = value as i8; }
 machine main(memory: @mutable Memory) crashes? Trap {
     memory.bytes[1] = 85;
-    let packed: @mutable |layout|::LayoutStorage<PortableByte, SignedByte> = @mutable memory.bytes[0] as @mutable |layout|::LayoutStorage<PortableByte, SignedByte>;
+    let pair: @mutable Pair = @mutable memory.bytes as @mutable Pair;
     let value: i64 = 200;
-    store(@mutable packed.value, value);
+    store(@mutable pair.packed.value, value);
     transition memory.bytes[0] == 70 && memory.bytes[1] == 85 {
         true -> done(),
         false -> bad()

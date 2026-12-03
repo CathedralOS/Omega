@@ -1,4 +1,4 @@
-pub(crate) use layout_plans::stored_integer_checks::*;
+pub(crate) use layout_plans::scalar_fragments::*;
 use layout_plans::{ByteOrder, MaterializationDiagnostic};
 
 pub(crate) fn container_range(

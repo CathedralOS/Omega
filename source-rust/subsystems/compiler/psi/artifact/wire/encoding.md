@@ -1848,10 +1848,10 @@ alternative roster with identical target facts, extent and alignment.
 
 The report stores its `u64` Schema fingerprint, counted entries, optional counted
 `u64` offsets, optional `u64` size and `u64` alignment. Entries carry a field
-identity string, optional `u64` member identity, and a placement tag: `0` is
-`At(offset)`, `1` is `IntegerAt(offset, stored_width, interpretation)`, and `2`
-is `Bits(container, container_width, destination_lsb, source_lsb, width)`; numeric
-payloads are `u64`, and interpretation is `0` signed or `1` unsigned.
+identity string, optional `u64` member identity, and a placement tag. Tag `0`
+encodes `At(offset)` and tag `2` encodes `Bits(container, container_width,
+destination_lsb, source_lsb, width)`. Numeric payloads are `u64`. Tag `1` is
+retired and receiving rejects it.
 
 Each private demand retains the complete portable selected application, slot,
 layout-owner and callback-requirement identity strings, plus a counted list of

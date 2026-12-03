@@ -43,12 +43,37 @@ impl SettledSource {
     pub(crate) fn freeze(
         self,
     ) -> Result<FrozenSource, prepare_typed_source::SourcePreparationFailure> {
-        match preparation::prepare_typed_trees(
-            self.program,
-            &self.values,
-            &self.selected_declarations,
-        )
-        .map_err(|rows| DiagnosticStage::Preparation.attribute(rows))
+        self.freeze_for(None)
+    }
+
+    pub(super) fn freeze_for(
+        mut self,
+        demand: Option<&crate::compile_time_invocations::ValueDemand<'_>>,
+    ) -> Result<FrozenSource, prepare_typed_source::SourcePreparationFailure> {
+        let original_machines = self.program.machines().len();
+        let original_types = self.program.type_reference_table.type_reference_count();
+        let mut complete = |program: &crate::source_state::TypedTrees, entries: &[_]| {
+            let Some(demand) = demand else {
+                return Ok(None);
+            };
+            if original_machines == program.machines().len()
+                && original_types == program.type_reference_table.type_reference_count()
+            {
+                return Ok(None);
+            }
+            crate::compile_time_invocations::evaluate_specialized_layouts(
+                program,
+                demand,
+                entries,
+                &mut self.accounting,
+            )
+        };
+        let values = preparation::PreparationValues {
+            materialized: &self.values,
+            specialized_layouts: Some(&mut complete),
+        };
+        match preparation::prepare_typed_trees(self.program, values, &self.selected_declarations)
+            .map_err(|rows| DiagnosticStage::Preparation.attribute(rows))
         {
             Ok(program) => Ok(FrozenSource {
                 program,

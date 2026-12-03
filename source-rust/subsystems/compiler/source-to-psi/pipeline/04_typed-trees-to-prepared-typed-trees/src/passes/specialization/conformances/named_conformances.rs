@@ -25,8 +25,19 @@ pub(super) fn serve(
         && program.conformance_by_symbol(receiver.symbol).is_some()
     {
         let qualifier = written.requirement_application;
+        let application = written.authored_machine_application;
+        if !program
+            .expression_table
+            .static_machine_application_is_valid(application)
+        {
+            return Err(unserved("named application lost its supplying call"));
+        }
+        let supplier = program
+            .expression_table
+            .static_machine_application(application)
+            .lexical_owner;
         program
-            .prepare_applied_callable_signatures_for_application(holder, qualifier)
+            .prepare_applied_callable_signatures_for_application(supplier, qualifier)
             .map_err(unserved)?;
         !crate::source_state::domain::index_argument_is_closed_with_substitutions(
             program,
@@ -79,7 +90,7 @@ pub(super) fn serve(
                 .declarations
                 .extend(declarations);
         }
-    } else if let StaticArgumentCall::Expression(_, written) = call
+    } else if let StaticArgumentCall::Expression(expression, written) = call
         && written.requirement_application.is_valid()
     {
         let call = written.clone();
@@ -100,6 +111,7 @@ pub(super) fn serve(
             .insert(CapturedMachineApplication {
                 declarations,
                 supplying_application: call.authored_machine_application,
+                supplying_call: expression,
                 conformance_application: application,
             });
         captures.insert(program, handle).map_err(Stop::Defect)?;
@@ -325,6 +337,7 @@ fn prepare_conformance_capture_bodies(
             .insert(CapturedMachineApplication {
                 declarations: Vec::new(),
                 supplying_application: supplier,
+                supplying_call: Default::default(),
                 conformance_application: record,
             })
     });

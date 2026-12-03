@@ -547,7 +547,7 @@ fn sum_image_offsets_and_array_extent_share_the_selected_tag_geometry() {
                         identity: TerminalIdentityIndex(5),
                         ..field(
                             2,
-                            StructuralFieldType::Scalar(scalar(64)),
+                            StructuralFieldType::Scalar(scalar(32)),
                             Some(AuthoredFieldStorage::Scalar {
                                 byte_offset: 0,
                                 stored_scalar: Some(scalar(32)),
@@ -604,7 +604,7 @@ fn sum_image_offsets_and_array_extent_share_the_selected_tag_geometry() {
         assert_eq!(region.scalar.unwrap().logical_scalar, scalar(64));
         let narrow = geometry.region(identity(4), &selected).unwrap();
         assert_eq!((narrow.byte_offset, narrow.byte_length), (tag_size, 4));
-        assert_eq!(narrow.scalar.unwrap().logical_scalar, scalar(64));
+        assert_eq!(narrow.scalar.unwrap().logical_scalar, scalar(32));
         assert_eq!(narrow.scalar.unwrap().stored_scalar, scalar(32));
         let mut nested = vec![StructuralPathSegment::Field(TerminalIdentityIndex(5))];
         nested.extend_from_slice(&selected);
@@ -837,7 +837,7 @@ fn canonical_parent_keeps_authored_child_width_and_codec() {
                 }),
                 fields: vec![field(
                     1,
-                    StructuralFieldType::Scalar(scalar(64)),
+                    StructuralFieldType::Scalar(scalar(8)),
                     Some(AuthoredFieldStorage::Scalar {
                         byte_offset: 0,
                         stored_scalar: Some(scalar(8)),
@@ -876,7 +876,7 @@ fn canonical_parent_keeps_authored_child_width_and_codec() {
         ),
         Some(ReferenceStorageProjection {
             byte_offset: 0,
-            logical_scalar: scalar(64),
+            logical_scalar: scalar(8),
             stored_scalar: scalar(8)
         })
     );

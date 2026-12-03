@@ -68,6 +68,48 @@ const TAGGED_BUILD: &str = include_str!(concat!(
     "/tests/fixtures/layouts/run/tagged_reading/build.omg"
 ));
 
+#[test]
+fn tagged_generic_policies_write_distinct_physical_tags_for_the_same_case() {
+    let (policy, _) = TAGGED_READING
+        .split_once("machine observed_degrees")
+        .unwrap();
+    let policy = policy
+        .replace(
+            "ReadingLayout satisfies",
+            "ReadingLayout<const Tag: u64> satisfies",
+        )
+        .replace("width: 8, value: 7 }", "width: 8, value: Tag }");
+    let source = format!(
+        r#"{policy}
+public machine main() crashes? Trap {{
+    let first: |layout|::LayoutStorage<Reading, ReadingLayout<7u64>> = Reading::Temperature {{ degrees: -1i8 }};
+    let second: |layout|::LayoutStorage<Reading, ReadingLayout<11u64>> = Reading::Temperature {{ degrees: -1i8 }};
+    let first_bytes: @[u8; 2] = @first as @[u8; 2];
+    let second_bytes: @[u8; 2] = @second as @[u8; 2];
+    transition first_bytes[0] == 7u8 && second_bytes[0] == 11u8 {{
+        true -> done(),
+        false -> bad(),
+    }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+    );
+    let project = project::stage(
+        "tagged-generic-policies",
+        &[
+            ("main.omg", &source),
+            ("build.omg", TAGGED_BUILD),
+            (
+                "expected_native_exit.txt",
+                "0
+",
+            ),
+        ],
+    );
+    declared_exit::assert_declared_exit(project.path(), "build.omg");
+}
+
 fn check_tagged_reading(source: &str) -> (Output, String) {
     let project = project::stage(
         "tagged-reading",

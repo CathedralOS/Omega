@@ -265,6 +265,246 @@ fn generic_layout_policy_retains_its_declared_machine_and_observed_geometry() {
 }
 
 #[test]
+fn an_applied_policy_must_supply_the_record_callers_exact_lifetime() {
+    let source = r#"
+        use {omega}/language/core/layout.omg;
+        data Payload [copy] { value: u64; }
+        data Cell<'item, T> [copy] { value: @'item T; }
+        Policy<'slot, T> satisfies |layout|::FixedLayout<Cell<'slot, T>> {
+            machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+                let mutable entries: [|layout|::FieldEntry; 64];
+                entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+                |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 8, size_is_dynamic: false, align: 8 }
+            }
+        }
+        machine inspect<'first, 'second>(record: @|layout|::LayoutStorage<Cell<'first, Payload>, Policy<'first, Payload>>, other: @'second u64) {}
+    "#;
+    let mut typed =
+        with_reflection(source).expect("the selected policy uses the record's supplying lifetime");
+    let entry = query_machine(&typed, "inspect");
+    let scope = FixedLayoutTargetScope {
+        checks_subject: false,
+        target: "linux_x86_64".into(),
+        facts: Some(layout_plans::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        }),
+        entry_declarations: vec![entry],
+        provider_declarations: vec![],
+    };
+    let mut accounting = SourceCompletionAccounting::default();
+    evaluate(&mut typed, &[scope], &mut accounting)
+        .unwrap_or_else(|diagnostics| panic!("{}", diagnostics::join_messages(&diagnostics)));
+    assert_eq!(typed.plan_laid_layouts.len(), 1);
+    assert_eq!(typed.plan_laid_target_layouts.len(), 1);
+    assert_eq!(accounting.receipts().len(), 1);
+    let other = source.replace("Policy<'first, Payload>", "Policy<'second, Payload>");
+    let refusal = with_reflection(&other).expect_err("independent caller lifetimes must differ");
+    assert!(
+        refusal.contains("does not supply the declared `FixedLayout` application"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn a_borrowed_record_field_uses_the_target_pointer_extent() {
+    let typed = with_reflection(
+        r#"
+        use {omega}/language/core/layout.omg;
+        data Payload [copy] { a: u64; b: u64; c: u64; }
+        data Packet<'a> [copy] { witness: @'a Payload; }
+        data ScalarLoan<'a> [copy] { witness: @'a u64; }
+        machine main() {}
+    "#,
+    )
+    .unwrap();
+    let data = |name: &str| {
+        typed
+            .data_definitions()
+            .iter()
+            .find(|data| data.name.as_str() == name)
+            .unwrap()
+    };
+    for pointer_size in [4, 8] {
+        let target = layout_plans::LayoutTargetFacts {
+            profile: "record-borrow".into(),
+            pointer_size,
+            pointer_alignment: pointer_size,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        };
+        let fields = super::reflection::layout_schema(&typed, data("Packet"), &target)
+            .unwrap()
+            .fields;
+        assert_eq!(fields.len(), 1);
+        assert_eq!(
+            (fields[0].byte_size, fields[0].byte_alignment),
+            (pointer_size, pointer_size)
+        );
+        assert!(super::reflection::layout_schema(&typed, data("ScalarLoan"), &target).is_err());
+    }
+}
+
+#[test]
+fn a_fresh_record_literal_constructs_its_selected_storage() {
+    let source = AUTHORED.replace(
+        "let mutable value: |layout|::LayoutStorage<Pair, PairLayout>;",
+        "let mutable value: |layout|::LayoutStorage<Pair, PairLayout> = Pair { .. };",
+    );
+    let typed = with_reflection(&source).unwrap();
+    let machine = typed
+        .machine_by_symbol(query_machine(&typed, "make"))
+        .unwrap();
+    let local = typed
+        .machine_states(machine)
+        .iter()
+        .flat_map(|state| typed.body_statement_handles(state.statement_nodes))
+        .find_map(
+            |statement| match typed.statement_table.statement(statement) {
+                crate::source_state::statement::StatementNode::LocalData(local) => Some(local),
+                _ => None,
+            },
+        )
+        .expect("make constructs the local value");
+    let handle = local.initial_value;
+    let crate::source_state::expression::ExpressionNode::StructLiteral(literal) =
+        typed.expression_table.expression(handle)
+    else {
+        panic!("the local constructs Pair");
+    };
+    let storage = typed
+        .layout_storage_arguments(literal.application_type)
+        .expect("the literal constructs the policy-selected layout");
+    assert_eq!(
+        typed.normalized_type_identity(storage.application),
+        typed.normalized_type_identity(
+            typed
+                .expression_table
+                .construction_required_type_reference(handle)
+        )
+    );
+}
+
+#[test]
+fn a_closed_record_in_a_generic_consumer_demands_only_its_closed_policy() {
+    let authored = AUTHORED
+        .replace(
+            "PairLayout satisfies",
+            "PairLayout<const Marker: u64> satisfies",
+        )
+        .replace(
+            "LayoutStorage<Pair, PairLayout>",
+            "LayoutStorage<Pair, PairLayout<7u64>>",
+        )
+        .replace("value.hi == 9u64", "high::<7u64>(@value) == 9u64");
+    let mut source = with_reflection(&format!(
+        "{authored}\nmachine high<const Marker: u64>(pair: @|layout|::LayoutStorage<Pair, PairLayout<Marker>>) -> u64 {{ pair.hi }}"
+    ))
+    .unwrap();
+    let root = query_machine(&source, "main");
+    let scope = FixedLayoutTargetScope {
+        target: "linux_x86_64".into(),
+        facts: Some(layout_plans::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        }),
+        checks_subject: false,
+        entry_declarations: vec![root],
+        provider_declarations: Vec::new(),
+    };
+    let mut accounting = SourceCompletionAccounting::default();
+    evaluate(&mut source, &[scope], &mut accounting)
+        .unwrap_or_else(|diagnostics| panic!("{}", diagnostics::join_messages(&diagnostics)));
+    assert_eq!(source.plan_laid_layouts.len(), 1);
+    assert_eq!(accounting.receipts().len(), 1);
+}
+
+#[test]
+fn a_layout_first_closed_by_a_reached_machine_application_receives_its_plan() {
+    let policy = AUTHORED
+        .split("machine make()")
+        .next()
+        .unwrap()
+        .replace(
+            "PairLayout satisfies",
+            "PairLayout<const Marker: u64> satisfies",
+        )
+        .replace(
+            "size_fixed: 16",
+            "size_fixed: match Marker == 11u64 { true -> 24u64, _ -> 16u64 }",
+        );
+    let authored = format!(
+        r#"{policy}
+machine inspect<const Marker: u64>() -> u64 {{
+    let mutable value: |layout|::LayoutStorage<Pair, PairLayout<Marker>>;
+    value.lo = 42u64 as +Delivered;
+    value.hi = 9u64;
+    value.hi
+}}
+machine main() -> u64 {{ inspect::<7u64>() }}
+machine unused() -> u64 {{ inspect::<11u64>() }}
+"#
+    );
+    let source = with_reflection(&authored).unwrap();
+    let entry = query_machine(&source, "main");
+    let scopes = [FixedLayoutTargetScope {
+        checks_subject: false,
+        target: "linux_x86_64".into(),
+        facts: Some(layout_plans::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        }),
+        entry_declarations: vec![entry],
+        provider_declarations: vec![],
+    }];
+    let frozen = crate::driver::prepare_typed_source::SourcePreparationRequest {
+        program: source,
+        admission: crate::driver::prepare_typed_source::SourceAdmission {
+            layout_scopes: &scopes,
+            ..Default::default()
+        },
+        compilation: lowered_source_publication::Compilation {
+            entries: &[entry],
+            selected: &[],
+            declaration_metadata: &[],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            calling: None,
+            providers: None,
+            bindings: &[],
+            supplies: &[],
+        },
+        accounting: Default::default(),
+    }
+    .prepare()
+    .unwrap_or_else(|failure| panic!("{}", diagnostics::join_messages(&failure.diagnostics)));
+    let prepared = frozen.program.trees();
+    let [plan] = prepared.plan_laid_layouts.as_slice() else {
+        panic!("only the policy instantiated from the selected entry is owed");
+    };
+    let [target] = plan.target_layouts(prepared).as_array().unwrap();
+    assert_eq!(target.target_facts.profile, "linux_x86_64");
+    assert_eq!(
+        target.geometry.validated_layout.record().unwrap().size,
+        Some(16)
+    );
+    assert_eq!(frozen.accounting.receipts().len(), 1);
+}
+
+#[test]
 fn authored_policy_observes_only_its_invocations_issued_target() {
     // The two targets use the same carriers. Only the profile bytes issued to
     // this invocation distinguish their two legitimate placement sizes.

@@ -4739,7 +4739,7 @@ data WireSpec [copy] {
     ty: u16;
     width: u64;
     byte_order: u64;
-    narrow_chk: u64; // 1 for write_int_at narrowing IntegerAt check
+    narrow_chk: u64; // 1 for write_int_at narrowing wire integer check
 }
 
 machine match_wire_read(src: @[u8], pos: u64, len: u64) -> WireSpec terminates? {

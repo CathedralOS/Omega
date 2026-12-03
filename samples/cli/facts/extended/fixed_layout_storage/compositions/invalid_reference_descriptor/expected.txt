@@ -1,1 +1,2 @@
-fit 8-bit unsigned storage
+Exact integer cast
+to `u8` is not provably representable

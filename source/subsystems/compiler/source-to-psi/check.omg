@@ -9183,7 +9183,7 @@ machine check_byte_view_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i
     }
 }
 
-// Check OP_WIRE_LOAD (83) and OP_WIRE_STORE (84): exact offset + width <= len and narrowing IntegerAt fit.
+// Check OP_WIRE_LOAD (83) and OP_WIRE_STORE (84): exact offset + width <= len and narrowing wire integer fit.
 machine check_wire_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     let is_load: bool = ins.op == |fir|::OP_WIRE_LOAD;
     let spid: u64 = match is_load { true -> ins.arg0, _ -> ins.dst };

@@ -1,15 +1,13 @@
 use super::super::super::super::wire_fields::{
-    Field, Id, Index, List, Optional, Text, U64, wire_enum, wire_record,
+    Field, Id, Index, List, Optional, Text, U64, wire_record,
 };
 use super::super::super::super::{
     CodecError,
     wire::{Reader, Writer, decode_bytes},
 };
 use application_identity::callback_declarations::PrivateCallbackSlotSelection;
-use layout_plans::{
-    IntegerInterpretation, LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport,
-    NativeLayoutPlanReport, PrivateCallbackLayoutDemandReport,
-};
+use layout_plans::{LayoutPlanReport, NativeLayoutPlanReport, PrivateCallbackLayoutDemandReport};
+use psi_declaration_encoding::access::views::{LayoutEntry, LayoutSlot};
 use terminal_psi::{NativeLayoutCatalog, NativeLayoutFieldIdentity, NativeLayoutRealization};
 type NativeReport = NativeLayoutPlanReport<PrivateCallbackSlotSelection>;
 type PrivateDemand = PrivateCallbackLayoutDemandReport<PrivateCallbackSlotSelection>;
@@ -65,22 +63,17 @@ wire_record! {
     }
     Layout: LayoutPlanReport {
         schema_report_fingerprint: U64,
-        entries: List<Entry>,
+        entries: List<LayoutEntry>,
         offsets: Optional<List<U64>>,
         size: Optional<U64>,
         align: U64,
-    }
-    Entry: LayoutFieldEntryReport {
-        field: Text,
-        member_identity: Optional<U64>,
-        placement: Placement,
     }
     Demand: PrivateDemand {
         slot_application: Selection,
         slot_identity: Text,
         layout_subject_identity: Text,
         callback_requirement_identity: Text,
-        placements: List<Placement>,
+        placements: List<LayoutSlot>,
     }
     Selection: PrivateCallbackSlotSelection {
         declaration_identity: Text,
@@ -91,18 +84,6 @@ wire_record! {
         application_report_fingerprint: U64,
         application_commitment: Digest,
         application_encoding: Preimage,
-    }
-}
-
-wire_enum! {
-    Interpretation: IntegerInterpretation, "native integer interpretation" {
-        0 => Signed,
-        1 => Unsigned,
-    }
-    Placement: LayoutPlacementReport, "native layout placement" {
-        0 => At { offset: U64 },
-        1 => IntegerAt { offset: U64, stored_width: U64, interpretation: Interpretation },
-        2 => Bits { container: U64, container_width: U64, destination_lsb: U64, source_lsb: U64, width: U64 },
     }
 }
 

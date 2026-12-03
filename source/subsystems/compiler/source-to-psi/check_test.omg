@@ -1806,7 +1806,7 @@ machine test_check_m13_byte_views(ts: @mutable |lex|::TokenStream, prog: @mutabl
     }
 }
 
-// Group 58 (T9): wire codec LE/BE encode/decode, out-of-bounds read, and narrowing IntegerAt totality.
+// Group 58 (T9): wire codec LE/BE encode/decode, out-of-bounds read, and narrowing wire integer totality.
 machine test_check_m13_wire_codecs_and_bounds(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
     let t9_p: [u8; 286] = "machine ok_wire()->u64{let mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_u16_be(s,0,4660);write_u32_be(s,2,305419896);write_u64_be(s,6,72623859790382856);let a:u16=read_u16_be(s,0);let b:u32=read_u32_be(s,2);let c:u64=read_u64_be(s,6);c}";
     let ok9p: bool = |index|::scan_file(@t9_p[..], ts, prog)

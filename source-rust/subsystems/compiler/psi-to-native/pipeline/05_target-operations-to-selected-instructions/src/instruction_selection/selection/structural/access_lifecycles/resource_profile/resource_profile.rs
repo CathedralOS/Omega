@@ -116,7 +116,6 @@ impl Emission<'_> {
         super::ScalarImageCodec::Bytes {
             byte_offset,
             width: 8,
-            signed: false,
         }
         .read(builder, self.row, self.scratch)
     }
@@ -130,7 +129,6 @@ impl Emission<'_> {
         super::ScalarImageCodec::Bytes {
             byte_offset,
             width: 8,
-            signed: false,
         }
         .write(builder, self.row, self.scratch, value)
     }

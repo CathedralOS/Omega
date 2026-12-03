@@ -5,6 +5,7 @@
 use checked_program_to_psi as production;
 use std::sync::Arc;
 
+use crate::source_state::layout_storage::LayoutStorageArguments;
 use crate::source_state::references::{
     ComputationDependencyRows, DeclarationSelection, collect_layout_type_occurrences,
     collect_type_symbol_dependencies,
@@ -85,7 +86,7 @@ struct Demand {
     /// The first demanded declaration that writes the application. The
     /// policy runs as its request.
     requester: SymbolHandle,
-    storage: crate::source_state::layout_storage::LayoutStorageArguments,
+    storage: LayoutStorageArguments,
     /// Every declaration that writes the application, sorted. Each stores
     /// through the plan once it is installed.
     holders: Vec<SymbolHandle>,
@@ -99,6 +100,35 @@ struct Demand {
 pub(super) struct Layouts<'scope> {
     scopes: &'scope [FixedLayoutTargetScope],
     demands: Vec<Demand>,
+}
+
+fn storage_is_closed(typed: &TypedTrees, storage: LayoutStorageArguments) -> bool {
+    typed
+        .closed_data_definition(storage.semantic_type)
+        .is_some_and(|data| data.type_parameters.is_empty())
+        && crate::source_state::domain::index_argument_is_closed(typed, storage.policy)
+}
+
+pub(super) fn has_missing_closed_storage(
+    typed: &TypedTrees,
+    scopes: &[FixedLayoutTargetScope],
+) -> bool {
+    !scopes.is_empty()
+        && typed
+            .type_reference_table
+            .type_reference_rows()
+            .any(|(reference, _)| {
+                let Some(storage) = typed.layout_storage_arguments(reference) else {
+                    return false;
+                };
+                storage_is_closed(typed, storage) && {
+                    let plan = typed.plan_laid_layout_for_type(storage.application);
+                    scopes.iter().any(|scope| {
+                        plan.and_then(|plan| plan.geometry_for_target(typed, Some(&scope.target)))
+                            .is_none()
+                    })
+                }
+            })
 }
 
 impl<'scope> Layouts<'scope> {
@@ -118,6 +148,19 @@ impl<'scope> Layouts<'scope> {
                 .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
             ]);
         }
+        let layouts = Self::inventory(typed, scopes, checked, dependencies)?;
+        if layouts.demands.is_empty() {
+            super::frontier::refresh_evaluated_requests(typed)?;
+        }
+        Ok(layouts)
+    }
+
+    pub(super) fn inventory(
+        typed: &TypedTrees,
+        scopes: &'scope [FixedLayoutTargetScope],
+        checked: &DeclarationSelection,
+        dependencies: &ComputationDependencyRows,
+    ) -> Result<Self, Vec<Diagnostic>> {
         // A containing schema may consume another application's layout. The
         // profile must therefore name the same immutable facts across every
         // scope, before any policy runs or nested geometry is consulted.
@@ -159,15 +202,14 @@ impl<'scope> Layouts<'scope> {
                 && scope.entry_declarations.is_empty()
                 && scope.provider_declarations.is_empty()
         }) {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         // Open library templates remain requests of their declarations.
         // Their concrete applications are judged when actually demanded.
         let closed_storage = |typed: &TypedTrees, reference| {
-            let storage = typed.layout_storage_arguments(reference)?;
-            let data = typed.closed_data_definition(storage.semantic_type)?;
-            data.type_parameters.is_empty().then_some(storage)
+            typed
+                .layout_storage_arguments(reference)
+                .filter(|storage| storage_is_closed(typed, *storage))
         };
         // Whether an occurrence names a closed storage application does not
         // depend on the deployment. Fast-check the flat tables before running
@@ -185,7 +227,6 @@ impl<'scope> Layouts<'scope> {
                 )
             });
         if !has_any_storage_or_recast {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         let (occurrences, recasts) = collect_layout_type_occurrences(typed);
@@ -196,7 +237,6 @@ impl<'scope> Layouts<'scope> {
             })
             .collect::<Vec<_>>();
         if written_storage.is_empty() && recasts.is_empty() {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         let selections = scopes
@@ -239,7 +279,6 @@ impl<'scope> Layouts<'scope> {
         requests.sort_by_key(|(scope, identity, _, _)| (*scope, *identity));
         requests.dedup_by_key(|(scope, identity, _, _)| (*scope, *identity));
         if requests.is_empty() {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         // Every declaration that writes a requested application holds its
@@ -273,6 +312,16 @@ impl<'scope> Layouts<'scope> {
             })
             .collect();
         Ok(demanded)
+    }
+
+    pub(super) fn retain_missing_targets(&mut self, typed: &TypedTrees) {
+        self.demands.retain(|demand| {
+            let target = &self.scopes[demand.scope].target;
+            typed
+                .plan_laid_layout_for_type(demand.storage.application)
+                .and_then(|plan| plan.geometry_for_target(typed, Some(target)))
+                .is_none()
+        });
     }
 
     fn data_name(&self, typed: &TypedTrees, value: usize) -> Option<String> {
@@ -487,7 +536,7 @@ fn layout_call(
     typed: &TypedTrees,
     program: &PreparedBuildMachineProgram,
     requester: SymbolHandle,
-    storage: crate::source_state::layout_storage::LayoutStorageArguments,
+    storage: LayoutStorageArguments,
     facts: &layout_plans::LayoutTargetFacts,
 ) -> Result<LayoutCall, String> {
     let policy = typed.static_operand_from_type_reference(storage.policy)?;
@@ -523,7 +572,7 @@ fn evaluate_application(
     planned: Option<LayoutCall>,
     judged: Option<JudgedCall<'_>>,
     requester: SymbolHandle,
-    storage: crate::source_state::layout_storage::LayoutStorageArguments,
+    storage: LayoutStorageArguments,
     scope: &FixedLayoutTargetScope,
     accounting: &mut SourceCompletionAccounting,
 ) -> Result<(), String> {

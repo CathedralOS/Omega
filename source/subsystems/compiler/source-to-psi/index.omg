@@ -4788,7 +4788,6 @@ requires td < 512, e_slot < 256 terminates? {
     let fm: u64 = prog.decls[td].first_member;
     let mc: u64 = prog.decls[td].member_count;
     transition {
-        kind == |arena|::FPLAN_INT_AT -> (prog.layout_plans.entry_width[e_slot] as u64),
         kind == |arena|::FPLAN_BITS -> ((prog.layout_plans.entry_aux[e_slot] >> 32) & 255),
         kind == |arena|::FPLAN_AT && fkey < mc && fm <= 512 && fkey < 512 && fm + fkey < 512 -> read_f_sz(prog, fm + fkey),
         _ -> 0

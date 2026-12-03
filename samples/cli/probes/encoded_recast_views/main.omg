@@ -1,19 +1,15 @@
 use {omega}/language/core/layout.omg;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // The selected signed-byte layout shares the original scalar storage. Writes
 // through the view must preserve the neighboring byte and the same backing.
-// This remains a checking probe; it has no process-exit oracle.
+// A failed observation traps.
+// Expected exit: 0
 SignedByte satisfies |layout|::FixedLayout<PortableByte> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
-            representation: |layout|::FieldPlan::IntegerAt {
-                offset: 0,
-                stored_width: 8,
-                interpretation: |layout|::IntegerInterpretation::Signed,
-            },
+            representation: |layout|::FieldPlan::At { offset: 0 },
         };
         |layout|::LayoutPlan {
             entries: entries,
@@ -25,39 +21,35 @@ SignedByte satisfies |layout|::FixedLayout<PortableByte> {
     }
 }
 
-data PortableByte [copy] { value: i64; }
+data PortableByte [copy] { value: i8; }
 
 data RawView { value: |layout|::LayoutStorage<PortableByte, SignedByte>; }
 
-data ForeignByte { value: i8; }
-
 machine update(value: @mutable RawView) -> i64 {
-    let previous: i64 = value.value.value;
+    let previous: i64 = value.value.value as i64;
     value.value.value = 127;
     previous
 }
 
 data Main {
     bytes: [u8; 2];
-    hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine main(main: @mutable Main) {
-    main.hits = (0i32) as + |numeric_policy|::Wrapping;
+machine main(main: @mutable Main) crashes? Trap {
     main.bytes[0] = 128;
     main.bytes[1] = 85;
     let view: @mutable RawView = @mutable main.bytes[0] as @mutable RawView;
     let previous: i64 = update(view);
     transition previous == -128 && view.value.value == 127 && main.bytes[0] == 127 && main.bytes[1] == 85 {
-        true -> pass(main),
-        _ -> fail(main)
+        true -> pass(),
+        _ -> fail()
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
+    machine pass() {}
+    machine fail() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     main(@mutable entry_storage);
 }
