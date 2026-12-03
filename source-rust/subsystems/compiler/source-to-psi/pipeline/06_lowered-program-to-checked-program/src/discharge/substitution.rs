@@ -537,6 +537,12 @@ impl Bindings for ErasedTerms<'_> {
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Unbound> {
         self.runtime.whole_input(root)
     }
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Unbound> {
+        self.runtime.projected_identity(subject)
+    }
     fn identity_input(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
