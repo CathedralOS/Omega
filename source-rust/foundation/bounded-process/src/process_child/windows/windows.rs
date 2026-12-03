@@ -1,3 +1,21 @@
+// Windows Job Object resource limits and process-tree containment
+// (`WindowsJobChild`).
+//
+// We create and configure an anonymous Job Object + I/O Completion Port, spawn
+// the child with `CREATE_SUSPENDED`, assign the suspended process to the job,
+// and resume its initial threads. `try_wait` only reports completion once the
+// job posts `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO` on the completion port,
+// guaranteeing that the entire descendant process tree has exited.
+
+mod job;
+mod launch;
+mod limits;
+mod native;
+mod termination;
+
+#[cfg(test)]
+mod tests;
+
 // `WindowsJobChild`: lifecycle owner for a child process and its Windows Job
 // Object.
 //
@@ -22,14 +40,14 @@ use windows_sys::Win32::System::SystemServices::{
 };
 use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
 
-use super::job::{
+use self::job::{
     associate_completion_port, configure_job_limits, configure_tool_job, create_completion_port,
     create_job,
 };
-use super::launch::assign_and_resume;
-use super::limits::WindowsJobLimits;
-use super::native::{KernelHandle, raw_os_error_is};
-use super::termination::{terminate_and_reap_child, terminate_job};
+use self::launch::assign_and_resume;
+use self::limits::WindowsJobLimits;
+use self::native::{KernelHandle, raw_os_error_is};
+use self::termination::{terminate_and_reap_child, terminate_job};
 use crate::{BoundedProcessLimits, ProcessLimit};
 
 #[derive(Debug)]
@@ -49,7 +67,7 @@ impl WindowsJobChild {
 
     pub(crate) fn resource_usage(&self) -> crate::ProcessResourceUsage {
         use std::os::windows::io::AsRawHandle;
-        super::super::resource_usage::windows_usage(self.child.as_raw_handle())
+        super::resource_usage::windows_usage(self.child.as_raw_handle())
     }
     pub(crate) fn id(&self) -> u32 {
         self.child.id()
