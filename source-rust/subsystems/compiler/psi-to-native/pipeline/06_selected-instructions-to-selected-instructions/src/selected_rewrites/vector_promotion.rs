@@ -329,9 +329,31 @@ struct ExtLoad8Origin {
 
 #[derive(Clone, Copy)]
 struct FoldedExtLoadGroup {
-    lo_id: SelectedInstructionId,
-    hi_id: Option<SelectedInstructionId>,
+    old_ids: [Option<SelectedInstructionId>; 4],
     replacement_id: SelectedInstructionId,
+}
+
+impl FoldedExtLoadGroup {
+    fn from_pair(
+        lo_id: SelectedInstructionId,
+        hi_id: Option<SelectedInstructionId>,
+        replacement_id: SelectedInstructionId,
+    ) -> Self {
+        Self {
+            old_ids: [Some(lo_id), hi_id, None, None],
+            replacement_id,
+        }
+    }
+
+    fn from_quad(
+        ids: [SelectedInstructionId; 4],
+        replacement_id: SelectedInstructionId,
+    ) -> Self {
+        Self {
+            old_ids: [Some(ids[0]), Some(ids[1]), Some(ids[2]), Some(ids[3])],
+            replacement_id,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -950,6 +972,22 @@ fn promote_function(
     if function.blocks.is_empty() {
         return Ok(());
     }
+    let has_foreign_call = function.blocks.iter().any(|b| {
+        b.instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            )
+        })
+    });
+    let has_packed_op = function.blocks.iter().any(|b| {
+        b.instructions
+            .iter()
+            .any(|inst| packed_op_spec(&inst.kind).is_some())
+    });
+    if has_foreign_call && !has_packed_op {
+        return Ok(());
+    }
 
     let multi_def_vregs_pre = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
@@ -1176,8 +1214,12 @@ fn promote_function(
             materialized_indexed_base: HashMap::new(),
             ext_store8_info: HashMap::new(),
             ext_load8_origin: HashMap::new(),
+            ext_load4_origin: HashMap::new(),
             ext_load_pair_vec: HashMap::new(),
             ext_load_single_vec: HashMap::new(),
+            ext_load4_quad_vec: HashMap::new(),
+            ext_load4_splat_vec: HashMap::new(),
+            bits_to_f32_origin: HashMap::new(),
             clmul_origin: HashMap::new(),
             bit_and_origin: HashMap::new(),
             bit_andnot_origin: HashMap::new(),
@@ -1432,7 +1474,7 @@ fn promote_function(
 
     let folded_ext_load_ids: HashSet<SelectedInstructionId> = folded_ext_load_groups
         .iter()
-        .flat_map(|g| std::iter::once(g.lo_id).chain(g.hi_id))
+        .flat_map(|g| g.old_ids.into_iter().flatten())
         .collect();
 
     // Fixpoint CopyI64 alias propagation, pure DCE, and cross-block dead local-store elision.
@@ -1472,7 +1514,7 @@ fn promote_function(
             if !surviving_insts.contains(&group.replacement_id) {
                 continue;
             }
-            for old_id in [Some(group.lo_id), group.hi_id].into_iter().flatten() {
+            for old_id in group.old_ids.into_iter().flatten() {
                 if surviving_insts.contains(&old_id)
                     || mem_remap.contains_key(&old_id)
                     || mem_delete.contains(&old_id)

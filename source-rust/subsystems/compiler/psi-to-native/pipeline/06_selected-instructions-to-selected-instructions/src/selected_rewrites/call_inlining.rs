@@ -31,9 +31,14 @@ use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, Operatio
 use std::collections::{BTreeSet, HashMap};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
 
-const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 16384;
-const MAX_INLINED_CALLEE_BLOCKS: usize = 1024;
-const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 65536;
+const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 512;
+const MAX_INLINED_CALLEE_BLOCKS: usize = 32;
+const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 4096;
+// Prevent inlining large-frame callees (e.g. struct zero-initializers) from
+// accumulating non-overlapping `LocalStorageSlotId::Inlined` slots and
+// overflowing 1 MiB / 512 KiB host threads (DAW main/worker stacks).
+const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 4096;
+const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 16384;
 
 struct InlineEnv<'a> {
     copy_row: &'a RegisterInstructionConstraint,
@@ -105,6 +110,11 @@ pub(crate) fn inline_and_simplify(
     let (order, in_cycle) = compute_bottom_up_order(functions, &machines);
 
     for caller_idx in order {
+        // Preserve Stage 09 foreign-call return-transport spans in callers that make
+        // normalized foreign calls (inlining/edge-folding can alter copy chains around them).
+        if !functions[caller_idx].normalized_foreign_calls.is_empty() {
+            continue;
+        }
         let mut next_call_site: u32 = functions[caller_idx]
             .local_storage_slots
             .iter()
@@ -685,9 +695,20 @@ fn check_inline_eligibility(
     env: &InlineEnv<'_>,
 ) -> Option<InlinedPlan> {
     let callee_inst_count = total_instructions(callee);
+    let callee_local_bytes: u64 = callee
+        .local_storage_slots
+        .iter()
+        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
+    let caller_local_bytes: u64 = caller
+        .local_storage_slots
+        .iter()
+        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
     if callee_inst_count > MAX_INLINED_CALLEE_INSTRUCTIONS
         || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
         || total_instructions(caller) + callee_inst_count > MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
+        || callee_local_bytes > MAX_INLINED_CALLEE_LOCAL_BYTES
+        || caller_local_bytes.saturating_add(callee_local_bytes)
+            > MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
     {
         return None;
     }
@@ -1180,6 +1201,7 @@ fn instruction_is_inline_safe(
     match inst.kind {
         SelectedInstructionKind::SaveFloatingControl { .. }
         | SelectedInstructionKind::RestoreFloatingControl { .. }
+        | SelectedInstructionKind::NormalizedForeignCall { .. }
         | SelectedInstructionKind::HostedReadByte { .. }
         | SelectedInstructionKind::HostedWriteByteI32 { .. }
         // Stage 14 resolves `ImageAddress` byte literals against the owning
