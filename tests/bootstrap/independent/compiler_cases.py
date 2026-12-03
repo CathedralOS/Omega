@@ -19,6 +19,14 @@ def application_packet(source):
     return encode([("app", 0)], [], units, 0, b"main", paths=paths)[0]
 
 
+def kernel_packet(driver_name, modules):
+    kernel = ROOT / "source/subsystems/compiler/math-kernel"
+    driver = ROOT / "tests/fixtures/bootstrap/kernel_terms/pass" / driver_name / "main.omg"
+    sources = [(0, driver.read_bytes()), *((1, (kernel / name).read_bytes()) for name in modules)]
+    return encode([("app", 0), ("kernel", 1)], [(0, 1, "kernel")], sources,
+                  0, b"main", paths=["main.omg", *modules])[0]
+
+
 def run_cases(description, programs, refusals):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("constructor", type=Path)

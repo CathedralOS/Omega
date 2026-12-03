@@ -1,14 +1,9 @@
 """Build the maintained substitution, term and level modules and exercise capture avoidance."""
-from compiler_cases import ROOT, encode, run_cases
+from compiler_cases import kernel_packet, run_cases
 
 
 def substitution_request():
-    kernel = ROOT / "source/subsystems/compiler/math-kernel"
-    driver = ROOT / "tests/fixtures/bootstrap/kernel_terms/pass/substitution/main.omg"
-    modules = ["subst.omg", "term.omg", "levels.omg"]
-    sources = [(0, driver.read_bytes()), *((1, (kernel / name).read_bytes()) for name in modules)]
-    return encode([("app", 0), ("kernel", 1)], [(0, 1, "kernel")], sources,
-                  0, b"main", paths=["main.omg", *modules])[0]
+    return kernel_packet("substitution", ["subst.omg", "term.omg", "levels.omg"])
 
 
 if __name__ == "__main__":

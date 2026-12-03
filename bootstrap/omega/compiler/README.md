@@ -34,6 +34,9 @@ separately allocated trees, free-variable lookup and recursor arity.
 The [substitution regression](../../../tests/bootstrap/independent/kernel_substitution.py)
 adds the complete substitution module and executes capture-avoiding substitution
 under a lambda, including a free variable that must shift across the binder.
+The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
+constructs all twenty quotient declarations. It checks that each has a type and
+that exactly the seven axiom declarations omit a body.
 
 ## Compiler stages
 
