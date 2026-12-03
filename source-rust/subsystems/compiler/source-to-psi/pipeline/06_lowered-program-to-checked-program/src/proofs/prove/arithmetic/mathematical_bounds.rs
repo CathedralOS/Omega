@@ -169,9 +169,30 @@ impl Prover<'_> {
         direction: Direction,
     ) -> Option<ProofNode> {
         let fact = &self.facts[index];
-        // An equality with a closed endpoint supplies both an upper and a
-        // lower bound, including when the literal exceeds the host word size.
-        if let Proposition::IntegerMathEqual(left, right) = fact.proposition() {
+        let lifted = match fact.proposition() {
+            scalar @ (Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)) => {
+                Some(proof_admission::lift_fixed_integer_relation(scalar)?)
+            }
+            _ => None,
+        };
+        let order = lifted.as_ref().unwrap_or(fact.proposition());
+        let proof = || {
+            let original = fact.proof(&self.facts);
+            if lifted.is_some() {
+                proof_admission::restate_integer_relation(
+                    order.clone(),
+                    original,
+                    self.assumptions.len(),
+                )
+            } else {
+                original
+            }
+        };
+        // An equality supplies both bounds on an exact value. Its endpoint
+        // retains the precision of the expression in the original proof.
+        if let Proposition::IntegerMathEqual(left, right) = order {
             let bound = if left == term {
                 right
             } else if right == term {
@@ -186,19 +207,8 @@ impl Prover<'_> {
                 Direction::Upper => (term, bound),
                 Direction::Lower => (bound, term),
             };
-            return self.order_from_math_equality(
-                fact.proof(&self.facts),
-                from.clone(),
-                to.clone(),
-            );
+            return self.order_from_math_equality(proof(), from.clone(), to.clone());
         }
-        let lifted = match fact.proposition() {
-            scalar @ (Proposition::LessThan(..) | Proposition::LessOrEqual(..)) => {
-                Some(proof_admission::lift_fixed_integer_relation(scalar)?)
-            }
-            _ => None,
-        };
-        let order = lifted.as_ref().unwrap_or(fact.proposition());
         let (_, left, right) = ordering::premise_order::math_order(order)?;
         let actual = match direction {
             Direction::Upper => left,
@@ -209,14 +219,7 @@ impl Prover<'_> {
         {
             return None;
         }
-        let proof = fact.proof(&self.facts);
-        let proof = match lifted {
-            Some(order) => {
-                proof_admission::restate_integer_relation(order, proof, self.assumptions.len())
-            }
-            None => proof,
-        };
-        self.mathematical_order_image(proof, term, direction)
+        self.mathematical_order_image(proof(), term, direction)
     }
 
     /// Express an order as an inclusive bound on the requested term. Strict

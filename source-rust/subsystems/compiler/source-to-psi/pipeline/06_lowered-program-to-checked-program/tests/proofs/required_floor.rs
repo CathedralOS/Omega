@@ -387,7 +387,11 @@ machine main() { separated(0u257, 340282366920938463463374607431768211457u257); 
         "separated(340282366920938463463374607431768211456u257",
     );
     for source in [valid, &extra_bound, &exact] {
-        Program::of(source).judged_floor_only().accepted();
+        let verdict = Program::of(source).judged_floor_only();
+        assert!(
+            matches!(verdict, source::Verdict::Accepted),
+            "{source}\n{verdict:?}"
+        );
         let touching = source.replace(
             "high >= 340282366920938463463374607431768211457",
             "high >= 340282366920938463463374607431768211456",
