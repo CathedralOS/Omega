@@ -87,9 +87,9 @@ fn packed_rows_keep_resident_and_copied_slice_descriptors() {
             &[("build.omg", BUILD), ("main.omg", SOURCE)],
         )
     };
-    observations::assert_silent_return(&stage, &["--target", "linux_x86_64", "build.omg"]);
-
     let scratch = stage();
+    observations::assert_silent_return(stage, &["--target", "linux_x86_64", "build.omg"]);
+
     let (emitted, report) = observations::run(
         &scratch,
         &[
