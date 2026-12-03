@@ -71,14 +71,14 @@ PROGRAMS = (
         "use part1.omg; machine main()->u8 { |part1|::run(true) }",
         OWNED_RECORD[:OWNED_RECORD.index("machine main")].replace("machine run", "public machine run"),
     ), 42),
-)
-REFUSALS = (
     ("owned-local-tail-transfer", """data Cell {value:u8;}
         machine main()->u8 {
-            let mutable cell:Cell;
+            let mutable cell:Cell; cell.value=42;
             transition { _ -> read(@mutable cell) }
             machine read(held:@mutable Cell)->u8 { held.value }
-        }""", 2),
+        }""", 42),
+)
+REFUSALS = (
     ("conflicting-call-loans", """data Cell {value:u8;}
         machine main()->u8 {let mutable cell:Cell; check(@cell,@mutable cell)
             machine check(left:@Cell,right:@mutable Cell)->u8 {right.value=7; left.value}

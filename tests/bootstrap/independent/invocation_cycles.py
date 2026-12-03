@@ -34,6 +34,9 @@ PROGRAMS = (
     ), 42),
     ("disconnected-alternatives", """machine main()->u8 {left()
         machine left()->u8 {7} machine right()->u8 {left()}}""", 7),
+    ("acyclic-transfer-retains-local", """data Cell {value:u8;}
+        machine read(cell:@Cell)->u8 {cell.value}
+        machine main()->u8 {let mutable cell:Cell; cell.value=42; transition {_->read(@cell)}}""", 42),
 )
 REFUSALS = (
     ("uninhabited-result-cycle", """data Void requires false {}
@@ -50,9 +53,6 @@ REFUSALS = (
         machine second()->u8 {transition {_->first()}}""" + MAIN, 2),
     ("global-tail-cycle-without-progress", """machine first()->u8 {transition {_->second()}}
         machine second()->u8 {transition {_->first()}}""" + MAIN, 2),
-    ("mutable-local-still-cannot-outlive-owner", """data Cell {value:u8;}
-        machine read(cell:@Cell)->u8 {cell.value}
-        machine main()->u8 {let mutable cell:Cell;transition {_->read(@cell)}}""", 2),
 )
 
 

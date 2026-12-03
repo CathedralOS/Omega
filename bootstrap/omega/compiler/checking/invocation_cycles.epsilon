@@ -106,13 +106,13 @@ machine OmegaScalarCompiler::check_invocation_cycles(@mutable self) -> i32 {
         }
     }
     machine edge(index: i32, row: OmegaStateInvocation) {
-        transition (row.ordinary_call == 1) || (self.state_owners[row.caller] != self.state_owners[row.target]) {
+        transition (row.retains_caller == 1) || (row.ordinary_call == 1) || (self.state_owners[row.caller] != self.state_owners[row.target]) {
             true -> component(index, row, self.cycles.vertices[row.caller].component)
             _ -> check(index + 1)
         }
     }
     machine component(index: i32, row: OmegaStateInvocation, owner: i32) {
-        transition (self.cycles.vertices[row.target].component == owner) && (self.cycles.vertices[owner].has_total_member == 1) {
+        transition (self.cycles.vertices[row.target].component == owner) && ((row.retains_caller == 1) || (self.cycles.vertices[owner].has_total_member == 1)) {
             true -> unproved(row.coordinate)
             _ -> check(index + 1)
         }

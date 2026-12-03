@@ -52,6 +52,7 @@ data OmegaStateInvocation {
     caller: i32;
     target: i32;
     ordinary_call: i32;
+    retains_caller: i32;
     // Exact checked operands are retained for deferred private-entry obligations.
     before: i32;
     first_argument: i32;
@@ -224,6 +225,7 @@ data OmegaScalarCompiler {
     effect_sizes: [i32; 16384];
     parameter_types: [i32; 16384];
     transition_targets: [i32; 16384];
+    transition_retains_caller: [i32; 16384];
     // Case lookup and duplicate checking share a declaration-scoped name census.
     // Heads/links store arena index + 1; zero is empty. Retained bucket IDs let
     // the next compile clear only inserted entries, including failed requests.
@@ -1260,6 +1262,7 @@ machine OmegaScalarCompiler::retain_state_invocation(
         self.state_invocations[edge].caller = caller;
         self.state_invocations[edge].target = target;
         self.state_invocations[edge].ordinary_call = 0;
+        self.state_invocations[edge].retains_caller = 0;
         self.state_invocations[edge].before = -1;
         self.state_invocations[edge].first_argument = -1;
         self.state_invocations[edge].argument_count = -1;
@@ -1659,7 +1662,7 @@ machine OmegaScalarCompiler::expression_type(
 
 machine OmegaScalarCompiler::check_value_arguments(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
-    first_argument: i32, count: i32, first_parameter: i32, transfer: i32
+    first_argument: i32, count: i32, first_parameter: i32
 ) -> i32 {
     transition true { true -> next(0, self.loan_count) }
     machine next(offset: i32, first_loan: i32) {
@@ -1676,20 +1679,6 @@ machine OmegaScalarCompiler::check_value_arguments(
         }
     }
     machine value(offset: i32, first_loan: i32) {
-        transition (transfer == 1) && (self.parameter_types[first_parameter + offset] >= 400000) {
-            true -> forward(offset, first_loan)
-            _ -> ordinary(offset, first_loan)
-        }
-    }
-    machine forward(offset: i32, first_loan: i32) {
-        transition self.check_forward_reference(source, state_index, before,
-            self.parser.call_arguments[first_argument + offset],
-            self.parameter_types[first_parameter + offset]) {
-            1 -> next(offset + 1, first_loan)
-            _ -> failed(first_loan)
-        }
-    }
-    machine ordinary(offset: i32, first_loan: i32) {
         transition self.check_value(source, owner, state_index, before,
             self.parser.call_arguments[first_argument + offset],
             self.parameter_types[first_parameter + offset]) {
@@ -2991,7 +2980,7 @@ machine OmegaScalarCompiler::check_transition_target(
     }
     machine arguments(row: OmegaTransitionStatementSyntax, target: i32) {
         transition self.check_value_arguments(source, owner, state_index, before,
-            row.first_argument, row.argument_count, self.state_first_parameter(target), 1) {
+            row.first_argument, row.argument_count, self.state_first_parameter(target)) {
             1 -> contract(row, target)
             _ -> return 0
         }
@@ -3022,13 +3011,19 @@ machine OmegaScalarCompiler::check_transition_target(
         }
     }
     machine retain(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32) {
+        let retain: i32 = self.terminal_argument_backing(row.first_argument, row.argument_count, self.state_first_parameter(target));
+        transition retain >= 0 { true -> record(row, target, guard, truth, retain) _ -> unsupported(row.target.start) }
+    }
+    machine record(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32, retain: i32) {
         self.transition_targets[row_index] = target;
+        self.transition_retains_caller[row_index] = retain;
         transition self.retain_state_invocation(state_index, target, row.target.start, row.acknowledgements) {
-            1 -> context(row, guard, truth)
+            1 -> context(row, guard, truth, retain)
             _ -> return 0
         }
     }
-    machine context(row: OmegaTransitionStatementSyntax, guard: i32, truth: i32) {
+    machine context(row: OmegaTransitionStatementSyntax, guard: i32, truth: i32, retain: i32) {
+        self.state_invocations[self.state_invocation_count - 1].retains_caller = retain;
         self.retain_arrival_context(before, row.first_argument, row.argument_count, guard, truth);
         return 1;
     }
@@ -3345,8 +3340,15 @@ machine OmegaScalarCompiler::emit_transition_target(@mutable self, row_index: i3
         }
     }
     machine target(row: OmegaTransitionStatementSyntax, target: i32) {
-        return self.emit_arguments(row.first_argument, row.argument_count,
-            target, self.state_labels[target], OmegaInvocationKind::Transfer);
+        transition self.transition_retains_caller[row_index] {
+            1 -> preserve(row, target)
+            _ -> return self.emit_arguments(row.first_argument, row.argument_count,
+                target, self.state_labels[target], OmegaInvocationKind::Transfer)
+        }
+    }
+    machine preserve(row: OmegaTransitionStatementSyntax, target: i32) {
+        return (self.emit_arguments(row.first_argument, row.argument_count, target,
+            self.state_labels[target], OmegaInvocationKind::ReturningCall) == 1) && (self.tape.emit_ret() == 1);
     }
 }
 
@@ -7929,32 +7931,15 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
     }
 }
 
-// Ordinary calls and nested transfers forward the incoming loan carrier,
-// never its referent. Terminal arguments separately require this original
-// incoming-reference form; an explicit borrow of a reused local cannot enter.
-// The referent's
-// full range stays lent while later arguments evaluate, so a bare forwarding
-// spelling cannot evade ordinary argument-order alias checks.
+// Forward the incoming address and keep its referent lent while later arguments evaluate.
 machine OmegaScalarCompiler::check_forward_reference(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     expression: i32, expected: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind {
-        OmegaExpressionKind::String -> return self.check_quoted_bytes(expression, expected)
         OmegaExpressionKind::Path -> path(row)
-        OmegaExpressionKind::Borrow -> subrange_borrow(row)
-        OmegaExpressionKind::Indexed -> subrange(expression)
         _ -> unsupported()
-    }
-    machine subrange_borrow(row: OmegaExpressionSyntax) {
-        transition row.payload1 == 0 { true -> subrange(row.payload0) _ -> unsupported() }
-    }
-    machine subrange(indexed: i32) {
-        transition omega_slice_element(expected) > 0 {
-            true -> return self.check_forward_slice_subrange(source, state_index, before, expression, indexed, expected)
-            _ -> unsupported()
-        }
     }
     machine path(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
