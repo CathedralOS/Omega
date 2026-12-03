@@ -62,6 +62,19 @@ machine Main::main(@mutable self) {
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
     self.check_declared_domains("domain u8::Raw; public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]); domain u8::Checked requires true,;");
+    self.check_policy_selections("domain i64::Handle requires self != -1 access HandleIssuance; domain u8::Other access |routes|::Policy<u32>; domain u8::Plain;");
+    self.parser.parse_view("domain u8::D access ;");
+    self.check_syntax_refused(20, 21);
+    self.parser.parse_view("domain u8::D access 42;");
+    self.check_syntax_refused(20, 22);
+    self.parser.parse_view("domain u8::D access P");
+    self.check_syntax_refused(21, 21);
+    self.parser.parse_view("domain u8::D access @P;");
+    self.check_syntax_refused(20, 21);
+    self.parser.parse_view("domain u8::D access P access Q;");
+    self.check_syntax_refused(22, 28);
+    self.parser.parse_view("domain u8::D access P requires true;");
+    self.check_syntax_refused(22, 30);
     self.parser.parse_view("domain u8::D(subject);");
     self.check_syntax_refused(12, 13);
     self.parser.parse_view("domain u8::D {}");
@@ -1643,6 +1656,7 @@ machine Main::check_declared_domains(@mutable self, source: @[u8]) {
     self.check_type_name(source, raw.carrier, "u8");
     assert raw.is_public == 0;
     assert raw.requirement_count == 0;
+    assert raw.access_policy == -1;
     let utf8: OmegaDomainSyntax = self.parser.domains[1];
     self.check_span(source, utf8.name, "Utf8");
     assert utf8.is_public == 1;
@@ -2455,4 +2469,23 @@ machine Main::check_static_bool(@mutable self, row: OmegaExpressionSyntax) {
         _ -> self.console.exit_process(1)
     }
     machine yes(value: i32) { assert value == 1; }
+}
+
+machine Main::check_policy_selections(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.domain_count == 3;
+    assert self.parser.domains[0].requirement_count == 1;
+    self.check_type_name(source, self.parser.domains[0].access_policy, "HandleIssuance");
+    assert self.parser.domains[1].requirement_count == 0;
+    assert self.parser.domains[2].access_policy == -1;
+    let applied: OmegaTypeReferenceSyntax = self.parser.type_references[self.parser.domains[1].access_policy];
+    transition applied.kind {
+        OmegaTypeReferenceKind::Applied -> verify(applied)
+        _ -> self.console.exit_process(1)
+    }
+    machine verify(row: OmegaTypeReferenceSyntax) {
+        self.check_type_name(source, row.payload0, "|routes|::Policy");
+        self.check_type_name(source, row.payload1, "u32");
+    }
 }

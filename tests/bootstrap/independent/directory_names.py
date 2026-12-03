@@ -54,6 +54,13 @@ def cases():
     yield from trait_static_parameter_cases(packet)
     yield from callback_destination_cases(packet)
     yield from invokes_cases(packet)
+
+    # Retaining an access policy cannot authorize an ordinary scalar conversion.
+    unissued = (b"domain i64::Handle requires self != -1 access Private; "
+                b"machine main()->i64 in Handle {42 as +Handle}")
+    wire, rows = packet([unissued], ["main.omg"])
+    yield "domain-policy-unissued", wire, struct.pack("<BII", 0, 2, rows[0][1])
+
     yield from quoted_byte_cases(packet)
 
     # A callee in another file owns its parameter's element type and count.
