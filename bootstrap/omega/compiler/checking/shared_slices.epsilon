@@ -536,8 +536,8 @@ machine OmegaScalarCompiler::guard_parameter_order(
     }
     machine projection(a: i32, b: i32) {
         transition offset {
-            0 -> return (self.unsigned_formal(source, state_index, before, a, 1) == left) &&
-                (self.unsigned_formal(source, state_index, before, b, 1) == right)
+            0 -> return (self.ordered_scalar_cell(source, state_index, before, a, 1, 1) == left) &&
+                (self.ordered_scalar_cell(source, state_index, before, b, 1, 1) == right)
             8 -> return (self.ordered_scalar_cell(source, state_index, before, a, 0, 1) == left) &&
                 (self.slice_length_parameter(source, state_index, before, b) == right)
             _ -> return 0
@@ -628,8 +628,8 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
         let needed: i32 = strict + (a != left) - (b != right);
         transition needed <= 1 {
             true -> return self.parameter_order(source, state_index, before,
-                self.unsigned_formal(source, state_index, before, a, 1),
-                self.unsigned_formal(source, state_index, before, b, 1), 0, guard, truth, needed > 0)
+                self.ordered_scalar_cell(source, state_index, before, a, 1, 1),
+                self.ordered_scalar_cell(source, state_index, before, b, 1, 1), 0, guard, truth, needed > 0)
             _ -> return 0
         }
     }

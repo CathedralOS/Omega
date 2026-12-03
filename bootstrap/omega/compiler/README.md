@@ -119,10 +119,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,476,074 bytes with SHA-256
-`7ff669221831291a48ae318f526ee379f458ed182c314bc7788dcc977697066e`.
+The manifest materializes 1,476,102 bytes with SHA-256
+`ee8c346c4a3f47bf86953c8bd62d3208e5c99a2a1f80aea077edef507df2f792`.
 The manifest itself is 3,249 bytes, SHA-256
-`fbfacdb4574dc50c5406a7f3712e2959c6d334db1d54c8bd259c3d36fd170a6c`;
+`8fcd7e2dc9b67e39a148c5c98722626c030f7f8be40163be853e8566ddcb536c`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -610,7 +610,7 @@ a byte read. Two parameters with the same plain `u8`, `u32` or `u64` type
 may require `start <= index` or
 `start < index`. At each call or transfer the compiler substitutes both
 actual arguments. Literals, pure selected comparisons and preserved entry
-requirements can establish the relation on that exact pair. A true conjunction
+requirements can establish the relation on that exact pair. A selected comparison may also order immutable local integers. For example, `available >= count` establishes that `available - count` fits when a local holds the count returned by a helper. A true conjunction
 can supply either of its comparisons. With `index < bytes.length`, the plain
 `u64` successor `index + 1` cannot overflow and can reach the endpoint.
 Reading at that successor requires a further bound. A preserved strict pair
