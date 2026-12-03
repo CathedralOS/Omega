@@ -9,17 +9,31 @@ pub(in crate::proofs::prove) use counterexample::floor_allows_closed_comparison;
 pub(crate) use counterexample::{CounterexampleSubject, OrderCounterexample};
 
 use super::super::{BoundFactCursor, IntegerMathTerm, ProofNode, Proposition, Prover, ex_falso};
+use crate::known::ValueRows;
 use bignum::BigInt;
-use offset::Edge;
-use semantic_vocabulary::ValueId;
+use offset::{Edge, Relation, Subject};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 struct Step {
     fact: usize,
     reverse: bool,
-    from: ValueId,
+    from: Subject,
     parent: Option<usize>,
+}
+
+struct Distances {
+    values: ValueRows<Option<BigInt>>,
+    zero: Option<BigInt>,
+}
+
+impl Distances {
+    fn get_mut(&mut self, subject: Subject) -> Option<&mut Option<BigInt>> {
+        match subject {
+            Subject::Zero => Some(&mut self.zero),
+            Subject::Value(id, _) => self.values.get_mut(id),
+        }
+    }
 }
 
 struct Label {
@@ -59,7 +73,7 @@ impl Prover<'_> {
             }
             _ => return None,
         }
-        let edge = Edge::of(goal)?;
+        let edge = self.order_edge(goal)?;
         let query = if edge.ordinary() {
             Query::Unshifted(&edge)
         } else {
@@ -94,6 +108,35 @@ impl Prover<'_> {
         Some(ex_falso(absurd.clone(), goal))
     }
 
+    fn order_edge(&self, proposition: &Proposition) -> Option<Edge> {
+        if self.floor_only() && !floor_allows_closed_comparison(proposition) {
+            return None;
+        }
+        Edge::of(proposition)
+    }
+
+    fn next_order_fact(&self, subject: Subject, cursor: &mut BoundFactCursor) -> Option<usize> {
+        if let Subject::Value(value, _) = subject {
+            return self.bound_facts.next(value, cursor);
+        }
+        let facts = self.bound_facts.literal_order_sources.get_or_init(|| {
+            self.facts
+                .iter()
+                .enumerate()
+                .filter_map(|(index, fact)| {
+                    let edge = self.order_edge(fact.proposition())?;
+                    (edge.left.subject == Subject::Zero
+                        || (edge.relation == Relation::Equal
+                            && edge.right.subject == Subject::Zero))
+                        .then_some(index)
+                })
+                .collect()
+        });
+        let fact = facts.get(cursor.value_position)?;
+        cursor.value_position += 1;
+        Some(*fact)
+    }
+
     /// Bellman-Ford layers retain the strongest difference at each subject.
     /// An unshifted endpoint query only needs weak/strict reachability, so each
     /// subject enters at most two frontiers. Encountering a shifted premise
@@ -101,7 +144,10 @@ impl Prover<'_> {
     fn order_search(&self, query: Query<'_>) -> Search {
         let ordinary = matches!(query, Query::Unshifted(_));
         let one = BigInt::from_u64(1);
-        let mut best = self.bounds.like(None::<BigInt>);
+        let mut best = Distances {
+            values: self.bounds.like(None),
+            zero: None,
+        };
         let mut frontier = BTreeMap::new();
         let mut start_at = |id| {
             if let Some(distance) = best.get_mut(id)
@@ -119,8 +165,8 @@ impl Prover<'_> {
         };
         let required = match query {
             Query::Unshifted(edge) | Query::Exact(edge) => {
-                start_at(edge.left.subject.id);
-                Some((edge.right.subject.id, edge.required()))
+                start_at(edge.left.subject);
+                Some((edge.right.subject, edge.required()))
             }
             Query::Contradiction => {
                 // Every positive cycle contains a positive edge. Its source
@@ -129,7 +175,7 @@ impl Prover<'_> {
                 for id in self
                     .facts
                     .iter()
-                    .filter_map(|fact| Edge::of(fact.proposition())?.positive_start())
+                    .filter_map(|fact| self.order_edge(fact.proposition())?.positive_start())
                 {
                     start_at(id);
                 }
@@ -144,8 +190,8 @@ impl Prover<'_> {
             depth += 1;
             for (at, label) in frontier {
                 let mut cursor = BoundFactCursor::default();
-                while let Some(fact) = self.bound_facts.next(at, &mut cursor) {
-                    let Some(edge) = Edge::of(self.facts[fact].proposition()) else {
+                while let Some(fact) = self.next_order_fact(at, &mut cursor) {
+                    let Some(edge) = self.order_edge(self.facts[fact].proposition()) else {
                         continue;
                     };
                     for (id, delta, reverse) in edge.outgoing(at) {
@@ -213,7 +259,7 @@ fn path(steps: &[Step], mut index: usize) -> Vec<Step> {
     selected
 }
 
-fn cycle(steps: &[Step], index: usize, end: ValueId) -> Vec<Step> {
+fn cycle(steps: &[Step], index: usize, end: Subject) -> Vec<Step> {
     let selected = path(steps, index);
     let mut positions = BTreeMap::new();
     for (position, value) in selected

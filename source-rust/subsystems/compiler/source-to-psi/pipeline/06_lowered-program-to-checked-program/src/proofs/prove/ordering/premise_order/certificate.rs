@@ -131,7 +131,7 @@ impl Prover<'_> {
             };
             let edge = Edge::of(&proof.conclusion)?;
             let (from, to) =
-                if edge.left.subject.id == source.subject.id && edge.left.offset == source.offset {
+                if edge.left.subject == source.subject && edge.left.offset == source.offset {
                     (l, r)
                 } else {
                     (r, l)
