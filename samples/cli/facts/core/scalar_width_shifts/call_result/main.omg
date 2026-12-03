@@ -16,7 +16,8 @@ machine supply_shift(shift: u32) -> u32
 machine shift_round_trip(val: u32 in |numeric_policy|::Wrapping, shift: u32) -> u32 in |numeric_policy|::Wrapping
     requires shift < 4
 {
-    let shifted: u32 in |numeric_policy|::Wrapping = supply_val(val) << supply_shift(shift);
+    let supplied_val: u32 in |numeric_policy|::Wrapping = supply_val(val);
+    let shifted: u32 in |numeric_policy|::Wrapping = supplied_val << supply_shift(shift);
     shifted >> supply_shift(shift)
 }
 
