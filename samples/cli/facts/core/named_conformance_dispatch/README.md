@@ -7,8 +7,8 @@ dispatch.
 
 **Fact: Selected satisfies Arithmetic<i32> and inline combine preserves result == left + right.**
 
-`Selected` is code, not a data subject. `apply` takes an evidence binder
-`Operations satisfies Arithmetic<i32>` and returns `Operations::combine`.
+`Selected` is code, not a data subject. `apply` takes the typed static parameter
+`const Operations: Arithmetic<i32>` and calls `Operations::combine(left, right)`.
 Specialization substitutes `Selected`. The caller's ensures is the member's
 public ensures after that substitution. Both operands stay in `0..=50`, and
 the runtime oracle is `20 + 22 = 42`.
@@ -33,8 +33,10 @@ Every positive below, including the root, declares `Expected exit: 0` and binds
 | Another target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) |
 
 The native/Psi comparison reports Terminal Psi and native exit 0.
-Each twin omits the right operand bound and rejects at its receiving `apply`
-call, or at the independent nested `step` boundary.
+Eight twins lack the proof that the right operand is in `0..=50`.
+The nested-machine twin needs that proof at `step`. The others need it at
+`apply`. The ninth twin, `invalid_const_name`, sets `CEILING` to 100, so
+its bounds allow either operand to exceed the maximum of 50 required by `apply`.
 
 ## Requirements and evidence
 
@@ -47,8 +49,8 @@ call, or at the independent nested `step` boundary.
    const ceiling, a successor state, a forwarding machine, or a target body.
    No write sits between the bound and the call.
 3. **Composition.** Every place copies the same sentence and consumes
-   `result == left + right` from the dispatched call. Each twin changes only
-   the right operand's bound, so the call's requires no longer holds.
+   `result == left + right` from the dispatched call. The invalid twins supply
+   insufficient bounds to prove the receiving machine's preconditions.
 4. **Soundness boundaries.** A specialized body keeps the public requirement
    contract. The selected member body does not replace that contract. An
    ensures of `result == left + right + 1` still refuses. A missing operand
@@ -109,4 +111,4 @@ separate witness.
 
 ## Build-owned target-body migration
 
-The `target_body` place and its twins carry no source target prefix. Build-owned target selection replaces the prefixed family with ordinary named implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected by explicit target-keyed Build rows. The operation, inputs, contracts and exit oracle are unchanged. The entry wrapper and each implementation check a tag (17 for x86-64, 29 for AArch64), so a wrong Build row traps. The generic `apply<Operations satisfies Arithmetic<i32>>` stays an ordinary machine that each implementation calls; the entries acknowledge the blocking `main`. Observed on macOS x86-64 with optimized producers for base 4f87c9e08b1 and for the #1378 head: the migrated positive exits 0 under the native/Psi comparison (native and Terminal Psi agree) and every twin and control in the place still rejects with its authored fragment. No compiler change was needed. The other hosted targets keep their authored rows, unexecuted here.
+The `target_body` place and its twins carry no source target prefix. Build-owned target selection replaces the prefixed family with ordinary named implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected by explicit target-keyed Build rows. The operation, inputs, contracts and exit oracle are unchanged. The entry wrapper and each implementation check a tag (17 for x86-64, 29 for AArch64), so a wrong Build row traps. The generic `apply<const Operations: Arithmetic<i32>>` stays an ordinary machine that each implementation calls; the entries acknowledge the blocking `main`. Observed on macOS x86-64 with optimized producers for base 4f87c9e08b1 and for the #1378 head: the migrated positive exits 0 under the native/Psi comparison (native and Terminal Psi agree) and every twin and control in the place still rejects with its authored fragment. No compiler change was needed. The other hosted targets keep their authored rows, unexecuted here.
