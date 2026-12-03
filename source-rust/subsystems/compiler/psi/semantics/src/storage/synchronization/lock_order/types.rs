@@ -86,6 +86,7 @@ pub enum LockResource {
         machine: MachineId,
         operation: OperationId,
         path: Vec<StructuralPathSegment>,
+        input_regions: std::sync::Arc<[LockResource]>,
     },
     Local {
         allocation: usize,
@@ -100,6 +101,46 @@ impl LockResource {
 
     pub fn local(allocation: usize, path: Vec<StructuralPathSegment>) -> Self {
         Self::Local { allocation, path }
+    }
+
+    /// Lifetimes bound where an installed provider may borrow. They cannot
+    /// establish that writing one of its inputs writes the returned field.
+    pub(super) fn input_regions(&self) -> &[Self] {
+        match self {
+            Self::ProviderResult { input_regions, .. } => input_regions,
+            _ => std::slice::from_ref(self),
+        }
+    }
+
+    fn shares_region(&self, other: &Self) -> bool {
+        let (left, right) = match (self, other) {
+            (Self::Formal(left), Self::Formal(right)) if left.parameter == right.parameter => {
+                (&left.path, &right.path)
+            }
+            (
+                Self::Local {
+                    allocation: a,
+                    path: left,
+                },
+                Self::Local {
+                    allocation: b,
+                    path: right,
+                },
+            ) if a == b => (left, right),
+            _ => return false,
+        };
+        left.starts_with(right) || right.starts_with(left)
+    }
+
+    pub(super) fn alias_needs_provider(&self, other: &Self) -> bool {
+        (matches!(self, Self::ProviderResult { .. })
+            || matches!(other, Self::ProviderResult { .. }))
+            && self.input_regions().iter().any(|left| {
+                other
+                    .input_regions()
+                    .iter()
+                    .any(|right| left.shares_region(right))
+            })
     }
 
     pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {

@@ -1061,7 +1061,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 // Only declared result borrows depend on the future selection.
                 // The lifetime group identifies the field but cannot name its backing lock.
                 if let TargetMachineCallable::Boundary(slot) = call.callee
-                    && let Some(result) = op.result.structural()
                     && let Some(row) = self.module.boundary_machine(slot)
                     && row
                         .declaration
@@ -1069,25 +1068,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         .is_some_and(|decl| decl.execution == CheckedBoundaryExecution::Provider)
                     && let Some(groups) = &row.result_lifetimes
                 {
-                    let fields = groups
-                        .iter()
-                        .filter(|group| !group.inputs.is_empty())
-                        .flat_map(|group| &group.results)
-                        .map(|field| {
-                            let subject = LockResource::ProviderResult {
-                                machine: machine.id,
-                                operation: op.id,
-                                path: field.clone(),
-                            };
-                            (field.clone(), LockTargets::One(subject))
-                        })
-                        .collect();
-                    places.insert(
-                        result.place,
-                        LockBinding::Record {
-                            fields,
-                            guard: None,
-                        },
+                    super::transfer::bind_pending_result(
+                        machine.id,
+                        op,
+                        call.structural_arguments,
+                        groups,
+                        places,
                     );
                 }
             }

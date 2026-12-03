@@ -92,17 +92,7 @@ fn returned_borrow_keeps_its_input_lifetime_across_atomic_storage() {
     );
 }
 
-#[test]
-fn returned_cell_and_its_input_share_the_same_lock_state() {
-    let build =
-        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../tests/fixtures/synchronization/run/independent_wait/application/build.omg",
-        ))
-        .unwrap()
-        .replace("{signals}", "{cells}")
-        .replace("::Wait,", "::Loan,")
-        .replace("::ObservedWait>", "::CellLoans>");
-    let caller = r#"use {cells}/main.omg as cells;
+const LOCK_USER: &str = r#"use {cells}/main.omg as cells;
 machine acquire(cell: @|cells|::Cell) terminates? {
     let prior: u32 = cell.word.swap(1, ReceivePublish);
     transition prior == 1 { true -> acquire(cell), _ -> done() }
@@ -116,32 +106,93 @@ machine main() reaches |cells|::Loan terminates? {
     acquire(@first);
 }
 "#;
-    let forwarded = SOURCE.replace("BorrowedCell { cell: cell }", "view(cell)")
-        + "\nmachine view<'s>(cell: @'s Cell) -> BorrowedCell<'s> { BorrowedCell { cell: cell } }";
-    let missing_release = caller.replace("first.word.store(0, Publish);", "");
+
+fn with_cell_provider(provider: &str, consumer: &str, check: impl FnOnce(&std::path::Path)) {
+    let build =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../tests/fixtures/synchronization/run/independent_wait/application/build.omg",
+        ))
+        .unwrap()
+        .replace("{signals}", "{cells}")
+        .replace("::Wait,", "::Loan,")
+        .replace("::ObservedWait>", "::CellLoans>");
+    let scratch = project::stage(
+        "independent-returned-cell",
+        &[
+            ("supplier/build.omg", BUILD),
+            ("supplier/main.omg", provider),
+            ("application/build.omg", &build),
+            ("application/main.omg", consumer),
+        ],
+    );
+    let app = scratch.path().join("application");
+    check(&app);
+}
+
+fn forwarding_cell_provider() -> String {
+    SOURCE.replace("BorrowedCell { cell: cell }", "view(cell)")
+        + "\nmachine view<'s>(cell: @'s Cell) -> BorrowedCell<'s> { BorrowedCell { cell: cell } }"
+}
+
+#[test]
+fn returned_cell_and_its_input_share_the_same_lock_state() {
+    let forwarded = forwarding_cell_provider();
+    let retake_returned = LOCK_USER.replace("acquire(@first);", "acquire(borrowed.cell);");
+    let release_returned = LOCK_USER
+        .replace("acquire(borrowed.cell);", "acquire(@first);")
+        .replace("first.word.store", "borrowed.cell.word.store");
+    let missing_release = LOCK_USER.replace("first.word.store(0, Publish);", "");
     let already_held = SOURCE.replace(
         "BorrowedCell { cell: cell }",
         "cell.word.store(1, Publish); BorrowedCell { cell: cell }",
     );
+    let choose_input = SOURCE.replace(
+        "lend<'storage>(cell: @'storage Cell)",
+        "lend<'storage>(cell: @'storage Cell, sibling: @'storage Cell)",
+    );
+    let choose_sibling = choose_input.replace(
+        "BorrowedCell { cell: cell }",
+        "BorrowedCell { cell: sibling }",
+    );
+    let two_inputs = retake_returned
+        .replace(
+            "    let borrowed:",
+            "    let mutable sibling: |cells|::Cell;\n    let borrowed:",
+        )
+        .replace("lend(@first)", "lend(@first, @sibling)");
     for (name, provider, consumer, stuck) in [
-        ("release through input", SOURCE, caller, false),
-        ("forwarded return", forwarded.as_str(), caller, false),
+        ("release through input", SOURCE, LOCK_USER, false),
+        (
+            "reacquire through returned field",
+            SOURCE,
+            retake_returned.as_str(),
+            false,
+        ),
+        (
+            "release through returned field",
+            SOURCE,
+            release_returned.as_str(),
+            false,
+        ),
+        ("forwarded return", forwarded.as_str(), LOCK_USER, false),
+        (
+            "provider returns released input",
+            choose_input.as_str(),
+            two_inputs.as_str(),
+            false,
+        ),
+        (
+            "provider returns held sibling",
+            choose_sibling.as_str(),
+            two_inputs.as_str(),
+            true,
+        ),
         ("missing release", SOURCE, missing_release.as_str(), true),
-        ("provider sets held", already_held.as_str(), caller, true),
+        ("provider sets held", already_held.as_str(), LOCK_USER, true),
     ] {
-        let scratch = project::stage(
-            "independent-returned-cell",
-            &[
-                ("supplier/build.omg", BUILD),
-                ("supplier/main.omg", provider),
-                ("application/build.omg", &build),
-                ("application/main.omg", consumer),
-            ],
-        );
-        let app = scratch.path().join("application");
-        if stuck {
+        with_cell_provider(provider, consumer, |app| {
             let (built, report) = project::status(&project::omega(
-                &app,
+                app,
                 &[
                     "--target",
                     "linux_x86_64",
@@ -150,13 +201,23 @@ machine main() reaches |cells|::Loan terminates? {
                     "build.omg",
                 ],
             ));
-            assert!(
-                !built && report.contains("synchronization deadlock"),
-                "{name}: {report}"
-            );
-        } else {
+            assert_eq!(built, !stuck, "{name}: {report}");
+            if stuck {
+                assert!(
+                    report.contains("synchronization deadlock"),
+                    "{name}: {report}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn psi_runs_the_worker_using_the_returned_cell() {
+    for provider in [SOURCE, forwarding_cell_provider().as_str()] {
+        with_cell_provider(provider, LOCK_USER, |app| {
             let (ran, report) = project::status(&project::omega(
-                &app,
+                app,
                 &[
                     "run",
                     "--target",
@@ -166,8 +227,8 @@ machine main() reaches |cells|::Loan terminates? {
                     "build.omg",
                 ],
             ));
-            assert!(ran && report.contains("Psi exit 0"), "{name}: {report}");
-        }
+            assert!(ran && report.contains("Psi exit 0"), "{report}");
+        });
     }
 }
 
