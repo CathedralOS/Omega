@@ -77,10 +77,7 @@ impl WindowsJobChild {
         Self::spawn_with_config(command, WindowsJobLimits::from_limits(limits)?)
     }
 
-    fn spawn_with_config(
-        command: &mut Command,
-        limits: WindowsJobLimits,
-    ) -> io::Result<Self> {
+    fn spawn_with_config(command: &mut Command, limits: WindowsJobLimits) -> io::Result<Self> {
         let job = create_job()?;
         let completion_port = create_completion_port()?;
 
