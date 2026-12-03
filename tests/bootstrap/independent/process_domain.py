@@ -26,6 +26,7 @@ def embedding(library, deployment, roots=b''):
 
 
 DEPLOYMENTS = {
+    'construction-tables': ('construction-source-tables', 42),
     'construction-input': ('construction-input-reader', 42),
     'selected': ('build-selection-grants-no-domain', -257),
     'unselected': ('build-missing-provider-no-domain', None),

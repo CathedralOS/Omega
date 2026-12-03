@@ -1,0 +1,41 @@
+use input.omg as input_packet;
+use build_sources.omg;
+use {omega}/language/core/process_exit.omg;
+
+public machine entry_start() -> u8 reaches |process_exit|::ProcessExit terminates? {
+    let mutable input: |input_packet|::ConstructionInput;
+    input.package_count = 1;
+    input.unit_count = 1;
+    input.has_build_sources = true;
+    input.build_unit_count = 1;
+    input.buffer_length = 10;
+
+    // The buffer holds a one-byte package name and Product path, then "build.omg".
+    input.bytes[0] = 97;
+    input.bytes[1] = 98;
+    input.bytes[2] = 117;
+    input.bytes[3] = 105;
+    input.bytes[4] = 108;
+    input.bytes[5] = 100;
+    input.bytes[6] = 46;
+    input.bytes[7] = 111;
+    input.bytes[8] = 109;
+    input.bytes[9] = 103;
+
+    // Package, Product unit, Build selection, Build unit. Owner and start
+    // ordinals are zero. Each source covers the first byte of the buffer.
+    input.rows[1] = 1;
+    input.rows[5] = 1;
+    input.rows[7] = 1;
+    input.rows[12] = 1;
+    input.rows[13] = 1;
+    input.rows[14] = 10;
+    |build_sources|::check_closed_input(@input);
+
+    input.bytes[0] = 46;
+    let bad_product: bool = !|build_sources|::product_tables_valid(@input);
+    input.bytes[0] = 97;
+    input.rows[9] = 1;
+    let bad_build: bool = !|build_sources|::build_evidence_valid(@input);
+    match bad_product && bad_build { true -> 42, _ -> 7 }
+}

@@ -13,7 +13,7 @@ data OmegaSliceRange {
 // Reborrowing a shared incoming slice keeps the same backing. Negative endpoint
 // handles denote the omitted zero/length edges; other handles are checked u64s.
 data OmegaSliceBacking {
-    case Incoming(slot: i32);
+    case Descriptor(slot: i32);
     case Array(place: i32, extent: i32);
 }
 
@@ -99,7 +99,7 @@ machine OmegaScalarCompiler::check_slice_range(
         }
     }
     machine base(collection: i32, range: OmegaRangeExpressionSyntax) {
-        transition self.slice_parameter(source, state_index, before, collection) >= 0 {
+        transition self.slice_cell(source, state_index, before, collection) >= 0 {
             true -> return self.check_slice_subrange(source, state_index, before, expression, collection, range, expected)
             _ -> fixed_base(collection, range)
         }
@@ -191,15 +191,15 @@ machine OmegaScalarCompiler::check_slice_subrange(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     collection: i32, range: OmegaRangeExpressionSyntax, expected: i32
 ) -> i32 {
-    let slot: i32 = self.slice_parameter(source, state_index, before, collection);
-    transition (slot >= 0) && (self.parameter_types[slot] == expected) && (range.end_inclusive == 0) {
+    let slot: i32 = self.slice_cell(source, state_index, before, collection);
+    transition (slot >= 0) && (self.view_cell_type(slot) == expected) && (range.end_inclusive == 0) {
         true -> base(slot)
         _ -> unsupported()
     }
     machine base(slot: i32) {
         transition self.check_forward_reference(source, state_index, before, collection, expected) {
             1 -> return self.check_slice_endpoints(source, state_index, before, expression,
-                collection, range, expected, OmegaSliceBacking::Incoming(slot))
+                collection, range, expected, OmegaSliceBacking::Descriptor(slot))
             _ -> return 0
         }
     }
@@ -247,12 +247,12 @@ machine OmegaScalarCompiler::check_slice_endpoints(
     }
     machine explicit_pair() {
         transition backing {
-            OmegaSliceBacking::Incoming{slot} -> incoming_end(slot)
+            OmegaSliceBacking::Descriptor{slot} -> incoming_end(slot)
             OmegaSliceBacking::Array{place, extent} -> pair()
         }
     }
     machine incoming_end(slot: i32) {
-        transition self.slice_length_parameter(source, state_index, before, range.end) == slot {
+        transition self.slice_length_cell(source, state_index, before, range.end) == slot {
             true -> bounded_start()
             _ -> pair()
         }
@@ -291,7 +291,7 @@ machine OmegaScalarCompiler::check_slice_endpoints(
 machine OmegaScalarCompiler::slice_endpoint_within(@mutable self, source: @[u8], state_index: i32,
     before: i32, endpoint: i32, collection: i32, backing: OmegaSliceBacking) -> i32 {
     transition backing {
-        OmegaSliceBacking::Incoming{slot} -> return self.slice_subrange_endpoint(source, state_index, before, endpoint, collection, slot)
+        OmegaSliceBacking::Descriptor{slot} -> return self.slice_subrange_endpoint(source, state_index, before, endpoint, collection, slot)
         OmegaSliceBacking::Array{place, extent} -> return self.prove_bound(source, state_index, before, endpoint, 0, extent,
             self.value_guard.condition, self.value_guard.truth)
     }
@@ -300,7 +300,7 @@ machine OmegaScalarCompiler::slice_endpoint_within(@mutable self, source: @[u8],
 machine OmegaScalarCompiler::slice_subrange_endpoint(
     @mutable self, source: @[u8], state_index: i32, before: i32, endpoint: i32, collection: i32, slot: i32
 ) -> i32 {
-    transition self.slice_length_parameter(source, state_index, before, endpoint) == slot {
+    transition self.slice_length_cell(source, state_index, before, endpoint) == slot {
         1 -> return 1
         _ -> return self.prove_actual_slice_index(source, state_index, before, endpoint, collection, -1, 0, 0)
     }
@@ -322,17 +322,26 @@ machine OmegaScalarCompiler::slice_formal(
     }
 }
 
-machine OmegaScalarCompiler::shared_slice_formal(
-    @mutable self, source: @[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
-) -> i32 {
-    let cell: i32 = self.slice_formal(source, state_index, before, name);
-    transition (cell >= 0) && (omega_slice_element(self.parameter_types[cell]) > 0) {
-        true -> return cell
-        _ -> return -1
+machine OmegaScalarCompiler::view_cell_type(@mutable self, slot: i32) -> i32 {
+    transition (slot >= 0) && (slot < 16384) { true -> return self.parameter_types[slot] _ -> local() }
+    machine local() {
+        transition (slot >= 16384) && (slot < 32768) { true -> return self.cell_types[slot] _ -> return 0 }
     }
 }
 
-machine OmegaScalarCompiler::slice_parameter(
+machine OmegaScalarCompiler::shared_slice_cell(
+    @mutable self, source: @[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
+) -> i32 {
+    transition self.pattern_binding(source, name) < 0 {
+        true -> binding(self.value_cell(source, state_index, before, name.start, name.end))
+        _ -> return -1
+    }
+    machine binding(cell: i32) {
+        transition omega_slice_element(self.view_cell_type(cell)) > 0 { true -> return cell _ -> return -1 }
+    }
+}
+
+machine OmegaScalarCompiler::slice_cell(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
@@ -342,13 +351,13 @@ machine OmegaScalarCompiler::slice_parameter(
     }
     machine path(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
-            true -> return self.shared_slice_formal(source, state_index, before, self.parser.members[row.payload0])
+            true -> return self.shared_slice_cell(source, state_index, before, self.parser.members[row.payload0])
             _ -> return -1
         }
     }
 }
 
-machine OmegaScalarCompiler::slice_length_parameter(
+machine OmegaScalarCompiler::slice_length_cell(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32
 ) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
@@ -364,7 +373,7 @@ machine OmegaScalarCompiler::slice_length_parameter(
     }
     machine metadata(row: OmegaExpressionSyntax, name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "length") {
-            1 -> return self.shared_slice_formal(source, state_index, before, self.parser.members[row.payload0])
+            1 -> return self.shared_slice_cell(source, state_index, before, self.parser.members[row.payload0])
             _ -> return -1
         }
     }
@@ -560,7 +569,7 @@ machine OmegaScalarCompiler::guard_parameter_order(
             0 -> return (self.ordered_scalar_cell(source, state_index, before, a, 1, 1) == left) &&
                 (self.ordered_scalar_cell(source, state_index, before, b, 1, 1) == right)
             8 -> return (self.ordered_scalar_cell(source, state_index, before, a, 0, 1) == left) &&
-                (self.slice_length_parameter(source, state_index, before, b) == right)
+                (self.slice_length_cell(source, state_index, before, b) == right)
             _ -> return 0
         }
     }
