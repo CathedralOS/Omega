@@ -15,7 +15,7 @@ machine check_probe(expected: i32) crashes? Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 machine entry_linux_x86_64() crashes? Trap { check_probe(86); }

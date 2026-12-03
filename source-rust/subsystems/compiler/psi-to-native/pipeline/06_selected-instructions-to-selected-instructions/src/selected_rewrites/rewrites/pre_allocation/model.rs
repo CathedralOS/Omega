@@ -259,10 +259,8 @@ impl StagedPreAllocationOptimizationRun {
     }
 
     /// The program the run ended with and the analyses it validated for it.
-    pub(crate) fn rewritten(
-        &self,
-    ) -> crate::selected_rewrites::selected_optimization::RewrittenProgram<'_> {
-        crate::selected_rewrites::selected_optimization::RewrittenProgram {
+    pub(crate) fn rewritten(&self) -> crate::RewrittenProgram<'_> {
+        crate::RewrittenProgram {
             selected: self.current(),
             liveness: self.liveness(),
             ranges: self.ranges(),

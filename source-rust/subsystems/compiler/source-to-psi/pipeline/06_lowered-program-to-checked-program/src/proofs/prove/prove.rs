@@ -62,6 +62,7 @@ use semantic_vocabulary::{
 };
 
 mod arithmetic;
+#[path = "counterexample/counterexample.rs"]
 mod counterexample;
 mod floats;
 mod ordering;

@@ -71,7 +71,7 @@ fn reviewing_an_open_array_extent_checks_its_type_before_application() {
         assert_eq!(accepted, valid, "{diagnostic}");
         if !valid {
             assert!(
-                diagnostic.contains("a fixed array length must be an integer"),
+                diagnostic.contains("a fixed-array extent requires an integer, found `bool`"),
                 "{diagnostic}"
             );
         }

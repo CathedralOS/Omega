@@ -277,6 +277,8 @@ pub(super) fn check_requirement_result_lifetimes(
                 boundary,
                 groups,
                 private_owner,
+            ) || nominal_static_shared_byte_view_groups_match(
+                module, boundary, groups, count, parameters,
             ) {
                 Ok(())
             } else {
@@ -285,6 +287,72 @@ pub(super) fn check_requirement_result_lifetimes(
         }
         Err(reason) => Err(unavailable(reason)),
     }
+}
+
+/// Accept input-free caller-chosen shared byte views stored inside a nominal
+/// result (such as `BoundaryPlanResult<'reason>`), matching
+/// `terminal_semantics::references::declared_results`'s rule for static
+/// shared byte views when the requirement takes no borrowed storage.
+fn nominal_static_shared_byte_view_groups_match(
+    module: &terminal_psi::TerminalModule,
+    boundary: &BoundaryMachineDeclaration,
+    groups: &[terminal_psi::DeclaredResultLifetime],
+    count: usize,
+    parameters: &[String],
+) -> bool {
+    let terminal_psi::BoundaryMachineResult::Structural(output) = &boundary.result else {
+        return false;
+    };
+    if !boundary.has_valid_parameter_order()
+        || parameters.len() != boundary.parameter_order.len()
+        || count < groups.len()
+        || groups
+            .iter()
+            .any(|group| !group.inputs.is_empty() || group.results.is_empty())
+    {
+        return false;
+    }
+    let types = &module.types.structural_types;
+    let no_borrowed_inputs = boundary.structural_parameters.iter().all(|parameter| {
+        parameter.access == terminal_psi::StructuralAccess::Owned
+            && terminal_semantics::borrowed_result_leaves(
+                types.iter(),
+                parameter.structural_type,
+                parameter.multiplicity,
+                0,
+            )
+            .is_ok()
+    });
+    if !no_borrowed_inputs {
+        return false;
+    }
+    let Ok(leaves) = terminal_semantics::borrowed_result_leaves(
+        types.iter(),
+        output.structural_type,
+        output.multiplicity,
+        usize::MAX,
+    ) else {
+        return false;
+    };
+    !leaves.is_empty()
+        && leaves.iter().all(|leaf| {
+            matches!(leaf.kind, terminal_semantics::BorrowedResultLeafKind::View)
+                && terminal_semantics::runtime_structural_path_tip(
+                    types.iter(),
+                    output.structural_type,
+                    &leaf.path,
+                )
+                .is_some_and(|tip| {
+                    matches!(
+                        tip.shape,
+                        terminal_psi::StructuralTypeShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                            }
+                        )
+                    )
+                })
+        })
 }
 
 /// Project the complete schema once the caller has joined its declaration and

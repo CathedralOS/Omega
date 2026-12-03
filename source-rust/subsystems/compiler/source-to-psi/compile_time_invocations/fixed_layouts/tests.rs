@@ -353,3 +353,77 @@ fn repeated_inactive_fields_still_require_established_alignment() {
         "{message}"
     );
 }
+
+#[test]
+fn record_field_capacity_admits_46_fields_and_refuses_65_fields() {
+    fn wide_record_source(field_count: usize) -> String {
+        let mut fields = String::new();
+        for index in 0..field_count {
+            fields.push_str(&format!("    f{index}: u64;\n"));
+        }
+        format!(
+            "use {{omega}}/language/core/c_layout.omg;\n\
+             data Wide {{\n{fields}}}\n\
+             machine entry() -> u64 reaches none {{\n\
+                 let storage: |c_layout|::CLayout<Wide>;\n\
+                 storage.f0\n\
+             }}\n"
+        )
+    }
+
+    let facts = layout_plans::LayoutTargetFacts {
+        profile: "linux_x86_64".into(),
+        pointer_size: 8,
+        pointer_alignment: 8,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true,
+    };
+    let mut valid_source = with_reflection(&wide_record_source(46)).unwrap();
+    let entry = query_machine(&valid_source, "entry");
+    let valid_scope = FixedLayoutTargetScope {
+        checks_subject: true,
+        target: facts.profile.clone(),
+        facts: Some(facts.clone()),
+        entry_declarations: vec![entry],
+        provider_declarations: Vec::new(),
+    };
+    let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
+    evaluate_selected(&mut valid_source, &[valid_scope], &[entry], &mut accounting)
+        .expect("a 46-field CLayout record must fit within the 64-field Schema capacity");
+    let [plan] = valid_source.plan_laid_layouts.as_slice() else {
+        panic!("expected one evaluated 46-field layout plan");
+    };
+    let [realization] = plan.target_layouts(&valid_source).as_array().unwrap();
+    assert_eq!(realization.geometry.validated_layout.size, Some(46 * 8));
+    assert_eq!(realization.geometry.validated_layout.align, 8);
+    let expected_offsets: Vec<u64> = (0..46).map(|index| index * 8).collect();
+    assert_eq!(
+        realization.geometry.validated_layout.offsets.as_deref(),
+        Some(expected_offsets.as_slice())
+    );
+
+    let mut oversized_source = with_reflection(&wide_record_source(65)).unwrap();
+    let oversized_entry = query_machine(&oversized_source, "entry");
+    let oversized_scope = FixedLayoutTargetScope {
+        checks_subject: true,
+        target: facts.profile.clone(),
+        facts: Some(facts),
+        entry_declarations: vec![oversized_entry],
+        provider_declarations: Vec::new(),
+    };
+    let mut oversized_accounting =
+        crate::compile_time_invocations::SourceCompletionAccounting::default();
+    let errors = evaluate_selected(
+        &mut oversized_source,
+        &[oversized_scope],
+        &[oversized_entry],
+        &mut oversized_accounting,
+    )
+    .expect_err("a 65-field record must be refused past Schema's 64-field capacity");
+    let message = diagnostics::join_messages(&errors);
+    assert!(
+        message.contains("complete field capacity"),
+        "expected capacity refusal, got: {message}"
+    );
+}

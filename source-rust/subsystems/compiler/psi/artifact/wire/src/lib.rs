@@ -35,6 +35,7 @@ pub mod contract_forms;
 #[path = "foundation_validation/foundation_validation.rs"]
 mod foundation_validation;
 pub mod loading;
+#[path = "observation_profile/observation_profile.rs"]
 mod observation_profile;
 mod sections;
 #[path = "semantic_module/semantic_module.rs"]

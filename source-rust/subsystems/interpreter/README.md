@@ -77,7 +77,7 @@ payload copies, effect observations and saved return/cleanup metadata stay
 separate from executable code. This removes code copying, not all runtime
 allocation, and no speedup has been measured.
 
-The [native provider sponsor](host/native-sponsor/sponsor.rs) starts the isolated
+The [native provider sponsor](host/native-sponsor/native_sponsor.rs) starts the isolated
 worker and installs the compiler's completed adapter images. The caller supplies
 the published roster. The sponsor matches each request against its application,
 locator, calling convention and image digest before sending bytes to the worker.
@@ -232,7 +232,8 @@ optional Terminal invocation account; there is no separate route for installed
 programs. The account is chosen before entry storage is allocated and applies
 to nested component instances too.
 
-`TerminalStructuralInputs::contents` fills in the complete scalar and case
+The [entry storage binding](embedding/boundary_inputs/boundary_inputs.rs) applies the host’s
+structural inputs to the new frame. `TerminalStructuralInputs::contents` fills in the complete scalar and case
 contents of the supplied arguments. Exact declaration paths keep nested
 records, active case payloads, fixed arrays, booleans and primitive storage
 widths. A missing, duplicate, inactive or extra leaf is refused before
