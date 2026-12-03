@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,622,542 bytes with SHA-256
-`bbce81130f13630b9342c9f23a494b488523e0042afb796c2c221f291893e854`.
+The manifest materializes 1,629,975 bytes with SHA-256
+`af4495303ff047bc2bf0b189558d09ddabe88c7c30ede86c10bce0c3ef3dca60`.
 The manifest itself is 3,249 bytes, SHA-256
-`cb9c2061284ff508562300ad213b257115ee628c00fd4c183b64f41fa87c61a8`;
+`2312107b9ee1f4adc6a867c0d42748d44992e75b3a9c0a5c09f66d75fff28053`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1004,6 +1004,14 @@ its declaring trait's range. `ConsoleByteOperations` and
 `PosixConsoleRawOperations` in std use this form. The parser keeps ordinary
 traits in a separate table from boundary services. Executable construction
 reports incomplete coverage at an ordinary trait until its conformance is checked.
+
+A boundary requirement can interleave `native callback name from Selected` with
+ordinary parameters. The parser records the native position and binder while
+counting only the ordinary parameters as source arguments. The checker looks
+up the binder in that requirement and rejects duplicate callback names.
+Construction reports incomplete until it can resolve the callable requirement
+and realize its target calling plan.
+[Callback contract](../../../wiki/spec/build/private_callbacks.md)
 
 A nongeneric `[public] boundary trait`
 can declare bodyless machine requirements. Each trait owns its name, visibility,
