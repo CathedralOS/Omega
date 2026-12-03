@@ -993,7 +993,40 @@ fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() 
         unreachable!()
     };
     extent.byte_size = 2;
+    let mutable_byte_view = |types: &[StructuralTypeDeclaration]| {
+        let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let mut declarations = types.to_vec();
+        for (id, shape) in [
+            (2, StructuralTypeShape::PrimitiveScalar(byte)),
+            (
+                3,
+                StructuralTypeShape::FixedArray {
+                    element: identity(2),
+                    length: terminal_psi::ArrayExtent::Literal(2),
+                },
+            ),
+            (
+                4,
+                StructuralTypeShape::Reference {
+                    referent: identity(3),
+                    access: terminal_psi::StructuralAccess::MutableBorrow,
+                },
+            ),
+        ] {
+            declarations.push(StructuralTypeDeclaration {
+                id: identity(id),
+                identity: TerminalIdentityIndex(id.try_into().unwrap()),
+                shape,
+                ..types[0].clone()
+            });
+        }
+        ReferenceStorageGeometry::new(declarations.iter(), |app| {
+            Err(StorageGeometryError::UnresolvedExtent(app))
+        })
+        .source_compatible(identity(1), identity(4), None)
+    };
     assert_eq!(coverage(&types), Some(false));
+    assert!(!mutable_byte_view(&types));
     let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
         unreachable!()
     };
@@ -1003,11 +1036,13 @@ fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() 
         Some(AuthoredFieldStorage::Direct { byte_offset: 1 }),
     ));
     assert_eq!(coverage(&types), Some(false));
+    assert!(!mutable_byte_view(&types));
     let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
         unreachable!()
     };
     fields[1].field_type = StructuralFieldType::Scalar(scalar(8));
     assert_eq!(coverage(&types), Some(true));
+    assert!(mutable_byte_view(&types));
 }
 
 #[test]

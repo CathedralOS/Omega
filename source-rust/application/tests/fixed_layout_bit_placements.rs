@@ -219,7 +219,7 @@ fn fixed_placements_cover_declared_bits_and_refuse_destination_overlap() {
 }
 
 #[test]
-fn a_mutable_byte_view_cannot_read_the_padding_between_two_halves_of_a_u8() {
+fn an_exclusive_raw_view_requires_establishment_and_handback_evidence() {
     let policy = SOURCE
         .split_once("public machine main")
         .unwrap()
@@ -259,7 +259,8 @@ fn a_mutable_byte_view_cannot_read_the_padding_between_two_halves_of_a_u8() {
     let output = project::omega(program.path(), &["--check", "build.omg"]);
     let (ok, stderr) = project::status(&output);
     assert!(
-        !ok && stderr.contains("byte view lacks complete readable bit coverage"),
+        !ok && stderr
+            .contains("exclusive storage view without establishment and handback evidence"),
         "{output:?}"
     );
 }
