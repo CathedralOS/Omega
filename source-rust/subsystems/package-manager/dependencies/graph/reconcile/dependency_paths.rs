@@ -4,8 +4,43 @@
 // edge order decides shortest-path ties independent of query order.
 
 use super::ResolvedPackageSourceClosure;
-use super::{DependencyRequestPath, DependencyRequestPathStep};
-use crate::declarations::PackageKey;
+use crate::declarations::dependencies::read::DependencyPurpose;
+use crate::declarations::{AliasName, PackageKey};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DependencyRequestPathStep {
+    pub(super) requester: PackageKey,
+    pub(super) purpose: DependencyPurpose,
+    pub(super) dependency_index: usize,
+    pub(super) alias: AliasName,
+    pub(super) target: PackageKey,
+}
+
+impl DependencyRequestPathStep {
+    pub fn alias(&self) -> &AliasName {
+        &self.alias
+    }
+
+    pub fn target(&self) -> &PackageKey {
+        &self.target
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DependencyRequestPath {
+    pub(super) root: PackageKey,
+    pub(super) steps: Vec<DependencyRequestPathStep>,
+}
+
+impl DependencyRequestPath {
+    pub fn root(&self) -> &PackageKey {
+        &self.root
+    }
+
+    pub fn steps(&self) -> &[DependencyRequestPathStep] {
+        &self.steps
+    }
+}
 
 pub(crate) struct DependencyRequestPaths<'closure> {
     closure: &'closure ResolvedPackageSourceClosure,

@@ -5,6 +5,7 @@
 mod build_declaration;
 mod build_request;
 mod dependencies;
+#[path = "prelude/prelude.rs"]
 mod prelude;
 #[cfg(test)]
 mod tests;

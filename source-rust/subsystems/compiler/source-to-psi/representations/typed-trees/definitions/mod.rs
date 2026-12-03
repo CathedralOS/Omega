@@ -8,6 +8,7 @@ pub(crate) mod declared_bindings;
 pub mod native_locators;
 pub(crate) mod numeric_declarations;
 pub(crate) mod operator_declarations;
+#[path = "product_operand/product_operand.rs"]
 pub mod product_operand;
 pub mod service_declarations;
 pub mod source_names;

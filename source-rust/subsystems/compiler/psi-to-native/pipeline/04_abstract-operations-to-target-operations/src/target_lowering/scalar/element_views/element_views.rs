@@ -1,0 +1,826 @@
+use super::descriptor_operands::observes_measured_length;
+use super::descriptor_operands::refusal;
+use super::{KnownInteger, KnownScalar};
+use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
+use crate::target_lowering::scalar::expressions::{insert_value, unsigned_u64_endpoint};
+use crate::target_lowering::structural_layout::{direct_scalar_field_geometry, runtime_projection};
+use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
+use abstract_operations::{AbstractFunction, AbstractOperation};
+use arena::IdSet;
+use semantic_vocabulary::{
+    IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralTypeId, ValueId,
+};
+use structural_storage_queries::address_joins::is_address_join;
+use target_operations::{
+    TargetElementView, TargetIntegerExpression, TargetStructuralArgumentSource,
+    TargetStructuralHomeOrigin, TargetStructuralHomeRequirement, TargetStructuralParameter,
+};
+use terminal_psi::{
+    StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralParameterDeclaration,
+    StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape,
+};
+use terminal_semantics::descriptor_parameter_access;
+use terminal_semantics::descriptor_results::result_access;
+
+mod establishment;
+
+#[derive(Clone, Copy)]
+pub(crate) struct ElementViewBackings<'a> {
+    pub(crate) homes: &'a DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
+    address_joins: &'a IdSet<PlaceId>,
+    pub(crate) selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
+}
+
+impl<'a> ElementViewBackings<'a> {
+    pub(crate) fn new(
+        homes: &'a DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+        views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
+        address_joins: &'a IdSet<PlaceId>,
+        selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
+    ) -> Self {
+        Self {
+            homes,
+            views,
+            address_joins,
+            selectors,
+        }
+    }
+
+    pub(crate) fn view_result(
+        self,
+        function: &AbstractFunction,
+        place: PlaceId,
+    ) -> Option<&terminal_psi::StructuralOperationResult> {
+        let (_, _, result) = self.view_declaration(function, place).ok()?;
+        result
+    }
+
+    pub(crate) fn view_declaration(
+        self,
+        function: &AbstractFunction,
+        place: PlaceId,
+    ) -> Result<
+        (
+            StructuralTypeId,
+            StructuralMultiplicity,
+            Option<&terminal_psi::StructuralOperationResult>,
+        ),
+        &'static str,
+    > {
+        let &(producer, live_type) = self
+            .views
+            .get(&place)
+            .ok_or("the live descriptor producer is absent")?;
+        // An operation ID and a place must identify the same sole owner.
+        let mut owners = function.operations().filter(|operation| {
+            operation.psi_operation() == Some(producer)
+                || match operation {
+                    AbstractOperation::EstablishByteSequenceLiteral {
+                        place: declaration, ..
+                    } => declaration.id == place,
+                    _ => operation
+                        .structural_result()
+                        .is_some_and(|(_, result)| result.place == place),
+                }
+        });
+        let operation = owners
+            .next()
+            .ok_or("the live descriptor producer is absent")?;
+        if owners.next().is_some() {
+            return Err("the live descriptor names duplicate producers");
+        }
+        if operation.psi_operation() != Some(producer) {
+            return Err("the live descriptor producer is absent");
+        }
+        let declared = if let Some((_, result)) = operation.structural_result() {
+            if result.place != place {
+                return Err("the descriptor producer publishes another place");
+            }
+            (result.structural_type, result.multiplicity, Some(result))
+        } else if let AbstractOperation::EstablishByteSequenceLiteral {
+            place: declaration,
+            structural_type,
+            ..
+        } = operation
+        {
+            // Literal bytes already live in their static declaration.
+            // The descriptor has unrestricted custody and no result claims.
+            if declaration.id != place
+                || !matches!(
+                    declaration.kind,
+                    semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral {
+                        structural_type: declared,
+                        ..
+                    } if declared == structural_type.id
+                )
+                || !structural_type.shape.is_shared_readable_byte_view()
+            {
+                return Err("the literal does not publish this immutable byte descriptor");
+            }
+            (
+                structural_type.id,
+                StructuralMultiplicity::Unrestricted,
+                None,
+            )
+        } else {
+            return Err("the live descriptor producer has no value declaration");
+        };
+        if declared.0 != live_type {
+            return Err("the descriptor producer type differs from its live declaration");
+        }
+        Ok(declared)
+    }
+
+    fn address(
+        self,
+        function: &AbstractFunction,
+        structural_types: &StructuralTypeLookup<'_>,
+        source: &StructuralArgument,
+    ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
+        if !self.address_joins.contains(source.place) {
+            return None;
+        }
+        let (entry, parameter) = function.blocks.iter().find_map(|entry| {
+            entry
+                .structural_parameter(source.place)
+                .map(|parameter| (entry, parameter))
+        })?;
+        if entry.block == function.entry
+            || !is_address_join(parameter, |identity| {
+                structural_types.get(identity).copied()
+            })
+            || (source.access == StructuralAccess::MutableBorrow
+                && parameter.access != StructuralAccess::MutableBorrow)
+        {
+            return None;
+        }
+        Some((
+            parameter.structural_type,
+            TargetStructuralArgumentSource::BlockParameter {
+                block: entry.block,
+                place: parameter.place,
+            },
+        ))
+    }
+
+    fn descriptor(
+        self,
+        function: &AbstractFunction,
+        structural_types: &StructuralTypeLookup<'_>,
+        source: &StructuralArgument,
+    ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
+        let (entry, parameter) = function.blocks.iter().find_map(|entry| {
+            entry
+                .structural_parameter(source.place)
+                .map(|parameter| (entry, parameter))
+        })?;
+        let descriptor_access = terminal_semantics::descriptor_parameter_access(
+            parameter,
+            structural_types.values().copied(),
+        )?;
+        if entry.block == function.entry
+            || !structural_storage_queries::address_joins::is_descriptor_join(
+                parameter,
+                |identity| structural_types.get(identity).copied(),
+            )
+            || !source.access.admits_referent(descriptor_access)
+            || !terminal_semantics::view_descriptor_projected_qualifications(
+                structural_types.values().copied(),
+                parameter.structural_type,
+                &parameter.projected_qualifications,
+            )
+        {
+            return None;
+        }
+        Some((
+            parameter.structural_type,
+            TargetStructuralArgumentSource::BlockParameter {
+                block: entry.block,
+                place: parameter.place,
+            },
+        ))
+    }
+}
+
+pub(crate) fn is_element_view_parameter(
+    parameter: &StructuralParameterDeclaration,
+    structural_types: &StructuralTypeLookup<'_>,
+) -> bool {
+    terminal_semantics::view_descriptor_parameter(parameter, structural_types.values().copied())
+        && parameter.qualifications.is_empty()
+        && structural_types
+            .get(parameter.structural_type)
+            .is_some_and(|declaration| {
+                matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+            })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_element_observation_with_lengths(
+    operation: &AbstractOperation,
+    function: &AbstractFunction,
+    structural_types: &StructuralTypeLookup<'_>,
+    parameters: &[TargetStructuralParameter],
+    backings: ElementViewBackings<'_>,
+    values: &mut DenseIdMap<ValueId, KnownScalar>,
+    lengths: &DenseIdMap<ValueId, StructuralArgument>,
+    provenance: &mut Vec<OperationId>,
+) -> Result<bool, LoweringError> {
+    if let AbstractOperation::ElementViewSubslice {
+        psi_operation,
+        result,
+        ..
+    } = operation
+    {
+        resolve_element_view(
+            function,
+            structural_types,
+            parameters,
+            backings,
+            values,
+            lengths,
+            result.place,
+            &mut Vec::new(),
+        )?;
+        provenance.push(*psi_operation);
+        return Ok(true);
+    }
+    if let AbstractOperation::ElementViewLength {
+        psi_operation,
+        result,
+        source,
+    } = operation
+    {
+        let invalid = || super::descriptor_operands::refusal(function, &operation);
+        let Some(scalar_type) = result.scalar_type.as_integer() else {
+            return Err(invalid());
+        };
+        if scalar_type.sign() != IntegerSign::Unsigned || scalar_type.bits() != Some(64) {
+            return Err(invalid());
+        }
+        let (selected, indices) = super::descriptor_operands::descriptor_metadata_projection(
+            function,
+            structural_types,
+            backings,
+            source,
+        )?;
+        if !structural_types.get(selected).is_some_and(|declaration| {
+            matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+        }) {
+            return Err(invalid());
+        }
+        insert_value(
+            values,
+            result.value,
+            KnownScalar::Integer {
+                scalar_type,
+                value: KnownInteger::Runtime(TargetIntegerExpression::ElementViewLength {
+                    psi_operation: *psi_operation,
+                    source_value: result.value,
+                    source: source.clone(),
+                    indices,
+                    length_byte_offset:
+                        calling_conventions::terminal_layout::element_view_length_at(
+                            &structural_types.get(selected).ok_or_else(invalid)?.shape,
+                            function
+                                .arrival_parameter(source.place)
+                                .filter(|_| source.path.is_empty())
+                                .map(|formal| formal.access),
+                        )
+                        .ok_or_else(invalid)?,
+                }),
+            },
+        )?;
+        provenance.push(*psi_operation);
+        return Ok(true);
+    }
+    let (psi_operation, result, source) = match operation {
+        AbstractOperation::ElementViewRead {
+            psi_operation,
+            result,
+            source,
+            ..
+        } => (*psi_operation, *result, source),
+        _ => return Ok(false),
+    };
+    let invalid = || super::descriptor_operands::refusal(function, &operation);
+    let (view_structural_type, indices) = super::descriptor_operands::descriptor_projection(
+        function,
+        structural_types,
+        backings,
+        source,
+    )?;
+    let known = match operation {
+        AbstractOperation::ElementViewRead {
+            index,
+            length,
+            obligation,
+            path,
+            ..
+        } => {
+            if !observes_measured_length(values, lengths, *length, source, false) {
+                return Err(invalid());
+            }
+            let element_byte_offset = element_leaf_offset(
+                structural_types,
+                view_structural_type,
+                path,
+                result.scalar_type,
+            )
+            .ok_or_else(invalid)?;
+            let Some(KnownScalar::Integer {
+                scalar_type: index_type,
+                value: index_value,
+            }) = values.get(index)
+            else {
+                return Err(invalid());
+            };
+            if index_type.sign() != IntegerSign::Unsigned || index_type.bits() != Some(64) {
+                return Err(invalid());
+            }
+            match result.scalar_type {
+                ScalarType::Integer(scalar_type) => KnownScalar::Integer {
+                    scalar_type,
+                    value: KnownInteger::Runtime(TargetIntegerExpression::ElementViewRead {
+                        psi_operation,
+                        source_value: result.value,
+                        source: source.clone(),
+                        indices,
+                        index: Box::new(index_value.clone().into_expression(*index)),
+                        length: *length,
+                        obligation: *obligation,
+                        path: path.clone(),
+                        element_byte_offset,
+                    }),
+                },
+                ScalarType::Boolean => KnownScalar::BooleanRuntime(
+                    target_operations::TargetBooleanExpression::ElementViewRead {
+                        psi_operation,
+                        source_value: result.value,
+                        source: source.clone(),
+                        indices,
+                        index: Box::new(index_value.clone().into_expression(*index)),
+                        length: *length,
+                        obligation: *obligation,
+                        path: path.clone(),
+                        element_byte_offset,
+                    },
+                ),
+                _ => return Err(invalid()),
+            }
+        }
+        _ => return Ok(false),
+    };
+    insert_value(values, result.value, known)?;
+    provenance.push(psi_operation);
+    Ok(true)
+}
+
+pub(crate) fn float_element_read(
+    operation: &AbstractOperation,
+    function: &AbstractFunction,
+    structural_types: &StructuralTypeLookup<'_>,
+    backings: ElementViewBackings<'_>,
+    values: &DenseIdMap<ValueId, KnownScalar>,
+    lengths: &DenseIdMap<ValueId, StructuralArgument>,
+) -> Result<target_operations::TargetScalarExpression, LoweringError> {
+    let invalid = || super::descriptor_operands::refusal(function, operation);
+    let AbstractOperation::ElementViewRead {
+        psi_operation,
+        result,
+        source,
+        index,
+        length,
+        obligation,
+        path,
+    } = operation
+    else {
+        return Err(invalid());
+    };
+    let ScalarType::IeeeFloat(format) = result.scalar_type else {
+        return Err(invalid());
+    };
+    let (view_type, indices) = super::descriptor_operands::descriptor_projection(
+        function,
+        structural_types,
+        backings,
+        source,
+    )?;
+    if !observes_measured_length(values, lengths, *length, source, false) {
+        return Err(invalid());
+    }
+    let element_byte_offset =
+        element_leaf_offset(structural_types, view_type, path, result.scalar_type)
+            .ok_or_else(invalid)?;
+    let Some(KnownScalar::Integer { scalar_type, value }) = values.get(index) else {
+        return Err(invalid());
+    };
+    if scalar_type.sign() != IntegerSign::Unsigned || scalar_type.bits() != Some(64) {
+        return Err(invalid());
+    }
+    Ok(
+        target_operations::TargetScalarExpression::IeeeFloatElementViewRead {
+            format,
+            psi_operation: *psi_operation,
+            source_value: result.value,
+            source: source.clone(),
+            indices,
+            index: Box::new(value.clone().into_expression(*index)),
+            length: *length,
+            obligation: *obligation,
+            path: path.clone(),
+            element_byte_offset,
+        },
+    )
+}
+
+fn element_leaf_offset(
+    structural_types: &StructuralTypeLookup<'_>,
+    view_structural_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    scalar: ScalarType,
+) -> Option<u32> {
+    let StructuralTypeDeclaration {
+        shape: StructuralTypeShape::ElementView { element, .. },
+        ..
+    } = structural_types.get(view_structural_type)?
+    else {
+        return None;
+    };
+    scalar_leaf_offset(structural_types, *element, path, scalar)
+}
+
+fn scalar_leaf_offset(
+    structural_types: &StructuralTypeLookup<'_>,
+    element: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    scalar: ScalarType,
+) -> Option<u32> {
+    if terminal_semantics::element_view_leaf_scalar(
+        structural_types.catalog().as_slice(),
+        element,
+        path,
+    ) != Some(scalar)
+    {
+        return None;
+    }
+    if path.is_empty() {
+        return Some(0);
+    }
+    if let Some((StructuralPathSegment::Field(identity), prefix)) = path.split_last() {
+        let (parent, parent_offset) = if prefix.is_empty() {
+            (element, 0)
+        } else {
+            let (parent, _, offset, _) =
+                runtime_projection(element, prefix, structural_types).ok()?;
+            (parent, offset)
+        };
+        let StructuralTypeShape::Record { fields, .. } = &structural_types.get(parent)?.shape
+        else {
+            return None;
+        };
+        let field = terminal_psi::field_by_identity(fields, *identity)?;
+        if field.field_type.scalar_type() == Some(scalar) {
+            return parent_offset.checked_add(
+                direct_scalar_field_geometry(parent, field.id, scalar, structural_types)
+                    .ok()?
+                    .0,
+            );
+        }
+    }
+    runtime_projection(element, path, structural_types)
+        .ok()
+        .map(|(_, _, offset, _)| offset)
+}
+
+pub(crate) fn resolve_element_view(
+    function: &AbstractFunction,
+    structural_types: &StructuralTypeLookup<'_>,
+    parameters: &[TargetStructuralParameter],
+    backings: ElementViewBackings<'_>,
+    values: &DenseIdMap<ValueId, KnownScalar>,
+    lengths: &DenseIdMap<ValueId, StructuralArgument>,
+    place: PlaceId,
+    active: &mut [PlaceId],
+) -> Result<(TargetElementView, StructuralTypeId, StructuralAccess), LoweringError> {
+    let invalid = || {
+        refusal(
+            function,
+            &(place, backings.homes.get(&place), values, lengths),
+        )
+    };
+    if active.contains(&place) {
+        return Err(invalid());
+    }
+    if let Some((psi_operation, result)) =
+        super::byte_views::descriptor_result(function, place, structural_types, backings.homes)
+        && matches!(
+            structural_types
+                .get(result.structural_type)
+                .map(|row| &row.shape),
+            Some(StructuralTypeShape::ElementView { .. })
+        )
+    {
+        if backings
+            .homes
+            .get(&place)
+            .and_then(|home| home.operation_result())
+            != Some((psi_operation, result))
+        {
+            return Err(invalid());
+        }
+        return Ok((
+            TargetElementView::Result {
+                psi_operation,
+                place,
+                structural_type: result.structural_type,
+            },
+            result.structural_type,
+            result_access(structural_types.values().copied(), result).ok_or_else(invalid)?,
+        ));
+    }
+    if let Some(AbstractOperation::EstablishElementView {
+        psi_operation,
+        result,
+        source,
+        element,
+        region,
+        ..
+    }) = function.operations().find(|operation| {
+        matches!(operation,
+        AbstractOperation::EstablishElementView { destination, .. } if *destination == place)
+    }) {
+        let expected_multiplicity = match source.access {
+            StructuralAccess::MutableBorrow => StructuralMultiplicity::Affine,
+            _ => StructuralMultiplicity::Unrestricted,
+        };
+        if result.place != place
+            || result.multiplicity != expected_multiplicity
+            || !result.qualifications.is_empty()
+            || result
+                .projected_qualifications
+                .iter()
+                .any(|row| !row.is_element_membership())
+            || !result.claims.is_empty()
+            || !structural_types
+                .get(result.structural_type)
+                .is_some_and(|declaration| match &declaration.shape {
+                    StructuralTypeShape::ElementView {
+                        element: declared, ..
+                    } => declared == element,
+                    StructuralTypeShape::ByteSequence(_) => {
+                        declaration.shape.is_borrowed_byte_carrier()
+                            && structural_types
+                                .get(*element)
+                                .is_some_and(|element_declaration| {
+                                    matches!(
+                                        element_declaration.shape,
+                                        StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                                            ref integer
+                                        )) if *integer
+                                            == IntegerType::new(IntegerSign::Unsigned, 8)
+                                                .expect("u8 is a valid integer type")
+                                    )
+                                })
+                    }
+                    _ => false,
+                })
+        {
+            return Err(invalid());
+        }
+        let (
+            root_structural_type,
+            source_byte_offset,
+            indices,
+            extent,
+            element_stride,
+            source_home,
+        ) = establishment::source(
+            function,
+            structural_types,
+            parameters,
+            backings,
+            source,
+            *element,
+            *region,
+        )?;
+        let region = match region {
+            terminal_psi::ElementViewRegion::WholeCollection => {
+                target_operations::TargetElementViewRegion::WholeCollection
+            }
+            terminal_psi::ElementViewRegion::WholeRepresentation {
+                source_length,
+                obligation,
+            } => {
+                unsigned_u64_endpoint(values, &invalid)(*source_length)?;
+                target_operations::TargetElementViewRegion::WholeRepresentation {
+                    source_length: *source_length,
+                    obligation: *obligation,
+                }
+            }
+            terminal_psi::ElementViewRegion::RepresentationBytes {
+                start,
+                end,
+                obligation,
+            } => {
+                let endpoint = unsigned_u64_endpoint(values, &invalid);
+                target_operations::TargetElementViewRegion::RepresentationBytes {
+                    start: endpoint(*start)?,
+                    end: endpoint(*end)?,
+                    obligation: *obligation,
+                }
+            }
+        };
+        return Ok((
+            TargetElementView::Established {
+                psi_operation: *psi_operation,
+                place,
+                structural_type: result.structural_type,
+                element: *element,
+                root_structural_type,
+                source_byte_offset,
+                indices,
+                extent,
+                region,
+                element_stride,
+                source: source_home,
+                source_argument: source.clone(),
+            },
+            result.structural_type,
+            source.access,
+        ));
+    }
+    if let Some((entry, parameter)) = function.blocks.iter().find_map(|entry| {
+        entry
+            .structural_parameter(place)
+            .map(|parameter| (entry, parameter))
+    }) {
+        let access = descriptor_parameter_access(parameter, structural_types.values().copied())
+            .ok_or_else(invalid)?;
+        if entry.block == function.entry
+            || !structural_types
+                .get(parameter.structural_type)
+                .is_some_and(|row| matches!(row.shape, StructuralTypeShape::ElementView { .. }))
+        {
+            return Err(invalid());
+        }
+        return Ok((
+            TargetElementView::BlockParameter {
+                block: entry.block,
+                place,
+                structural_type: parameter.structural_type,
+            },
+            parameter.structural_type,
+            access,
+        ));
+    }
+    if let Some(semantic) = function.structural_parameter(place) {
+        let parameter = parameters
+            .iter()
+            .find(|parameter| parameter.place == place)
+            .ok_or_else(invalid)?;
+        let access = descriptor_parameter_access(semantic, structural_types.values().copied())
+            .ok_or_else(invalid)?;
+        let referent = structural_types
+            .formal_storage_shape(semantic.structural_type, semantic.access)
+            .map_err(crate::target_lowering::structural_layout::geometry_error)?;
+        let expected_shape =
+            crate::target_lowering::structural_signature::StructuralCallSignature::parameter_shape(
+                crate::target_lowering::structural_signature::ParameterLane::Internal,
+                semantic.structural_type,
+                referent,
+                semantic.access,
+                structural_types,
+            );
+        if !structural_types
+            .get(semantic.structural_type)
+            .is_some_and(|row| matches!(row.shape, StructuralTypeShape::ElementView { .. }))
+            || parameter.structural_type != semantic.structural_type
+            || parameter.access != semantic.access
+            || parameter.multiplicity != semantic.multiplicity
+            || parameter.projected_qualifications != semantic.projected_qualifications
+            || parameter.shape != expected_shape
+        {
+            return Err(invalid());
+        }
+        return Ok((
+            TargetElementView::Parameter {
+                place,
+                placement: parameter.placement.clone(),
+            },
+            semantic.structural_type,
+            access,
+        ));
+    }
+    let Some(AbstractOperation::ElementViewSubslice {
+        psi_operation,
+        result,
+        source,
+        start,
+        end,
+        length,
+        obligation,
+    }) = function.operations().find(|operation| {
+        matches!(operation, AbstractOperation::ElementViewSubslice { result, .. }
+        if result.place == place)
+    })
+    else {
+        return Err(invalid());
+    };
+    if !matches!(
+        result.multiplicity,
+        terminal_psi::nonlinear_multiplicity_pair_pattern!()
+    ) || !result.qualifications.is_empty()
+        || result
+            .projected_qualifications
+            .iter()
+            .any(|row| !row.is_element_membership())
+        || !result.claims.is_empty()
+        || !structural_types
+            .get(result.structural_type)
+            .is_some_and(|declaration| {
+                matches!(declaration.shape, StructuralTypeShape::ElementView { .. })
+            })
+    {
+        return Err(invalid());
+    }
+    let endpoint = unsigned_u64_endpoint(values, &invalid);
+    let start = endpoint(*start)?;
+    let end = endpoint(*end)?;
+    if !super::descriptor_operands::observes_count(function, values, *length, source, false) {
+        return Err(invalid());
+    }
+    let (source_type, indices) = super::descriptor_operands::descriptor_projection(
+        function,
+        structural_types,
+        backings,
+        source,
+    )?;
+    let source_access = source.access;
+    let access = match result.multiplicity {
+        StructuralMultiplicity::Unrestricted => StructuralAccess::SharedBorrow,
+        StructuralMultiplicity::Affine if source_access == StructuralAccess::MutableBorrow => {
+            StructuralAccess::MutableBorrow
+        }
+        _ => return Err(invalid()),
+    };
+    if !structural_types
+        .get(source_type)
+        .zip(structural_types.get(result.structural_type))
+        .is_some_and(|(source, result)| {
+            matches!((&source.shape, &result.shape),
+        (StructuralTypeShape::ElementView { element: source, .. },
+         StructuralTypeShape::ElementView { element: result, access: ceiling })
+            if source == result && ceiling.is_none_or(|ceiling| ceiling == access))
+        })
+    {
+        return Err(invalid());
+    }
+    Ok((
+        TargetElementView::Subslice {
+            psi_operation: *psi_operation,
+            place,
+            source: source.clone(),
+            indices,
+            start,
+            end,
+            length: *length,
+            obligation: *obligation,
+        },
+        result.structural_type,
+        access,
+    ))
+}
+
+fn live_aggregate_backing(
+    homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    place: PlaceId,
+) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
+    let home = homes.get(&place)?;
+    if home.place() != place
+        || home.access() != StructuralAccess::Owned
+        || !matches!(
+            home.multiplicity(),
+            terminal_psi::nonlinear_multiplicity_pair_pattern!()
+        )
+        || home.has_claims()
+    {
+        return None;
+    }
+    let source = match &home.origin {
+        TargetStructuralHomeOrigin::OperationResult { operation, .. } => {
+            TargetStructuralArgumentSource::StructuralHome {
+                psi_operation: *operation,
+            }
+        }
+        TargetStructuralHomeOrigin::BlockParameter { block, declaration } => {
+            TargetStructuralArgumentSource::BlockParameter {
+                block: *block,
+                place: declaration.place,
+            }
+        }
+    };
+    Some((home.structural_type(), source))
+}

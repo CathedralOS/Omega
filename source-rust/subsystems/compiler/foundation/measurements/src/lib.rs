@@ -13,4 +13,5 @@ Trust records and artifact validation belong to realization's trust model, not
 this host measurement crate.
 */
 
+#[path = "compile_timings/compile_timings.rs"]
 pub mod compile_timings;

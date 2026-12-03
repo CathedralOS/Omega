@@ -1,13 +1,6 @@
-/*
-Authoritative exact-name registry of source-visible optimizations, their
-execution phases, and the canonical selection codec (`OMGOPT\0\0` v16).
-
-We declare every optimization once in `optimization_vocabulary!`, binding its
-stable wire tag, exact `build.omg` case name, and `OptimizationExecutionPhase`.
-Descriptor order defines canonical selection order (`Optimization::ALL`).
-Build preludes and product rollback requests consume this generated table
-directly so no second list of names or tags can drift out of sync.
-*/
+//! Build expresses optimization selections as a set of exact rule names.
+//! Each row supplies its execution phase and the discriminant used by native
+//! machine-effect catalog identities. Declaration order is the canonical order.
 
 /*
 Phase projection (`project_phase`, `project_psi`, `project_post_terminal`)
@@ -33,9 +26,7 @@ pub use post_terminal::{
     PostTerminalOptimizationSelectionProjection, PostTerminalOptimizationSelections,
 };
 
-const SELECTION_ENCODING_MAGIC: &[u8; 8] = b"OMGOPT\0\0";
-const SELECTION_ENCODING_VERSION: u32 = 16;
-const SELECTION_IDENTITY_DOMAIN: &[u8] = b"omega.optimization-selections.v16\0";
+const SELECTION_IDENTITY_DOMAIN: &[u8] = b"omega.optimization-selections\0";
 
 ::wire::tagged_vocabulary! {
     7;
@@ -70,10 +61,7 @@ macro_rules! optimization_vocabulary {
     (
         $count:literal;
         $(
-            $variant:ident = $tag:literal => {
-                case: $case:literal,
-                phase: $phase:ident
-            }
+            $variant:ident = $tag:literal => $phase:ident
         ),+ $(,)?
     ) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -86,7 +74,7 @@ macro_rules! optimization_vocabulary {
             pub const ALL: [Self; $count] = [$(Self::$variant),+];
 
             pub const fn build_case_name(self) -> &'static str {
-                match self { $(Self::$variant => $case),+ }
+                match self { $(Self::$variant => stringify!($variant)),+ }
             }
 
             pub fn from_build_case_name(name: &str) -> Option<Self> {
@@ -107,250 +95,71 @@ macro_rules! optimization_vocabulary {
                 }
             }
 
-            fn from_tag(tag: u8) -> Result<Self, SelectionDecodeError> {
-                Self::ALL
-                    .into_iter()
-                    .find(|optimization| *optimization as u8 == tag)
-                    .ok_or(SelectionDecodeError::UnknownOptimizationTag(tag))
-            }
+
         }
     };
 }
 
 optimization_vocabulary! {
     58;
-    ControlFlowCleanup = 1 => {
-        case: "ControlFlowCleanup",
-        phase: Psi
-    },
-    SparseConditionalConstantPropagation = 2 => {
-        case: "SparseConditionalConstantPropagation",
-        phase: Psi
-    },
-    CopyPropagation = 3 => {
-        case: "CopyPropagation",
-        phase: Psi
-    },
-    GlobalValueNumbering = 4 => {
-        case: "GlobalValueNumbering",
-        phase: Psi
-    },
-    DeadPureScalarElimination = 5 => {
-        case: "DeadPureScalarElimination",
-        phase: Psi
-    },
-    ProofCheckElision = 6 => {
-        case: "ProofCheckElision",
-        phase: Psi
-    },
-    SelectedIncomingU12ExactAddImmediate = 7 => {
-        case: "SelectedIncomingU12ExactAddImmediate",
-        phase: SelectedLowering
-    },
-    X86RelaxConditionalBranchesToRel8V1 = 8 => {
-        case: "X86RelaxConditionalBranchesToRel8V1",
-        phase: FunctionRelativeLayout
-    },
-    SelectedIncomingU12ExactSubtractImmediate = 9 => {
-        case: "SelectedIncomingU12ExactSubtractImmediate",
-        phase: SelectedLowering
-    },
-    Aarch64FuseCompareI64ZeroBranchNonZeroToCbnzV1 = 10 => {
-        case: "Aarch64FuseCompareI64ZeroBranchNonZeroToCbnzV1",
-        phase: PostAllocationMachine
-    },
-    SharedEntryFixedViewCopyAfterCompareBeforeBranchV1 = 11 => {
-        case: "SharedEntryFixedViewCopyAfterCompareBeforeBranchV1",
-        phase: AllocationRecovery
-    },
-    ActiveResidentImmediateU64MultiUseRematerializationV1 = 12 => {
-        case: "ActiveResidentImmediateU64MultiUseRematerializationV1",
-        phase: AllocationRecovery
-    },
-    Aarch64SelectShortestMovnSeededI64MaterializationV1 = 13 => {
-        case: "Aarch64SelectShortestMovnSeededI64MaterializationV1",
-        phase: PostAllocationMachine
-    },
-    X86SelectXorZeroI64MaterializationV1 = 14 => {
-        case: "X86SelectXorZeroI64MaterializationV1",
-        phase: PostAllocationMachine
-    },
-    X86SelectMovR32Imm32ZeroExtendedI64MaterializationV1 = 15 => {
-        case: "X86SelectMovR32Imm32ZeroExtendedI64MaterializationV1",
-        phase: PostAllocationMachine
-    },
-    X86SelectMovR64Imm32SignExtendedI64MaterializationV1 = 16 => {
-        case: "X86SelectMovR64Imm32SignExtendedI64MaterializationV1",
-        phase: PostAllocationMachine
-    },
-    Aarch64ElideSameViewCopyI64BeforeReturnV1 = 17 => {
-        case: "Aarch64ElideSameViewCopyI64BeforeReturnV1",
-        phase: PostAllocationMachine
-    },
-    Aarch64ElideSameViewCopyI64BeforeCompareZeroV1 = 18 => {
-        case: "Aarch64ElideSameViewCopyI64BeforeCompareZeroV1",
-        phase: PostAllocationMachine
-    },
-    Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperandV1 = 19 => {
-        case: "Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperandV1",
-        phase: PostAllocationMachine
-    },
-    Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperandV1 = 20 => {
-        case: "Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperandV1",
-        phase: PostAllocationMachine
-    },
-    SelectedIncomingU12CompareImmediate = 21 => {
-        case: "SelectedIncomingU12CompareImmediate",
-        phase: SelectedLowering
-    },
-    SelectedIncomingLiteralExtensionElimination = 22 => {
-        case: "SelectedIncomingLiteralExtensionElimination",
-        phase: SelectedLowering
-    },
-    SelectedIncomingU12Load8IndexedOffset = 23 => {
-        case: "SelectedIncomingU12Load8IndexedOffset",
-        phase: SelectedLowering
-    },
-    SelectedIncomingLiteralCopyMaterialization = 24 => {
-        case: "SelectedIncomingLiteralCopyMaterialization",
-        phase: SelectedLowering
-    },
-    SelectedIncomingU12ByteViewAddressOffset = 25 => {
-        case: "SelectedIncomingU12ByteViewAddressOffset",
-        phase: SelectedLowering
-    },
-    SelectedIncomingExactDivideIdentityCopy = 26 => {
-        case: "SelectedIncomingExactDivideIdentityCopy",
-        phase: SelectedLowering
-    },
-    SelectedIncomingWrappingRemainderOneZeroMaterialization = 27 => {
-        case: "SelectedIncomingWrappingRemainderOneZeroMaterialization",
-        phase: SelectedLowering
-    },
-    SelectedIncomingBitwiseAndZeroMaterialization = 28 => {
-        case: "SelectedIncomingBitwiseAndZeroMaterialization",
-        phase: SelectedLowering
-    },
-    SelectedIncomingBitwiseXorZeroIdentityCopy = 29 => {
-        case: "SelectedIncomingBitwiseXorZeroIdentityCopy",
-        phase: SelectedLowering
-    },
-    SelectedIncomingWrappingAddZeroIdentityCopy = 30 => {
-        case: "SelectedIncomingWrappingAddZeroIdentityCopy",
-        phase: SelectedLowering
-    },
-    SelectedIncomingBitwiseAndOnesIdentityCopy = 31 => {
-        case: "SelectedIncomingBitwiseAndOnesIdentityCopy",
-        phase: SelectedLowering
-    },
-    SelectedIncomingWrappingRemainderZeroDividendZeroMaterialization = 32 => {
-        case: "SelectedIncomingWrappingRemainderZeroDividendZeroMaterialization",
-        phase: SelectedLowering
-    },
-    SelectedIncomingExactDivideZeroDividendZeroMaterialization = 33 => {
-        case: "SelectedIncomingExactDivideZeroDividendZeroMaterialization",
-        phase: SelectedLowering
-    },
-    SelectedIncomingSaturatingAddZeroIdentityCopy = 34 => {
-        case: "SelectedIncomingSaturatingAddZeroIdentityCopy",
-        phase: SelectedLowering
-    },
-    SelectedIncomingSaturatingSubtractZeroIdentityCopy = 35 => {
-        case: "SelectedIncomingSaturatingSubtractZeroIdentityCopy",
-        phase: SelectedLowering
-    },
-    SelectedIncomingSaturatingDivideOneIdentityCopy = 36 => {
-        case: "SelectedIncomingSaturatingDivideOneIdentityCopy",
-        phase: SelectedLowering
-    },
-    SelectedIncomingSaturatingDivideZeroDividendZeroMaterialization = 37 => {
-        case: "SelectedIncomingSaturatingDivideZeroDividendZeroMaterialization",
-        phase: SelectedLowering
-    },
-    SelectedIncomingSaturatingSubtractZeroMinuendZeroMaterialization = 38 => {
-        case: "SelectedIncomingSaturatingSubtractZeroMinuendZeroMaterialization",
-        phase: SelectedLowering
-    },
-    SelectedIncomingSaturatingAddUpperBoundMaterialization = 39 => {
-        case: "SelectedIncomingSaturatingAddUpperBoundMaterialization",
-        phase: SelectedLowering
-    },
-    SelectedIncomingWrappingRemainderMinusOneZeroMaterialization = 40 => {
-        case: "SelectedIncomingWrappingRemainderMinusOneZeroMaterialization",
-        phase: SelectedLowering
-    },
-    SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization = 41 => {
-        case: "SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization",
-        phase: SelectedLowering
-    },
-    StateSpecialization = 42 => {
-        case: "StateSpecialization",
-        phase: Psi
-    },
-    RepresentationSpecialization = 43 => {
-        case: "RepresentationSpecialization",
-        phase: Psi
-    },
-    SelectedSameBlockCopyI64RemovalV1 = 44 => {
-        case: "SelectedSameBlockCopyI64RemovalV1",
-        phase: PreAllocation
-    },
-    SelectedRedundantExtensionRemovalV1 = 45 => {
-        case: "SelectedRedundantExtensionRemovalV1",
-        phase: PreAllocation
-    },
-    SelectedAddressOffsetFoldV1 = 46 => {
-        case: "SelectedAddressOffsetFoldV1",
-        phase: PreAllocation
-    },
-    SelectedConstantBooleanFoldV1 = 47 => {
-        case: "SelectedConstantBooleanFoldV1",
-        phase: PreAllocation
-    },
-    SelectedConstantBranchFoldV1 = 48 => {
-        case: "SelectedConstantBranchFoldV1",
-        phase: PreAllocation
-    },
-    SelectedDeadCompareRemovalV1 = 49 => {
-        case: "SelectedDeadCompareRemovalV1",
-        phase: PreAllocation
-    },
-    SelectedRedundantCompareRemovalV1 = 50 => {
-        case: "SelectedRedundantCompareRemovalV1",
-        phase: PreAllocation
-    },
-    SelectedEquivalentCompareRemovalV1 = 51 => {
-        case: "SelectedEquivalentCompareRemovalV1",
-        phase: PreAllocation
-    },
-    LoopInvariantScalarMotion = 52 => {
-        case: "LoopInvariantScalarMotion",
-        phase: Psi
-    },
-    SelectedCopiedCallOperandFoldV1 = 53 => {
-        case: "SelectedCopiedCallOperandFoldV1",
-        phase: PreAllocation
-    },
-    SelectedStoredLoadForwardingV1 = 54 => {
-        case: "SelectedStoredLoadForwardingV1",
-        phase: PreAllocation
-    },
-    UnsignedPowerOfTwoRemainderMask = 55 => {
-        case: "UnsignedPowerOfTwoRemainderMask",
-        phase: TargetOperations
-    },
-    X86ScaledIndexedLoad = 56 => {
-        case: "X86ScaledIndexedLoad",
-        phase: TargetOperations
-    },
-    SelectedAcyclicCallInliningV1 = 57 => {
-        case: "SelectedAcyclicCallInliningV1",
-        phase: SelectedLowering
-    },
-    SelectedPackedVectorPromotionV1 = 58 => {
-        case: "SelectedPackedVectorPromotionV1",
-        phase: SelectedLowering
-    },
+    ControlFlowCleanup = 1 => Psi,
+    SparseConditionalConstantPropagation = 2 => Psi,
+    CopyPropagation = 3 => Psi,
+    GlobalValueNumbering = 4 => Psi,
+    DeadPureScalarElimination = 5 => Psi,
+    ProofCheckElision = 6 => Psi,
+    SelectedIncomingU12ExactAddImmediate = 7 => SelectedLowering,
+    X86RelaxConditionalBranchesToRel8 = 8 => FunctionRelativeLayout,
+    SelectedIncomingU12ExactSubtractImmediate = 9 => SelectedLowering,
+    Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz = 10 => PostAllocationMachine,
+    SharedEntryFixedViewCopyAfterCompareBeforeBranch = 11 => AllocationRecovery,
+    ActiveResidentImmediateU64MultiUseRematerialization = 12 => AllocationRecovery,
+    Aarch64SelectShortestMovnSeededI64Materialization = 13 => PostAllocationMachine,
+    X86SelectXorZeroI64Materialization = 14 => PostAllocationMachine,
+    X86SelectMovR32Imm32ZeroExtendedI64Materialization = 15 => PostAllocationMachine,
+    X86SelectMovR64Imm32SignExtendedI64Materialization = 16 => PostAllocationMachine,
+    Aarch64ElideSameViewCopyI64BeforeReturn = 17 => PostAllocationMachine,
+    Aarch64ElideSameViewCopyI64BeforeCompareZero = 18 => PostAllocationMachine,
+    Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand = 19 => PostAllocationMachine,
+    Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand = 20 => PostAllocationMachine,
+    SelectedIncomingU12CompareImmediate = 21 => SelectedLowering,
+    SelectedIncomingLiteralExtensionElimination = 22 => SelectedLowering,
+    SelectedIncomingU12Load8IndexedOffset = 23 => SelectedLowering,
+    SelectedIncomingLiteralCopyMaterialization = 24 => SelectedLowering,
+    SelectedIncomingU12ByteViewAddressOffset = 25 => SelectedLowering,
+    SelectedIncomingExactDivideIdentityCopy = 26 => SelectedLowering,
+    SelectedIncomingWrappingRemainderOneZeroMaterialization = 27 => SelectedLowering,
+    SelectedIncomingBitwiseAndZeroMaterialization = 28 => SelectedLowering,
+    SelectedIncomingBitwiseXorZeroIdentityCopy = 29 => SelectedLowering,
+    SelectedIncomingWrappingAddZeroIdentityCopy = 30 => SelectedLowering,
+    SelectedIncomingBitwiseAndOnesIdentityCopy = 31 => SelectedLowering,
+    SelectedIncomingWrappingRemainderZeroDividendZeroMaterialization = 32 => SelectedLowering,
+    SelectedIncomingExactDivideZeroDividendZeroMaterialization = 33 => SelectedLowering,
+    SelectedIncomingSaturatingAddZeroIdentityCopy = 34 => SelectedLowering,
+    SelectedIncomingSaturatingSubtractZeroIdentityCopy = 35 => SelectedLowering,
+    SelectedIncomingSaturatingDivideOneIdentityCopy = 36 => SelectedLowering,
+    SelectedIncomingSaturatingDivideZeroDividendZeroMaterialization = 37 => SelectedLowering,
+    SelectedIncomingSaturatingSubtractZeroMinuendZeroMaterialization = 38 => SelectedLowering,
+    SelectedIncomingSaturatingAddUpperBoundMaterialization = 39 => SelectedLowering,
+    SelectedIncomingWrappingRemainderMinusOneZeroMaterialization = 40 => SelectedLowering,
+    SelectedIncomingSaturatingSubtractUpperBoundSubtrahendZeroMaterialization = 41 => SelectedLowering,
+    StateSpecialization = 42 => Psi,
+    RepresentationSpecialization = 43 => Psi,
+    SelectedSameBlockCopyI64Removal = 44 => PreAllocation,
+    SelectedRedundantExtensionRemoval = 45 => PreAllocation,
+    SelectedAddressOffsetFold = 46 => PreAllocation,
+    SelectedConstantBooleanFold = 47 => PreAllocation,
+    SelectedConstantBranchFold = 48 => PreAllocation,
+    SelectedDeadCompareRemoval = 49 => PreAllocation,
+    SelectedRedundantCompareRemoval = 50 => PreAllocation,
+    SelectedEquivalentCompareRemoval = 51 => PreAllocation,
+    LoopInvariantScalarMotion = 52 => Psi,
+    SelectedCopiedCallOperandFold = 53 => PreAllocation,
+    SelectedStoredLoadForwarding = 54 => PreAllocation,
+    UnsignedPowerOfTwoRemainderMask = 55 => TargetOperations,
+    X86ScaledIndexedLoad = 56 => TargetOperations,
+    SelectedAcyclicCallInlining = 57 => SelectedLowering,
+    SelectedPackedVectorPromotion = 58 => SelectedLowering,
 }
 
 impl From<optimization::PsiOptimization> for Optimization {
@@ -398,7 +207,7 @@ impl<Payload> OptimizationCatalogDescriptor<Payload> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OptimizationSelections {
-    selected: Vec<Optimization>, // Strictly ascending, duplicate-free list in canonical tag order.
+    selected: Vec<Optimization>, // Sorted in declaration order and duplicate-free.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -536,60 +345,12 @@ impl OptimizationSelections {
         }
     }
 
-    pub fn encode(&self) -> Vec<u8> {
-        let mut encoded = Vec::with_capacity(16 + self.selected.len());
-        encoded.extend_from_slice(SELECTION_ENCODING_MAGIC);
-        ::wire::codec_bytes::push_encoded(&mut encoded, SELECTION_ENCODING_VERSION.to_le_bytes());
-        ::wire::codec_bytes::push_count_u32(&mut encoded, self.selected.len());
-        encoded.extend(self.selected.iter().map(|optimization| *optimization as u8));
-        encoded
-    }
-
-    pub fn decode(encoded: &[u8]) -> Result<Self, SelectionDecodeError> {
-        if encoded.len() < 16 {
-            return Err(SelectionDecodeError::Truncated);
-        }
-        if &encoded[..8] != SELECTION_ENCODING_MAGIC {
-            return Err(SelectionDecodeError::WrongMagic);
-        }
-        let version = u32::from_le_bytes(encoded[8..12].try_into().expect("fixed version width"));
-        if version != SELECTION_ENCODING_VERSION {
-            return Err(SelectionDecodeError::UnsupportedVersion(version));
-        }
-        let count = u32::from_le_bytes(encoded[12..16].try_into().expect("fixed count width"));
-        let count = usize::try_from(count).map_err(|_| SelectionDecodeError::Truncated)?;
-        let expected = 16usize
-            .checked_add(count)
-            .ok_or(SelectionDecodeError::Truncated)?;
-        if encoded.len() < expected {
-            return Err(SelectionDecodeError::Truncated);
-        }
-        if encoded.len() > expected {
-            return Err(SelectionDecodeError::TrailingBytes);
-        }
-        let mut previous = None;
-        let mut selected = Vec::with_capacity(count);
-        for tag in &encoded[16..] {
-            let optimization = Optimization::from_tag(*tag)?;
-            if let Some(previous) = previous {
-                if optimization == previous {
-                    return Err(SelectionDecodeError::Duplicate(optimization));
-                }
-                if optimization < previous {
-                    return Err(SelectionDecodeError::NonCanonicalOrder);
-                }
-            }
-            previous = Some(optimization);
-            selected.push(optimization);
-        }
-        Ok(Self { selected })
-    }
-
     pub fn identity(&self) -> OptimizationSelectionIdentity {
-        let encoded = self.encode();
         let mut digest =
             ::wire::digest_encoder::DomainDigestEncoder::new(SELECTION_IDENTITY_DOMAIN);
-        digest.bytes(&encoded);
+        for optimization in &self.selected {
+            digest.string(optimization.build_case_name());
+        }
         OptimizationSelectionIdentity(digest.finish())
     }
 }
@@ -621,48 +382,6 @@ impl fmt::Display for DuplicateOptimization {
 }
 
 impl std::error::Error for DuplicateOptimization {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SelectionDecodeError {
-    Truncated,
-    WrongMagic,
-    UnsupportedVersion(u32),
-    UnknownOptimizationTag(u8),
-    Duplicate(Optimization),
-    NonCanonicalOrder,
-    TrailingBytes,
-}
-
-impl fmt::Display for SelectionDecodeError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Truncated => formatter.write_str("optimization selection encoding is truncated"),
-            Self::WrongMagic => {
-                formatter.write_str("optimization selection encoding has wrong magic")
-            }
-            Self::UnsupportedVersion(version) => write!(
-                formatter,
-                "optimization selection encoding version {version} is unsupported"
-            ),
-            Self::UnknownOptimizationTag(tag) => {
-                write!(formatter, "optimization selection has unknown tag {tag}")
-            }
-            Self::Duplicate(optimization) => write!(
-                formatter,
-                "optimization selection repeats `{}`",
-                optimization.build_case_name()
-            ),
-            Self::NonCanonicalOrder => {
-                formatter.write_str("optimization selection is not in canonical order")
-            }
-            Self::TrailingBytes => {
-                formatter.write_str("optimization selection encoding has trailing bytes")
-            }
-        }
-    }
-}
-
-impl std::error::Error for SelectionDecodeError {}
 
 #[cfg(test)]
 mod tests;

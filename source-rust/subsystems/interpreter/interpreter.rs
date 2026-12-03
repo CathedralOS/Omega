@@ -22,13 +22,11 @@
     Start at `embedding` (`TerminalProgram`, `TerminalInstance`, and
     `TerminalImportAdapter`) for the host embedding lifecycle, or
     `TerminalExecution::start_artifact` below for raw resumable execution.
-    `engine_execution`, `engine_calls`, `engine_custody`, `engine_structural`,
-    and `engine_terminators` implement the dispatch loop and ownership rules;
-    `storage_primitives`, `storage_bytes_and_views`, `storage_providers`,
-    `storage_records_and_arrays`, and `storage_references` own runtime storage;
-    and `boundary_values`, `boundary_inputs`, `boundary_effects`, and
-    `boundary_storage_inputs` govern values and effects crossing the host
-    boundary.
+    The interpreter resumes at `instructions/execution/execution.rs`, which
+    dispatches each operation and terminator. The execution state lives in
+    `instructions/execution/state.rs`. Calls and returns use the frame and
+    argument code in `instructions/calls/`; the backing storage lives in
+    `memory/`.
 */
 
 mod embedding;
@@ -57,9 +55,7 @@ pub(crate) mod boundary {
 
 pub(crate) mod engine {
     pub(crate) use crate::instructions::calls;
-    pub(crate) use crate::instructions::execution::{
-        capabilities, scalar_operations, stepping as execution,
-    };
+    pub(crate) use crate::instructions::execution::{self, capabilities, scalar_operations};
     pub(crate) use crate::instructions::terminators;
     pub(crate) use crate::memory::custody;
 }

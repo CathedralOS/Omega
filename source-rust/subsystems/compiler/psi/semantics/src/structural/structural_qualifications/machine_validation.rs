@@ -1,3 +1,4 @@
+use super::default_bindings::DisplayedSubject;
 use super::*;
 
 pub(super) fn validate_change(
@@ -25,10 +26,10 @@ pub(super) fn validate_change(
             "a structural qualification change alters a projected membership",
         );
     }
-    // A whole value and its referent are distinct subjects. Each known
-    // carrier prerequisite must be displayed on the same one, even when
-    // both domains are added on this edge.
-    for &(id, referent) in &shown {
+    // A whole value, its referent, and a slice's elements are distinct
+    // subjects. Each known carrier prerequisite must be displayed on the
+    // same one, even when both domains are added on this edge.
+    for &(id, subject) in &shown {
         let Some(declared) = domain(module, id) else {
             return malformed(
                 machine,
@@ -40,8 +41,8 @@ pub(super) fn validate_change(
             Some(required) => {
                 declared.required_memberships_are_well_formed(&module.types.structural_domains)
                     && required.iter().all(|semantic| {
-                        shown.iter().any(|&(other, on_referent)| {
-                            on_referent == referent
+                        shown.iter().any(|&(other, other_subject)| {
+                            other_subject == subject
                                 && domain(module, other).is_some_and(|row| {
                                     row.carrier == declared.carrier
                                         && row.semantic_domain == *semantic
@@ -50,8 +51,16 @@ pub(super) fn validate_change(
                     })
             }
             None => {
-                held.contains(&(id, referent))
-                    || facts.structural_on_edge(module, change, referent, id) == Some(true)
+                held.contains(&(id, subject))
+                    || match subject {
+                        DisplayedSubject::Whole => {
+                            facts.structural_on_edge(module, change, false, id) == Some(true)
+                        }
+                        DisplayedSubject::Referent => {
+                            facts.structural_on_edge(module, change, true, id) == Some(true)
+                        }
+                        DisplayedSubject::AllElements => false,
+                    }
             }
         };
         if !satisfied {
@@ -91,18 +100,25 @@ pub(super) fn validate_change(
         return Ok(());
     }
     let declaration = places.machine.declaration.as_ref();
-    for (id, referent) in &added {
-        let Some(declared) = domain(module, *id) else {
+    for &(id, subject) in &added {
+        let Some(declared) = domain(module, id) else {
             return malformed(
                 machine,
                 "a structural qualification change adds an absent domain",
             );
         };
-        let membership = facts.structural_on_edge(module, change, *referent, *id);
+        let membership = match subject {
+            DisplayedSubject::Whole => facts.structural_on_edge(module, change, false, id),
+            DisplayedSubject::Referent => facts.structural_on_edge(module, change, true, id),
+            DisplayedSubject::AllElements => Some(false),
+        };
         let conserved = declared.content_projection.is_some();
         // A cast on the same current value can reuse its membership. A different
         // value needs the conservation law that transfers this projection.
-        let forwarded = if conserved && !*referent && membership != Some(true) {
+        let forwarded = if conserved
+            && subject == DisplayedSubject::Whole
+            && membership != Some(true)
+        {
             places
                 .partition_casts
                 .get_or_init(|| {
@@ -119,7 +135,7 @@ pub(super) fn validate_change(
                         }
                     }),
                 })?
-                .contains(&(change.edge, change.destination, *id))
+                .contains(&(change.edge, change.destination, id))
         } else {
             membership == Some(true)
         };
@@ -130,39 +146,54 @@ pub(super) fn validate_change(
         if let Some(predicate) = &declared.predicate
             && declared.byte_predicate.is_none()
         {
-            let Ok(expected) = crate::substitution::clauses::substitute_clause(
-                &predicate.proposition,
-                &mut Rerooted {
-                    subject: predicate.subject,
-                    root: change.destination,
-                    referent: *referent,
-                },
-            ) else {
-                return malformed(
-                    machine,
-                    "a structural cast's domain predicate cannot be restated",
-                );
+            let referent = match subject {
+                DisplayedSubject::Whole => false,
+                DisplayedSubject::Referent => true,
+                DisplayedSubject::AllElements => {
+                    if predicate.proposition != Proposition::Truth && !forwarded {
+                        return malformed(
+                            machine,
+                            "a slice element cast leaves an element predicate unproved",
+                        );
+                    }
+                    false
+                }
             };
-            let retained = module
-                .proofs
-                .scalar_block_invariants
-                .iter()
-                .any(|invariant| {
-                    Some(invariant.machine) == machine
-                        && invariant.header == target
-                        && crate::scalar_qualifications::retains_predicate(
-                            &expected,
-                            std::iter::once(&invariant.predicate),
-                        )
-                });
-            if !retained {
-                return malformed(
-                    machine,
-                    "a structural cast lost its declared predicate arrival obligation",
-                );
+            if subject != DisplayedSubject::AllElements {
+                let Ok(expected) = crate::substitution::clauses::substitute_clause(
+                    &predicate.proposition,
+                    &mut Rerooted {
+                        subject: predicate.subject,
+                        root: change.destination,
+                        referent,
+                    },
+                ) else {
+                    return malformed(
+                        machine,
+                        "a structural cast's domain predicate cannot be restated",
+                    );
+                };
+                let retained = module
+                    .proofs
+                    .scalar_block_invariants
+                    .iter()
+                    .any(|invariant| {
+                        Some(invariant.machine) == machine
+                            && invariant.header == target
+                            && crate::scalar_qualifications::retains_predicate(
+                                &expected,
+                                std::iter::once(&invariant.predicate),
+                            )
+                    });
+                if !retained {
+                    return malformed(
+                        machine,
+                        "a structural cast lost its declared predicate arrival obligation",
+                    );
+                }
             }
         }
-        let establishment = change.establishments.iter().find(|row| row.domain == *id);
+        let establishment = change.establishments.iter().find(|row| row.domain == id);
         if conserved && establishment.is_some() {
             return malformed(
                 machine,
@@ -217,7 +248,7 @@ pub(super) fn validate_change(
                 }
             }
         }
-        if conserved && (*referent || !forwarded) {
+        if conserved && (subject != DisplayedSubject::Whole || !forwarded) {
             return malformed(
                 machine,
                 "a structural cast needs a proved transfer of this exact content projection",
@@ -260,8 +291,8 @@ pub(super) fn byte_change_judgment(
         .collect::<Vec<_>>();
     let mut byte_domain = false;
     let mut established = true;
-    for (id, referent) in &added {
-        let declared = domain(module, *id).ok_or(StructuralQualificationError {
+    for &(id, subject) in &added {
+        let declared = domain(module, id).ok_or(StructuralQualificationError {
             violation: None,
             machine,
             detail: "a structural qualification change adds an absent domain",
@@ -277,10 +308,10 @@ pub(super) fn byte_change_judgment(
                 machine,
                 detail: "a byte qualification change has no declared destination carrier",
             })?;
-        let path = if *referent {
-            &[StructuralPathSegment::Referent][..]
-        } else {
-            &[][..]
+        let path = match subject {
+            DisplayedSubject::Whole => &[][..],
+            DisplayedSubject::Referent => &[StructuralPathSegment::Referent][..],
+            DisplayedSubject::AllElements => &[StructuralPathSegment::AllElements][..],
         };
         let carrier =
             crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
@@ -299,7 +330,7 @@ pub(super) fn byte_change_judgment(
         let predicates = crate::byte_qualification_predicates_in(
             module.types.structural_domains.iter(),
             carrier,
-            std::slice::from_ref(id),
+            std::slice::from_ref(&id),
         )
         .ok_or(StructuralQualificationError {
             violation: None,

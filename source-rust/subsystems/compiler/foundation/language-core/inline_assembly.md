@@ -1,7 +1,7 @@
 # Checked instruction catalog
 
 [Assembly](../../../../../wiki/spec/language/assembly.md) defines the language.
-[inline_assembly.rs](src/inline_assembly.rs) is the closed, shared catalog of
+[inline_assembly.rs](src/inline_assembly/inline_assembly.rs) is the closed, shared catalog of
 source instructions: shape, availability, target, authority, ordered operand
 constraints, ordering, flag data flow and realized clobbers. A row does not
 show that every stage from source to native code supports it.
@@ -72,7 +72,7 @@ Target gates never substitute another ISA's instruction.
 
 [Parsing](../../source-to-psi/pipeline/01_tokens-to-syntax-trees/src/assembly/parse.rs)
 records instruction spelling, operands, clauses and labels, and checks separators.
-[Instruction preparation](../../source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/assembly/mod.rs)
+[Instruction preparation](../../source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/assembly/assembly.rs)
 looks up contracts, checks transfer position and the exact clobber union, and
 builds the block graph. Requires and ensures clauses become assertions around the
 instructions, with a proof-neutral entry marker for an ensures-only block.
@@ -84,7 +84,7 @@ provider with permission for the hardware it uses. A build that selects both
 firmware and a hosted process must check those permissions independently.
 See [Build permissions](../../../../../wiki/spec/build/permissions.md#where-the-operation-can-run).
 
-The [implicit freestanding entry plan](../../psi-to-native/targets/calling-conventions/src/plans.rs)
+The [implicit freestanding entry plan](../../psi-to-native/targets/calling-conventions/src/plans/plans.rs)
 adds instruction-pointer, stack-pointer and control-state use to its ordinary
 limit on volatile state. This compatibility path applies only to the
 compiler-selected boot root; it must not widen an explicit source-selected

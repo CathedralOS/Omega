@@ -9,6 +9,7 @@ the transformed program identity and the work it took. Consumers use those
 fields to associate one transformation with its inputs and result.
 */
 
+#[path = "fixed_view_copy_recovery/fixed_view_copy/fixed_view_copy.rs"]
 pub(crate) mod fixed_view_copy;
 pub(super) use crate::allocation::pressure_rematerialization_recovery as pressure_rematerialization;
 

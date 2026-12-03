@@ -7,10 +7,14 @@ erased proof-only terms (`proof_terms`), and dense `ValueId` remapping
 
 mod expression_clone;
 mod expression_ops;
+#[path = "proposition/integer_types/integer_types.rs"]
 mod integer_types;
 mod proof_terms;
+#[path = "proposition/propositions/propositions.rs"]
 mod propositions;
+#[path = "proposition/scalar_terms/scalar_terms.rs"]
 mod scalar_terms;
+#[path = "proposition/value_ids/value_ids.rs"]
 mod value_ids;
 
 pub use integer_types::{

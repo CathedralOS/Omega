@@ -13,7 +13,7 @@
 //!
 //! `wiki/spec/language/constants.md`, "Evaluation", and
 //! `wiki/spec/language/evaluation.md`. The order itself is tested in the
-//! source compiler's `driver/compile_time_invocations/demand_order.rs` and
+//! source compiler's `compile_time_invocations/demand_order.rs` and
 //! `constants/tests.rs`.
 
 use super::{program, support};

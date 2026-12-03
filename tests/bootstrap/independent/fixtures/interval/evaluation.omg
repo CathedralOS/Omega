@@ -1,0 +1,66 @@
+use integers.omg;
+use zone.omg;
+public data Value [copy] {
+    place: u64 in Trapping;
+    known: bool;
+    subject: u64 in Trapping;
+    offset: |integers|::ExactInteger;
+    ceiling: |zone|::Bound;
+    floor: |zone|::Bound;
+}
+public machine value_unknown() -> Value {
+    Value {
+        place: 0 as +Trapping,
+        known: false,
+        subject: 0 as +Trapping,
+        offset: |integers|::ExactInteger { negative: false, magnitude: 0 as +Wrapping },
+        ceiling: |zone|::Bound { finite: false, value: |integers|::ExactInteger { negative: false, magnitude: 0 as +Wrapping } },
+        floor: |zone|::Bound { finite: false, value: |integers|::ExactInteger { negative: false, magnitude: 0 as +Wrapping } }
+    }
+}
+public machine value_constant(value: |integers|::ExactInteger) -> Value {
+    let negated: |integers|::ExactInteger = |integers|::exact_integer_negate(value);
+    Value {
+        place: 0 as +Trapping,
+        known: true,
+        subject: 0 as +Trapping,
+        offset: value,
+        ceiling: |zone|::Bound { finite: true, value: value },
+        floor: |zone|::Bound { finite: true, value: negated }
+    }
+}
+public machine value_nonnegative(value: Value) -> bool {
+    value.floor.finite && (value.floor.value.negative || value.floor.value.magnitude == 0)
+}
+machine pick(first: bool, when: |zone|::Bound, otherwise: |zone|::Bound) -> |zone|::Bound {
+    transition first {
+        true -> chosen(when),
+        _ -> chosen(otherwise)
+    }
+
+    machine chosen(bound: |zone|::Bound) -> |zone|::Bound {
+        bound
+    }
+}
+public machine value_conjunction(left: Value, right: Value) -> Value {
+    let left_nonnegative: bool = value_nonnegative(left);
+    let right_nonnegative: bool = value_nonnegative(right);
+    transition left_nonnegative || right_nonnegative {
+        true -> select(left.ceiling, right.ceiling, left_nonnegative, right_nonnegative),
+        _ -> unbounded()
+    }
+
+    machine select(left: |zone|::Bound, right: |zone|::Bound, left_nonnegative: bool, right_nonnegative: bool) -> Value {
+        let use_left: bool = left_nonnegative && (!right_nonnegative || |zone|::bound_at_most(left, right));
+        let ceiling: |zone|::Bound = pick(use_left, left, right);
+        transition { _ -> bounded(ceiling) }
+    }
+
+    machine bounded(ceiling: |zone|::Bound) -> Value {
+        let unknown: Value = value_unknown();
+        let floor: |zone|::Bound = |zone|::Bound { finite: true, value: |integers|::ExactInteger { negative: false, magnitude: 0 as +Wrapping } };
+        Value { place: 0 as +Trapping, known: false, subject: 0 as +Trapping, offset: unknown.offset, ceiling: ceiling, floor: floor }
+    }
+
+    machine unbounded() -> Value { value_unknown() }
+}

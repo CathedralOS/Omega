@@ -408,17 +408,38 @@ impl Program<'_> {
         {
             return None;
         }
-        let implementation = |reference| {
+        let implementation = |source: &crate::source_state::SourceTypeApplication| {
             let selected = self
                 .typed
-                .static_operand_from_type_reference(reference)
+                .static_operand_from_type_reference(source.reference)
                 .ok()?
                 .symbol;
-            (selected.is_valid()
-                && self.typed.symbols.get(selected).kind == symbols::SymbolKind::Conformance)
-                .then(|| self.typed.normalized_nominal_type_identity(selected))
-                .flatten()
+            if !selected.is_valid()
+                || self.typed.symbols.get(selected).kind != symbols::SymbolKind::Conformance
+            {
+                return None;
+            }
+            source
+                .scope
+                .region_free_type_identity(self.typed, source.reference)
+                .or_else(|| self.typed.normalized_nominal_type_identity(selected))
         };
+        let different_implementations =
+            |left: &crate::source_state::SourceTypeApplication,
+             right: &crate::source_state::SourceTypeApplication| {
+                let (Some(left), Some(right)) = (implementation(left), implementation(right))
+                else {
+                    return None;
+                };
+                (left != right).then(|| {
+                format!(
+                    "{} expects `{}` but got `{}`; these types select different implementations",
+                    destination.named(),
+                    self.typed.display_type_reference(wanted),
+                    self.typed.display_type_reference(carried),
+                )
+            })
+            };
         for ((parameter, wanted_arg), carried_arg) in
             parameters.iter().zip(wanted_args).zip(carried_args)
         {
@@ -458,21 +479,15 @@ impl Program<'_> {
                     }
                 }
                 TypeParameterKind::Implementation => {
-                    if let (Some(left), Some(right)) = (
-                        implementation(left.reference),
-                        implementation(right.reference),
-                    ) && left != right
-                    {
-                        return Some(format!(
-                            "{} expects `{}` but got `{}`; these types select different implementations",
-                            destination.named(),
-                            self.typed.display_type_reference(wanted),
-                            self.typed.display_type_reference(carried),
-                        ));
+                    if let Some(reason) = different_implementations(&left, &right) {
+                        return Some(reason);
                     }
                 }
                 TypeParameterKind::Const { type_reference }
                 | TypeParameterKind::Value { type_reference } => {
+                    if let Some(reason) = different_implementations(&left, &right) {
+                        return Some(reason);
+                    }
                     if let Some((expected, actual)) =
                         self.different_const_values(type_reference, left.reference, right.reference)
                     {

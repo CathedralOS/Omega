@@ -94,11 +94,13 @@ macro_rules! rejection_carrier {
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+#[path = "builder/builder.rs"]
 mod builder;
 mod import_code;
 #[cfg(test)]
 pub(crate) use ::wire::codec_bytes;
 
+#[path = "final_image/final_image.rs"]
 mod final_image;
 pub(crate) use ::wire::digest_encoder;
 mod output;

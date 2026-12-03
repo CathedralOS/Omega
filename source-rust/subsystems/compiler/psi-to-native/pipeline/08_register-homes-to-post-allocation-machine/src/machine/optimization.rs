@@ -7,7 +7,7 @@ register units are proved dead (`:DeclaredFormLiveness`).
 We project the `PostAllocationMachine` slice of the build's
 `OptimizationSelections` and execute each selected rule in catalog order. A
 rule contributes only its target architecture requirement and its predicate over
-`SelectedInstructionKind` (for example, `X86SelectXorZeroI64MaterializationV1`
+`SelectedInstructionKind` (for example, `X86SelectXorZeroI64Materialization`
 matches exact `i64` zero materializations on x86-64). The shared rewrite
 (`rewrite_declared_forms`) locates the alternative tagged with that rule in the
 instruction's pre-allocation effect row, computes the set of extra physical
@@ -217,7 +217,7 @@ struct RuleExecutor {
 
 fn executor(optimization: Optimization) -> Option<RuleExecutor> {
     match optimization {
-        Optimization::X86SelectXorZeroI64MaterializationV1 => Some(RuleExecutor {
+        Optimization::X86SelectXorZeroI64Materialization => Some(RuleExecutor {
             required_architecture: Architecture::X86_64,
             run: run_x86_select_xor_zero_i64_materialization,
         }),
@@ -613,7 +613,7 @@ mod tests {
         UnitLivenessTable, executor, rewrite_declared_forms,
     };
 
-    const RULE: Optimization = Optimization::X86SelectXorZeroI64MaterializationV1;
+    const RULE: Optimization = Optimization::X86SelectXorZeroI64Materialization;
     const FLAGS: RegisterUnitId = RegisterUnitId(99);
     const DESTINATION_VIEW: RegisterViewId = RegisterViewId(7);
     const DESTINATION_UNIT: RegisterUnitId = RegisterUnitId(7);
@@ -970,7 +970,7 @@ mod tests {
     #[test]
     fn the_rule_table_executes_only_rules_it_names() {
         assert!(executor(RULE).is_some());
-        assert!(executor(Optimization::Aarch64ElideSameViewCopyI64BeforeReturnV1).is_none());
+        assert!(executor(Optimization::Aarch64ElideSameViewCopyI64BeforeReturn).is_none());
         assert!(executor(Optimization::CopyPropagation).is_none());
     }
 }

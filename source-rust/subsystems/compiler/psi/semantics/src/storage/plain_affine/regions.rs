@@ -669,10 +669,14 @@ pub(super) fn lookup_structural_type(
     types: &[StructuralTypeDeclaration],
     id: StructuralTypeId,
 ) -> Option<&StructuralTypeDeclaration> {
-    usize::try_from(id.get())
-        .ok()
+    let raw = usize::try_from(id.get()).ok();
+    raw.and_then(|pos| pos.checked_sub(1))
         .and_then(|pos| types.get(pos))
         .filter(|declaration| declaration.id == id)
+        .or_else(|| {
+            raw.and_then(|pos| types.get(pos))
+                .filter(|declaration| declaration.id == id)
+        })
         .or_else(|| types.iter().find(|declaration| declaration.id == id))
 }
 
@@ -713,7 +717,8 @@ pub(super) fn affine_path_tip<'a>(
                         || (leaf.atomic_cell_type().is_some()
                             && field.inline_carrier.is_some()) =>
                     {
-                        crate::inline_carrier_declaration(types.iter(), field)?.id
+                        let carrier = lookup_structural_type(types, field.inline_carrier?)?;
+                        crate::inline_carrier_declaration(std::iter::once(carrier), field)?.id
                     }
                     _ => return None,
                 };
@@ -788,15 +793,21 @@ pub(super) fn canonical_affine_inline_region(
                         Position::Declared(*child)
                     }
                     leaf if leaf.atomic_cell_type().is_some() && field.inline_carrier.is_some() => {
+                        let carrier = lookup_structural_type(types, field.inline_carrier?)?;
                         Position::Declared(
-                            crate::inline_carrier_declaration(types.iter(), field)?.id,
+                            crate::inline_carrier_declaration(std::iter::once(carrier), field)?.id,
                         )
                     }
                     leaf if leaf.byte_sequence_carrier().is_some() => {
                         match leaf.byte_sequence_carrier().expect("checked above") {
                             terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => {
+                                let carrier = lookup_structural_type(types, field.inline_carrier?)?;
                                 Position::Declared(
-                                    crate::inline_carrier_declaration(types.iter(), field)?.id,
+                                    crate::inline_carrier_declaration(
+                                        std::iter::once(carrier),
+                                        field,
+                                    )?
+                                    .id,
                                 )
                             }
                             _ => Position::Terminal,

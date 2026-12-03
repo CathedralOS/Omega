@@ -1,8 +1,10 @@
 //! Admit a checked Build invocation, run it in the interpreter with its granted
 //! services, and return its settings, requests and execution receipts.
 
+#[path = "activation/activation.rs"]
 mod activation;
 mod admission;
+#[path = "build_evaluation/build_evaluation.rs"]
 mod build_evaluation;
 pub mod host;
 

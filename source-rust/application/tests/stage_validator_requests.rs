@@ -311,7 +311,7 @@ fn selected_call_inlining_is_replayed_and_a_default_build_runs_no_rewrite() {
         ),
         (
             "rewrite-inlining",
-            "    Optimizations::enable(@mutable plan.optimizations, Optimization::SelectedAcyclicCallInliningV1);\n",
+            "    Optimizations::enable(@mutable plan.optimizations, Optimization::SelectedAcyclicCallInlining);\n",
             row(
                 "passed (producer repeatability only; independent rewrite validation not performed)",
             ),

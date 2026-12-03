@@ -6,7 +6,7 @@ version.workspace = true
 publish = false
 
 [lib]
-path = "lib.rs"
+path = "source.rs"
 
 [dependencies]
 source-syntax = { path = "../compiler/source-to-psi/source-syntax" }

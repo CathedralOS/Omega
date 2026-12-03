@@ -2,6 +2,7 @@
 //! Terms, declarations, reductions and typing judgments belong to this package.
 #![forbid(unsafe_code)]
 
+#[path = "certificate/certificate.rs"]
 mod certificate;
 mod certificate_abstraction;
 mod certificate_strict;
@@ -15,6 +16,7 @@ mod signature;
 mod substitution;
 mod term;
 mod theorems;
+#[path = "typing/typing.rs"]
 mod typing;
 
 #[cfg(test)]

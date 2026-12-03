@@ -1,3 +1,34 @@
+// A u32 or u64 addition can use a known upper bound on the left operand.
+// Both operands here have already been checked at the result width.
+machine OmegaScalarCompiler::prove_literal_sum(
+    @mutable self, source: @[u8], state_index: i32, before: i32, row: OmegaBinaryExpressionSyntax, carrier: i32
+) -> i32 {
+    transition self.value_kinds[row.right] {
+        OmegaCheckedValueKind::Literal -> literal(self.value_payloads[row.right], 0)
+        OmegaCheckedValueKind::WideLiteral -> literal(self.value_payloads[row.right], self.wide_literal_highs[row.right])
+        _ -> return 0
+    }
+    // max - addend is the bitwise complement in the actual unsigned width.
+    machine literal(low: i32, high: i32) {
+        transition carrier {
+            32 -> ceiling(low, high, low ^ -1, 0)
+            64 -> ceiling(low, high, low ^ -1, high ^ -1)
+            _ -> return 0
+        }
+    }
+    machine ceiling(low: i32, high: i32, maximum: i32, cap_high: i32) {
+        transition ((low == 0) && (high == 0)) ||
+            (self.prove_word_ceiling(source, state_index, before, row.left, maximum, cap_high, self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> return 1
+            _ -> successor(low, high)
+        }
+    }
+    machine successor(low: i32, high: i32) {
+        return (low == 1) && (high == 0) &&
+            (self.formal_successor_bound(source, state_index, before, row.left) == 1);
+    }
+}
+
 // A bit-width upper bound proves a u64 sum or product fits before Alpha can
 // emit its single-word instruction. Unknown unsigned values occupy all 64 bits.
 machine OmegaScalarCompiler::check_exact_wide(
@@ -36,7 +67,7 @@ machine OmegaScalarCompiler::check_exact_wide(
         transition bits <= 64 { true -> proved(bits) _ -> unsupported() }
     }
     machine proved(bits: i32) {
-        self.value_kinds[expression] = OmegaCheckedValueKind::ExactWideArithmetic;
+        self.value_kinds[expression] = OmegaCheckedValueKind::WidthBoundArithmetic;
         self.value_payloads[expression] = bits;
         return 1;
     }
@@ -57,10 +88,25 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> return omega_unsigned_word_bits(self.value_payloads[expression])
         OmegaCheckedValueKind::WideLiteral -> return 32 + omega_unsigned_word_bits(self.wide_literal_highs[expression])
-        OmegaCheckedValueKind::ExactWideArithmetic -> return self.value_payloads[expression]
+        OmegaCheckedValueKind::WidthBoundArithmetic -> return self.value_payloads[expression]
         OmegaCheckedValueKind::RepresentationCast -> return self.wide_bits(self.value_payloads[expression])
+        OmegaCheckedValueKind::WordOperation -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
         OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
         _ -> carrier()
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::BitwiseAnd -> both(self.wide_bits(row.left), self.wide_bits(row.right))
+            OmegaBinaryOperatorKind::BitwiseOr -> either(self.wide_bits(row.left), self.wide_bits(row.right))
+            OmegaBinaryOperatorKind::ShiftRight -> return self.wide_bits(row.left)
+            _ -> return 64
+        }
+    }
+    machine both(left: i32, right: i32) {
+        transition left <= right { true -> return left _ -> return right }
+    }
+    machine either(left: i32, right: i32) {
+        transition left >= right { true -> return left _ -> return right }
     }
     machine place(root: i32) {
         transition (root >= 16384) && (root < 32768) && (self.place_offsets[expression] == 0) &&
@@ -76,11 +122,8 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
         }
     }
     machine carrier() {
-        transition self.cell_types[49152 + expression] {
-            8 -> return 8
-            32 -> return 32
-            _ -> return 64
-        }
+        let bits: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        transition bits > 0 { true -> return bits _ -> return 64 }
     }
 }
 
@@ -88,5 +131,26 @@ machine omega_unsigned_word_bits(value: i32) -> i32 {
     transition value < 0 { true -> return 32 _ -> positive(value, 0) }
     machine positive(rest: i32, bits: i32) {
         transition rest == 0 { true -> return bits _ -> positive(rest >> 1, bits + 1) }
+    }
+}
+
+// A left shift also owes representability of the result. Even zero requires a
+// valid count. All bounds are on the original, checked unsigned operands.
+machine OmegaScalarCompiler::prove_exact_shift(
+    @mutable self, source: @[u8], state_index: i32, before: i32, row: OmegaBinaryExpressionSyntax
+) -> i32 {
+    transition row.operator {
+        OmegaBinaryOperatorKind::ShiftLeft -> left(self.bounded_wide_bits(source, state_index, before, row.left))
+        OmegaBinaryOperatorKind::ShiftRight -> count(63)
+        _ -> return 0
+    }
+    machine left(bits: i32) {
+        transition bits <= 1 { true -> count(63) _ -> count(64 - bits) }
+    }
+    machine count(maximum: i32) {
+        transition (maximum == 63) && (self.wide_bits(row.right) <= 6) {
+            true -> return 1
+            _ -> return self.prove_ceiling(source, state_index, before, row.right, maximum)
+        }
     }
 }

@@ -628,18 +628,14 @@ impl Replay<'_> {
         let prefix = query.observation();
         let supplied_by_caller = query.steps.len() > prefix.path.len()
             && match self.parameter(machine, query.root) {
-                Some((_, StructuralAccess::SharedBorrow, root_type)) => {
-                    crate::descriptor_lifetimes::descriptor_location_type(
-                        self.types,
-                        root_type,
-                        &prefix.path,
-                    )
+                Some((_, StructuralAccess::SharedBorrow, root_type)) => self
+                    .type_index
+                    .descriptor_location_type(root_type, &prefix.path)
                     .and_then(|ty| self.type_index.find(ty))
                     .is_some_and(|declaration| {
                         matches!(declaration.shape, StructuralTypeShape::FixedArray { length, .. }
-                            if length.literal().is_none())
-                    })
-                }
+                                if length.literal().is_none())
+                    }),
                 Some((_, terminal_psi::exclusive_borrow_pair_pattern!(), _)) => {
                     query.is_symbolic_location()
                 }
@@ -964,9 +960,7 @@ impl Replay<'_> {
         let Some(boundary) = steps.get(length) else {
             return Some(BTreeSet::from([DescriptorPayloadTarget::Incoming(query)]));
         };
-        let selected = crate::descriptors::descriptor_lifetimes::descriptor_location_type(
-            self.types, carrier, &path,
-        )?;
+        let selected = self.type_index.descriptor_location_type(carrier, &path)?;
         let mut targets = BTreeSet::new();
         match boundary {
             DescriptorContentsStep::Address(DescriptorPathSegment::Referent) => {

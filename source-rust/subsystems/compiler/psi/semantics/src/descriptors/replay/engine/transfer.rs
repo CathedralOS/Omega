@@ -394,9 +394,11 @@ impl<'a> Replay<'a> {
                 self.checked_storage_family(machine, before, resolution)
                     .ok()?;
                 let (_, endpoint) = self.resolved_location(machine, before, location, reads)?;
-                let slots = self
-                    .slot_kind
-                    .owned_slots(self.types, location.root, endpoint?)?;
+                let slots = self.slot_kind.owned_slots_indexed(
+                    &self.type_index,
+                    location.root,
+                    endpoint?,
+                )?;
                 slots
                     .is_empty()
                     .then_some(TransferDestination::UntrackedFamily)
@@ -765,7 +767,7 @@ impl<'a> Replay<'a> {
                 .get(&result.root)
                 .ok_or("the call result has no declared storage type")?;
             self.slot_kind
-                .owned_slots(self.types, result.root, ty)
+                .owned_slots_indexed(&self.type_index, result.root, ty)
                 .ok_or("the call result's borrowed fields cannot be identified")?;
             after.slots_mut().replace_subtree(result.clone(), None);
             after
@@ -1044,7 +1046,7 @@ impl<'a> Replay<'a> {
             }
             let unknown = if summary.result.is_unobserved() {
                 self.slot_kind
-                    .owned_slots(self.types, result.root, result_type)
+                    .owned_slots_indexed(&self.type_index, result.root, result_type)
                     .ok_or("the call result's borrowed fields cannot be identified")?
                     .into_iter()
                     .map(|slot| slot.path)
