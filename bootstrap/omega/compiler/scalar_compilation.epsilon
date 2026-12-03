@@ -4159,6 +4159,7 @@ machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], 
     self.aliases_ready = 0;
     self.names.active = 0;
     self.compile_closed_units(source, entry_unit, entry);
+    self.release_unit_syntax();
     self.aliases_ready = 0;
     self.names.active = 0;
     transition self.status {
