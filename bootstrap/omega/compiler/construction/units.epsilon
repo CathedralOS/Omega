@@ -331,7 +331,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine reference_parameter(unit: i32, index: i32, kind: i32) {
-        transition (kind == omega_shared_byte_slice()) || (omega_array_reference_row(kind) >= 0) {
+        transition (omega_slice_element(kind) > 0) || (omega_array_reference_row(kind) >= 0) {
             true -> parameter(unit, index + 1)
             _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
         }
