@@ -311,6 +311,8 @@ data OmegaConstSyntax {
 // The carrier and predicate handles point into the ordinary type and expression
 // arenas. The domain keyword and name keep separate source coordinates.
 data OmegaDomainSyntax {
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     name: OmegaRelativeSpan;
     carrier: i32;
     first_requirement: i32;
@@ -356,9 +358,16 @@ data OmegaTraitSyntax {
 data OmegaStaticParameterOwner {
     case Trait;
     case Machine;
+    case Domain;
+}
+
+data OmegaStaticParameterKind {
+    case Type;
+    case Const;
 }
 
 data OmegaStaticParameterSyntax {
+    kind: OmegaStaticParameterKind;
     name: OmegaRelativeSpan;
     type_reference: i32;
 }
@@ -1431,6 +1440,7 @@ data OmegaParser {
     state_first_static_parameter: i32;
     active_static_first: i32;
     static_list_owner: OmegaStaticParameterOwner;
+    static_parameter_kind: OmegaStaticParameterKind;
     state_first_parameter: i32;
     state_first_requirement: i32;
     state_block_bound: i32;

@@ -17,6 +17,10 @@ NESTED = b"machine outer()->u8 {42 machine nested<const Limit:u64>() {}}"
 def cases():
     # The signature checker must see the binder. Discarding it would compile
     # a generic as an ordinary machine and lose the identity of its arguments.
+    yield "uninstantiated-type", [b"machine identity<T>(x:T)->T {x}" + ENTRY], 0, 2, b"T>"
+    yield "domain-family", [b"public domain<T> T::Rank requires true;" + ENTRY], 0, 2, b"domain"
+    yield "duplicate-type", [b"domain<T,T> T::Rank;" + ENTRY], 0, 1, b"T>"
+    yield "mixed-duplicate", [b"machine bad<T,const T:u8>() {}" + ENTRY], 0, 1, b"T:u8"
     yield "root", [GENERIC + ENTRY], 0, 2, b"Raw:"
     yield "separate-file", [ENTRY, GENERIC], 1, 2, b"Raw:"
     yield "without-ordinary-parameters", [b"machine pick<const V:u8> ->u8 {42}" + ENTRY], 0, 2, b"V:"

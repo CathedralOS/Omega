@@ -128,10 +128,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,543,086 bytes with SHA-256
-`8ab38d54e7b4e96ea59164a79bd8befbb5ad94b3c4da917dbb13f4f825174fd2`.
+The manifest materializes 1,545,270 bytes with SHA-256
+`d98cd20c2e34b7228010c8e3e200ccc960fffb878d64aff270fa16f0f93c302e`.
 The manifest itself is 3,249 bytes, SHA-256
-`8c80a98b5046fd5f501c4c9ae198ff1b9c90ec70b8365f68d7fb19d8dd651b8f`;
+`1c7fe2efa69f475e2ce8f98643336a5b0ba2bbd324f1bdc981c8116a8147a40e`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -892,8 +892,10 @@ provider signature.
 
 See [lifetimes and carried borrows](../../../wiki/spec/language/lifetimes.md).
 
-A nongeneric domain declaration retains its visibility, name, carrier type,
-and ordered predicate expressions. For example,
+A domain declaration retains its visibility, binders, carrier type and ordered
+predicate expressions. The core numeric policy declaration
+`public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();`
+owns one type binder and one predicate. For example,
 `public domain [u8]::Utf8 requires |bytes|::valid_utf8(@self[..]);`
 in `source/library/system/calling.omg` retains the slice carrier and the call on
 its borrowed subject. A declaration ending directly in `;` has zero predicates.
@@ -901,8 +903,9 @@ The parser rejects the retired subject binder and brace body. The compiler
 reports incomplete at the domain keyword until it checks the carrier and its
 proof obligations.
 
-Ordinary traits, free machines, and nested machine states retain their ordered
-typed static parameters. For example, `posix_console_read_byte<const Raw:
+Domains, ordinary traits, free machines and nested states use the same ordered
+parameter list. A bare type binder such as `T` and a typed `const` binder
+have distinct kinds and share duplicate-name checking. For example, `posix_console_read_byte<const Raw:
 PosixConsoleRawOperations>()` in `source/library/system/console.omg` owns a
 parameter named `Raw` with that declared type. Nested states and sibling
 declarations own separate parameter ranges and may reuse a name. A duplicate
