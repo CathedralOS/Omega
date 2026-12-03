@@ -55,7 +55,7 @@ requires slot == 0
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine through_local() crashes? Trap {
@@ -70,7 +70,7 @@ machine through_local() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine through_field() crashes? Trap {
@@ -85,7 +85,7 @@ machine through_field() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine through_result() crashes? Trap {
@@ -99,7 +99,7 @@ machine through_result() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {

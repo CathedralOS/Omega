@@ -59,7 +59,7 @@ requires address::Bound == 18446744073709551616
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

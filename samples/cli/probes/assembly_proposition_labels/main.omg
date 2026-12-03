@@ -33,7 +33,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
     let second: i32 = specialized::<2>();
     transition main.output == 7 && copied == 9 && first == 9 && second == 9 { true -> good(), false -> bad() }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

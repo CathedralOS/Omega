@@ -56,5 +56,5 @@ machine optional_float_accumulator() crashes? Trap {
     }
 
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

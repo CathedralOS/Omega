@@ -53,7 +53,7 @@ machine main() crashes? Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 // Revisit the same read sites after a mutation. The first iteration establishes
