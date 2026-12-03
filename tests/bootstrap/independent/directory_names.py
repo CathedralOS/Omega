@@ -1173,6 +1173,12 @@ def trait_static_parameter_cases(packet):
 
 
 def data_lifetime_cases(packet):
+    # A type binder is local to its declaration. A same-named nominal data
+    # declaration with a lifetime binder cannot impose its arity on T.
+    shadowed = b"data T<'region>{value:@'region u8;}data Cell<T>{value:T;}"
+    request, rows = packet([b"machine main()->u8{42}", shadowed], ["main.omg", "records.omg"])
+    yield "local-type-binder-lifetime-arity", request, struct.pack(
+        "<BII", 0, 2, rows[1][1] + shadowed.index(b"region"))
     # The field names may be forwarded, repeated, or permuted. Each must bind
     # in the declaring item, and the application must match the target's arity.
     pair = b"public data Pair<'left,'right> { x: @'left u8; y: @'right u8; }"

@@ -74,8 +74,9 @@ machine Main::main(@mutable self) {
     self.check_syntax_refused(8, 8);
     self.parser.parse_view("data A<'a");
     self.check_syntax_refused(9, 9);
-    self.parser.parse_view("data A<'a, T> {}");
-    self.check_incomplete(11, 12);
+    self.check_data_parameters("data Lanes<'a, T, const N: u64>{ lanes: [T; N]; ref: @'a T; } data Plain{}");
+    self.parser.parse_view("data Pair<T,const T:u64>{}");
+    self.check_syntax_refused(18, 19);
     self.parser.parse_view("domain u8 D;");
     self.check_syntax_refused(10, 11);
     self.parser.parse_view("domain u8::");
@@ -1806,9 +1807,9 @@ machine Main::check_data_lifetime_names(@mutable self, source: @[u8]) {
     assert rejection.lifetime_count == 1;
     assert result.lifetime_count == 2;
     assert self.parser.data_items[2].lifetime_count == 0;
-    self.check_span(source, self.parser.members[rejection.first_lifetime], "reason");
-    self.check_span(source, self.parser.members[result.first_lifetime], "other");
-    self.check_span(source, self.parser.members[result.first_lifetime + 1], "chosen");
+    self.check_span(source, self.parser.static_parameters[rejection.first_static_parameter].name, "reason");
+    self.check_span(source, self.parser.static_parameters[result.first_static_parameter].name, "other");
+    self.check_span(source, self.parser.static_parameters[result.first_static_parameter + 1].name, "chosen");
     self.check_lifetime_payload(source, self.parser.data_payload_fields[0].type_reference, "chosen");
     self.check_lifetime_payload(source, self.parser.data_payload_fields[1].type_reference, "other");
     let reference: OmegaTypeReferenceSyntax = self.parser.type_references[self.parser.data_fields[0].type_reference];
@@ -2119,10 +2120,10 @@ machine Main::check_type_aliases(@mutable self, source: @[u8]) {
     assert outer.start == 0;
     assert outer.end == byte_alias.start - 1;
     assert outer.is_public == 1;
-    assert outer.lifetime_count == 1;
+    assert outer.static_parameter_count == 1;
     assert outer.asserts_multiplicity == 1;
     assert byte_alias.asserts_multiplicity == 0;
-    assert byte_alias.lifetime_count == 0;
+    assert byte_alias.static_parameter_count == 0;
     self.check_application_node(outer.target, 0, 1);
     transition self.parser.roots[0].kind {
         OmegaRootKind::TypeAlias -> return
@@ -2244,7 +2245,7 @@ machine Main::check_borrowed_elements(@mutable self, source: @[u8]) {
         let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
         assert row.payload2 == 1;
         self.check_span_bounds(source, row.payload3, row.payload4, "a");
-        assert self.parser.first_data_lifetime >= 0;
+        assert self.parser.first_scoped_data_type >= 0;
         let applied: i32 = self.check_test_reference(index, 1);
         let name: OmegaTypeReferenceSyntax = self.parser.type_references[applied];
         self.check_application_node(applied, name.payload0, name.payload1);
@@ -2292,4 +2293,21 @@ machine Main::check_cast_value_argument(@mutable self, source: @[u8]) {
     let cast: OmegaCastExpressionSyntax = self.parser.cast_expressions[0];
     self.check_integer_pattern_span(source, cast.value, "17");
     self.check_integer_pattern_span(source, self.test_value_argument(cast.target_type), "4");
+}
+
+
+machine Main::check_data_parameters(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let data_row: OmegaDataSyntax = self.parser.data_items[0];
+    assert data_row.static_parameter_count == 3;
+    assert data_row.lifetime_count == 1;
+    assert self.parser.data_items[1].static_parameter_count == 0;
+    let first: i32 = data_row.first_static_parameter;
+    self.check_span(source, self.parser.static_parameters[first].name, "a");
+    self.check_type_binder(source, first + 1, "T");
+    self.check_static_parameter(source, first + 2, "N", "u64");
+    let array: OmegaTypeReferenceSyntax = self.parser.type_references[self.parser.data_fields[data_row.first_field].type_reference];
+    self.check_type_name(source, array.payload0, "T");
+    assert self.parser.scan.span_equals(source, array.payload1, array.payload2, "N") == 1;
 }

@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,625,610 bytes with SHA-256
-`074522dab6e92cf2a29d7f3e909372b910b2d66ffcd6b792abd7399ab0fd1134`.
+The manifest materializes 1,625,683 bytes with SHA-256
+`7b28105d07428136ac6fbae7a2f5c324e59664bd32cd80519ad4000401b1ad50`.
 The manifest itself is 3,249 bytes, SHA-256
-`a84092de354f9508f38fe8b62e5b703893548bdfd041c62a146e55fb1b3a15a1`;
+`93ef422008a17135227e307eb8ca7ba0e6747b68789d5a371b6d1f3fae8b61ab`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -939,8 +939,12 @@ belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
-A data declaration can bind lifetimes and forward them through a named field
-type. In `source/library/system/calling.omg`, the `Rejected` case of
+A data declaration or alias retains lifetime, type and typed constant
+parameters in the same ordered table used by machine signatures. In
+`Lanes<T, const N: u64>`, the array field `[T; N]` retains the element type
+and extent name in its declaring scope. Specialization is still required
+before layout or execution. A data declaration can forward lifetimes through
+a named field type. In `source/library/system/calling.omg`, the `Rejected` case of
 `BoundaryPlanResult<'reason>` stores a `CallingPolicyRejection<'reason>`.
 The parser retains each binder and argument in source order. The checker
 rejects duplicate binders, unbound field lifetimes and applications with the

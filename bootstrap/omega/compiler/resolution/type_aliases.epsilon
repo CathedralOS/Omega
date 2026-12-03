@@ -27,7 +27,7 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         }
     }
     machine profile(index: i32, row: OmegaTypeAliasSyntax) {
-        transition (row.lifetime_count == 0) && (row.asserts_multiplicity == 0) {
+        transition (row.static_parameter_count == 0) && (row.asserts_multiplicity == 0) {
             true -> target(index, row, self.parser.type_references[row.target])
             _ -> unsupported(row.start)
         }

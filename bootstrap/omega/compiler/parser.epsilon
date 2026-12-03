@@ -65,7 +65,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.use_count = 0;
     self.data_count = 0;
     self.type_alias_count = 0;
-    self.first_data_lifetime = -1;
+    self.first_scoped_data_type = -1;
     self.requirement_count = 0;
     self.machine_count = 0;
     self.machine_state_count = 0;
@@ -128,7 +128,7 @@ machine OmegaParser::reset_stream_totals(@mutable self) {
     self.stream_peak_parameters = 0;
     self.stream_peak_types = 0;
     self.stream_peak_expressions = 0;
-    self.stream_first_data_lifetime = -1;
+    self.stream_first_scoped_data_type = -1;
 }
 
 // Accumulate one completed top-level declaration's counts and clear the
@@ -151,12 +151,12 @@ machine OmegaParser::flush_stream_item(@mutable self) {
     self.stream_type_reference_count = self.stream_type_reference_count + self.type_reference_count;
     self.stream_statement_count = self.stream_statement_count + self.statement_count;
     self.stream_expression_count = self.stream_expression_count + self.expression_count;
-    transition (self.stream_first_data_lifetime < 0) && (self.first_data_lifetime >= 0) {
+    transition (self.stream_first_scoped_data_type < 0) && (self.first_scoped_data_type >= 0) {
         true -> save_lifetime()
         _ -> peak_members()
     }
     machine save_lifetime() {
-        self.stream_first_data_lifetime = self.first_data_lifetime;
+        self.stream_first_scoped_data_type = self.first_scoped_data_type;
         transition true { true -> peak_members() }
     }
     machine peak_members() {
@@ -404,14 +404,14 @@ machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32
     }
 }
 
-// Keep the first coordinate so construction can report the source obligation
-// while the bootstrap compiler lacks stored-loan evidence.
-machine OmegaParser::mark_data_lifetime(@mutable self, coordinate: i32) {
-    transition self.first_data_lifetime < 0 {
+// Keep the first scoped data type so construction can report the source
+// obligation when data specialization or stored-loan evidence is required.
+machine OmegaParser::mark_data_scope(@mutable self, coordinate: i32) {
+    transition self.first_scoped_data_type < 0 {
         true -> mark()
         _ -> return
     }
-    machine mark() { self.first_data_lifetime = coordinate; }
+    machine mark() { self.first_scoped_data_type = coordinate; }
 }
 
 machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) {
@@ -10513,6 +10513,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine lifetime_parameter_owner() {
         transition self.static_list_owner {
             OmegaStaticParameterOwner::BoundaryRequirement -> after_lifetime_marker()
+            OmegaStaticParameterOwner::Data -> after_lifetime_marker()
             OmegaStaticParameterOwner::Machine -> after_lifetime_marker()
             _ -> incomplete_root()
         }
@@ -10542,10 +10543,32 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.scan.punctuation {
             OmegaPunctuationKind::Greater -> finish_type_parameter()
             OmegaPunctuationKind::Comma -> finish_type_parameter()
+            _ -> unsupported_parameter_suffix()
+        }
+    }
+    machine unsupported_parameter_suffix() {
+        transition self.static_parameter_kind {
+            OmegaStaticParameterKind::Lifetime -> lifetime_separator_failure()
             _ -> incomplete_root()
         }
     }
     machine finish_type_parameter() {
+        transition self.static_list_owner {
+            OmegaStaticParameterOwner::Data -> data_binder_kind()
+            _ -> finish_untyped_parameter()
+        }
+    }
+    machine data_binder_kind() {
+        transition self.static_parameter_kind {
+            OmegaStaticParameterKind::Lifetime -> count_data_lifetime()
+            _ -> finish_untyped_parameter()
+        }
+    }
+    machine count_data_lifetime() {
+        self.data_lifetime_count = self.data_lifetime_count + 1;
+        transition true { true -> finish_untyped_parameter() }
+    }
+    machine finish_untyped_parameter() {
         self.static_parameters[self.static_parameter_count].type_reference = -1;
         transition true { true -> finish_parameter_row(self.scan.next_cursor) }
     }
@@ -10567,9 +10590,26 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine compare_static_parameter(slot: i32, name: OmegaRelativeSpan) {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, source[name.start..name.end]) {
-            1 -> syntax_failure(OmegaParseDiagnosticCode::DuplicateStaticParameter, self.scan.token_start, self.scan.token_end)
+            1 -> repeated_parameter(slot)
             _ -> prior_static_parameter(slot + 1)
         }
+    }
+    machine repeated_parameter(slot: i32) {
+        transition self.static_parameter_kind {
+            OmegaStaticParameterKind::Lifetime -> repeated_lifetime(self.static_parameters[slot].kind)
+            _ -> duplicate_static()
+        }
+    }
+    machine repeated_lifetime(previous: OmegaStaticParameterKind) {
+        transition previous {
+            OmegaStaticParameterKind::Lifetime -> syntax_failure(OmegaParseDiagnosticCode::DuplicateLifetimeBinder,
+                self.scan.token_start, self.scan.token_end)
+            _ -> duplicate_static()
+        }
+    }
+    machine duplicate_static() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::DuplicateStaticParameter,
+            self.scan.token_start, self.scan.token_end) }
     }
     machine static_parameter_capacity() {
         transition self.static_parameter_count < 16384 {
@@ -10637,11 +10677,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine close_static_list() {
         transition self.static_list_owner {
+            OmegaStaticParameterOwner::Data -> finish_data_parameters()
             OmegaStaticParameterOwner::Trait -> finish_trait_static_parameters()
             OmegaStaticParameterOwner::BoundaryRequirement -> scan_semantic(128)
             OmegaStaticParameterOwner::Machine -> scan_semantic(195)
             OmegaStaticParameterOwner::Domain -> finish_domain_static_parameters()
         }
+    }
+    machine finish_data_parameters() {
+        self.mark_data_scope(self.static_parameters[self.data_first_parameter].name.start);
+        transition true { true -> scan_semantic(5) }
     }
     machine finish_trait_static_parameters() {
         self.pending_trait.static_parameter_count = self.static_parameter_count - self.active_static_first;
@@ -10862,8 +10907,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.data_first_field = self.data_field_count;
         self.data_first_case = self.data_case_count;
         self.data_first_requirement = self.requirement_count;
-        self.binder_first = self.member_count;
-        self.binder_count = 0;
+        self.data_first_parameter = self.static_parameter_count;
+        self.data_lifetime_count = 0;
         self.data_is_public = is_public;
         self.data_is_opaque = is_opaque;
         self.data_asserts_multiplicity = 0;
@@ -10947,7 +10992,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine data_after_name_punctuation() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::Less -> begin_lifetime_list(OmegaLifetimeListOwner::DataDeclaration)
+            OmegaPunctuationKind::Less -> start_static_list(OmegaStaticParameterOwner::Data)
             _ -> data_body_punctuation()
         }
     }
@@ -11171,17 +11216,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> begin_type() }
     }
 
-    // Declarations and named field types use the same ordered list of names.
-    // An identifier without a tick starts a different generic feature.
-    machine begin_lifetime_list(owner: OmegaLifetimeListOwner) {
-        self.lifetime_list_owner = owner;
+    // Applications retain lifetime arguments as source names. Declarations
+    // retain their binders in the shared static-parameter arena.
+    machine begin_type_arguments() {
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(147) }
     }
     machine lifetime_list_element() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> lifetime_list_punctuation()
-            _ -> maybe_type_argument()
+            _ -> type_argument_start()
         }
     }
     machine lifetime_list_punctuation() {
@@ -11189,13 +11233,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaPunctuationKind::Apostrophe -> after_lifetime_tick()
             OmegaPunctuationKind::Greater -> missing_lifetime_name()
             OmegaPunctuationKind::Comma -> missing_lifetime_name()
-            _ -> maybe_type_argument()
-        }
-    }
-    machine maybe_type_argument() {
-        transition self.lifetime_list_owner {
-            OmegaLifetimeListOwner::TypeApplication -> type_argument_start()
-            _ -> incomplete_root()
+            _ -> type_argument_start()
         }
     }
     machine type_argument_start() {
@@ -11300,24 +11338,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(148) }
     }
-    machine retain_list_lifetime() {
-        transition self.lifetime_list_owner {
-            OmegaLifetimeListOwner::TypeApplication -> lifetime_span_capacity()
-            _ -> check_binder_name(0)
-        }
-    }
-    machine check_binder_name(offset: i32) {
-        transition offset < self.binder_count {
-            true -> compare_binder_name(offset, self.members[self.binder_first + offset])
-            _ -> lifetime_span_capacity()
-        }
-    }
-    machine compare_binder_name(offset: i32, name: OmegaRelativeSpan) {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, source[name.start..name.end]) {
-            1 -> syntax_failure(OmegaParseDiagnosticCode::DuplicateLifetimeBinder, self.scan.token_start, self.scan.token_end)
-            _ -> check_binder_name(offset + 1)
-        }
-    }
     machine lifetime_span_capacity() {
         transition self.member_count < 16384 {
             true -> retain_lifetime_span()
@@ -11329,17 +11349,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.members[self.member_count].end = self.scan.token_end;
         self.member_count = self.member_count + 1;
         self.cursor = self.scan.next_cursor;
-        self.mark_data_lifetime(self.scan.token_start);
-        transition self.lifetime_list_owner {
-            OmegaLifetimeListOwner::TypeApplication -> count_type_lifetime()
-            _ -> count_binder()
-        }
-    }
-    machine count_binder() {
-        self.binder_count = self.binder_count + 1;
-        transition true { true -> scan_semantic(149) }
-    }
-    machine count_type_lifetime() {
+        self.mark_data_scope(self.scan.token_start);
         self.type_lifetime_count = self.type_lifetime_count + 1;
         transition true { true -> scan_semantic(149) }
     }
@@ -11351,8 +11361,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine lifetime_separator_punctuation() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::Greater -> close_lifetime_list()
-            OmegaPunctuationKind::GreaterGreater -> split_type_lifetime_close()
+            OmegaPunctuationKind::Greater -> consume_type_lifetime_close()
+            OmegaPunctuationKind::GreaterGreater -> consume_type_lifetime_close()
             OmegaPunctuationKind::Comma -> next_lifetime_element()
             _ -> lifetime_separator_failure()
         }
@@ -11360,22 +11370,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine next_lifetime_element() {
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(147) }
-    }
-    machine close_lifetime_list() {
-        self.cursor = self.scan.next_cursor;
-        transition self.lifetime_list_owner {
-            OmegaLifetimeListOwner::DataDeclaration -> scan_semantic(5)
-            OmegaLifetimeListOwner::TypeApplication -> close_type_lifetime_list()
-        }
-    }
-    machine split_type_lifetime_close() {
-        transition self.lifetime_list_owner {
-            OmegaLifetimeListOwner::TypeApplication -> consume_type_lifetime_close()
-            _ -> lifetime_separator_failure()
-        }
-    }
-    machine close_type_lifetime_list() {
-        transition true { true -> consume_type_lifetime_close() }
     }
     machine consume_type_lifetime_close() {
         self.cursor = self.scan.token_start + 1;
@@ -12072,7 +12066,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine retain_lifetime_name(is_list: i32) {
         transition is_list {
-            1 -> retain_list_lifetime()
+            1 -> lifetime_span_capacity()
             _ -> retain_type_reference_lifetime()
         }
     }
@@ -12100,7 +12094,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine mark_field_lifetime() {
-        self.mark_data_lifetime(self.scan.token_start);
+        self.mark_data_scope(self.scan.token_start);
         transition true { true -> scan_semantic(37) }
     }
 
@@ -12603,7 +12597,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine open_type_lifetime_list() {
         self.type_first_lifetime = self.member_count;
-        transition true { true -> begin_lifetime_list(OmegaLifetimeListOwner::TypeApplication) }
+        transition true { true -> begin_type_arguments() }
     }
 
     machine begin_qualified_type_member() {
@@ -13610,8 +13604,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         let index: i32 = self.type_alias_count;
         self.type_aliases[index].name.start = self.data_name_start;
         self.type_aliases[index].name.end = self.data_name_end;
-        self.type_aliases[index].first_lifetime = self.binder_first;
-        self.type_aliases[index].lifetime_count = self.binder_count;
+        self.type_aliases[index].first_static_parameter = self.data_first_parameter;
+        self.type_aliases[index].static_parameter_count = self.static_parameter_count - self.data_first_parameter;
         self.type_aliases[index].target = self.type_root;
         self.type_aliases[index].start = self.item_start;
         self.type_aliases[index].end = self.scan.token_end;
@@ -13626,8 +13620,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> scan_semantic(0) }
     }
     machine retain_data() {
-        self.data_items[self.data_count].first_lifetime = self.binder_first;
-        self.data_items[self.data_count].lifetime_count = self.binder_count;
+        self.data_items[self.data_count].first_static_parameter = self.data_first_parameter;
+        self.data_items[self.data_count].static_parameter_count = self.static_parameter_count - self.data_first_parameter;
+        self.data_items[self.data_count].lifetime_count = self.data_lifetime_count;
         self.data_items[self.data_count].first_requirement =
             self.data_first_requirement;
         self.data_items[self.data_count].requirement_count =
