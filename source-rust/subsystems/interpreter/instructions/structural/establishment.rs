@@ -757,11 +757,54 @@ impl TerminalExecution<'_> {
             .transpose()
     }
 
+    /// Zeroed array elements have no individual cells until their first write.
+    /// Materialize every view of the affected bits before that write occurs.
+    pub(crate) fn materialize_zeroed_overlay(
+        &mut self,
+        field: &StructuralScalarRuntimeField,
+    ) -> Result<(), TerminalInterpretError> {
+        if self.structural_scalar_fields.contains_key(field)
+            || field.namespace != StructuralFieldNamespace::Member
+        {
+            return Ok(());
+        }
+        let Some(layouts) = self
+            .program
+            .target_layouts
+            .as_ref()
+            .map(|layouts| &layouts.overlay_fields)
+            .filter(|layouts| !layouts.is_empty())
+        else {
+            return Ok(());
+        };
+        let Some(owner) = self
+            .array_initialization
+            .zero_element_type(&self.structural_types(), &field.parent)?
+        else {
+            return Ok(());
+        };
+        if let Some(group) = layouts.group(owner, field.field) {
+            for view in group {
+                let key = StructuralScalarRuntimeField::member(field.parent.clone(), view.field);
+                if !self.structural_scalar_fields.contains_key(&key) {
+                    self.structural_scalar_fields.insert(
+                        key,
+                        TerminalScalarValue::zero(view.scalar).ok_or(malformed())?,
+                    )?;
+                }
+            }
+            self.structural_scalar_fields
+                .bind_overlay_group(field, group)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn scalar_field_cell_mut(
         &mut self,
         field: &StructuralScalarRuntimeField,
     ) -> Result<Option<&mut crate::storage::scalar_storage::ScalarCell>, TerminalInterpretError>
     {
+        self.materialize_zeroed_overlay(field)?;
         if !self.structural_scalar_fields.contains_key(field) {
             let Some(cell) = self.scalar_field_cell(field)? else {
                 return Ok(None);

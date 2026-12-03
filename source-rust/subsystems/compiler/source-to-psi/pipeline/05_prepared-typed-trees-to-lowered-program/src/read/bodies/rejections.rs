@@ -967,7 +967,7 @@ mod tests {
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             cleanup: None,
             requires: Vec::new(),
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
         };
@@ -983,7 +983,7 @@ mod tests {
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 cleanup: None,
                 requires: Vec::new(),
-                authored_layout: false,
+                authored_layout: None,
                 has_erased_lifetimes: false,
                 erased: Vec::new(),
             };

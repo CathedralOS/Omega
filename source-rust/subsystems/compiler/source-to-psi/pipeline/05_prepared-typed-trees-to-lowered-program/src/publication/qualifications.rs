@@ -91,7 +91,7 @@ pub(crate) fn publish_access_plans(
                     return None;
                 };
                 let carrier_qualified = source.records.get(carrier).is_some_and(|record| {
-                    record.authored_layout
+                    record.authored_layout.is_some()
                         || matches!(
                             record.shape,
                             crate::StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view()
@@ -1163,7 +1163,7 @@ impl Qualifications {
         let identity =
             domain_identity(typed, sources, symbol, &mut self.identities).map_err(unavailable)?;
         let identity = if source.records.get(carrier).is_some_and(|record| {
-            record.authored_layout
+            record.authored_layout.is_some()
                 || matches!(
                     record.shape,
                     crate::StorageShape::ByteSequence(bytes) if bytes.is_shared_readable_view()

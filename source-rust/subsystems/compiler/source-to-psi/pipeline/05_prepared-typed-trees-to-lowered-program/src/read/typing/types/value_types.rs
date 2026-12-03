@@ -315,7 +315,7 @@ impl Program<'_> {
                     identity: self.typed.package_qualified_type_identity_text(handle),
                     shape: crate::StorageShape::Opaque,
                     requires: Vec::new(),
-                    authored_layout: false,
+                    authored_layout: None,
                     has_erased_lifetimes: false,
                     erased: Vec::new(),
                 },

@@ -2628,7 +2628,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
             field(2, "y", ValueType::Scalar(u32_type(), Qualification::NONE)),
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -2641,7 +2641,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
             field(4, "to", point()),
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -3370,7 +3370,7 @@ fn a_subrecord_with_all_owned_fields_moved_out_can_be_filled_whole() {
             },
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -3762,7 +3762,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
         identity: String::from("Point"),
         shape: crate::StorageShape::Record(vec![field(1, "x", scalar), field(2, "y", scalar)]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -3781,7 +3781,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
             case(4, "Empty", Vec::new()),
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -4735,7 +4735,7 @@ fn logical_claim_publication_preserves_two_siblings_across_an_ordinary_call() {
         identity: "linear-token".into(),
         shape: StorageShape::Record(Vec::new()),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });
@@ -4759,7 +4759,7 @@ fn logical_claim_publication_preserves_two_siblings_across_an_ordinary_call() {
             },
         ]),
         requires: Vec::new(),
-        authored_layout: false,
+        authored_layout: None,
         has_erased_lifetimes: false,
         erased: Vec::new(),
     });

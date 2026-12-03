@@ -991,6 +991,62 @@ fn untagged_integer_views_observe_each_others_writes() {
 }
 
 #[test]
+fn zeroed_array_elements_share_bits_within_each_element() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let program = source
+        .replace(
+            "let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;",
+            "let mutable readings: [|layout|::LayoutStorage<Reading, ReadingLayout>; 2];",
+        )
+        .replace("reading.", "readings[1].")
+        .replace(
+            "transition cold &&",
+            "transition readings[0].code == 0u8 && cold &&",
+        );
+    let project = project::stage(
+        "zeroed-array-overlay",
+        &[
+            ("main.omg", &program),
+            ("build.omg", TAGGED_BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(project.path(), "build.omg");
+}
+
+fn separate_reading_fields(source: &str) -> String {
+    source
+        .replace(
+            "schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 }",
+            "schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 1 }",
+        )
+        .replace("size_fixed: 1", "size_fixed: 2")
+}
+
+#[test]
+fn overlay_writes_invalidate_facts_only_on_intersecting_fields() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let (policy, _) = source.split_once("public machine main()").unwrap();
+    let program = [
+        policy,
+        r"public machine main() crashes? Trap {
+    let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
+    reading.code = 1u8;
+    reading.temperature = -1i8;
+    let diff: u8 = 7u8 - reading.code;
+    transition diff == 6u8 { true -> done(), false -> bad(), }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+",
+    ]
+    .concat();
+    assert_reading_refused(&program, "the operands are not provably in range");
+    let (accepted, report) = check_reading(&separate_reading_fields(&program));
+    assert!(accepted.status.success(), "{report}");
+}
+
+#[test]
 fn exclusive_overlay_borrows_depend_on_the_occupied_bits() {
     let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
     let (policy, _) = source.split_once("public machine main()").unwrap();
@@ -1013,12 +1069,7 @@ public machine main() crashes? Trap {{
     );
     assert_reading_refused(&siblings, "conflicting loans");
 
-    let separate = siblings
-        .replace(
-            "schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 }",
-            "schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 1 }",
-        )
-        .replace("size_fixed: 1", "size_fixed: 2");
+    let separate = separate_reading_fields(&siblings);
     let project = project::stage(
         "disjoint-overlay-borrows",
         &[
