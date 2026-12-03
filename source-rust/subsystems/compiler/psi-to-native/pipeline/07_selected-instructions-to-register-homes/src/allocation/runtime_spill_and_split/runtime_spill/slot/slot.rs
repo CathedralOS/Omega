@@ -98,12 +98,35 @@ enum StorePosition {
 }
 
 struct CandidateAccesses {
-    accesses: Vec<Vec<(usize, Event)>>,
-    terminal_loads: Vec<bool>,
-    last_existing_store: Vec<Option<usize>>,
-    store_blocks: Vec<usize>,
+    flat_accesses: Vec<(usize, Event)>,
+    block_spans: Vec<(usize, u32, u32)>,
+    terminal_load_blocks: Vec<usize>,
+    store_blocks: Vec<(usize, usize)>,
     load_blocks: Vec<usize>,
     is_entry_insensitive: bool,
+}
+
+impl CandidateAccesses {
+    #[inline]
+    fn block_accesses(&self, block_index: usize) -> &[(usize, Event)] {
+        match self
+            .block_spans
+            .binary_search_by_key(&block_index, |&(b, _, _)| b)
+        {
+            Ok(pos) => {
+                let (_, start, end) = self.block_spans[pos];
+                &self.flat_accesses[start as usize..end as usize]
+            }
+            Err(_) => &[],
+        }
+    }
+
+    #[inline]
+    fn has_terminal_load(&self, block_index: usize) -> bool {
+        self.terminal_load_blocks
+            .binary_search(&block_index)
+            .is_ok()
+    }
 }
 
 struct WindowSummary {
@@ -117,10 +140,40 @@ struct WindowSummary {
     is_entry_insensitive: bool,
 }
 
+impl WindowSummary {
+    fn new(block_count: usize) -> Self {
+        Self {
+            boundary_store: vec![false; block_count],
+            anchored_stores: vec![Vec::new(); block_count],
+            last_store: vec![None; block_count],
+            has_loads: vec![false; block_count],
+            store_blocks: Vec::new(),
+            load_blocks: Vec::new(),
+            active_blocks: Vec::new(),
+            is_entry_insensitive: true,
+        }
+    }
+
+    fn reset(&mut self) {
+        for &b in &self.active_blocks {
+            self.boundary_store[b] = false;
+            self.anchored_stores[b].clear();
+            self.last_store[b] = None;
+            self.has_loads[b] = false;
+        }
+        self.store_blocks.clear();
+        self.load_blocks.clear();
+        self.active_blocks.clear();
+        self.is_entry_insensitive = true;
+    }
+}
+
 struct ShareableScratch {
     exits: Vec<Option<u8>>,
     entries: Vec<u8>,
     queued: Vec<bool>,
+    dirty: Vec<bool>,
+    touched: Vec<usize>,
     pending: std::collections::VecDeque<usize>,
 }
 
@@ -130,7 +183,27 @@ impl ShareableScratch {
             exits: vec![None; block_count],
             entries: vec![0; block_count],
             queued: vec![false; block_count],
-            pending: std::collections::VecDeque::with_capacity(block_count),
+            dirty: vec![false; block_count],
+            touched: Vec::new(),
+            pending: std::collections::VecDeque::with_capacity(block_count.min(64)),
+        }
+    }
+
+    #[inline]
+    fn mark_touched(&mut self, block: usize) {
+        if !self.dirty[block] {
+            self.dirty[block] = true;
+            self.touched.push(block);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.pending.clear();
+        for b in self.touched.drain(..) {
+            self.exits[b] = None;
+            self.entries[b] = 0;
+            self.queued[b] = false;
+            self.dirty[b] = false;
         }
     }
 }
@@ -384,19 +457,32 @@ pub(crate) fn assign(
     let mut window_slot: Vec<LocalStorageSlotId> = vec![private; windows.len()];
     let mut classified_slots: Option<RawCandidateSlots> = None;
     let mut scratch = ShareableScratch::new(block_count);
+    let mut load_marks: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    let mut touched_load_blocks: Vec<usize> = Vec::new();
+    let mut end_marks = vec![false; block_count];
+    let mut touched_end_blocks: Vec<usize> = Vec::new();
+    let mut summary = WindowSummary::new(block_count);
     for (window, window_definitions) in windows.iter().enumerate() {
-        let mut load_marks: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-        let mut end_marks = vec![false; block_count];
+        for b in touched_load_blocks.drain(..) {
+            load_marks[b].clear();
+        }
+        for b in touched_end_blocks.drain(..) {
+            end_marks[b] = false;
+        }
         for &(block_index, index, mapped) in &window_of_position {
             let member = mapped
                 .and_then(|root| window_index.get(root).copied())
                 .filter(|&w| w != usize::MAX)
                 .unwrap_or(windowless);
             if member == window && emitted[block_index].binary_search(&index).is_ok() {
+                if load_marks[block_index].is_empty() {
+                    touched_load_blocks.push(block_index);
+                }
                 load_marks[block_index].push(index);
             }
         }
-        for marks in &mut load_marks {
+        for &b in &touched_load_blocks {
+            let marks = &mut load_marks[b];
             if marks.len() > 1 {
                 marks.sort_unstable();
                 marks.dedup();
@@ -412,10 +498,10 @@ pub(crate) fn assign(
                 .unwrap_or(windowless);
             if member == window {
                 end_marks[block_index] = true;
+                touched_end_blocks.push(block_index);
             }
         }
-        let has_loads = load_marks.iter().any(|marks| !marks.is_empty())
-            || end_marks.iter().any(|&marked| marked);
+        let has_loads = !touched_load_blocks.is_empty() || !touched_end_blocks.is_empty();
         if window_definitions.is_empty() && !has_loads {
             window_slot[window] = private;
             continue;
@@ -424,13 +510,14 @@ pub(crate) fn assign(
         if !candidate_slots.is_empty() {
             let classified = classified_slots
                 .get_or_insert_with(|| RawCandidateSlots::scan(function, &candidate_slots));
-            let summary = summarize_window(
+            summarize_window(
                 function,
                 &boundary,
                 &anchored,
                 window_definitions,
                 &load_marks,
                 &end_marks,
+                &mut summary,
             );
             for (slot_idx, &slot) in candidate_slots.iter().enumerate() {
                 let Some(accesses) = classified.get(slot_idx) else {
@@ -509,44 +596,41 @@ fn summarize_window(
     window_definitions: &std::collections::BTreeSet<usize>,
     load_marks: &[Vec<usize>],
     end_marks: &[bool],
-) -> WindowSummary {
-    let block_count = function.blocks.len();
-    let mut boundary_store = vec![false; block_count];
-    let mut anchored_stores = vec![Vec::new(); block_count];
-    let mut last_store = vec![None; block_count];
-    let mut has_loads = vec![false; block_count];
-    let mut store_blocks = Vec::new();
-    let mut load_blocks = Vec::new();
-    let mut active_blocks = Vec::new();
-    let mut is_entry_insensitive = true;
+    summary: &mut WindowSummary,
+) {
+    summary.reset();
     for (block_index, block) in function.blocks.iter().enumerate() {
-        let has_boundary = boundary[block_index]
-            .iter()
-            .any(|definition| window_definitions.contains(definition));
-        boundary_store[block_index] = has_boundary;
-        let stores: Vec<usize> = anchored[block_index]
-            .iter()
-            .filter_map(|(&index, definitions)| {
-                (index < block.instructions.len()
-                    && definitions
-                        .iter()
-                        .any(|definition| window_definitions.contains(definition)))
-                .then_some(index)
-            })
-            .collect();
+        let has_boundary = !boundary[block_index].is_empty()
+            && boundary[block_index]
+                .iter()
+                .any(|definition| window_definitions.contains(definition));
+        let block_has_loads = !load_marks[block_index].is_empty() || end_marks[block_index];
+        if !has_boundary && anchored[block_index].is_empty() && !block_has_loads {
+            continue;
+        }
+        summary.boundary_store[block_index] = has_boundary;
+        let stores = &mut summary.anchored_stores[block_index];
+        for (&index, definitions) in &anchored[block_index] {
+            if index < block.instructions.len()
+                && definitions
+                    .iter()
+                    .any(|definition| window_definitions.contains(definition))
+            {
+                stores.push(index);
+            }
+        }
         let block_last_store = stores
             .last()
             .copied()
             .map(StorePosition::Instruction)
             .or_else(|| has_boundary.then_some(StorePosition::Boundary));
-        last_store[block_index] = block_last_store;
+        summary.last_store[block_index] = block_last_store;
         if block_last_store.is_some() {
-            store_blocks.push(block_index);
+            summary.store_blocks.push(block_index);
         }
-        let block_has_loads = !load_marks[block_index].is_empty() || end_marks[block_index];
-        has_loads[block_index] = block_has_loads;
+        summary.has_loads[block_index] = block_has_loads;
         if block_has_loads {
-            load_blocks.push(block_index);
+            summary.load_blocks.push(block_index);
             if !has_boundary
                 && !stores.first().is_some_and(|&s_idx| {
                     load_marks[block_index]
@@ -554,28 +638,16 @@ fn summarize_window(
                         .is_none_or(|&l_idx| s_idx < l_idx)
                 })
             {
-                is_entry_insensitive = false;
+                summary.is_entry_insensitive = false;
             }
         }
         if block_last_store.is_some() || block_has_loads {
-            active_blocks.push(block_index);
+            summary.active_blocks.push(block_index);
         }
-        anchored_stores[block_index] = stores;
-    }
-    WindowSummary {
-        boundary_store,
-        anchored_stores,
-        last_store,
-        has_loads,
-        store_blocks,
-        load_blocks,
-        active_blocks,
-        is_entry_insensitive,
     }
 }
 
 struct RawCandidateSlots {
-    block_count: usize,
     invalid: Vec<bool>,
     accesses: Vec<Vec<(usize, usize, Event)>>,
     terminal_loads: Vec<Vec<usize>>,
@@ -588,7 +660,6 @@ impl RawCandidateSlots {
         let block_count = function.blocks.len();
         if count == 0 {
             return Self {
-                block_count,
                 invalid: Vec::new(),
                 accesses: Vec::new(),
                 terminal_loads: Vec::new(),
@@ -749,7 +820,6 @@ impl RawCandidateSlots {
         }
 
         Self {
-            block_count,
             invalid,
             accesses,
             terminal_loads,
@@ -762,61 +832,76 @@ impl RawCandidateSlots {
             return None;
         }
         if self.finalized[slot_idx].is_none() {
-            let raw_accesses = std::mem::take(&mut self.accesses[slot_idx]);
-            let raw_terminal_loads = std::mem::take(&mut self.terminal_loads[slot_idx]);
-            let mut slot_accesses = vec![Vec::new(); self.block_count];
-            for (block_index, index, event) in raw_accesses {
-                slot_accesses[block_index].push((index, event));
+            let mut raw_accesses = std::mem::take(&mut self.accesses[slot_idx]);
+            let mut terminal_load_blocks = std::mem::take(&mut self.terminal_loads[slot_idx]);
+            if raw_accesses.len() > 1 {
+                raw_accesses.sort_by_key(|&(block_index, idx, _)| (block_index, idx));
+                raw_accesses.dedup_by(|a, b| {
+                    if a.0 == b.0 && a.1 == b.1 {
+                        b.2 = a.2;
+                        true
+                    } else {
+                        false
+                    }
+                });
             }
-            let mut slot_terminal_loads = vec![false; self.block_count];
-            for block_index in raw_terminal_loads {
-                slot_terminal_loads[block_index] = true;
+            if terminal_load_blocks.len() > 1 {
+                terminal_load_blocks.sort_unstable();
+                terminal_load_blocks.dedup();
             }
-            for block_accesses in &mut slot_accesses {
-                if block_accesses.len() > 1 {
-                    block_accesses.sort_by_key(|&(idx, _)| idx);
-                    block_accesses.dedup_by(|a, b| {
-                        if a.0 == b.0 {
-                            b.1 = a.1;
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                }
-            }
-            let mut last_existing_store = Vec::with_capacity(self.block_count);
+            let mut flat_accesses = Vec::with_capacity(raw_accesses.len());
+            let mut block_spans = Vec::new();
             let mut store_blocks = Vec::new();
             let mut load_blocks = Vec::new();
             let mut is_entry_insensitive = true;
-            for (block_index, (block_accesses, &term_load)) in
-                slot_accesses.iter().zip(&slot_terminal_loads).enumerate()
-            {
-                let last_store = block_accesses.iter().rev().find_map(|&(index, event)| {
-                    matches!(event, Event::ExistingStore).then_some(index)
-                });
-                last_existing_store.push(last_store);
-                if last_store.is_some() {
-                    store_blocks.push(block_index);
+
+            let mut i = 0usize;
+            let mut t_i = 0usize;
+            while i < raw_accesses.len() {
+                let block_index = raw_accesses[i].0;
+                while t_i < terminal_load_blocks.len() && terminal_load_blocks[t_i] < block_index {
+                    load_blocks.push(terminal_load_blocks[t_i]);
+                    is_entry_insensitive = false;
+                    t_i += 1;
                 }
-                let block_has_loads = term_load
-                    || block_accesses
-                        .iter()
-                        .any(|&(_, event)| matches!(event, Event::ExistingLoad));
-                if block_has_loads {
+                let term_load =
+                    t_i < terminal_load_blocks.len() && terminal_load_blocks[t_i] == block_index;
+                if term_load {
+                    t_i += 1;
+                }
+                let start = flat_accesses.len() as u32;
+                let mut last_store = None;
+                let mut has_existing_load = false;
+                while i < raw_accesses.len() && raw_accesses[i].0 == block_index {
+                    let (_, idx, event) = raw_accesses[i];
+                    match event {
+                        Event::ExistingStore => last_store = Some(idx),
+                        Event::ExistingLoad => has_existing_load = true,
+                    }
+                    flat_accesses.push((idx, event));
+                    i += 1;
+                }
+                let end = flat_accesses.len() as u32;
+                block_spans.push((block_index, start, end));
+                if let Some(s_idx) = last_store {
+                    store_blocks.push((block_index, s_idx));
+                }
+                if term_load || has_existing_load {
                     load_blocks.push(block_index);
-                    if !block_accesses
-                        .first()
-                        .is_some_and(|&(_, event)| matches!(event, Event::ExistingStore))
-                    {
+                    if !matches!(flat_accesses[start as usize].1, Event::ExistingStore) {
                         is_entry_insensitive = false;
                     }
                 }
             }
+            while t_i < terminal_load_blocks.len() {
+                load_blocks.push(terminal_load_blocks[t_i]);
+                is_entry_insensitive = false;
+                t_i += 1;
+            }
             self.finalized[slot_idx] = Some(CandidateAccesses {
-                accesses: slot_accesses,
-                terminal_loads: slot_terminal_loads,
-                last_existing_store,
+                flat_accesses,
+                block_spans,
+                terminal_load_blocks,
                 store_blocks,
                 load_blocks,
                 is_entry_insensitive,
@@ -840,7 +925,7 @@ fn shareable(
             state = NEW;
         }
         let loads = &load_marks[block_index];
-        let cand = &candidate.accesses[block_index];
+        let cand = candidate.block_accesses(block_index);
         let stores = &window.anchored_stores[block_index];
         let mut i_load = 0;
         let mut i_cand = 0;
@@ -886,7 +971,7 @@ fn shareable(
         if end_marks[block_index] && state != NEW {
             return false;
         }
-        if candidate.terminal_loads[block_index] && state & NEW != 0 {
+        if candidate.has_terminal_load(block_index) && state & NEW != 0 {
             return false;
         }
         true
@@ -894,7 +979,8 @@ fn shareable(
 
     if window.is_entry_insensitive && candidate.is_entry_insensitive {
         for &block_index in &window.active_blocks {
-            if candidate.accesses[block_index].is_empty() && !candidate.terminal_loads[block_index]
+            if candidate.block_accesses(block_index).is_empty()
+                && !candidate.has_terminal_load(block_index)
             {
                 continue;
             }
@@ -905,16 +991,14 @@ fn shareable(
         return true;
     }
 
-    scratch.pending.clear();
-    scratch.entries.fill(0);
-    scratch.exits.fill(None);
+    scratch.reset();
     for &block_index in &window.store_blocks {
+        scratch.mark_touched(block_index);
         scratch.exits[block_index] = Some(NEW);
         scratch.queued[block_index] = true;
         scratch.pending.push_back(block_index);
     }
-    for &block_index in &candidate.store_blocks {
-        let e_idx = candidate.last_existing_store[block_index].unwrap();
+    for &(block_index, e_idx) in &candidate.store_blocks {
         let exit = match window.last_store[block_index] {
             Some(StorePosition::Instruction(w_idx)) => {
                 if e_idx > w_idx {
@@ -925,6 +1009,7 @@ fn shareable(
             }
             Some(StorePosition::Boundary) | None => Some(EXISTING),
         };
+        scratch.mark_touched(block_index);
         scratch.exits[block_index] = exit;
         if !scratch.queued[block_index] {
             scratch.queued[block_index] = true;
@@ -939,6 +1024,7 @@ fn shareable(
             if merged == scratch.entries[destination] {
                 continue;
             }
+            scratch.mark_touched(destination);
             scratch.entries[destination] = merged;
             if scratch.exits[destination].is_none() && !scratch.queued[destination] {
                 scratch.queued[destination] = true;

@@ -379,12 +379,16 @@ impl PreparedConflicts {
             }
         }
         let mut physical_counts = vec![0u16; view_count];
-        let mut physical_matrix = vec![0u8; view_count * view_count];
         let use_conflict_masks = all_domains_under_128
             && used_views
                 .iter()
                 .enumerate()
                 .all(|(idx, &used)| !used || idx < 128);
+        let mut physical_matrix = if use_conflict_masks {
+            Vec::new()
+        } else {
+            vec![0u8; view_count * view_count]
+        };
         let mut conflict_masks = if use_conflict_masks {
             vec![[0u128; 8]; view_count.min(128)]
         } else {
@@ -402,7 +406,6 @@ impl PreparedConflicts {
             if mask == 0 {
                 return false;
             }
-            physical_matrix[left_idx * view_count + right_idx] = mask;
             if use_conflict_masks {
                 let bit = 1u128 << left_idx;
                 let right_masks = &mut conflict_masks[right_idx];
@@ -411,6 +414,8 @@ impl PreparedConflicts {
                         right_masks[pm as usize] |= bit;
                     }
                 }
+            } else {
+                physical_matrix[left_idx * view_count + right_idx] = mask;
             }
             true
         };
