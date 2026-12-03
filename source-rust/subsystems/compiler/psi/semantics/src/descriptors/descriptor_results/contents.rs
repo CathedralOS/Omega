@@ -56,6 +56,40 @@ impl DescriptorFlowStep {
             queries.insert((position, from.clone(), slot), query);
         }
     }
+
+    pub(crate) fn record_selected_copy_indexed(
+        &mut self,
+        index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        kind: DescriptorSlotKind,
+        position: DescriptorPosition,
+        queries: &mut DescriptorReadQueries,
+        (source, source_type): (Option<DescriptorContentsQuery>, StructuralTypeId),
+        (destination, ty): (PlaceId, StructuralTypeId),
+    ) {
+        let known = source.and_then(|query| {
+            if query.selected_type_indexed(index, source_type)? != Some(ty) {
+                return None;
+            }
+            Some((query, kind.owned_inventory_indexed(index, destination, ty)?))
+        });
+        let Some((source, inventory)) = known else {
+            self.may_escape = true;
+            return;
+        };
+        let from = source.observation();
+        for slot in inventory.into_observations() {
+            self.may_escape = true;
+            let mut query = source.clone();
+            query.steps.extend(
+                slot.path
+                    .iter()
+                    .copied()
+                    .map(DescriptorContentsStep::Address),
+            );
+            self.derivations.push((from.clone(), slot.clone()));
+            queries.insert((position, from.clone(), slot), query);
+        }
+    }
 }
 
 pub struct DescriptorContentsOperand<'a> {
@@ -115,6 +149,78 @@ pub fn descriptor_contents_transfers(
             if removes_source
                 || !source.can_identify_packet_storage(types, source_type)
                 || !destination.can_identify_packet_storage(types, destination_type)
+            {
+                return None;
+            }
+            inventory.slots.extend(
+                inventory
+                    .unknown_contents
+                    .into_iter()
+                    .map(|packet| packet.location),
+            );
+        }
+    }
+    let mut transfers = Vec::new();
+    for slot in inventory.slots {
+        let mut source = source.clone();
+        let mut destination = destination.clone();
+        let suffix = slot.path.into_iter().map(DescriptorContentsStep::Address);
+        source.steps.extend(suffix.clone());
+        destination.steps.extend(suffix);
+        transfers.push(DescriptorContentsTransfer {
+            source,
+            destination,
+            removes_source,
+        });
+    }
+    Some(transfers)
+}
+
+pub(crate) fn descriptor_contents_transfers_indexed(
+    index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    slot_kind: DescriptorSlotKind,
+    source: DescriptorContentsOperand<'_>,
+    destination: DescriptorContentsOperand<'_>,
+    value_type: StructuralTypeId,
+    removes_source: bool,
+    select: impl Fn(ValueId) -> Option<semantic_vocabulary::ScalarTerm>,
+) -> Option<Vec<DescriptorContentsTransfer>> {
+    let mut inventory = slot_kind.owned_inventory_indexed(index, source.root, value_type)?;
+    if inventory.slots.is_empty() && inventory.unknown_contents.is_empty() {
+        return Some(Vec::new());
+    }
+    let source_type = source.root_type;
+    let destination_type = destination.root_type;
+    let source = descriptor_contents_query_with_indexed(
+        index,
+        source.root,
+        source.root_type,
+        source.path,
+        source.field,
+        &select,
+    )?;
+    let destination = descriptor_contents_query_with_indexed(
+        index,
+        destination.root,
+        destination.root_type,
+        destination.path,
+        destination.field,
+        select,
+    )?;
+    if !inventory.unknown_contents.is_empty() {
+        if source.selected_type_indexed(index, source_type)? != Some(value_type)
+            || destination.selected_type_indexed(index, destination_type)? != Some(value_type)
+            || inventory.unknown_contents.iter().any(|packet| {
+                packet.kind != super::UnknownContentsKind::Value
+                    || packet.location.path.last() != Some(&DescriptorPathSegment::UnknownContents)
+            })
+        {
+            return None;
+        }
+        if source.exact_location().is_none() || destination.exact_location().is_none() {
+            if removes_source
+                || !source.can_identify_packet_storage(index.types(), source_type)
+                || !destination.can_identify_packet_storage(index.types(), destination_type)
             {
                 return None;
             }
@@ -445,6 +551,53 @@ impl DescriptorContentsQuery {
             descriptor_path(types, carrier, path)?;
             Some(descriptor_location_type(types, carrier, path))
         })
+    }
+
+    pub(crate) fn selected_type_indexed(
+        &self,
+        index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        root_type: StructuralTypeId,
+    ) -> Option<Option<StructuralTypeId>> {
+        let mut tip = root_type;
+        let mut path = Vec::new();
+        for step in &self.steps {
+            match step {
+                DescriptorContentsStep::Address(segment) => path.push(*segment),
+                DescriptorContentsStep::Element { element, .. } => {
+                    tip = index.resolved_tip(tip, &path, |_, _, _| None)??;
+                    let declaration = index.find(tip)?;
+                    match declaration.shape {
+                        StructuralTypeShape::FixedArray {
+                            element: actual, ..
+                        }
+                        | StructuralTypeShape::ElementView {
+                            element: actual, ..
+                        } if actual == *element => {}
+                        _ => return None,
+                    }
+                    tip = *element;
+                    path.clear();
+                }
+            }
+        }
+        if path.last() == Some(&DescriptorPathSegment::UnknownContents) {
+            path.pop();
+            let carrier = index.resolved_tip(tip, &path, |_, _, _| None)??;
+            return index
+                .find(carrier)?
+                .shape
+                .carries_hidden_contents()
+                .then_some(Some(carrier));
+        }
+        index.resolved_tip(tip, &path, |_, _, _| None)
+    }
+
+    pub(crate) fn validate_indexed(
+        &self,
+        index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        root_type: StructuralTypeId,
+    ) -> Option<()> {
+        self.selected_type_indexed(index, root_type).map(|_| ())
     }
 
     pub fn validate(
@@ -816,6 +969,68 @@ pub fn descriptor_contents_query_with(
         .steps
         .extend(suffix.path.into_iter().map(DescriptorContentsStep::Address));
     query.validate(types, root_type)?;
+    Some(query)
+}
+
+pub(crate) fn descriptor_contents_query_indexed(
+    index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: PlaceId,
+    root_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    final_field: Option<semantic_vocabulary::StructuralFieldId>,
+) -> Option<DescriptorContentsQuery> {
+    descriptor_contents_query_with_indexed(index, root, root_type, path, final_field, |_| None)
+}
+
+pub(crate) fn descriptor_contents_query_with_indexed(
+    index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: PlaceId,
+    root_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    final_field: Option<semantic_vocabulary::StructuralFieldId>,
+    select: impl Fn(semantic_vocabulary::ValueId) -> Option<semantic_vocabulary::ScalarTerm>,
+) -> Option<DescriptorContentsQuery> {
+    let mut query = DescriptorContentsQuery {
+        root,
+        steps: Vec::new(),
+    };
+    let mut tip = root_type;
+    let mut static_path = Vec::new();
+    for segment in path {
+        if let StructuralPathSegment::RuntimeIndex { index: idx, .. } = segment {
+            let prefix = index.descriptor_location(root, tip, &static_path, None)?;
+            tip = index.descriptor_location_type(tip, &prefix.path)?;
+            query
+                .steps
+                .extend(prefix.path.into_iter().map(DescriptorContentsStep::Address));
+            let declaration = index.find(tip)?;
+            let element = match declaration.shape {
+                StructuralTypeShape::FixedArray { element, .. }
+                | StructuralTypeShape::ElementView { element, .. } => element,
+                _ => return None,
+            };
+            let selector = select(*idx);
+            let fixed = inline_selected_index(&declaration.shape, selector.as_ref());
+            query.steps.push(match fixed {
+                Some(index) => {
+                    DescriptorContentsStep::Address(DescriptorPathSegment::FixedIndex(index))
+                }
+                None => DescriptorContentsStep::Element {
+                    element,
+                    selector: selector.map(Box::new),
+                },
+            });
+            tip = element;
+            static_path.clear();
+        } else {
+            static_path.push(segment.clone());
+        }
+    }
+    let suffix = index.descriptor_location(root, tip, &static_path, final_field)?;
+    query
+        .steps
+        .extend(suffix.path.into_iter().map(DescriptorContentsStep::Address));
+    query.validate_indexed(index, root_type)?;
     Some(query)
 }
 

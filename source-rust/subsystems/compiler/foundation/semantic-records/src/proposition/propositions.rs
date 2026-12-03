@@ -125,8 +125,66 @@ impl Proposition {
     }
 }
 
+const INLINE_PROP_VALIDATE_DEPTH: u8 = 32;
+
 impl Proposition {
+    #[inline]
     pub fn validate(&self) -> Result<(), PropositionError> {
+        self.validate_bounded(INLINE_PROP_VALIDATE_DEPTH)
+    }
+
+    fn validate_bounded(&self, depth: u8) -> Result<(), PropositionError> {
+        if depth == 0 {
+            return self.validate_iterative();
+        }
+        match self {
+            Self::Truth
+            | Self::Falsehood
+            | Self::Atom(_)
+            | Self::StructuralCaseMembership { .. } => Ok(()),
+            Self::Equal(left, right) => require_same_type(left, right),
+            Self::LessThan(left, right) | Self::LessOrEqual(left, right) => {
+                require_same_integer_type(left, right)
+            }
+            Self::Conjunction(conjuncts) => {
+                if conjuncts.len() < 2 {
+                    return Err(PropositionError::NonCanonicalConjunctionArity(
+                        conjuncts.len(),
+                    ));
+                }
+                for conjunct in conjuncts {
+                    conjunct.validate_bounded(depth - 1)?;
+                }
+                Ok(())
+            }
+            Self::Disjunction(disjuncts) => {
+                if disjuncts.len() < 2 {
+                    return Err(PropositionError::NonCanonicalDisjunctionArity(
+                        disjuncts.len(),
+                    ));
+                }
+                for disjunct in disjuncts {
+                    disjunct.validate_bounded(depth - 1)?;
+                }
+                Ok(())
+            }
+            Self::Implication {
+                premise,
+                conclusion,
+            } => {
+                premise.validate_bounded(depth - 1)?;
+                conclusion.validate_bounded(depth - 1)
+            }
+            Self::IsMere(inner)
+            | Self::Squash(inner)
+            | Self::Boxed(inner)
+            | Self::Universal { body: inner, .. } => inner.validate_bounded(depth - 1),
+            _ => self.validate_iterative(),
+        }
+    }
+
+    #[cold]
+    fn validate_iterative(&self) -> Result<(), PropositionError> {
         // Most propositions are one comparison. Visit the root before
         // touching the stack, so they validate without allocating.
         let mut pending = Vec::new();

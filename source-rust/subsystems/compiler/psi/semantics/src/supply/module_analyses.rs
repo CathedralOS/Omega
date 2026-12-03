@@ -268,11 +268,18 @@ impl RowFamilyIdentity {
     }
 }
 
+struct SharedRow {
+    machine: DescriptorMachine,
+    callees: Box<[MachineId]>,
+}
+
+type SharedRowResult = Result<SharedRow, DescriptorGraphError>;
+
 /// The descriptor rows of one slot kind, one per machine, each adapted on
 /// first use with the default inputs.
 pub struct DescriptorRowFamily {
     identity: RowFamilyIdentity,
-    by_slot: Box<[OnceLock<RowResult>]>,
+    by_slot: Box<[OnceLock<SharedRowResult>]>,
 }
 
 impl DescriptorRowFamily {
@@ -285,7 +292,12 @@ impl DescriptorRowFamily {
 
     /// The row at `slot` when it has been adapted and succeeded.
     fn adapted(&self, slot: usize) -> Option<&DescriptorMachine> {
-        self.by_slot.get(slot)?.get()?.as_ref().ok()
+        self.by_slot
+            .get(slot)?
+            .get()?
+            .as_ref()
+            .ok()
+            .map(|row| &row.machine)
     }
 
     fn invalidate_slots(&mut self, slots: &[usize]) {
@@ -795,7 +807,7 @@ impl<'m> ModuleAnalyses<'m> {
         } else {
             self.reach(roots.iter().copied(), |slot, pending| {
                 if let Ok(row) = self.shared_row(kind, family, slot) {
-                    push_callees(row, pending);
+                    pending.extend_from_slice(&row.callees);
                 }
             })
         };
@@ -979,9 +991,18 @@ impl<'m> ModuleAnalyses<'m> {
         kind: DescriptorSlotKind,
         family: &'f DescriptorRowFamily,
         slot: usize,
-    ) -> &'f RowResult {
-        family.by_slot[slot]
-            .get_or_init(|| self.adapt(kind, slot, &[], GenericCallInputs::default(), None))
+    ) -> &'f SharedRowResult {
+        family.by_slot[slot].get_or_init(|| {
+            let machine = self.adapt(kind, slot, &[], GenericCallInputs::default(), None)?;
+            let mut callees = Vec::new();
+            push_callees(&machine, &mut callees);
+            callees.sort_unstable();
+            callees.dedup();
+            Ok(SharedRow {
+                machine,
+                callees: callees.into_boxed_slice(),
+            })
+        })
     }
 
     fn dynamic_slots(&self) -> &[usize] {
@@ -1099,7 +1120,7 @@ impl<'m> ModuleAnalyses<'m> {
             }
             for &slot in &batch_slots {
                 if let Ok(row) = self.shared_row(kind, family, slot) {
-                    push_callees(row, &mut frontier);
+                    frontier.extend_from_slice(&row.callees);
                 }
             }
         }
