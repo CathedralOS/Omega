@@ -385,3 +385,32 @@ fn a_store_through_the_selected_reference_clears_the_matching_cell() {
     let blocked = safe.replace("true -> @a, false -> @b", "true -> @b, false -> @a");
     expect_unproved_progress_at(&blocked, "await_clear");
 }
+
+#[test]
+fn nested_reference_choices_keep_each_path_to_the_written_word() {
+    let safe = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input:u32) terminates? {{
+            let mutable a:Cell;
+            let mutable b:Cell;
+            let mutable c:Cell;
+            a.word.store(1,Publish); b.word.store(1,Publish); c.word.store(1,Publish);
+            let left:bool=input<2;
+            let inner:bool=input==0;
+            let selected:@Cell=match left {{
+                true -> match inner {{true -> @a, false -> @b}},
+                false -> @c,
+            }};
+            selected.word.store(0,Publish);
+            match left {{
+                true -> match inner {{true -> await_clear(@a), false -> await_clear(@b)}},
+                false -> await_clear(@c),
+            }};
+        }}"
+    );
+    for input in [0, 1, 2] {
+        super::execute_with_input(&safe, input);
+    }
+    let blocked = safe.replace("true -> @a, false -> @b", "true -> @b, false -> @a");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}

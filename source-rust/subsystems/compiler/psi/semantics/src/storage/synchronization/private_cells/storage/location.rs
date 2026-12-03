@@ -2,7 +2,7 @@
 //! borrow preserves the selection. Another choice over the same homes can
 //! independently select a different one.
 
-use super::Assumption;
+use super::conditions::{BranchConditions, Witness};
 use semantic_vocabulary::PlaceId;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -24,45 +24,16 @@ impl Allocation {
     }
 }
 
-#[derive(Clone)]
-struct Home {
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Home {
     allocation: Allocation,
     path: Vec<Segment>,
-    when: Vec<Assumption>,
-    skipped: Vec<Assumption>,
-}
-
-impl Home {
-    /// The old word survives when the write selects another home. A guard
-    /// that distinguishes those paths holds for all candidates except one,
-    /// so it must appear on at least one of the first two candidates.
-    fn record_skipped_guards(homes: &mut [Self]) {
-        let [first, second, ..] = homes else { return };
-        let mut guards = first.when.clone();
-        guards.extend(
-            second
-                .when
-                .iter()
-                .filter(|guard| !first.when.contains(guard)),
-        );
-        for guard in guards {
-            let mut missing = homes
-                .iter()
-                .enumerate()
-                .filter(|(_, home)| !home.when.contains(&guard));
-            if let Some((index, _)) = missing.next()
-                && missing.next().is_none()
-            {
-                homes[index].skipped.push(guard);
-            }
-        }
-    }
 }
 
 #[derive(Clone)]
 enum Root {
     Allocation(Allocation),
-    Choice(Rc<[Home]>),
+    Choice(Rc<[Witness<Home>]>),
 }
 
 impl PartialEq for Root {
@@ -156,67 +127,79 @@ impl Location {
 
     pub(super) fn each_candidate(
         &self,
-        mut visit: impl FnMut(Allocation, &[Segment], Option<(&[Assumption], &[Assumption])>),
+        mut visit: impl FnMut(Allocation, &[Segment], Option<(BranchConditions, BranchConditions)>),
     ) {
         match &self.root {
             Root::Allocation(n) => visit(*n, &self.path, None),
             Root::Choice(homes) => {
-                for home in homes.iter() {
+                let mut start = 0;
+                for group in homes.chunk_by(|a, b| a.value == b.value) {
+                    let end = start + group.len();
+                    let paths = Some((
+                        BranchConditions::Targets(&homes[..start], &homes[end..]),
+                        BranchConditions::Targets(group, &[]),
+                    ));
+                    let home = &group[0].value;
                     if self.path.is_empty() {
-                        visit(
-                            home.allocation,
-                            &home.path,
-                            Some((&home.skipped, &home.when)),
-                        );
+                        visit(home.allocation, &home.path, paths);
                     } else {
                         let mut path = home.path.clone();
                         path.extend_from_slice(&self.path);
-                        visit(home.allocation, &path, Some((&home.skipped, &home.when)));
+                        visit(home.allocation, &path, paths);
                     }
+                    start = end;
                 }
             }
         }
     }
 
     pub(in super::super) fn join(&mut self, other: &Self) {
-        self.join_on(other, &[], &[]);
+        self.join_on(other, BranchConditions::ANY, BranchConditions::ANY);
     }
 
-    pub(super) fn join_on(&mut self, other: &Self, left: &[Assumption], right: &[Assumption]) {
+    pub(super) fn join_on(
+        &mut self,
+        other: &Self,
+        left: BranchConditions,
+        right: BranchConditions,
+    ) {
         if self == other {
             return;
         }
         let mut candidates = Vec::new();
         for (selection, arm, other_arm) in [(&*self, left, right), (other, right, left)] {
             selection.each_candidate(|allocation, path, paths| {
-                let mut when = paths.map_or_else(Vec::new, |(_, selected)| selected.to_vec());
-                for guard in arm {
-                    if !other_arm.contains(guard) && !when.contains(guard) {
-                        when.push(*guard);
-                    }
-                }
-                candidates.push(Home {
-                    allocation,
-                    path: path.to_vec(),
-                    when,
-                    skipped: Vec::new(),
+                let selected = paths.map_or(BranchConditions::ANY, |(_, selected)| selected);
+                selected.visit(|prior| {
+                    arm.visit(|edge| {
+                        let mut when = prior.to_vec();
+                        for guard in edge {
+                            if !other_arm.requires(guard) && !when.contains(guard) {
+                                when.push(*guard);
+                            }
+                        }
+                        Witness::include(
+                            &mut candidates,
+                            Home {
+                                allocation,
+                                path: path.to_vec(),
+                            },
+                            when,
+                        );
+                    })
                 });
             });
         }
         self.indices.clear();
-        candidates.sort_unstable_by(|a, b| (a.allocation, &a.path).cmp(&(b.allocation, &b.path)));
-        candidates.dedup_by(|next, kept| {
-            if next.allocation != kept.allocation || next.path != kept.path {
-                return false;
-            }
-            kept.when.retain(|guard| next.when.contains(guard));
-            true
-        });
-        if let [only] = candidates.as_slice() {
-            self.root = Root::Allocation(only.allocation);
-            self.path = only.path.clone();
+        candidates.sort_unstable_by(|left, right| left.value.cmp(&right.value));
+        if let Some(first) = candidates.first()
+            && candidates
+                .last()
+                .is_some_and(|last| first.value == last.value)
+        {
+            self.root = Root::Allocation(first.value.allocation);
+            self.path = first.value.path.clone();
         } else {
-            Home::record_skipped_guards(&mut candidates);
             self.root = Root::Choice(candidates.into());
             self.path.clear();
         }
