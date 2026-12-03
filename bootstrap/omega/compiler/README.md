@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,397,976 bytes with SHA-256
-`de057c036b969e7e2795bbaa1e3f59a9a22241917727345126815aad0ac797b5`.
+The manifest materializes 1,398,922 bytes with SHA-256
+`0cba14b4a993c5f641c7f4298c21daaa25ddad25450abfbc3c9c5e56e9684fb2`.
 The manifest itself is 3,249 bytes, SHA-256
-`08ae516b56fa29e7a14cfea7b7f457d59ec046ec14114f05932f555ed104880b`;
+`76e694c0f7e924f07ea561647aaa5092389f4e0af5c7550263bfd5b805deeb7f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -512,7 +512,7 @@ checked field offset. Whole-record stores copy exactly one element while the
 loan covers the parent array. Explicit shared or mutable removal of the array
 shell's `Trapping` domain preserves element types
 and closes its empty restoration debt. Reads use shared views and writes use
-mutable views; other reference attenuation remains unsupported. A bare fixed array of supported plain integers or Booleans
+mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. A bare fixed array of supported plain integers or Booleans
 without an initializer uses zero-initialized storage and the same
 checked selectors and element stride as a record field.
 

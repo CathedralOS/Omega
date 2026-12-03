@@ -6231,6 +6231,28 @@ machine OmegaScalarCompiler::same_reference_type(@mutable self, source: @[u8], l
     }
 }
 
+// A call or transfer can lend a mutable incoming record or array to a shared
+// parameter. Signature equality stays exact. Compare the checked referents so
+// different records, array element types and array counts cannot cross here.
+machine OmegaScalarCompiler::can_forward_reference(@mutable self, source: @[u8], actual: i32, expected: i32) -> i32 {
+    transition self.same_reference_type(source, actual, expected) {
+        1 -> return 1
+        _ -> access()
+    }
+    machine access() {
+        transition (actual / 100000 == 5) && (expected / 100000 == 4) {
+            true -> referents(omega_reference_target(actual), omega_reference_target(expected))
+            _ -> return 0
+        }
+    }
+    machine referents(incoming: i32, outgoing: i32) {
+        transition (incoming >= 0) && (outgoing >= 0) {
+            true -> return self.matches_array_or_value(source, incoming, outgoing)
+            _ -> return 0
+        }
+    }
+}
+
 machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
     let row: i32 = kind % 100000;
     transition (kind >= 200000) && (kind < 400000) {
@@ -8233,7 +8255,7 @@ machine OmegaScalarCompiler::reference_signature(@mutable self, source: @[u8], o
         }
     }
     machine parameter(entry: i32, offset: i32, incoming: i32) {
-        transition self.same_reference_type(source, incoming, kind) {
+        transition self.can_forward_reference(source, incoming, kind) {
             true -> return 1
             _ -> original(entry, offset + 1)
         }
@@ -8288,7 +8310,7 @@ machine OmegaScalarCompiler::check_forward_reference(
         }
     }
     machine type(slot: i32, at: i32) {
-        transition self.same_reference_type(source, self.parameter_types[slot], expected) {
+        transition self.can_forward_reference(source, self.parameter_types[slot], expected) {
             true -> place(slot)
             _ -> mismatch(self.parameter_types[slot], at)
         }
