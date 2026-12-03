@@ -379,6 +379,14 @@ machine can complete normally and which crash routes it publishes;
 edges and invocations. [canonical.rs](src/canonical.rs) holds the one route to
 Terminal Psi's canonical form for every proposition the crate builds.
 
+A generic machine's universal check can prove the entry conditions of a
+private nested helper from all calls to it. A helper whose static parameters
+all come from that machine keeps its own template contract for specialization.
+When every form of the owner checks the helper with its complete set of
+callers, those forms also discharge the helper's body. A use as a callable,
+an explicit entry requirement, or a helper missing from an owner's form keeps
+the independent body check.
+
 Find declaration and provider rows under [`declare/`](src/declare), and
 callable headers and formation checks under [`callables/`](src/callables).
 [`components/`](src/components) owns the call graph and ranking propagation.

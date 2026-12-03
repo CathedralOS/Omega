@@ -277,6 +277,7 @@ struct ReadClosure<'source> {
     arrivals: Vec<terminal_check_tables::Checked<crate::CallableArrivalWitness>>,
     source: crate::SourceCorrespondence,
     forms: Vec<GenericForms>,
+    template_contracts: crate::declare::TemplateCommitments,
     rows: Vec<WitnessRow<'source>>,
     callback_witnesses: Vec<crate::CallbackWitness>,
     specializations: arena::IdTable<semantic_vocabulary::MachineId, Option<SymbolHandle>>,
@@ -319,6 +320,7 @@ impl<'source> PreparedClosure<'source> {
             arrivals,
             mut source,
             forms,
+            template_contracts,
             mut rows,
             callback_witnesses,
             specializations,
@@ -337,7 +339,7 @@ impl<'source> PreparedClosure<'source> {
                     prepare_witnesses(
                         typed,
                         &mut rows,
-                        &forms,
+                        &template_contracts,
                         &callee_summaries,
                         &captures,
                         *purpose,
@@ -352,7 +354,7 @@ impl<'source> PreparedClosure<'source> {
                 prepare_witnesses(
                     typed,
                     &mut rows,
-                    &forms,
+                    &template_contracts,
                     &callee_summaries,
                     &captures,
                     *purpose,
@@ -371,7 +373,7 @@ impl<'source> PreparedClosure<'source> {
             )
             .and_then(|mut prepared| {
                 crate::declare::close_specializations(
-                    &forms,
+                    &template_contracts,
                     std::mem::take(&mut prepared.prepared_applications),
                     &mut prepared.program,
                 )
@@ -593,7 +595,7 @@ pub(crate) fn prepare_closure<'source>(
     }
     // Template proof forms retain both the checked source context and the
     // actual publication mode of the invocation using their captures.
-    let (mut forms, form_summaries) = if let Ok(closure_ref) = &closure {
+    let (mut forms, form_summaries, template_contracts) = if let Ok(closure_ref) = &closure {
         let mut resolve_selections = || {
             for (selection, selected) in closure_ref.selections.iter().enumerate() {
                 if selected_failure.is_some() {
@@ -727,14 +729,18 @@ pub(crate) fn prepare_closure<'source>(
         }
     }
     closure = closure.and_then(|mut elaboration| {
-        crate::declare::close_specializations(&forms, prepared_applications, &mut elaboration)
-            .map_err(|(owner, reason)| {
-                crate::refuse(
-                    owner,
-                    terminal_check_tables::Construct::Machine,
-                    crate::Unserved::Declaration(reason),
-                )
-            })?;
+        crate::declare::close_specializations(
+            &template_contracts,
+            prepared_applications,
+            &mut elaboration,
+        )
+        .map_err(|(owner, reason)| {
+            crate::refuse(
+                owner,
+                terminal_check_tables::Construct::Machine,
+                crate::Unserved::Declaration(reason),
+            )
+        })?;
         // Proof scope retains the completed callable headers for later
         // admission. Capture commitments are part of those headers.
         crate::publication::finalize_source(
@@ -762,6 +768,7 @@ pub(crate) fn prepare_closure<'source>(
             arrivals,
             source,
             forms,
+            template_contracts,
             rows,
             callback_witnesses,
             specializations,
@@ -777,7 +784,7 @@ pub(crate) fn prepare_closure<'source>(
 fn prepare_witnesses<'source>(
     typed: &'source TypedTrees,
     rows: &mut Vec<WitnessRow<'source>>,
-    forms: &[GenericForms],
+    template_contracts: &crate::declare::TemplateCommitments,
     callee_summaries: &crate::CalleeSummaries,
     captures: &crate::SharedReading,
     purpose: source_provenance::DependencyScope,
@@ -817,9 +824,9 @@ fn prepare_witnesses<'source>(
                 prepared
                     .program
                     .generic_templates
-                    .retain(|template| !forms.iter().any(|form| form.template == *template));
+                    .retain(|template| !template_contracts.contains_key(template));
                 crate::declare::close_specializations(
-                    forms,
+                    template_contracts,
                     std::mem::take(&mut prepared.prepared_applications),
                     &mut prepared.program,
                 )
@@ -1117,13 +1124,18 @@ fn prepare_generic_forms(
     captures: &crate::SharedReading,
     publication: terminal_codec::TerminalPublication,
     source: &mut crate::SourceCorrespondence,
-) -> (Vec<GenericForms>, crate::CalleeSummaries) {
+) -> (
+    Vec<GenericForms>,
+    crate::CalleeSummaries,
+    crate::declare::TemplateCommitments,
+) {
     struct PreparedGeneric<'source> {
         template: SymbolHandle,
         name: String,
         forms: terminal_check_tables::Checked<Vec<crate::publication::PreparedProgram<'source>>>,
         applies: Option<Vec<usize>>,
     }
+    let mut bases = crate::declare::TemplateCommitments::default();
     let mut prepared = Vec::new();
     let mut next = 0;
     while next < templates.len() {
@@ -1155,6 +1167,18 @@ fn prepare_generic_forms(
                     .map(prepare_one)
                     .collect()
             };
+        // Every specialization needs the exact contract of its template,
+        // including a helper whose body is checked inside its lexical owner.
+        for (template, _, result) in &wave_results {
+            let commitment = match result {
+                Ok(forms) => crate::declare::template_commitment_for(
+                    *template,
+                    forms.iter().map(|form| &form.program),
+                ),
+                Err(_) => Ok(None),
+            };
+            bases.insert(*template, commitment);
+        }
         // An inherited helper is checked at its actual arrivals in the
         // universal form of its lexical owner. Rooting it again with arbitrary
         // runtime arguments would discard precisely the private entry facts
@@ -1174,7 +1198,8 @@ fn prepare_generic_forms(
                     let Some(&helper) = first.program.machines.get(*id) else {
                         continue;
                     };
-                    if typed.symbols.get(helper).parent == *owner
+                    if matches!(bases.get(&helper), Some(Ok(Some(_))))
+                        && typed.symbols.get(helper).parent == *owner
                         && typed.machine_by_symbol(helper).is_some_and(|machine| {
                             !machine.type_parameters.is_empty()
                                 && machine.lifetime_parameters.is_empty()
@@ -1233,8 +1258,6 @@ fn prepare_generic_forms(
         }
         next = wave_end;
     }
-    // Borrow the source forms' actual headers once. Closing applications adds
-    // their receipts; it does not change the template's public contract hash.
     let mut summaries = crate::CalleeSummaries::default();
     for generic in &prepared {
         if let Ok(forms) = &generic.forms {
@@ -1243,25 +1266,12 @@ fn prepare_generic_forms(
             }
         }
     }
-    let bases: crate::declare::TemplateCommitments = prepared
-        .iter()
-        .map(|generic| {
-            let commitment = match &generic.forms {
-                Ok(forms) => crate::declare::template_commitment_for(
-                    generic.template,
-                    forms.iter().map(|form| &form.program),
-                ),
-                Err(_) => Ok(None),
-            };
-            (generic.template, commitment)
-        })
-        .collect();
     let finalize_one = |generic: PreparedGeneric<'_>| {
         let forms = generic.forms.and_then(|forms| {
             let forms = forms
                 .into_iter()
                 .map(|mut prepared| {
-                    crate::declare::close_specializations_with_bases(
+                    crate::declare::close_specializations(
                         &bases,
                         std::mem::take(&mut prepared.prepared_applications),
                         &mut prepared.program,
@@ -1329,5 +1339,5 @@ fn prepare_generic_forms(
             }
         })
         .collect();
-    (forms, summaries)
+    (forms, summaries, bases)
 }
