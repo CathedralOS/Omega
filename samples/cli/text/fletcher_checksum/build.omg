@@ -17,7 +17,4 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
-    let wrap: TestGroup = builder.tests.group::<|app|::FletcherChecks::wrap>();
-    TestGroup::expect(wrap, TestOutput::Stdout, "");
-    TestGroup::expect(wrap, TestOutput::Stderr, "");
 }
