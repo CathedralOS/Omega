@@ -35,7 +35,7 @@ use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/driver/driver.omg as native;
 use cli.omg as cli;
 use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/filesystem_authority.omg as fsauth;
@@ -4495,11 +4495,7 @@ reaches |fsauth|::FilesystemContentRead
         match mode == STREAM_MODE_BUILD && !stats.out_overflowed && out.len > 0 {
             true -> {
                 stats.total_code_bytes = out.len;
-                let is_x64: bool = target == |cli|::TGT_LINUX_X86_64 || target == |cli|::TGT_WINDOWS_X86_64;
-                let _p: bool = match is_x64 {
-                    true -> |emit|::patch_call_fixups(out),
-                    _ -> |a64|::patch_arm64_fixups(out)
-                };
+                let _p: bool = |native|::patch_calls(target, out);
             },
             _ -> {}
         };
@@ -5178,14 +5174,7 @@ reaches |fsauth|::FilesystemContentRead
             },
             _ -> {}
         };
-        let emitted: bool = match target {
-            1 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out),
-            4 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out),
-            2 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out),
-            3 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out),
-            5 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_WIN_ARM64, out),
-            _ -> false
-        };
+        let emitted: bool = |native|::emit_body(target, prog, ir, cs, out);
         transition emitted {
             true -> {
                 match stats.pass4_machines < 1000000000 {

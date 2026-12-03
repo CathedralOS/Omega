@@ -35,7 +35,7 @@ use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_source_to_psi}/driver/driver.omg as driver;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as a64;
+use {compiler_psi_to_native}/driver/driver.omg as native;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
 use {omega}/language/core/filesystem_authority.omg as fsauth;
@@ -743,7 +743,7 @@ public machine cli_build_loaded_prog_emit_opt(
     ) -> u64 terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, efid, ens, enl, target, disable_opt, ts, prog, mt, did, main_id, ir, cs, out),
-            _ -> finish_patch(target, main_id, out)
+            _ -> |native|::finish_program(target, main_id, out)
         }
     }
     machine step(
@@ -769,29 +769,8 @@ public machine cli_build_loaded_prog_emit_opt(
     machine emit_for_target(src: @[u8], target: u8, disable_opt: bool, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool
     requires did < 512 terminates? {
         transition |driver|::optimize_body(src, prog, mt, did, ts, ir, cs, disable_opt) {
-            true -> dispatch_arch(target, prog, ir, cs, out),
+            true -> |native|::emit_body(target, prog, ir, cs, out),
             _ -> false
-        }
-    }
-    machine dispatch_arch(target: u8, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        transition target {
-            1 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out),
-            4 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out),
-            2 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out),
-            3 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out),
-            5 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_WIN_ARM64, out),
-            _ -> false
-        }
-    }
-    machine finish_patch(target: u8, main_id: u64, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
-        let is_x64: bool = target == TGT_LINUX_X86_64 || target == TGT_WINDOWS_X86_64;
-        let ok: bool = main_id > 0 && match is_x64 {
-            true -> |emit|::patch_call_fixups(out),
-            _ -> |a64|::patch_arm64_fixups(out)
-        };
-        transition ok {
-            true -> main_id,
-            _ -> 0
         }
     }
 }
@@ -897,7 +876,7 @@ public machine cli_build_emit_code(
     machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, target, ts, prog, mt, did, main_id, ir, cs, out),
-            _ -> finish_patch(target, main_id, out)
+            _ -> |native|::finish_program(target, main_id, out)
         }
     }
     machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64
@@ -918,29 +897,8 @@ public machine cli_build_emit_code(
     requires did < 512 terminates? {
         let lowered: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs);
         transition lowered {
-            true -> dispatch_arch(target, prog, ir, cs, out),
+            true -> |native|::emit_body(target, prog, ir, cs, out),
             _ -> false
-        }
-    }
-    machine dispatch_arch(target: u8, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        transition target {
-            1 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out),
-            4 -> |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out),
-            2 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_AAPCS64, out),
-            3 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out),
-            5 -> |a64|::emit_arm64_append(prog, ir, cs, |a64|::ABI_WIN_ARM64, out),
-            _ -> false
-        }
-    }
-    machine finish_patch(target: u8, main_id: u64, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
-        let is_x64: bool = target == TGT_LINUX_X86_64 || target == TGT_WINDOWS_X86_64;
-        let ok: bool = main_id > 0 && match is_x64 {
-            true -> |emit|::patch_call_fixups(out),
-            _ -> |a64|::patch_arm64_fixups(out)
-        };
-        transition ok {
-            true -> main_id,
-            _ -> 0
         }
     }
 }
