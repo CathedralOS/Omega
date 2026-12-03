@@ -40,6 +40,14 @@ machine Main::checked_counter(@mutable self, index: i32) -> Counter {
     return self.counter;
 }
 
+// The view parameter follows the receiver's live backing through a state.
+machine Main::replace_and_read(@mutable self, bytes: @[u8], index: i32) -> i32 {
+    let previous: i32 = bytes[index];
+    self.bytes[index] = previous + 1;
+    transition true { true -> observe(bytes) }
+    machine observe(incoming: @[u8]) { return bytes[index] + incoming[index]; }
+}
+
 machine Main::main(@mutable self) {
     let index: i32 = self.console.read_byte();
     let stress: i32 = self.console.read_byte();
@@ -56,6 +64,7 @@ machine Main::main(@mutable self) {
     let snapshot: Counter = self.counter;
     self.counter.left = 5;
     assert snapshot.left == 4;
+    assert self.replace_and_read(self.bytes.as_slice, 2) == 2;
     self.bytes[2] = 7;
     let returned: [u8; 8] = self.counter.copied_bytes(self.bytes);
     returned[2] = 10;
