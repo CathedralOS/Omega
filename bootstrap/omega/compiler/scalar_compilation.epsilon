@@ -38,9 +38,7 @@ data OmegaCheckedValueKind {
     case NullarySumComparison;
     case MatchExpr;
     case IoIntrinsic;
-    case BitwiseU64;
-    case ShiftU64;
-    case U64NarrowU8;
+    case WordOperation;
 }
 
 // Each call or terminal transfer has one resolved target. Its incoming list
@@ -364,10 +362,7 @@ data OmegaScalarCompiler {
     emission_resource: i32;
     allow_recursion: i32;
     emit_current_state: i32;
-    rt_bitand_label: i32;
-    rt_bitor_label: i32;
-    rt_shl_label: i32;
-    rt_shr_label: i32;
+    word_helper_labels: [i32; 4];
     // Checked top-level scalar constants survive per-file syntax resets.
     // const_states: 0 unvisited, 1 evaluating (cycle detection), 2 evaluated.
     const_states: [i32; 4096];
@@ -2219,7 +2214,7 @@ machine OmegaScalarCompiler::check_value(
         transition (expected == 64) &&
             (self.check_value(source, owner, state_index, before, row.left, 64) == 1) &&
             (self.check_value(source, owner, state_index, before, row.right, 64) == 1) {
-            true -> retain(OmegaCheckedValueKind::BitwiseU64, expression)
+            true -> retain(OmegaCheckedValueKind::WordOperation, expression)
             _ -> constant()
         }
     }
@@ -2227,8 +2222,14 @@ machine OmegaScalarCompiler::check_value(
         transition (expected == 64) &&
             (self.check_value(source, owner, state_index, before, row.left, 64) == 1) &&
             (self.check_value(source, owner, state_index, before, row.right, 64) == 1) {
-            true -> retain(OmegaCheckedValueKind::ShiftU64, expression)
+            true -> checked_shift(row)
             _ -> constant()
+        }
+    }
+    machine checked_shift(row: OmegaBinaryExpressionSyntax) {
+        transition self.prove_exact_shift(source, state_index, before, row) {
+            1 -> retain(OmegaCheckedValueKind::WordOperation, expression)
+            _ -> unsupported(row.operator_start)
         }
     }
     machine bit_operands(row: OmegaBinaryExpressionSyntax) {
@@ -2767,8 +2768,15 @@ machine OmegaScalarCompiler::check_value(
     }
     machine u64_byte_operand(row: OmegaCastExpressionSyntax) {
         transition self.check_value(source, owner, state_index, before, row.value, 64) {
-            1 -> retain(OmegaCheckedValueKind::U64NarrowU8, row.value)
+            1 -> exact_byte(row)
             _ -> return 0
+        }
+    }
+    machine exact_byte(row: OmegaCastExpressionSyntax) {
+        transition (self.wide_bits(row.value) <= 8) ||
+            (self.prove_ceiling(source, state_index, before, row.value, 255) == 1) {
+            true -> retain(OmegaCheckedValueKind::RepresentationCast, row.value)
+            _ -> unsupported(row.start)
         }
     }
     machine byte_operand(row: OmegaCastExpressionSyntax) {
@@ -3354,9 +3362,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
             self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::MatchExpr -> return self.emit_match_expr(expression)
         OmegaCheckedValueKind::IoIntrinsic -> return self.emit_io_intrinsic(self.value_payloads[expression])
-        OmegaCheckedValueKind::BitwiseU64 -> return self.emit_bitwise_u64(expression)
-        OmegaCheckedValueKind::ShiftU64 -> return self.emit_shift_u64(expression)
-        OmegaCheckedValueKind::U64NarrowU8 -> return self.emit_u64_narrow_u8(self.value_payloads[expression])
+        OmegaCheckedValueKind::WordOperation -> return self.emit_word_operation(expression)
         _ -> return self.tape.fail_internal(expression)
     }
     machine member(field: i32) {
@@ -4214,10 +4220,10 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.call_edge_count = 0;
     self.allow_recursion = 0;
     self.emit_current_state = 0;
-    self.rt_bitand_label = -1;
-    self.rt_bitor_label = -1;
-    self.rt_shl_label = -1;
-    self.rt_shr_label = -1;
+    self.word_helper_labels[0] = -1;
+    self.word_helper_labels[1] = -1;
+    self.word_helper_labels[2] = -1;
+    self.word_helper_labels[3] = -1;
     self.state_invocation_count = 0;
     self.reach_member_count = 0;
     self.loan_count = 0;
@@ -5793,17 +5799,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine emit_adapter_recursive() {
-        self.rt_bitand_label = self.tape.new_label();
-        self.rt_bitor_label = self.tape.new_label();
-        self.rt_shl_label = self.tape.new_label();
-        self.rt_shr_label = self.tape.new_label();
-        transition (self.rt_bitand_label >= 0) && (self.rt_bitor_label >= 0) &&
-            (self.rt_shl_label >= 0) && (self.rt_shr_label >= 0) &&
-            (self.tape.emit_imm(200, 1610874880, 0) == 1) &&
-            (self.tape.emit_jump_label(19,
-                self.machine_labels[self.selected_machine]) == 1) &&
-            (self.tape.emit_r(0, 0) == 1) &&
-            (self.emit_rt_bitwise_helpers() == 1) {
+        transition (self.tape.emit_imm(200, 1610874880, 0) == 1) &&
+            (self.tape.emit_jump_label(19, self.machine_labels[self.selected_machine]) == 1) &&
+            (self.tape.emit_r(0, 0) == 1) {
             true -> adapter_ready()
             _ -> emission_failure()
         }
@@ -6098,7 +6096,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine finalize() {
-        transition self.tape.finalize() {
+        transition (self.emit_word_helpers() == 1) && (self.tape.finalize() == 1) {
             1 -> complete()
             _ -> emission_failure()
         }
@@ -9705,180 +9703,6 @@ machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, packed: i32) -> i3
             (self.tape.emit_rr(3, 0, 1) == 1) &&
             (self.tape.emit_rr(8, 0, 0) == 1);
     }
-}
-
-machine OmegaScalarCompiler::emit_bitwise_u64(@mutable self, expression: i32) -> i32 {
-    let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
-    transition self.emit_word_operands(expression, row) {
-        1 -> op(row.operator)
-        _ -> return 0
-    }
-    machine op(kind: OmegaBinaryOperatorKind) {
-        transition kind {
-            OmegaBinaryOperatorKind::BitwiseAnd -> return self.tape.emit_jump_label(19, self.rt_bitand_label)
-            OmegaBinaryOperatorKind::BitwiseOr -> return self.tape.emit_jump_label(19, self.rt_bitor_label)
-            _ -> return 0
-        }
-    }
-}
-
-machine OmegaScalarCompiler::emit_shift_u64(@mutable self, expression: i32) -> i32 {
-    let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
-    transition self.emit_word_operands(expression, row) {
-        1 -> op(row.operator)
-        _ -> return 0
-    }
-    machine op(kind: OmegaBinaryOperatorKind) {
-        transition kind {
-            OmegaBinaryOperatorKind::ShiftLeft -> return self.tape.emit_jump_label(19, self.rt_shl_label)
-            OmegaBinaryOperatorKind::ShiftRight -> return self.tape.emit_jump_label(19, self.rt_shr_label)
-            _ -> return 0
-        }
-    }
-}
-
-machine OmegaScalarCompiler::emit_u64_narrow_u8(@mutable self, value: i32) -> i32 {
-    return (self.emit_value(value) == 1) &&
-        (self.tape.emit_imm(2, 255, 0) == 1) &&
-        (self.tape.emit_jump_label(19, self.rt_bitand_label) == 1);
-}
-
-machine OmegaScalarCompiler::emit_rt_bitwise_helpers(@mutable self) -> i32 {
-    return (self.emit_rt_bitop(self.rt_bitand_label, 0) == 1) &&
-        (self.emit_rt_bitop(self.rt_bitor_label, 1) == 1) &&
-        (self.emit_rt_shl(self.rt_shl_label) == 1) &&
-        (self.emit_rt_shr(self.rt_shr_label) == 1);
-}
-
-machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, is_or: i32) -> i32 {
-    let lp: i32 = self.tape.new_label();
-    let setb: i32 = self.tape.new_label();
-    let skip: i32 = self.tape.new_label();
-    let aneg: i32 = self.tape.new_label();
-    let adn: i32 = self.tape.new_label();
-    let bneg: i32 = self.tape.new_label();
-    let bdn: i32 = self.tape.new_label();
-    let dn: i32 = self.tape.new_label();
-    transition (lp >= 0) && (setb >= 0) && (skip >= 0) && (aneg >= 0) && (adn >= 0) &&
-        (bneg >= 0) && (bdn >= 0) && (dn >= 0) &&
-        (self.tape.define_label(entry) == 1) &&
-        (self.tape.emit_rr(2, 210, 0) == 1) &&
-        (self.tape.emit_rr(2, 211, 2) == 1) &&
-        (self.tape.emit_imm(212, 0, 0) == 1) &&
-        (self.tape.emit_imm(213, 1, 0) == 1) &&
-        (self.tape.emit_imm(214, 64, 0) == 1) &&
-        (self.tape.emit_imm(215, 2, 0) == 1) &&
-        (self.tape.emit_imm(216, 1, 0) == 1) &&
-        (self.tape.emit_imm(218, 0, -2147483648) == 1) &&
-        (self.tape.emit_imm(219, 0, 1073741824) == 1) &&
-        (self.tape.emit_imm(220, 0, 0) == 1) &&
-        (self.tape.define_label(lp) == 1) &&
-        (self.tape.emit_rx_label(13, 214, dn) == 1) {
-        true -> check_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
-        _ -> return 0
-    }
-    machine check_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
-        transition is_or {
-            1 -> or_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
-            _ -> and_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
-        }
-    }
-    machine and_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
-        transition (self.tape.emit_rr(2, 217, 210) == 1) &&
-            (self.tape.emit_rr(7, 217, 215) == 1) &&
-            (self.tape.emit_rx_label(13, 217, skip) == 1) &&
-            (self.tape.emit_rr(2, 217, 211) == 1) &&
-            (self.tape.emit_rr(7, 217, 215) == 1) &&
-            (self.tape.emit_rx_label(13, 217, skip) == 1) &&
-            (self.tape.define_label(setb) == 1) &&
-            (self.tape.emit_rr(3, 212, 213) == 1) {
-            true -> shift_operands(lp, skip, aneg, adn, bneg, bdn, dn)
-            _ -> return 0
-        }
-    }
-    machine or_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
-        transition (self.tape.emit_rr(2, 217, 210) == 1) &&
-            (self.tape.emit_rr(7, 217, 215) == 1) &&
-            (self.tape.emit_rx_label(14, 217, setb) == 1) &&
-            (self.tape.emit_rr(2, 217, 211) == 1) &&
-            (self.tape.emit_rr(7, 217, 215) == 1) &&
-            (self.tape.emit_rx_label(13, 217, skip) == 1) &&
-            (self.tape.define_label(setb) == 1) &&
-            (self.tape.emit_rr(3, 212, 213) == 1) {
-            true -> shift_operands(lp, skip, aneg, adn, bneg, bdn, dn)
-            _ -> return 0
-        }
-    }
-    machine shift_operands(lp: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
-        return (self.tape.define_label(skip) == 1) &&
-            (self.tape.emit_rrx_label(15, 210, 220, aneg) == 1) &&
-            (self.tape.emit_rr(6, 210, 215) == 1) &&
-            (self.tape.emit_jump_label(12, adn) == 1) &&
-            (self.tape.define_label(aneg) == 1) &&
-            (self.tape.emit_rr(3, 210, 218) == 1) &&
-            (self.tape.emit_rr(6, 210, 215) == 1) &&
-            (self.tape.emit_rr(3, 210, 219) == 1) &&
-            (self.tape.define_label(adn) == 1) &&
-            (self.tape.emit_rrx_label(15, 211, 220, bneg) == 1) &&
-            (self.tape.emit_rr(6, 211, 215) == 1) &&
-            (self.tape.emit_jump_label(12, bdn) == 1) &&
-            (self.tape.define_label(bneg) == 1) &&
-            (self.tape.emit_rr(3, 211, 218) == 1) &&
-            (self.tape.emit_rr(6, 211, 215) == 1) &&
-            (self.tape.emit_rr(3, 211, 219) == 1) &&
-            (self.tape.define_label(bdn) == 1) &&
-            (self.tape.emit_rr(3, 213, 213) == 1) &&
-            (self.tape.emit_rr(4, 214, 216) == 1) &&
-            (self.tape.emit_jump_label(12, lp) == 1) &&
-            (self.tape.define_label(dn) == 1) &&
-            (self.tape.emit_rr(2, 0, 212) == 1) &&
-            (self.tape.emit_ret() == 1);
-    }
-}
-
-machine OmegaScalarCompiler::emit_rt_shl(@mutable self, entry: i32) -> i32 {
-    let lp: i32 = self.tape.new_label();
-    let dn: i32 = self.tape.new_label();
-    return (lp >= 0) && (dn >= 0) &&
-        (self.tape.define_label(entry) == 1) &&
-        (self.tape.emit_rr(2, 214, 2) == 1) &&
-        (self.tape.emit_imm(216, 1, 0) == 1) &&
-        (self.tape.define_label(lp) == 1) &&
-        (self.tape.emit_rx_label(13, 214, dn) == 1) &&
-        (self.tape.emit_rr(3, 0, 0) == 1) &&
-        (self.tape.emit_rr(4, 214, 216) == 1) &&
-        (self.tape.emit_jump_label(12, lp) == 1) &&
-        (self.tape.define_label(dn) == 1) &&
-        (self.tape.emit_ret() == 1);
-}
-
-machine OmegaScalarCompiler::emit_rt_shr(@mutable self, entry: i32) -> i32 {
-    let lp: i32 = self.tape.new_label();
-    let neg: i32 = self.tape.new_label();
-    let nxt: i32 = self.tape.new_label();
-    let dn: i32 = self.tape.new_label();
-    return (lp >= 0) && (neg >= 0) && (nxt >= 0) && (dn >= 0) &&
-        (self.tape.define_label(entry) == 1) &&
-        (self.tape.emit_rr(2, 214, 2) == 1) &&
-        (self.tape.emit_imm(215, 2, 0) == 1) &&
-        (self.tape.emit_imm(216, 1, 0) == 1) &&
-        (self.tape.emit_imm(218, 0, -2147483648) == 1) &&
-        (self.tape.emit_imm(219, 0, 1073741824) == 1) &&
-        (self.tape.emit_imm(220, 0, 0) == 1) &&
-        (self.tape.define_label(lp) == 1) &&
-        (self.tape.emit_rx_label(13, 214, dn) == 1) &&
-        (self.tape.emit_rrx_label(15, 0, 220, neg) == 1) &&
-        (self.tape.emit_rr(6, 0, 215) == 1) &&
-        (self.tape.emit_jump_label(12, nxt) == 1) &&
-        (self.tape.define_label(neg) == 1) &&
-        (self.tape.emit_rr(3, 0, 218) == 1) &&
-        (self.tape.emit_rr(6, 0, 215) == 1) &&
-        (self.tape.emit_rr(3, 0, 219) == 1) &&
-        (self.tape.define_label(nxt) == 1) &&
-        (self.tape.emit_rr(4, 214, 216) == 1) &&
-        (self.tape.emit_jump_label(12, lp) == 1) &&
-        (self.tape.define_label(dn) == 1) &&
-        (self.tape.emit_ret() == 1);
 }
 
 machine OmegaScalarCompiler::resolve_const_path(

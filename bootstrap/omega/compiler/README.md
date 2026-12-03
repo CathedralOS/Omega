@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,394,769 bytes with SHA-256
-`42d1a99665683584c5cf9a28298c9b97d096bfdd7064cb4fbc2b9deaa88ad8af`.
+The manifest materializes 1,396,596 bytes with SHA-256
+`bb901bd06e3877d1cac7cddb1ce4d1d2634b09fdee91cc9631de88baecb69ad4`.
 The manifest itself is 3,249 bytes, SHA-256
-`e2c9708b7db4b6d0c56f031643992297d31071cac246e608ca4140650554eb55`;
+`646183d858375a21e94a6fdb945ecd90a7660499ddce0661b7208784c59feada`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -414,7 +414,11 @@ anonymous landing within the supported literal range, and exact widening
 between these carriers. On `u32` or `u64`, `value as T +Trapping` checks
 the carrier conversion and then the destination domain, evaluating the
 operand once. A value already qualified by Trapping must first remove it.
-Narrowing and unsupported domain establishment remain coverage refusals.
+A plain `u64 as u8` keeps the original value if its checked bit width or a
+current bound proves it is at most 255. Word masks participate in width
+reasoning. Exact shifts require a count below 64 and left shifts also require
+a representable result. Alpha word helpers are emitted when referenced.
+Remaining unsupported conversions and domain establishment produce coverage refusals.
 
 This closed slice projects the primitive operators and the fixed core policy
 comparison and arithmetic families specified by [numeric values](../../../wiki/spec/language/numeric_values.md#policy-domains);
