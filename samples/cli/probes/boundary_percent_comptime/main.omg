@@ -9,7 +9,7 @@ public boundary trait Math {
 
 public MathProvider satisfies Math {
     machine remainder(left: u64 in Operand, right: u64 in Operand) -> u64 {
-        transition { _ -> (left | right) }
+        transition { _ -> ((left as - Operand) | (right as - Operand)) }
     }
 }
 

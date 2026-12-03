@@ -13,7 +13,7 @@
 // the domain is the observable difference, not the operands.
 // Compile-checked only: no standard-library dependency.
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-machine arithmetic_domains() {
+machine arithmetic_domains() crashes? Trap {
     let a: i8 in |numeric_policy|::Saturating = 100i8 as + |numeric_policy|::Saturating;
     let b: i8 in |numeric_policy|::Saturating = 100i8 as + |numeric_policy|::Saturating;
     let clamped: i8 in |numeric_policy|::Saturating = a + b;
