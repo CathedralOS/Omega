@@ -112,12 +112,29 @@ impl Assumption {
         values: &BranchFacts<ValueId, ScalarFact>,
         predicates: &BranchFacts<ValueId, Self>,
     ) -> Option<Self> {
-        if let OperationKind::BooleanNot { operand } = kind {
-            return predicates
-                .get(operand)
+        let boolean_test = |id| {
+            predicates
+                .get(id)
                 .copied()
-                .or_else(|| Self::boolean(*values.get(operand)?))
-                .map(|test| test.selected(false));
+                .or_else(|| Self::boolean(*values.get(id)?))
+        };
+        match kind {
+            OperationKind::BooleanNot { operand } => {
+                return boolean_test(operand).map(|test| test.selected(false));
+            }
+            OperationKind::BooleanEqual { left, right } => {
+                // A boolean match compares its subject with the arm literal.
+                // The result still tests the predicate that produced the subject.
+                for (subject, literal) in [(left, right), (right, left)] {
+                    if let Some(ScalarFact::Literal(Scalar::Boolean(expected))) =
+                        values.get(literal)
+                        && let Some(test) = boolean_test(subject)
+                    {
+                        return Some(test.selected(*expected));
+                    }
+                }
+            }
+            _ => {}
         }
         let (left, right, order, positive) = Comparison::operands(kind)?;
         Some(Self {

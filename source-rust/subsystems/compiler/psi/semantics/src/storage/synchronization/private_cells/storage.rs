@@ -304,7 +304,7 @@ impl Storage {
         if location.tracks_selection() {
             for (home, stored) in self.selected.iter() {
                 if let Some(path) = home.suffix(location) {
-                    return stored.read(path);
+                    return stored.read(path).under(&self.conditions);
                 }
             }
         }
@@ -327,7 +327,7 @@ impl Storage {
                 }
             }
         }
-        value
+        value.under(&self.conditions)
     }
 
     /// A caller can account for an unknown incoming value. It cannot
