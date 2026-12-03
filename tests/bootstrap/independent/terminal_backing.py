@@ -26,6 +26,24 @@ PROGRAMS = (
             transition again {true->loop_read(x,false),_->x.value}
         }
     }""", 42),
+    ("consumed-before-reentry", CELL + """machine run(round:u8,prior:u8)->u8 terminates? {
+        let mutable current:Cell;
+        current.value=match round==0 {true->13,_->29};
+        transition {_->consume(@current,round,prior)}
+        machine consume(held:@Cell,round:u8,prior:u8)->u8 terminates? {
+            transition round==0 {true->run(1,held.value),_->match prior==13 && held.value==29 {true->42,_->7}}
+        }
+    }
+    machine main()->u8 terminates? {run(0,0)}""", 42),
+    ("forwards-a-different-input", """machine run(buffer:@mutable [u8;2],round:u8)->u8 terminates? {
+        let mutable local:[u8;2]; local[0]=round;
+        transition {_->consume(@local,buffer,round)}
+        machine consume(held:@[u8;2],buffer:@mutable [u8;2],round:u8)->u8 terminates? {
+            buffer[0]=held[0];
+            transition round==7 {true->run(buffer,42),_->buffer[0]}
+        }
+    }
+    machine main()->u8 terminates? {let mutable buffer:[u8;2];run(@mutable buffer,7)}""", 42),
 )
 REFUSALS = (
     ("reenters-lending-state", CELL + """machine run(x:@Cell,again:bool)->u8 terminates? {
@@ -33,10 +51,24 @@ REFUSALS = (
         transition again {true->run(@local,false),_->x.value}
     }
     machine main()->u8 terminates? {let local:Cell; run(@local,true)}""", 2),
-    ("cycle-through-sibling", CELL + """machine main()->u8 terminates? {
-        let local:Cell; transition {_ -> next(@local)}
-        machine next(x:@Cell)->u8 terminates? {transition {_ -> main()}}
-    }""", 2),
+    ("cycle-forwards-loan", CELL + """machine run(old:@Cell,again:bool)->u8 terminates? {
+        let local:Cell;
+        transition again {true->next(@local),_->old.value}
+        machine next(held:@Cell)->u8 terminates? {transition {_ -> run(held,false)}}
+    }
+    machine main()->u8 terminates? {let initial:Cell;run(@initial,true)}""", 2),
+    ("second-loan-survives", CELL + """machine run(old:@Cell,again:bool)->u8 terminates? {
+        let local:Cell;
+        transition again {true->next(@local,@local),_->old.value}
+        machine next(first:@Cell,second:@Cell)->u8 terminates? {transition {_ -> run(second,false)}}
+    }
+    machine main()->u8 terminates? {let initial:Cell;run(@initial,true)}""", 2),
+    ("projected-loan-survives", CELL + """data Pair [copy] {field:Cell;}
+    machine run(prev:@Cell,again:bool)->u8 terminates? {
+        let local:Pair;transition again {true->handoff(@local),_->prev.value}
+        machine handoff(held:@Pair)->u8 terminates? {transition {_->run(@held.field,false)}}
+    }
+    machine main()->u8 terminates? {let initial:Cell;run(@initial,true)}""", 2),
     ("mutable-borrow-of-immutable-local", CELL + """machine main()->u8 {
         let local:Cell; transition {_ -> update(@mutable local)}
         machine update(held:@mutable Cell)->u8 {held.value=7; held.value}
