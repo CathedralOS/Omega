@@ -23,7 +23,7 @@ impl<'a> Storage<'a> {
         let mut weakened = false;
         loop {
             let row = &self.log[row_index];
-            if matches!(row.stored, Stored::MayChange { .. }) {
+            if matches!(row.stored, Stored::MayChange(_)) {
                 let prior = self.reaching_backing_supply(
                     references,
                     tables,
@@ -197,7 +197,7 @@ impl<'a> Storage<'a> {
                 } else if !matches!(
                     row.stored,
                     Stored::Vacated
-                        | Stored::MayChange { .. }
+                        | Stored::MayChange(_)
                         | Stored::ViewPayload
                         | Stored::UnknownPayloadWrite { .. }
                 ) {
@@ -294,9 +294,7 @@ impl<'a> Storage<'a> {
             };
             let reached = match (&row.stored, asked) {
                 (
-                    Stored::MayChange { .. }
-                    | Stored::ViewPayload
-                    | Stored::UnknownPayloadWrite { .. },
+                    Stored::MayChange(_) | Stored::ViewPayload | Stored::UnknownPayloadWrite { .. },
                     _,
                 ) => Reached::Unknown,
                 (Stored::Vacated, Asked::Contents(_)) => Reached::Unestablished,

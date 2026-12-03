@@ -482,18 +482,18 @@ pub(super) fn resolve_effect<'a>(
         super::super::StorageEffect::CallWrite {
             place,
             backing,
-            may_upgrade,
+            access,
         } => {
             let region = match storage.provider_referent(references, &place, at, concerns)? {
                 Some((_, access)) => LoanRegion::Provider(access),
                 None => LoanRegion::Storage(backing),
             };
-            if may_upgrade {
-                // The callee may suspend the lent view for its own exclusive
-                // reborrow. Independent caller loans must still be compatible.
-                return Ok((place, region, Touch::CallUpgrade));
-            }
-            (place, region)
+            let touch = match access {
+                super::super::CallWriteAccess::Ordinary => touch,
+                super::super::CallWriteAccess::BorrowUpgrade => Touch::CallUpgrade,
+                super::super::CallWriteAccess::SharedAtomic => Touch::AtomicChange,
+            };
+            return Ok((place, region, touch));
         }
         super::super::StorageEffect::Payload(place) => {
             let backing = storage.borrow_backing(

@@ -545,7 +545,7 @@ impl<'a> Storage<'a> {
                                 if !matches!(
                                     row.stored,
                                     Stored::Vacated
-                                        | Stored::MayChange { .. }
+                                        | Stored::MayChange(_)
                                         | Stored::ViewPayload
                                         | Stored::UnknownPayloadWrite { .. }
                                 ) && self.row_covers_window_at(

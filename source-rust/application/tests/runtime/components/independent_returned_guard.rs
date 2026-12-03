@@ -107,7 +107,12 @@ machine main() reaches |cells|::Loan terminates? {
 }
 "#;
 
-fn with_cell_provider(provider: &str, consumer: &str, check: impl FnOnce(&std::path::Path)) {
+fn with_cell_provider(
+    provider: &str,
+    consumer: &str,
+    target: &str,
+    check: impl FnOnce(&std::path::Path),
+) {
     let build =
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
             "../../tests/fixtures/synchronization/run/independent_wait/application/build.omg",
@@ -115,7 +120,8 @@ fn with_cell_provider(provider: &str, consumer: &str, check: impl FnOnce(&std::p
         .unwrap()
         .replace("{signals}", "{cells}")
         .replace("::Wait,", "::Loan,")
-        .replace("::ObservedWait>", "::CellLoans>");
+        .replace("::ObservedWait>", "::CellLoans>")
+        .replace("linux_x86_64", target);
     let scratch = project::stage(
         "independent-returned-cell",
         &[
@@ -136,6 +142,7 @@ fn forwarding_cell_provider() -> String {
 
 #[test]
 fn returned_cell_and_its_input_share_the_same_lock_state() {
+    let target = target::TargetProfile::host().target_name();
     let forwarded = forwarding_cell_provider();
     let retake_returned = LOCK_USER.replace("acquire(@first);", "acquire(borrowed.cell);");
     let release_returned = LOCK_USER
@@ -190,16 +197,10 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
         ("missing release", SOURCE, missing_release.as_str(), true),
         ("provider sets held", already_held.as_str(), LOCK_USER, true),
     ] {
-        with_cell_provider(provider, consumer, |app| {
+        with_cell_provider(provider, consumer, target, |app| {
             let (built, report) = project::status(&project::omega(
                 app,
-                &[
-                    "--target",
-                    "linux_x86_64",
-                    "--build-dir",
-                    "out",
-                    "build.omg",
-                ],
+                &["--target", target, "--build-dir", "out", "build.omg"],
             ));
             assert_eq!(built, !stuck, "{name}: {report}");
             if stuck {
@@ -207,6 +208,9 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
                     report.contains("synchronization deadlock"),
                     "{name}: {report}"
                 );
+            } else {
+                let executable = format!("omega-program{}", std::env::consts::EXE_SUFFIX);
+                project::assert_native_returns(&app.join("out").join(executable), name);
             }
         });
     }
@@ -215,7 +219,7 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
 #[test]
 fn psi_runs_the_worker_using_the_returned_cell() {
     for provider in [SOURCE, forwarding_cell_provider().as_str()] {
-        with_cell_provider(provider, LOCK_USER, |app| {
+        with_cell_provider(provider, LOCK_USER, "linux_x86_64", |app| {
             let (ran, report) = project::status(&project::omega(
                 app,
                 &[

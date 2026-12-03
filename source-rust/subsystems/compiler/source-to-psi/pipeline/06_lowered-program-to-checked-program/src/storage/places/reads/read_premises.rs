@@ -1388,7 +1388,7 @@ impl<'a> Storage<'a> {
                         },
                     ])))
                 }
-                Stored::MayChange { .. } | Stored::Established => {
+                Stored::MayChange(_) | Stored::Established => {
                     Ok(Some(Proposition::Conjunction(vec![
                         Proposition::LessOrEqual(zero_term, int_term.clone()),
                         Proposition::LessOrEqual(int_term, one_term),

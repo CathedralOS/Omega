@@ -55,15 +55,19 @@ use super::{Backing, Lineage, Shape, Storage, StorageAddresses, index};
 use crate::refusal;
 use terminal_check_tables::RefusalReason;
 
+/// A possible mutation preserves the requirement that its storage was already initialized.
+pub(super) enum MutationSource {
+    NativeAddress(terminal_semantics::descriptor_lifetimes::DescriptorPosition),
+    BorrowUpgrade,
+    SharedAtomic,
+}
+
 /// What one store put into its place.
 pub(super) enum Stored {
     /// The exact region transferred its value to another owner.
     Vacated,
-    /// An unsafe call may have mutated an existing value. Its previous
-    /// initialization is required independently of the call.
-    MayChange {
-        exposed_at: Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>,
-    },
+    /// The call may change an existing value without initializing it.
+    MayChange(MutationSource),
     /// Exactly this scalar value.
     Value(ValueId),
     /// An erased scalar field term recorded in `MachineTables::erased_field_terms`.
@@ -946,10 +950,8 @@ impl<'a> Storage<'a> {
                 if produced.is_some() {
                     rows.push((fresh()?, Stored::Established));
                 }
-                // An exclusive loan lets the callee store anything beneath
-                // the lent place; a shared one lets it store nothing.
-                // loans.md: "Borrowed arguments continue to denote the
-                // original storage".
+                // Preserve how the callee can change each input. An atomic event
+                // through a shared input remains compatible with other shared loans.
                 if let Some(regions) = terminal_semantics::borrowed_storage::call_write_regions(
                     self.module,
                     self.lowered,
@@ -957,15 +959,18 @@ impl<'a> Storage<'a> {
                 )
                 .map_err(|detail| self.foreign(concerns, &detail))?
                 {
-                    for region in regions {
+                    let (upgrade, raw_write) = self.native_write_ceiling(operation, concerns)?;
+                    for write in regions {
+                        let region = write.region;
                         let root = region.root.ok_or_else(|| {
                             self.foreign(concerns, "a known call write region has no root")
                         })?;
                         let path = region.written_storage_path();
                         let stored = match region.projection.captured_at {
-                            Some(at) => Stored::MayChange {
-                                exposed_at: Some(at),
-                            },
+                            Some(at) => Stored::MayChange(MutationSource::NativeAddress(at)),
+                            None if write.shared_atomic && !upgrade && !raw_write => {
+                                Stored::MayChange(MutationSource::SharedAtomic)
+                            }
                             None => Stored::Established,
                         };
                         rows.push((self.stored_at(root, &path, concerns)?, stored));
@@ -993,9 +998,7 @@ impl<'a> Storage<'a> {
                         for (at, source) in origin.observed_sources() {
                             rows.push((
                                 self.argument(source, concerns)?,
-                                Stored::MayChange {
-                                    exposed_at: Some(at),
-                                },
+                                Stored::MayChange(MutationSource::NativeAddress(at)),
                             ));
                         }
                     }
@@ -1034,7 +1037,7 @@ impl<'a> Storage<'a> {
                         StructuralAccess::SharedBorrow if upgrade => {
                             rows.push((
                                 self.argument(argument, concerns)?,
-                                Stored::MayChange { exposed_at: None },
+                                Stored::MayChange(MutationSource::BorrowUpgrade),
                             ));
                         }
                         StructuralAccess::Owned | StructuralAccess::SharedBorrow => {}

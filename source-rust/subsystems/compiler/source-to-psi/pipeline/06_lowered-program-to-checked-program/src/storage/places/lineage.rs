@@ -29,6 +29,12 @@ impl StorageAddresses for Lineage {
     }
 }
 
+pub(in crate::storage::places) enum CallWriteAccess {
+    Ordinary,
+    BorrowUpgrade,
+    SharedAtomic,
+}
+
 /// Descriptor storage and the payload it permits access to are different
 /// places. Initializing or replacing a descriptor does not write payload bytes.
 pub(in crate::storage::places) enum StorageEffect {
@@ -36,7 +42,7 @@ pub(in crate::storage::places) enum StorageEffect {
     CallWrite {
         place: Lineage,
         backing: Backing,
-        may_upgrade: bool,
+        access: CallWriteAccess,
     },
     NativeWrite(Lineage, Backing),
     Storage(Lineage),

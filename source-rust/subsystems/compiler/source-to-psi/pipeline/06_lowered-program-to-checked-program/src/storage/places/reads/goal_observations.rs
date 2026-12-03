@@ -210,7 +210,7 @@ impl Held<'_, '_> {
                                 return Ok(alternatives);
                             }
                         }
-                        Stored::MayChange { .. } | Stored::Established => {
+                        Stored::MayChange(_) | Stored::Established => {
                             alternatives.push(zero_term);
                             alternatives.push(one_term);
                             alternatives.sort();
