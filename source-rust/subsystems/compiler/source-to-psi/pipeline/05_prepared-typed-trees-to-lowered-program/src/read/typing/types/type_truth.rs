@@ -20,7 +20,7 @@ impl Program<'_> {
     /// generics.md,
     /// "Static type equality": "`==` between type expressions states exact
     /// normalized type equality".
-    fn closed_type_equation(
+    pub(in crate::read) fn closed_type_equation(
         &self,
         scope: Scope<'_>,
         left: TypeReferenceHandle,
