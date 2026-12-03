@@ -315,34 +315,47 @@ pub fn substitute_callback_ensures(
             path: &[CanonicalStructuralPathSegment],
             scalar_type: ScalarType,
         ) -> Result<ScalarTerm, Self::Error> {
-            let actual = self.identity_input(&semantic_vocabulary::StructuralCaseSubject::new(
-                root,
-                path.to_vec(),
-            ))?;
-            let root = actual.root();
-            let path = actual.path().to_vec();
-            Ok(match scalar_type {
-                ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
-                    version,
-                    root,
-                    path,
-                    scalar_type,
-                },
-                ScalarType::Boolean => ScalarTerm::BooleanField {
-                    version,
-                    root,
-                    path,
-                },
-                ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
-                    version,
-                    root,
-                    path,
-                    format,
-                },
-                ScalarType::Callable(_) => {
-                    return Err("callback relation cannot observe a callable field");
-                }
-            })
+            let supplied = self
+                .places
+                .get(root.get().saturating_sub(1) as usize)
+                .ok_or("callback result relation structural subject out of range")?;
+            if let Some(fixed) = supplied.static_subject() {
+                let root = fixed.root();
+                let path = [fixed.path(), path].concat();
+                return Ok(match scalar_type {
+                    ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
+                        version,
+                        root,
+                        path,
+                        scalar_type,
+                    },
+                    ScalarType::Boolean => ScalarTerm::BooleanField {
+                        version,
+                        root,
+                        path,
+                    },
+                    ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
+                        version,
+                        root,
+                        path,
+                        format,
+                    },
+                    ScalarType::Callable(_) => {
+                        return Err("callback relation cannot observe a callable field");
+                    }
+                });
+            }
+            if version != ContentPlaceVersion::Current
+                || matches!(scalar_type, ScalarType::Callable(_))
+            {
+                return Err("indexed callback field requires a current scalar observation");
+            }
+            let path = path
+                .iter()
+                .copied()
+                .map(ScalarReadProjection::from)
+                .collect::<Vec<_>>();
+            self.structural_read(root, &path, scalar_type)
         }
         fn structural_read(
             &mut self,

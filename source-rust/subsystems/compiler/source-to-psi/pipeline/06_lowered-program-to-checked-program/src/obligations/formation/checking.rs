@@ -17,12 +17,49 @@ use terminal_semantics::substitution::clauses::substitute_clause;
 use super::content_projections;
 use super::scope::{Facts, Root, Scope};
 
+fn borrows_indexed_input(clause: &Proposition) -> bool {
+    let mut pending = Vec::new();
+    let mut first = Some(clause);
+    while let Some(clause) = first.take().or_else(|| pending.pop()) {
+        match clause {
+            Proposition::DeclarationIdentity(identity) => {
+                if identity.values.iter().any(|value| {
+                    matches!(
+                        value.operand,
+                        semantic_vocabulary::ClauseOperand::ProjectedInput(_)
+                    )
+                }) {
+                    return true;
+                }
+            }
+            Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                pending.extend(parts)
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } => {
+                pending.extend([premise.as_ref(), conclusion.as_ref()]);
+            }
+            Proposition::IsMere(inner)
+            | Proposition::Squash(inner)
+            | Proposition::Boxed(inner)
+            | Proposition::Universal { body: inner, .. } => pending.push(inner),
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(super) fn owes(
     clauses: impl IntoIterator<Item = impl std::borrow::Borrow<Proposition>>,
 ) -> bool {
     let mut owes = false;
     for clause in clauses {
         let clause = clause.borrow();
+        if borrows_indexed_input(clause) {
+            return true;
+        }
         clause.visit_scalar_terms(|term| {
             // A total byte observation still owes its exact carrier and path.
             // Every declaration entrance must form it, even under Falsehood.

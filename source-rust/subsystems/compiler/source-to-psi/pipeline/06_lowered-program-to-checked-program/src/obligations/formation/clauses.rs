@@ -38,6 +38,48 @@ impl ClauseBindings for Scope<'_, '_> {
         self.observe(Observation::Input(id), ty)
     }
 
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, BindingError> {
+        use semantic_vocabulary::ScalarReadProjection;
+        let (_, root) = self.root(subject.root)?;
+        let path: Vec<_> = self
+            .subject_prefix
+            .iter()
+            .copied()
+            .map(ScalarReadProjection::from)
+            .chain(subject.path.iter().cloned())
+            .collect();
+        if subject.indices().next().is_some() {
+            let scalar = terminal_semantics::structural_read_scalar_type(
+                self.module.types.structural_types.iter(),
+                root.ty,
+                &path,
+            )
+            .ok_or("indexed contract borrow has no readable scalar endpoint")?;
+            // A borrow must prove the same index bounds as a read. The relation
+            // identifies the selected storage by its path.
+            self.structural_read(subject.root, &subject.path, scalar)?;
+        } else if !path.is_empty() {
+            let fixed = path
+                .iter()
+                .map(ScalarReadProjection::static_segment)
+                .collect::<Option<Vec<_>>>()
+                .ok_or("contract input has no structural path")?;
+            terminal_semantics::canonical_structural_path_tip(
+                self.module.types.structural_types.iter(),
+                root.ty,
+                &fixed,
+            )
+            .ok_or("contract input projection has no declared type")?;
+        }
+        Ok(semantic_vocabulary::ProjectedClauseInput {
+            root: root.place,
+            path,
+        })
+    }
+
     fn field(
         &mut self,
         version: Version,

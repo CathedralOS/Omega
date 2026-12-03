@@ -64,6 +64,17 @@ impl crate::Bindings for AtEntry<'_, '_> {
         self.input_place(root, &[]).map(|place| place.root)
     }
 
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        let root = self.whole_input(subject.root)?;
+        Ok(semantic_vocabulary::ProjectedClauseInput {
+            root,
+            path: subject.path.clone(),
+        })
+    }
+
     /// Entry propositions can name only projections whose scalar sources
     /// belong to this machine. Rejoin them at the same owner as call imports.
     fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Self::Error> {

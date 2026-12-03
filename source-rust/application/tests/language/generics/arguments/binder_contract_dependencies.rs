@@ -1627,3 +1627,23 @@ machine main() reaches none {
         "{report}"
     );
 }
+
+#[test]
+fn an_indexed_callback_requirement_needs_a_bound_for_its_borrow() {
+    let source = r#"public data Reader = machine(value: @u64) -> u64 reaches none;
+public machine verify<const F: Reader>(words: @[u64; 2], which: u64, got: u64)
+requires which < 2u64
+requires F::ensures(@words[which], got)
+reaches none {}
+machine main() reaches none {}
+"#;
+    let (bounded, report) = program::invoke(source, &["--check"]);
+    assert!(bounded.status.success(), "{report}");
+    let unbounded = source.replace("requires which < 2u64\n", "");
+    let (output, report) = program::invoke(&unbounded, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("contract index is not proved within its collection extent"),
+        "{report}"
+    );
+}
