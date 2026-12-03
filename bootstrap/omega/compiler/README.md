@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,416,372 bytes with SHA-256
-`82149daed9b27cc8011b01f61b6a58d98b9fefff3221852efa8fede79256ea42`.
+The manifest materializes 1,415,635 bytes with SHA-256
+`dedd32472df23cc9e9f2fb32f15d4f8a36fbba5dc0f0bc336e7727e07da4efea`.
 The manifest itself is 3,249 bytes, SHA-256
-`2f8aae2360480df496b65687bc11bd50bfe474e8fb3054c2ce4ea299313df59f`;
+`3391777f1004efe03cff31fad12e6c0aff8250e2ba18daaf7651920a25ac9cb1`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -477,21 +477,19 @@ This closed slice projects the primitive operators and the fixed core policy
 comparison and arithmetic families specified by [numeric values](../../../wiki/spec/language/numeric_values.md#policy-domains);
 it does not claim general
 operator-declaration or package/core admission. Imports, custom operators and
-user domains remain unsupported. Core comparisons publish `crashes none`,
-including on Trapping operands. Evaluating either operand can still call a
-machine that publishes `Trap` or perform Trapping arithmetic. The compiler
-propagates those effects through calls and terminal transitions.
-Each nested machine can declare its own unguarded crash ceiling. A disconnected
-helper still satisfies its own contract and contributes no route to its owner.
-An unguarded `crashes Trap` permits that route and publishes it to callers.
-Private checked bodies infer an omitted ceiling. Public bodies with an omitted
-ceiling and bodies declaring `crashes none` must discharge it. An explicit
-`crash Trap;` terminates the current activation abnormally, using Alpha's
-division-by-zero trap. The compiler checks unused declarations as well as
-the selected entry. A forbidden unconditional first crash in an unconstrained
-entry rejects, including an uncalled nested entry. Possible routes needing a path proof still return Incomplete,
-as do guarded clauses and Abort. Full product effect admission remains open.
-[Effect admission](../../../wiki/spec/language/effects.md)
+user domains remain unsupported. Core comparisons are crash-free, including comparisons on
+Trapping operands. Evaluating an operand can still contribute a crash route.
+
+An omitted crash clause promises crash-free execution at each public, private
+and nested entry. `crashes? Trap` and `crashes? Abort` publish separate
+possible causes. Ordinary calls and terminal transfers propagate those causes
+through the checked graph. An unused helper must meet its own promise.
+A single unconditional `crash Trap;` establishes the stronger `crashes Trap`
+guarantee and executes as an Alpha trap. Guarded routes, execution of Abort,
+and more general proofs of guaranteed crashing remain incomplete.
+[Crash contracts](../../../wiki/spec/language/effects.md#guarded-crashes) ·
+[Executable checks](../../../tests/bootstrap/independent/crash_routes.py)
+
 A bare `blocks` or `blocks true` publishes a possible block on the machine
 that declares it. A public machine with an omitted bound and any machine
 declaring `blocks false` promise that their bodies cannot block. Private
@@ -859,8 +857,7 @@ declarations across a package edge and runs the resulting tape on Alpha.
 A boundary may declare one terminal operation taking an ordinary `i32` and
 returning a fieldless record whose sole default predicate is the literal
 `false`. The checker resolves its result under the boundary's source unit.
-Its requirement publishes the owner's service reach, `crashes none` and
-`terminates`. Both statement and expression calls check the single signed status argument.
+Its requirement publishes the owner's service reach and promises crash-free termination. Both statement and expression calls check the single signed status argument.
 Wrong arity or a mismatched value rejects at the call or argument. Calling
 the uninstalled requirement with a well-typed status returns `Incomplete` at
 its boundary keyword.
@@ -897,7 +894,7 @@ type. [Published no-return](../../../wiki/spec/language/state_contracts.md#publi
 A source-ordered machine-clause ledger retains exact
 non-generic `satisfies Trait::requirement` bindings and nonempty `reaches`
 ceilings over comma- or plus-separated service identifiers. It also retains
-the cause or empty spelling of each unguarded crash clause. A satisfying clause
+the modality and single named cause of each unguarded crash clause. A satisfying clause
 may additionally own the exact `via`, `Binding`, and `CompilerIntrinsic` spans
 for the payload-free closed external binding. That form terminates one bodyless
 external-leaf machine with its canonical empty implicit entry. The ledger also
@@ -1482,7 +1479,7 @@ collision, and cycle checks. Unsupported non-scalar or type-scoped constants
 For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
 `resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,
 `construction/units.epsilon`, and `scalar_compilation.epsilon` now:
-- accept `#7584` default `crashes none` / `terminates` omission on `ProcessExit`
+- accept the crash-free and terminating defaults on `ProcessExit`
   declarations and providers and allow optional `terminates?` on trait/boundary
   requirement headers, `"blocks"` after `requires` expressions, and proper
   nested-state header dispatch (`resume_machine_header()`) after parameterized

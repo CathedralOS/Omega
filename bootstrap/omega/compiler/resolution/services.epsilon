@@ -227,12 +227,12 @@ machine OmegaScalarCompiler::terminal_signature(
 }
 
 // A terminal declaration promises its own reach; non-crashing and termination
-// are defaults and remain accepted when written explicitly. A primitive
+// are defaults. A primitive
 // additionally supplies the exact qualified requirement.
 machine OmegaScalarCompiler::terminal_promises(
     @mutable self, source: @[u8], service: i32, first: i32, count: i32, supplies: i32
 ) -> i32 {
-    transition (count >= 1 + supplies) && (count <= 3 + supplies) {
+    transition (count >= 1 + supplies) && (count <= 2 + supplies) {
         true -> clause(0, 0)
         _ -> return 0
     }
@@ -245,7 +245,6 @@ machine OmegaScalarCompiler::terminal_promises(
     machine kind(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
         transition row.kind {
             OmegaMachineClauseKind::Reaches -> reach(offset, seen, row)
-            OmegaMachineClauseKind::CrashesNone -> unique_bit(offset, seen, 2)
             OmegaMachineClauseKind::EventualTermination -> unique_bit(offset, seen, 4)
             OmegaMachineClauseKind::Satisfies -> requirement(offset, seen, row)
             _ -> return 0
@@ -403,7 +402,6 @@ machine OmegaScalarCompiler::declares_console_service(
             OmegaMachineClauseKind::Reaches -> read_byte_reach(cursor, limit, seen, data_idx, c, c_end, bits, cl)
             OmegaMachineClauseKind::Blocks -> read_byte_clauses(cursor, limit, seen, data_idx, c + 1, c_end, bits | 2)
             OmegaMachineClauseKind::EventualTermination -> read_byte_clauses(cursor, limit, seen, data_idx, c + 1, c_end, bits)
-            OmegaMachineClauseKind::CrashesNone -> read_byte_clauses(cursor, limit, seen, data_idx, c + 1, c_end, bits)
             _ -> return 0
         }
     }
@@ -462,7 +460,6 @@ machine OmegaScalarCompiler::declares_console_service(
         transition cl.kind {
             OmegaMachineClauseKind::Reaches -> write_byte_reach(cursor, limit, seen, byte_read, c, c_end, bits, cl)
             OmegaMachineClauseKind::EventualTermination -> write_byte_clauses(cursor, limit, seen, byte_read, c + 1, c_end, bits)
-            OmegaMachineClauseKind::CrashesNone -> write_byte_clauses(cursor, limit, seen, byte_read, c + 1, c_end, bits)
             _ -> return 0
         }
     }

@@ -12,7 +12,7 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
-    self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes none; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
+    self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
     self.check_declared_domains("domain u8::Raw; public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]); domain u8::Checked requires true,;");
     self.parser.parse_view("domain u8::D(subject);");
     self.check_syntax_refused(12, 13);
@@ -59,7 +59,7 @@ machine Main::main(@mutable self) {
     assert self.parser.expressions[0].payload2 == 0;
 
     self.check_boundary_traits(
-        "public boundary trait Service { machine stop(code:i32)->Never reaches Service crashes none terminates; machine stop()->u8; } boundary trait Other {} machine entry()->u8{42}"
+        "public boundary trait Service { machine stop(code:i32)->Never reaches Service crashes? Abort terminates; machine stop()->u8; } boundary trait Other {} machine entry()->u8{42}"
     );
     self.check_trait_static_parameters("public trait Calling<const Policy: CallingPolicy, const Limit: u64> { machine apply(x: u8); } trait Empty {} trait Separate<const Policy: Other> {}");
     self.check_machine_static_parameters("machine route<const Raw: Backend, const Limit: u64>(count:u32)->u32 {count machine nested<const Raw: Other>(bytes:@[u8])->u8 terminates by bytes -> Slice::Length {42}} machine plain()->u8 {42}");
@@ -1635,7 +1635,7 @@ machine Main::check_boundary_traits(@mutable self, source: @[u8]) {
     }
     machine check_crash() {
         transition self.parser.machine_clauses[1].kind {
-            OmegaMachineClauseKind::CrashesNone -> check_progress()
+            OmegaMachineClauseKind::MayCrash -> check_progress()
             _ -> self.console.exit_process(1)
         }
     }

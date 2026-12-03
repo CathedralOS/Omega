@@ -297,12 +297,12 @@ data OmegaScalarCompiler {
     cast_output_policy: i32;
     cast_policy_error: i32;
     cycles: OmegaInvocationCycles;
-    // A declared crash ceiling admits Trap and publishes it to callers.
-    machine_allows_trap: [i32; 4096];
+    // Blocks uses bit 1 in state_effects. Trap and Abort use bits 2 and 4.
+    state_crash_ceilings: [i32; 16384];
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
     // bound infers. The published envelope is distinct from its call marker.
     block_bounds: [i32; 4096];
-    // The published and inferred state effects use bit 1 for blocking, bit 2 for Trap.
+    // Declared and inferred effects share the blocking, Trap and Abort bits.
     state_effects: [i32; 16384];
     state_incoming: [i32; 16384];
     // 32,768 ordinary calls plus 16,384 transition arms.
@@ -3733,6 +3733,39 @@ machine OmegaScalarCompiler::emit_dynamic_transition(
     }
 }
 
+// Both root and nested signatures publish the same per-state cause mask.
+machine OmegaScalarCompiler::retain_crash_contract(@mutable self, source: @[u8], state: i32, clause: i32) -> i32 {
+    let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
+    let name: OmegaRelativeSpan = self.parser.members[row.first_member];
+    transition self.span_equals(source, name.start, name.end, "Trap") {
+        1 -> modality(2)
+        _ -> modality(4)
+    }
+    machine modality(cause: i32) {
+        transition self.parser.machine_clauses[clause].kind {
+            OmegaMachineClauseKind::MayCrash -> publish(cause)
+            _ -> must(cause, self.parser.machine_states[self.local_state_row(state)])
+        }
+    }
+    // A single unconditional Trap proves there is no normal return. Richer
+    // terminal paths require a path proof before a must-crash promise can escape.
+    machine must(cause: i32, body: OmegaMachineStateSyntax) {
+        transition (cause == 2) && (body.statement_count == 1) {
+            true -> terminal(self.parser.statements[body.first_statement].kind)
+            _ -> unsupported()
+        }
+    }
+    machine terminal(kind: OmegaStatementKind) {
+        transition kind { OmegaStatementKind::CrashTrap -> publish(2) _ -> unsupported() }
+    }
+    machine publish(cause: i32) {
+        self.state_crash_ceilings[state] = self.state_crash_ceilings[state] | cause;
+        self.state_effects[state] = self.state_effects[state] | cause;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, self.parser.machine_clauses[clause].start); return 0; }
+}
+
 // Complete the scalar signature census before any body resolves a call or
 // transfer. Unsupported overload families cannot silently select a row.
 machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owner: i32) -> i32 {
@@ -3754,9 +3787,17 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     }
     machine nested_bound(index: i32, cursor: i32, end: i32) {
         transition self.parser.machine_clauses[cursor].kind {
+            OmegaMachineClauseKind::MayCrash -> nested_crash(index, cursor, end)
+            OmegaMachineClauseKind::MustCrash -> nested_crash(index, cursor, end)
             OmegaMachineClauseKind::Reaches -> nested_reach(index, cursor, end)
             OmegaMachineClauseKind::EventualTermination -> clause(index, cursor + 1, end)
             _ -> unsupported(self.parser.machine_clauses[cursor].start)
+        }
+    }
+    machine nested_crash(index: i32, cursor: i32, end: i32) {
+        transition self.retain_crash_contract(source, index, cursor) {
+            1 -> clause(index, cursor + 1, end)
+            _ -> return 0
         }
     }
     machine nested_reach(index: i32, cursor: i32, end: i32) {
@@ -4160,7 +4201,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.state_incoming[index] = -1;
         self.inferred_index_bound[index] = 0;
         self.invocation_seen[index] = 0;
-        self.state_effects[index] = self.state_crash_bound(index) & 2;
+        self.state_crash_ceilings[index] = 0;
+        self.state_effects[index] = 0;
         transition self.state_block_bound(index) {
             1 -> seed_nested_block(index)
             _ -> reset_state_graph(index + 1)
@@ -4309,68 +4351,52 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition (item.path_member_count == 1) && (item.state_count >= 1) &&
             (item.is_bodyless == 0) &&
             (item.has_target == 0) {
-            true -> machine_clauses(index, item.first_clause, item.first_clause + item.clause_count, 0, 0)
+            true -> machine_clauses(index, item.first_clause, item.first_clause + item.clause_count)
             _ -> incomplete(4, self.diagnostic_offset)
         }
     }
 
-    // Private bodies infer an omitted crash ceiling. Public bodies and
-    // explicit empty ceilings must discharge every propagated Trap route.
-    machine machine_clauses(index: i32, cursor: i32, end: i32, empty: i32, trap: i32) {
+    machine machine_clauses(index: i32, cursor: i32, end: i32) {
         transition cursor < end {
-            true -> crash_ceiling(index, cursor, end, empty, trap)
-            _ -> retain_crash_ceiling(index, empty, trap)
+            true -> machine_clause(index, cursor, end)
+            _ -> machine_signatures(index)
         }
     }
-    machine crash_ceiling(index: i32, cursor: i32, end: i32, empty: i32, trap: i32) {
+    machine machine_clause(index: i32, cursor: i32, end: i32) {
         let clause: OmegaMachineClauseSyntax = self.parser.machine_clauses[cursor];
         transition clause.kind {
-            OmegaMachineClauseKind::Reaches -> reach_ceiling(index, cursor, end, empty, trap)
-            OmegaMachineClauseKind::Blocks -> block_ceiling(index, cursor, end, empty, trap, 1)
-            OmegaMachineClauseKind::BlocksFalse -> block_ceiling(index, cursor, end, empty, trap, 0)
-            OmegaMachineClauseKind::CrashesNone -> merge_crash_ceiling(index, cursor, end, 1, trap)
-            OmegaMachineClauseKind::CrashesTrap -> merge_crash_ceiling(index, cursor, end, empty, 1)
-            OmegaMachineClauseKind::EventualTermination -> machine_clauses(index, cursor + 1, end, empty, trap)
+            OmegaMachineClauseKind::Reaches -> reach_ceiling(index, cursor, end)
+            OmegaMachineClauseKind::Blocks -> block_ceiling(index, cursor, end, 1)
+            OmegaMachineClauseKind::BlocksFalse -> block_ceiling(index, cursor, end, 0)
+            OmegaMachineClauseKind::MayCrash -> declared_crash(index, cursor, end)
+            OmegaMachineClauseKind::MustCrash -> declared_crash(index, cursor, end)
+            OmegaMachineClauseKind::EventualTermination -> machine_clauses(index, cursor + 1, end)
             _ -> incomplete(4, clause.start)
         }
     }
-    machine reach_ceiling(index: i32, cursor: i32, end: i32, empty: i32, trap: i32) {
-        transition self.check_reach_clause(source, self.parser.machine_items[index].first_state, self.parser.machine_items[index].is_public, cursor) {
-            1 -> machine_clauses(index, cursor + 1, end, empty, trap)
+    machine declared_crash(index: i32, cursor: i32, end: i32) {
+        transition self.retain_crash_contract(source, self.parser.machine_items[index].first_state, cursor) {
+            1 -> machine_clauses(index, cursor + 1, end)
             _ -> return
         }
     }
-    machine block_ceiling(index: i32, cursor: i32, end: i32, empty: i32, trap: i32, bound: i32) {
+    machine reach_ceiling(index: i32, cursor: i32, end: i32) {
+        transition self.check_reach_clause(source, self.parser.machine_items[index].first_state, self.parser.machine_items[index].is_public, cursor) {
+            1 -> machine_clauses(index, cursor + 1, end)
+            _ -> return
+        }
+    }
+    machine block_ceiling(index: i32, cursor: i32, end: i32, bound: i32) {
         transition self.block_bounds[index] < 0 {
-            true -> retain_block_ceiling(index, cursor, end, empty, trap, bound)
+            true -> retain_block_ceiling(index, cursor, end, bound)
             _ -> reject(-1, 4, self.parser.machine_clauses[cursor].start)
         }
     }
-    machine retain_block_ceiling(index: i32, cursor: i32, end: i32, empty: i32, trap: i32, bound: i32) {
+    machine retain_block_ceiling(index: i32, cursor: i32, end: i32, bound: i32) {
         self.block_bounds[index] = bound;
         let entry_state: i32 = self.parser.machine_items[index].first_state;
         self.state_effects[entry_state] = self.state_effects[entry_state] | bound;
-        transition true { true -> machine_clauses(index, cursor + 1, end, empty, trap) }
-    }
-    machine merge_crash_ceiling(index: i32, cursor: i32, end: i32, empty: i32, trap: i32) {
-        transition (empty == 1) && (trap == 1) {
-            true -> reject(-1, 4, self.parser.machine_clauses[cursor].start)
-            _ -> machine_clauses(index, cursor + 1, end, empty, trap)
-        }
-    }
-    machine retain_crash_ceiling(index: i32, empty: i32, trap: i32) {
-        // Callers may rely on the declaration across a package edge. Carry its
-        // published route even when this particular body happens to be total.
-        let entry_state: i32 = self.parser.machine_items[index].first_state;
-        self.state_effects[entry_state] = self.state_effects[entry_state] | (trap * 2);
-        transition (trap == 1) || ((empty == 0) && (self.parser.machine_items[index].is_public == 0)) {
-            true -> set_crash_ceiling(index, 1)
-            _ -> set_crash_ceiling(index, 0)
-        }
-    }
-    machine set_crash_ceiling(index: i32, allows: i32) {
-        self.machine_allows_trap[index] = allows;
-        transition true { true -> machine_signatures(index) }
+        transition true { true -> machine_clauses(index, cursor + 1, end) }
     }
 
     // An empty unannotated outer body may have no generated entry row.
@@ -4552,9 +4578,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_crash_route(index: i32, state_index: i32, offset: i32, coordinate: i32) {
         // An unconditional first operation in an unconstrained initial state
         // needs no path analysis. Other possible routes use the call summary.
-        transition ((self.state_crash_bound(state_index) == 1) ||
-            ((state_index == self.parser.machine_items[index].first_state) &&
-             (self.machine_allows_trap[index] == 0))) && (offset == 0) &&
+        transition ((self.state_crash_ceilings[state_index] & 2) == 0) && (offset == 0) &&
             (self.parser.machine_states[self.local_state_row(state_index)].requirement_count == 0) {
             true -> reject(-1, 4, coordinate)
             _ -> retain_trap_terminal(index, state_index)
@@ -5361,6 +5385,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine next_effect(effect: i32) {
         transition effect {
             1 -> seed_effect(2, 0, 0)
+            2 -> seed_effect(4, 0, 0)
             _ -> check_state_bounds(0)
         }
     }
@@ -5384,19 +5409,25 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_state_bounds(index: i32) {
         transition index < self.program_state_count() {
             true -> check_state_bound(index)
-            _ -> check_crash_bounds(0)
+            _ -> check_machine_block_bounds(0)
         }
     }
     machine check_state_bound(index: i32) {
         transition ((self.state_effects[index] & 1) != 0) && (self.state_block_bound(index) == 0) {
             true -> reject(-1, 4, self.state_name_start(index))
-            _ -> check_nested_crash_bound(index)
+            _ -> check_state_crash_ceiling(index)
         }
     }
-    machine check_nested_crash_bound(index: i32) {
-        transition ((self.state_effects[index] & 2) != 0) && (self.state_crash_bound(index) == 1) {
-            true -> incomplete(4, self.state_name_start(index))
+    machine check_state_crash_ceiling(index: i32) {
+        transition (self.state_effects[index] & 6 & self.state_crash_ceilings[index]) != (self.state_effects[index] & 6) {
+            true -> uncovered_route(index, self.parser.machine_items[self.state_owners[index]])
             _ -> check_acknowledgements(index, self.state_incoming[index])
+        }
+    }
+    machine uncovered_route(index: i32, owner: OmegaMachineSyntax) {
+        transition index == owner.first_state {
+            true -> incomplete(4, owner.start)
+            _ -> incomplete(4, self.state_name_start(index))
         }
     }
     machine check_acknowledgements(target: i32, edge: i32) {
@@ -5419,9 +5450,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     // The graph includes nested states and unused declarations. A possible
     // route that would need path-proof discharges remains outside this slice.
-    machine check_crash_bounds(index: i32) {
+    machine check_machine_block_bounds(index: i32) {
         transition index < self.parser.machine_count {
-            true -> check_crash_bound(index)
+            true -> check_block_bound(index)
             _ -> checked_graph()
         }
     }
@@ -5431,20 +5462,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             _ -> labels(0)
         }
     }
-    machine check_crash_bound(index: i32) {
-        transition (self.machine_allows_trap[index] == 0) &&
-            ((self.state_effects[self.parser.machine_items[index].first_state] & 2) != 0) {
-            true -> incomplete(4, self.parser.machine_items[index].start)
-            _ -> check_block_bound(index)
-        }
-    }
-
     machine check_block_bound(index: i32) {
         let bound: i32 = self.block_bounds[index];
         transition ((self.state_effects[self.parser.machine_items[index].first_state] & 1) != 0) && ((bound == 0) ||
             ((bound < 0) && (self.parser.machine_items[index].is_public != 0))) {
             true -> reject(-1, 4, self.parser.machine_items[index].start)
-            _ -> check_crash_bounds(index + 1)
+            _ -> check_machine_block_bounds(index + 1)
         }
     }
 
