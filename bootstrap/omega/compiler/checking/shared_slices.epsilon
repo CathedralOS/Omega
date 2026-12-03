@@ -758,7 +758,8 @@ machine OmegaScalarCompiler::check_slice_read(
         }
     }
     machine proved(proof: i32) {
-        transition (proof == 1) && (self.copy_index_element(source, omega_slice_element(self.view_cell_type(slot))) > 0) {
+        transition ((proof == 1) || (self.slice_term_proves_index(state_index, before, slot, row.index) == 1)) &&
+            (self.copy_index_element(source, omega_slice_element(self.view_cell_type(slot))) > 0) {
             true -> retain()
             _ -> unsupported()
         }
