@@ -11,6 +11,7 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_operation_binders("boundary trait Print { machine first<'a,T,const Count:u64>(bytes:@'a [T;Count]) reaches none; machine second<T>(limit:T) reaches none; }");
     self.check_type_aliases("public data Outer<'a> [copy] = Box<Inner<'a>>; data Byte=u8; data Record { byte:Byte; }");
     self.parser.parse_view("data Outer<'a> { x: [Box<Inner<'a>>; 2]; }");
     self.check_complete();
@@ -1961,12 +1962,12 @@ machine Main::check_process_arguments(@mutable self, source: @[u8]) {
     self.check_complete();
     assert self.parser.boundary_requirement_count == 2;
     let count: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
-    assert count.lifetime_count == 0;
+    assert count.static_parameter_count == 0;
     let argument: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[1];
-    assert argument.lifetime_count == 1;
+    assert argument.static_parameter_count == 1;
     assert argument.parameter_count == 2;
     assert argument.has_return_type == 1;
-    self.check_span(source, self.parser.members[argument.first_lifetime], "a");
+    self.check_span(source, self.parser.static_parameters[argument.first_static_parameter].name, "a");
     self.check_borrow_tag(source, self.parser.machine_parameters[argument.first_parameter].type_reference);
     self.check_borrow_tag(source, argument.return_type);
 }
@@ -2108,5 +2109,26 @@ machine Main::check_type_aliases(@mutable self, source: @[u8]) {
     transition self.parser.roots[0].kind {
         OmegaRootKind::TypeAlias -> return
         _ -> self.console.exit_process(5)
+    }
+}
+
+machine Main::check_operation_binders(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.boundary_requirement_count == 2;
+    let first: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
+    let second: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[1];
+    assert first.first_static_parameter == 0;
+    assert first.static_parameter_count == 3;
+    assert second.first_static_parameter == 3;
+    assert second.static_parameter_count == 1;
+    self.check_type_binder(source, 1, "T");
+    self.check_static_parameter(source, 2, "Count", "u64");
+    self.check_type_binder(source, 3, "T");
+    let lifetime: OmegaStaticParameterSyntax = self.parser.static_parameters[0];
+    self.check_span(source, lifetime.name, "a");
+    transition lifetime.kind {
+        OmegaStaticParameterKind::Lifetime -> return
+        _ -> self.console.exit_process(1)
     }
 }

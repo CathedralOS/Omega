@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,603,780 bytes with SHA-256
-`d4e970ed4f9cfc3b032860319e7b9987a220a85328a3348c115500ef0f995702`.
+The manifest materializes 1,605,931 bytes with SHA-256
+`9138608cd71055ba592022946f34fcaadd04c9af2a1b1d5a91a0683021a8728e`.
 The manifest itself is 3,249 bytes, SHA-256
-`2d6df7620080fa5e20f7214cc6368f6e260684fc794be065728526abf37d9e65`;
+`c6bd67be04a345d3752f101f513af29c564f45506178ff16509d7066bad7c291`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -939,8 +939,9 @@ require a broader return relation. The [machine lifetime
 regression](../../../tests/bootstrap/independent/machine_lifetimes.py)
 checks selection of the second argument, mutation of the other backing, and refusal
 when a body returns the wrong input.
-A boundary requirement binds lifetimes separately for its own parameters and
-result. The Linux `ProcessArguments::argument` signature retains the same
+Each boundary operation owns its ordered type, lifetime and const parameters.
+Machine and operation declarations share the binder parser. A type or const
+parameter cannot stand in for a lifetime in the signature. The Linux `ProcessArguments::argument` signature retains the same
 binder on its borrowed input and returned byte slice. Duplicate or unbound
 names reject. Calling a lifetime-generic host operation still needs a checked
 provider signature.

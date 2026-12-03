@@ -358,6 +358,7 @@ data OmegaTraitSyntax {
 // A typed static parameter owns its declared type. Later checking determines
 // whether that type describes a value, callable, or implementation.
 data OmegaStaticParameterOwner {
+    case BoundaryRequirement;
     case Trait;
     case Machine;
     case Domain;
@@ -404,16 +405,20 @@ data OmegaImplementationSyntax {
     end: i32;
 }
 
+data OmegaLifetimeBinderSource {
+    case DataNames;
+    case StaticParameters;
+}
+
 data OmegaLifetimeListOwner {
     case DataDeclaration;
-    case BoundaryRequirement;
     case TypeApplication;
 }
 
 data OmegaBoundaryRequirementSyntax {
     name: OmegaRelativeSpan;
-    first_lifetime: i32;
-    lifetime_count: i32;
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     first_parameter: i32;
     parameter_count: i32;
     first_predicate: i32;
