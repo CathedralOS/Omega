@@ -4641,8 +4641,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             statement_offset;
         transition self.parser.statements[statement].kind {
             OmegaStatementKind::Discard -> discard_result(index, state_index, statement_offset, self.parser.statements[statement].item_index)
-            OmegaStatementKind::UnitExpression ->
-                unit_expression(index, state_index, statement_offset, self.parser.statements[statement].item_index)
+            OmegaStatementKind::ArmResult -> arm_result(index, state_index, statement_offset, statement)
+            OmegaStatementKind::JoinedResult -> joined_terminal(index, state_index, statement_offset)
             OmegaStatementKind::MatchTest ->
                 check_match_test(index, state_index, statement_offset, self.parser.statements[statement].item_index)
             OmegaStatementKind::MatchOtherwise -> next_statement(index, state_index, statement_offset + 1)
@@ -4683,11 +4683,54 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             _ -> return
         }
     }
-    machine unit_expression(index: i32, state_index: i32, offset: i32, expression: i32) {
-        transition self.check_value(source, index, state_index, offset, expression, 2) {
-            1 -> next_statement(index, state_index, offset + 1)
+    machine arm_result(index: i32, state_index: i32, offset: i32, statement: i32) {
+        let edge: i32 = self.enclosing_match_edges[statement];
+        transition edge > 0 {
+            true -> result_context(index, state_index, offset, statement, edge - 1)
+            _ -> result_context(index, state_index, offset, statement, -1 - edge)
+        }
+    }
+    machine result_context(index: i32, state_index: i32, offset: i32, statement: i32, test: i32) {
+        let expression: i32 = self.parser.statements[statement].item_index;
+        transition self.parser.statements[self.parser.match_ends[test]].kind {
+            OmegaStatementKind::JoinedResult -> checked_arm(index, state_index, offset, expression, self.state_types[state_index], 1)
+            _ -> checked_arm(index, state_index, offset, expression, 2, 0)
+        }
+    }
+    machine checked_arm(index: i32, state_index: i32, offset: i32, expression: i32, expected: i32, terminal: i32) {
+        transition expression >= 0 {
+            true -> explicit_arm(index, state_index, offset, expression, expected, terminal)
+            _ -> unit_arm(index, state_index, offset, expected, terminal)
+        }
+    }
+    machine unit_arm(index: i32, state_index: i32, offset: i32, expected: i32, terminal: i32) {
+        transition expected == 2 {
+            true -> unit_arm_contract(index, state_index, offset, terminal)
+            _ -> reject(-1, 4, self.diagnostic_offset)
+        }
+    }
+    machine unit_arm_contract(index: i32, state_index: i32, offset: i32, terminal: i32) {
+        transition (terminal == 0) || (self.check_result_contract(source, state_index, -1, offset) == 1) {
+            true -> next_statement(index, state_index, offset + 1)
+            _ -> incomplete(4, self.diagnostic_offset)
+        }
+    }
+    machine explicit_arm(index: i32, state_index: i32, offset: i32, expression: i32, expected: i32, terminal: i32) {
+        transition (self.check_value(source, index, state_index, offset, expression, expected) == 1) &&
+            ((terminal == 0) || (self.check_result_contract(source, state_index, expression, offset) == 1)) {
+            true -> next_statement(index, state_index, offset + 1)
             _ -> return
         }
+    }
+    machine joined_terminal(index: i32, state_index: i32, offset: i32) {
+        transition offset + 1 == self.parser.machine_states[self.local_state_row(state_index)].statement_count {
+            true -> retain_joined_terminal(index, state_index)
+            _ -> internal()
+        }
+    }
+    machine retain_joined_terminal(index: i32, state_index: i32) {
+        self.state_terminal_kind[self.local_state_row(state_index)] = 10;
+        transition true { true -> check_states(index, state_index + 1) }
     }
     machine check_match_test(index: i32, state_index: i32, offset: i32, subject: i32) {
         transition self.check_value(source, index, state_index, offset, subject, 1) {
@@ -5028,7 +5071,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine check_postconditions(index: i32, state_index: i32, expression: i32) {
-        transition self.check_result_contract(source, state_index, expression) {
+        transition self.check_result_contract(source, state_index, expression, self.parser.machine_states[self.local_state_row(state_index)].statement_count - 1) {
             1 -> retain_value_terminal(index, state_index, expression)
             _ -> return
         }
@@ -5767,6 +5810,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         statement_offset: i32) {
         transition (statement_offset < self.parser.machine_states[self.local_state_row(state_index)].statement_count) &&
             ((self.state_terminal_kind[self.local_state_row(state_index)] == 6) || (self.state_terminal_kind[self.local_state_row(state_index)] == 8) ||
+            (self.state_terminal_kind[self.local_state_row(state_index)] == 10) ||
             (statement_offset < self.parser.machine_states[self.local_state_row(state_index)].statement_count - 1)) {
             true -> emit_nonterminal(index, state_index, statement_offset)
             _ -> emit_terminal(index, state_index)
@@ -5781,7 +5825,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         let row: OmegaStatementSyntax = self.parser.statements[statement];
         transition row.kind {
             OmegaStatementKind::Discard -> emit_unit_expression(index, state_index, statement_offset, row.item_index)
-            OmegaStatementKind::UnitExpression -> emit_unit_expression(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::ArmResult -> emit_arm_result(index, state_index, statement_offset, row.item_index)
+            OmegaStatementKind::JoinedResult -> emit_match_end(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::MatchTest -> emit_match_test(index, state_index, statement_offset, statement, row.item_index)
             OmegaStatementKind::MatchOtherwise -> emit_match_otherwise(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::MatchEnd -> emit_match_end(index, state_index, statement_offset, row.item_index)
@@ -5797,6 +5842,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
 
+    machine emit_arm_result(index: i32, state_index: i32, offset: i32, expression: i32) {
+        transition expression >= 0 {
+            true -> emit_unit_expression(index, state_index, offset, expression)
+            _ -> emit_statements(index, state_index, offset + 1)
+        }
+    }
     machine emit_unit_expression(index: i32, state_index: i32, offset: i32, expression: i32) {
         transition self.emit_value(expression) {
             1 -> emit_statements(index, state_index, offset + 1)
@@ -5915,9 +5966,22 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             7 -> emit_trap_terminal(index, state_index)
             // A selected process terminal consumes its one signed status.
             9 -> emit_process_terminal(index, state_index)
+            10 -> emit_joined_terminal(index, state_index)
             // The last statement already transferred to its no-return callee.
             8 -> emit_state(index, state_index + 1)
             _ -> internal()
+        }
+    }
+    machine emit_joined_terminal(index: i32, state_index: i32) {
+        transition self.state_types[state_index] {
+            2 -> emit_unit_terminal(index, state_index)
+            _ -> joined_value_return(index, state_index)
+        }
+    }
+    machine joined_value_return(index: i32, state_index: i32) {
+        transition self.tape.emit_ret() {
+            1 -> emit_state(index, state_index + 1)
+            _ -> emission_failure()
         }
     }
     machine emit_process_terminal(index: i32, state_index: i32) {

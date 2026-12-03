@@ -618,10 +618,11 @@ data OmegaStatementKind {
     case LocalData;
     case CrashTrap;
     // Test owns a Boolean expression. Otherwise and End refer to its statement.
-    case UnitExpression;
+    case ArmResult;
     case MatchTest;
     case MatchOtherwise;
     case MatchEnd;
+    case JoinedResult;
     case Discard;
 }
 
@@ -1287,6 +1288,7 @@ data OmegaParser {
     statements: [OmegaStatementSyntax; 16384];
     // The opener of a statement arm records the exclusive end of its local scope.
     arm_scope_ends: [i32; 16384];
+    match_ends: [i32; 16384];
     active_arm_scope: i32;
     call_statements: [OmegaCallStatementSyntax; 16384];
     call_expressions: [OmegaCallExpressionSyntax; 16384];

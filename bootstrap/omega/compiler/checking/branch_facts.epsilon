@@ -96,6 +96,7 @@ machine OmegaScalarCompiler::index_statement_match_edges(@mutable self, body: Om
             OmegaStatementKind::MatchTest -> next(index + 1, index + 1)
             OmegaStatementKind::MatchOtherwise -> next(index + 1, -1 - statement.item_index)
             OmegaStatementKind::MatchEnd -> next(index + 1, self.enclosing_match_edges[statement.item_index])
+            OmegaStatementKind::JoinedResult -> next(index + 1, self.enclosing_match_edges[statement.item_index])
             _ -> next(index + 1, edge)
         }
     }
