@@ -362,6 +362,7 @@ fn spec(
         | Kind::PackedAddF32x4
         | Kind::PackedSubF32x4
         | Kind::PackedMulI32x4
+        | Kind::PackedSubI32x4
         | Kind::PackedMulF32x4
         | Kind::PackedCmpEqU8x16
         | Kind::PackedCmpGtI8x16
@@ -494,6 +495,14 @@ fn spec(
                 Kind::PackedMulI32x4 => (
                     Family::PackedMulI32x4,
                     Insn::Vpmulld {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                ),
+                Kind::PackedSubI32x4 => (
+                    Family::PackedSubI32x4,
+                    Insn::Vpsubd {
                         destination_xmm: 0,
                         left_xmm: 0,
                         right_xmm: 1,
@@ -1215,6 +1224,7 @@ fn spec(
         | Kind::PackedAddF32x4Reg
         | Kind::PackedSubF32x4Reg
         | Kind::PackedMulI32x4Reg
+        | Kind::PackedSubI32x4Reg
         | Kind::PackedMulF32x4Reg
         | Kind::PackedCmpEqU8x16Reg
         | Kind::PackedCmpGtI8x16Reg
@@ -1235,6 +1245,7 @@ fn spec(
                 Kind::PackedAddF32x4Reg => Family::PackedAddF32x4Reg,
                 Kind::PackedSubF32x4Reg => Family::PackedSubF32x4Reg,
                 Kind::PackedMulI32x4Reg => Family::PackedMulI32x4Reg,
+                Kind::PackedSubI32x4Reg => Family::PackedSubI32x4Reg,
 
                 Kind::PackedMulF32x4Reg => Family::PackedMulF32x4Reg,
                 Kind::PackedCmpEqU8x16Reg => Family::PackedCmpEqU8x16Reg,
@@ -1329,6 +1340,11 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedMulI32x4Reg => Insn::Vpmulld {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubI32x4Reg => Insn::Vpsubd {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

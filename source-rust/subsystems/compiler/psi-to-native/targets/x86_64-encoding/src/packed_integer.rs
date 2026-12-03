@@ -319,6 +319,11 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vpsubd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vphaddd {
         destination_xmm: u8,
         left_xmm: u8,
@@ -685,6 +690,11 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xf5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xfa, destination_xmm, left_xmm, right_xmm),
             Self::Vpmulld {
                 destination_xmm,
                 left_xmm,
@@ -1128,6 +1138,14 @@ impl Instruction {
                 ),
                 (2, 1, false, 0x40) => (
                     Self::Vpmulld {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xfa) => (
+                    Self::Vpsubd {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,

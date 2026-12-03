@@ -161,7 +161,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_narrow_i32x4_to_i16x4_saturating: Some(
                 crate::X86_64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING,
             ),
-            packed_sub_i32x4: None,
+            packed_sub_i32x4: Some(crate::X86_64_PACKED_SUB_I32X4),
             packed_pack_i32x4_pair_to_i16x8_saturating: Some(
                 crate::X86_64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING,
             ),
@@ -216,7 +216,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_narrow_i32x4_to_i16x4_saturating_reg: Some(
                 crate::X86_64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING_REG,
             ),
-            packed_sub_i32x4_reg: None,
+            packed_sub_i32x4_reg: Some(crate::X86_64_PACKED_SUB_I32X4_REG),
             packed_pack_i32x4_pair_to_i16x8_saturating_reg: Some(
                 crate::X86_64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING_REG,
             ),
