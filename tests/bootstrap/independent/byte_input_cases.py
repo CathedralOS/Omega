@@ -4,7 +4,7 @@ import struct
 
 
 def byte_input_cases(root):
-    encode = runpy.run_path(str(root / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(root / 'tests/bootstrap/independent/construct.py'))['encode']
     system = (root / 'source/library/system/console.omg').read_bytes()
     start = system.index(b'public data ByteRead')
     declaration = system[start:system.index(b'\n}', start) + 2] + b'\n'

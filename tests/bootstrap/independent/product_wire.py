@@ -121,7 +121,7 @@ def main():
     codec = (ROOT / "source/foundation/wire/codec.omg").read_bytes()
     word_cases = ROOT / "tests/bootstrap/conformance/omega/wire_word.omg"
     caller = b"use {wire}/codec.omg;\n" + word_cases.read_bytes().replace(b"u32_from_le_bytes(", b"|codec|::u32_from_le_bytes(")
-    encode = runpy.run_path(str(ROOT / "source/application/construction/construct.py"))["encode"]
+    encode = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))["encode"]
     packages = [("app", 0), ("wire", 0)]
     units = [(0, caller), (1, codec)]
     linked, _, _, _ = encode(packages, [(0, 1, "wire")], units, 0, b"main", paths=["main.omg", "codec.omg"])

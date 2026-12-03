@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests/bootstrap'))
 from compiled import execute, stamp
-encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
 
 FIRST = '''data Buffer { bytes: [u8; 3]; }
 machine first(part: @[u8]) -> u8 {
