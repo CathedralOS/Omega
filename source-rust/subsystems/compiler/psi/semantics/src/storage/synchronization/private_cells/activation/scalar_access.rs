@@ -1,6 +1,6 @@
 //! Resolve private scalar accesses to the allocation and element they observe. A
 //! byte field, a typed slice, and a direct array projection can select the same home.
-use super::{Bindings, Location, ScalarFact, Storage, Stored, field_location};
+use super::{Bindings, Location, Storage, Stored, field_location};
 use semantic_vocabulary::ValueId;
 use terminal_psi::{Operation, OperationKind, StructuralPathSegment};
 
