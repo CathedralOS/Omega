@@ -265,6 +265,10 @@ name = "data_layout_queries"
 path = "tests/language/layouts/data_layout_queries.rs"
 
 [[test]]
+name = "fixed_layout_bit_placements"
+path = "tests/language/layouts/fixed_layout_bit_placements.rs"
+
+[[test]]
 name = "packed_integer"
 path = "tests/language/layouts/packed_integer.rs"
 

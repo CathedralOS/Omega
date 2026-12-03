@@ -1,13 +1,13 @@
 //! Explicit bit placements keep the declared scalar width across construction,
 //! native execution, and independent reception of the saved layout.
-#[path = "support/declared_exit.rs"]
+#[path = "../../support/declared_exit.rs"]
 mod declared_exit;
 use declared_exit::project;
 use semantic_vocabulary::{AuthoredBitFragments, AuthoredFieldStorage};
 use terminal_codec::{CanonicalTerminalArtifact, ClosedTerminalModule};
 
-const SOURCE: &str = include_str!("fixtures/layouts/run/fragmented_record/main.omg");
-const BUILD: &str = include_str!("fixtures/layouts/run/fragmented_record/build.omg");
+const SOURCE: &str = include_str!("../../fixtures/layouts/run/fragmented_record/main.omg");
+const BUILD: &str = include_str!("../../fixtures/layouts/run/fragmented_record/build.omg");
 
 #[test]
 fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi() {
