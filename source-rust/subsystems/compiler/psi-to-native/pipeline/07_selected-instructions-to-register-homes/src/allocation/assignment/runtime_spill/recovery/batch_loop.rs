@@ -264,6 +264,8 @@ pub(super) fn recover_over(
         std::collections::BTreeMap::new();
     let mut rosters: std::collections::BTreeMap<usize, FunctionRoster> =
         std::collections::BTreeMap::new();
+    let mut dominance = None;
+    let mut round_had_single_failure = pending_pressure.is_empty();
     loop {
         let selected = current.selected();
         let failure_function = match &failure {
@@ -305,7 +307,6 @@ pub(super) fn recover_over(
         let roster: &mut FunctionRoster = rosters.entry(pressured).or_insert_with(|| {
             FunctionRoster::new(pressured, candidates(selected.plan(), pressured))
         });
-        let mut dominance = None;
         let split = admissible_split_indexed(
             domain.as_ref(),
             roster,
@@ -398,6 +399,7 @@ pub(super) fn recover_over(
                             pending_pressure = home_reuse.take_pressure();
                             pending_pressure.reverse();
                             pending_pressure.pop();
+                            round_had_single_failure = pending_pressure.is_empty();
                             continue;
                         }
                         Err(error) => {
@@ -419,6 +421,7 @@ pub(super) fn recover_over(
                     current = initial_rewrite.clone();
                     analysis_source = current.clone();
                     pending_pressure = initial_pending_pressure.clone();
+                    round_had_single_failure = pending_pressure.is_empty();
                     current_facts = initial_facts.clone();
                     batch_indices.clear();
                     rosters.clear();
@@ -442,7 +445,7 @@ pub(super) fn recover_over(
                 Ok(rewrite) => RuntimeSpillStepRewrite::Rematerialization(rewrite),
                 Err(_) => {
                     let mut bounded_already = None;
-                    if allow_shared && pending_pressure.is_empty() {
+                    if allow_shared && pending_pressure.is_empty() && round_had_single_failure {
                         match spill_selected_runtime_value_with_crossing_status(
                             &selected,
                             function,
@@ -584,6 +587,7 @@ pub(super) fn recover_over(
                 pending_pressure = home_reuse.take_pressure();
                 pending_pressure.reverse();
                 pending_pressure.pop();
+                round_had_single_failure = pending_pressure.is_empty();
             }
             Err(error) => return Err(RuntimeSpillAllocationError::Homes(error)),
         }

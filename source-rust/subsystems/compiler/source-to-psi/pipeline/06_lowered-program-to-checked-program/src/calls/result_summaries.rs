@@ -129,8 +129,10 @@ pub(crate) fn infer(
                             .any(|block| InvocationReturnValue::at(&block.terminator).is_some())
                 })
     });
+    let mut dirty = arena::IdSet::new();
     if only_changed {
-        let affected = affected_callers(scope, unreached);
+        let (affected, seeds) = affected_callers_and_seeds(scope, unreached);
+        dirty = seeds;
         machines.retain(|&machine| affected.contains(machine));
     }
     let mut indirect = arena::IdSet::new();
@@ -175,6 +177,12 @@ pub(crate) fn infer(
                 }
             }
             pending = next;
+            if only_changed {
+                wave.retain(|&id| dirty.contains(id));
+                if wave.is_empty() {
+                    continue;
+                }
+            }
             for &id in &wave {
                 visited.insert(id);
             }
@@ -251,15 +259,21 @@ pub(crate) fn infer(
             for (id, beyond, proposals, local_activity) in evaluated {
                 activity.finish_continuation(local_activity);
                 let proposals = proposals?;
-                unreached.set_result(id, beyond);
-                if !proposals.is_empty() {
-                    if !only_changed {
+                let unreached_changed = unreached.set_result(id, beyond);
+                if !proposals.is_empty() || unreached_changed {
+                    if only_changed {
+                        for &caller in scope.callers_of(id) {
+                            dirty.insert(caller);
+                        }
+                    } else {
                         for &caller in scope.callers_of(id) {
                             if visited.contains(caller) {
                                 stale_callers.insert(caller);
                             }
                         }
                     }
+                }
+                if !proposals.is_empty() {
                     publications.extend(proposals);
                 }
             }
@@ -267,7 +281,11 @@ pub(crate) fn infer(
         }
     } else {
         let mut remaining = machines.into_iter().peekable();
-        while remaining.peek().is_some() {
+        while let Some(&first) = remaining.peek() {
+            if only_changed && !dirty.contains(first) {
+                remaining.next();
+                continue;
+            }
             // A descriptor row includes the scalar postconditions of its callees.
             // One immutable revision serves the whole wave, until the next machine
             // can observe a proposed contract via a direct or indirect call.
@@ -281,6 +299,10 @@ pub(crate) fn infer(
             let mut dependent = arena::IdSet::new();
             let mut publications = Vec::new();
             while let Some(&id) = remaining.peek() {
+                if only_changed && !dirty.contains(id) {
+                    remaining.next();
+                    continue;
+                }
                 if !publications.is_empty() && (dependent.contains(id) || indirect.contains(id)) {
                     break;
                 }
@@ -298,15 +320,21 @@ pub(crate) fn infer(
                     &mut beyond,
                     activity,
                 )?;
-                unreached.set_result(id, beyond);
-                if !proposals.is_empty() {
-                    if !only_changed {
+                let unreached_changed = unreached.set_result(id, beyond);
+                if !proposals.is_empty() || unreached_changed {
+                    if only_changed {
+                        for &caller in scope.callers_of(id) {
+                            dirty.insert(caller);
+                        }
+                    } else {
                         for &caller in scope.callers_of(id) {
                             if visited.contains(caller) {
                                 stale_callers.insert(caller);
                             }
                         }
                     }
+                }
+                if !proposals.is_empty() {
                     mark_callers(scope, id, &mut dependent);
                     publications.extend(proposals);
                 }
@@ -339,11 +367,15 @@ fn mark_callers(
 /// Inputs and results can strengthen a caller through any chain of direct
 /// calls. Bodies outside that chain have exactly the premises seen on the
 /// first pass. A selected call reads the callable type's written contract.
-fn affected_callers(
+/// Returns `(transitive_cone, direct_seeds)` so pass 2 only evaluates a caller
+/// once one of its callees actually publishes a new summary or changes its
+/// unreached result status.
+fn affected_callers_and_seeds(
     scope: &crate::ReplayScope<'_>,
     unreached: &crate::Unreached,
-) -> arena::IdSet<MachineId> {
+) -> (arena::IdSet<MachineId>, arena::IdSet<MachineId>) {
     let machines = &scope.source().tables.machines;
+    let mut seeds = arena::IdSet::new();
     let mut affected = arena::IdSet::new();
     let mut pending = Vec::new();
     for (id, _) in machines.iter() {
@@ -354,6 +386,7 @@ fn affected_callers(
                 .get(id)
                 .is_some_and(|formals| !formals.is_empty())
         {
+            seeds.insert(id);
             affected.insert(id);
             pending.push(id);
         }
@@ -365,7 +398,7 @@ fn affected_callers(
             }
         }
     }
-    affected
+    (affected, seeds)
 }
 
 fn foreign(id: MachineId, detail: &str) -> terminal_check_tables::Refusal {
