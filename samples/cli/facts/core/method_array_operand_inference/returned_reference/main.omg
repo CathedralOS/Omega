@@ -17,5 +17,5 @@ machine main() crashes? Trap {
     let mutable three: Ticket = Ticket { number: 13 };
     let observed: @Ticket = pick(@one, @two, @three);
     transition observed.number == 13 { true -> done(), _ -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }

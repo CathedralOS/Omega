@@ -31,7 +31,7 @@ requires incoming == -1
         true -> consume(saved),
         false -> failed()
     }
-    machine failed() -> i32 { crash Trap; }
+    machine failed() -> i32 crashes Trap { crash Trap; }
 }
 machine main() crashes? Trap  {
     let mutable first: Pair = Pair { before: 0x13579BDF, start: 3, end: 10, after: 0x2468ACE0, marker: 0, origin: 11 };

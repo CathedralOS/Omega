@@ -52,7 +52,7 @@ ArmConsume satisfies SelectedConsume {
 }
 
 
-machine probe() -> u64 { SelectedConsume::consume(establish()) }
+machine probe() -> u64 crashes? Trap { SelectedConsume::consume(establish()) }
 machine main() crashes? Trap {
     transition probe() == 2 { true -> done(), _ -> bad() }
     machine done() {}

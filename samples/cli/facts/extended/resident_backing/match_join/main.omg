@@ -74,7 +74,7 @@ TestRoots satisfies |extent|::ExtentRootProvider {
         requires root.length <= 1048576, root.base <= 18446744073708503039
         ensures |extent|::no_wrap(result.base, result.length)
         { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
     }
 }
 TestVacant satisfies |extent|::VacantContentTransfer {
@@ -92,7 +92,7 @@ const CAPACITY: u64 = 64;
 machine main() crashes? Trap crashes? Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
-    machine allocated(address: address) requires address != 0 {
+    machine allocated(address: address) crashes? Trap requires address != 0 {
         let granted: |extent|::Extent in |extent|::Extent::Granted =
             |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
                 as + |extent|::Extent::Granted;

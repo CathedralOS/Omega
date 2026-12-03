@@ -55,7 +55,7 @@ ArmBitwiseOrTarget satisfies SelectedBitwiseOrTarget {
     }
 }
 
-machine probe() -> u64 {
+machine probe() -> u64 crashes? Trap {
     SelectedBitwiseOrTarget::bitwise_or_target(20u64)
 }
 

@@ -49,7 +49,7 @@ machine scope<'log>(log: @'log mutable Transcript) reaches Console crashes? Trap
  let mutable room: Room<'log> = Room { count: 10u32 as + |numeric_policy|::Wrapping, output: log };
  transition { _ -> observe(@mutable room) }
  machine observe(room: @mutable Room<'log>)
- ensures room.count == old(room.count) {
+ crashes? Trap ensures room.count == old(room.count) {
   report(room);
   transition room.count == 10 { true -> seen(), false -> bad() }
  }

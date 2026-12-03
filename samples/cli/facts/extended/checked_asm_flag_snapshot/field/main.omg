@@ -4,7 +4,7 @@ machine main() crashes? Trap {
  let mutable object:Snapshot=Snapshot{value:0};
  observe(@mutable object);
  transition (object.value&64u64)==64u64 { true->done(), false->bad() }
- machine done(){} machine bad(){crash Trap;}
+ machine done(){} machine bad() crashes Trap {crash Trap;}
 }
 machine observe(object:@mutable Snapshot) {
  asm {

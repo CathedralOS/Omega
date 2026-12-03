@@ -51,7 +51,7 @@ ArmSubTarget satisfies SelectedSubTarget {
     }
 }
 
-machine probe() -> u8 {
+machine probe() -> u8 crashes? Trap {
     SelectedSubTarget::sub_target(140u8, 30u8)
 }
 

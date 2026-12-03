@@ -32,7 +32,7 @@ crashes? Trap
             Reading::Kind::Empty -> 3
         }
     }
-    machine bad() -> u64 { crash Trap; }
+    machine bad() -> u64 crashes Trap { crash Trap; }
 }
 
 machine evaluate(reading: Reading, expected_common: u64) -> u64

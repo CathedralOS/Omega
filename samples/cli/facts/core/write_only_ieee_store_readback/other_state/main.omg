@@ -11,5 +11,5 @@ machine main() crashes? Trap {
     machine compare(v: f64) {
         transition v == 0.75 { true -> done(), _ -> bad() }
     }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }

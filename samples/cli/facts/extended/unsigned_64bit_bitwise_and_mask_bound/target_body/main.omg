@@ -52,7 +52,7 @@ X86Probe satisfies SelectedProbe {
         machine step(m: u64) -> u64 {
             verify_masked(m)
         }
-        machine bad() -> u64 { crash Trap; }
+        machine bad() -> u64 crashes Trap { crash Trap; }
     }
 }
 
@@ -70,7 +70,7 @@ ArmProbe satisfies SelectedProbe {
         machine step(m: u64) -> u64 {
             verify_masked(m)
         }
-        machine bad() -> u64 { crash Trap; }
+        machine bad() -> u64 crashes Trap { crash Trap; }
     }
 }
 

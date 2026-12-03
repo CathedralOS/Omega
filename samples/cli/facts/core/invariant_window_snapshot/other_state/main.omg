@@ -26,7 +26,7 @@ requires incoming == -1
         true -> consume(saved),
         false -> failed()
     }
-    machine failed() -> i32 { crash Trap; }
+    machine failed() -> i32 crashes Trap { crash Trap; }
 
     machine consume(value: i32) -> i32
 requires value == -1

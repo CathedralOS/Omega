@@ -56,6 +56,7 @@ ArmSumEnvelope satisfies SelectedSumEnvelope {
 }
 
 machine probe(envelope: Envelope) -> u64
+crashes? Trap
 requires envelope.header.limit <= 50 && envelope.payload <= 50
 ensures result <= 100
 {

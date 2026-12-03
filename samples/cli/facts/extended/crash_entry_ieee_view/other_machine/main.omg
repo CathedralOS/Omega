@@ -4,7 +4,7 @@ machine maybe_zero(value: f32) -> f32
 crashes? Trap value == 0.0
 {
     transition value == 0.0 { true -> bad(), false -> (value) }
-    machine bad() -> f32 { crash Trap; }
+    machine bad() -> f32 crashes Trap { crash Trap; }
 }
 machine forward(value: f32) -> f32
 crashes? Trap value == 0.0
@@ -12,6 +12,7 @@ crashes? Trap value == 0.0
     maybe_zero(value)
 }
 public machine read_bits(value: i32) -> f32
+crashes? Trap
 requires value == 1065353216
 {
     let view: @f32 = @value as @f32;
@@ -21,5 +22,5 @@ requires value == 1065353216
 machine main() crashes? Trap {
     let observed: f32 = read_bits(1065353216);
     transition observed == 1.0 { true -> done(), _ -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }

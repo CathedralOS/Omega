@@ -2,7 +2,7 @@
 // Invalid: the right operand is 212.0 instead of 2.0, so the comparison is true and the program crashes Trap.
 machine main() crashes? Trap {
     transition { _ -> compare(212.0, 212.0) }
-    machine compare(left: f64, right: f64) {
+    machine compare(left: f64, right: f64) crashes? Trap {
         let equal: bool = left == right;
         transition equal { true -> bad(), _ -> done() }
     }
