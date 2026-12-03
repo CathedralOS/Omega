@@ -2939,6 +2939,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine termination_subject_tail_token() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> termination_subject_tail_punctuation()
+            OmegaTokenKind::Identifier -> inferred_termination_view()
             _ -> incomplete_root()
         }
     }
@@ -2947,8 +2948,17 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.scan.punctuation {
             OmegaPunctuationKind::ColonColon -> next_termination_subject_member()
             OmegaPunctuationKind::Arrow -> begin_termination_view()
+            OmegaPunctuationKind::LeftBrace -> inferred_termination_view()
+            OmegaPunctuationKind::Semicolon -> inferred_termination_view()
             _ -> incomplete_root()
         }
+    }
+
+    machine inferred_termination_view() {
+        self.machine_clauses[self.machine_clause_count].arrow.start = 0;
+        self.machine_clauses[self.machine_clause_count].arrow.end = 0;
+        self.machine_clause_first_view_member = self.member_count;
+        transition true { true -> retain_termination_clause() }
     }
 
     machine next_termination_subject_member() {

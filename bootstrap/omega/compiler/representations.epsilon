@@ -569,7 +569,7 @@ data OmegaExternalBindingKind {
 // source-ordered service identifiers. Invokes owns one synchronous-entry name
 // per authored row. An unguarded crash clause owns its
 // single Trap or Abort cause. Terminates owns one path-shaped
-// subject in first_member/member_count and one qualified ranking-view path in
+// subject in first_member/member_count and an optional ranking-view path in
 // first_view_member/view_member_count; it is a private witness, not the bare
 // public termination guarantee. EventualTermination retains that bare keyword
 // on a bodyless boundary requirement. All forms reuse the path-member arena and
