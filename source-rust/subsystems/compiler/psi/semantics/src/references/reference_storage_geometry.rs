@@ -657,6 +657,20 @@ where
         {
             return None;
         }
+        // A fragment changes numeric placement, never the observation rules
+        // for its siblings, including atomic cells nested inside whole fields.
+        if !crate::references::reference_views::storage_scalars_satisfy(
+            self.types.clone(),
+            source,
+            &mut Vec::new(),
+            &|scalar| match scalar {
+                ScalarType::Boolean | ScalarType::IeeeFloat(_) => true,
+                ScalarType::Integer(integer) => !integer.is_address(),
+                ScalarType::Callable(_) => false,
+            },
+        ) {
+            return Some(false);
+        }
         let mut occupied = Vec::new();
         for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
             let Some(storage) = recipe(field) else {
@@ -675,11 +689,6 @@ where
                 return Some(false);
             }
             let extent = if let Some(scalar) = field.field_type.scalar_type() {
-                if matches!(scalar, ScalarType::Callable(_))
-                    || matches!(scalar, ScalarType::Integer(integer) if integer.is_address())
-                {
-                    return Some(false);
-                }
                 crate::reference_storage_byte_width(storage.stored_scalar().unwrap_or(scalar))
                     .map(u64::from)
             } else {

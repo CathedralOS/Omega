@@ -994,6 +994,20 @@ fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() 
     };
     extent.byte_size = 2;
     assert_eq!(coverage(&types), Some(false));
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields.push(field(
+        2,
+        StructuralFieldType::Atomic(scalar(8)),
+        Some(AuthoredFieldStorage::Direct { byte_offset: 1 }),
+    ));
+    assert_eq!(coverage(&types), Some(false));
+    let StructuralTypeShape::Record { fields, .. } = &mut types[0].shape else {
+        unreachable!()
+    };
+    fields[1].field_type = StructuralFieldType::Scalar(scalar(8));
+    assert_eq!(coverage(&types), Some(true));
 }
 
 #[test]
