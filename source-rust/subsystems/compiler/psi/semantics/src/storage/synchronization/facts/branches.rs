@@ -90,13 +90,6 @@ impl<K: PageKey, V: Clone> BranchFacts<K, V> {
         });
     }
 
-    pub fn retain_equal(&mut self, other: &Self)
-    where
-        V: PartialEq,
-    {
-        self.intersect(other, |left, right| left == right);
-    }
-
     pub fn intersect(&mut self, other: &Self, merge: impl FnMut(&mut V, &V) -> bool) {
         self.join(other, Membership::Both, merge);
     }
