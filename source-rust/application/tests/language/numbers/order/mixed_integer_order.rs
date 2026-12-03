@@ -107,3 +107,23 @@ machine main() { bounded(5i8, 6i32); }";
         "{report}"
     );
 }
+
+#[test]
+fn strict_mixed_order_carries_literal_bounds_through_an_intermediate_value() {
+    let source = "machine need(high: i32) requires high > 100i32 {}
+machine bounded(low: i8, middle: u16, high: i32)
+requires low >= 100i8 && low < middle && middle <= high
+{ need(high); }
+machine main() { bounded(100i8, 101u16, 101i32); }";
+    let (output, report) = program::invoke(source, &["--check", "--floor-only"]);
+    assert!(output.status.success(), "{report}");
+    program::assert_silent_return(source);
+
+    let touching = source.replace("low < middle", "low <= middle");
+    let (output, report) = program::invoke(&touching, &["--check", "--floor-only"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove requires contract for call need from bounded"),
+        "{report}"
+    );
+}
