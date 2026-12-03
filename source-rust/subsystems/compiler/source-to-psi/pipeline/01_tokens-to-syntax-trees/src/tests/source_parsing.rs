@@ -306,6 +306,8 @@ fn a_description_uses_the_file_selected_by_the_query_alias() {
         machine run() {
             _ = |describe|::field(|types|::Table::item);
             _ = |describe|::parameter(|types|::Reader::run::size);
+            _ = |describe|::case_of(|types|::Status::Ready);
+            _ = |reflect|::case_of(|types|::Status::Ready);
             _ = |reflect|::field(|types|::Table::item);
             _ = |describe|::field(|types|::compute());
         }";
@@ -320,7 +322,7 @@ fn a_description_uses_the_file_selected_by_the_query_alias() {
             .iter()
             .map(|usage| usage.role)
             .collect::<Vec<_>>(),
-        [Description, Description, Code, Code]
+        [Description, Description, Description, Code, Code, Code]
     );
 }
 

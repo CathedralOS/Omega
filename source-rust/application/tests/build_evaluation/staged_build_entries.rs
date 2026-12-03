@@ -244,7 +244,8 @@ fn the_plan_cannot_return_a_name_borrowed_from_its_own_stack_frame() {
 
 #[test]
 fn a_queried_declaration_keeps_its_product_identity() {
-    let first = r#"use {omega}/build/dependency.omg;
+    let first = r#"use main.omg as model;
+use {omega}/build/dependency.omg;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 machine build(plan: @mutable BuildPlan) crashes? Trap {
     plan.product = BuildProduct::Package { name: "first" };
@@ -254,9 +255,12 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
     let info: |reflect|::FieldInfo = |reflect|::field(api::Table::invoke);
     let ready: |reflect|::CaseInfo = |reflect|::case_of(api::Status::Ready);
     let value: |reflect|::FieldInfo = |reflect|::field(api::Status::Ready::value);
+    let local: |reflect|::CaseInfo = |reflect|::case_of(|model|::LocalState::Ready);
     transition info.name == "invoke" && ready.name == "Ready" && ready.has_stable_number
         && ready.stable_number == 7 && ready.declaration_position == 1
-        && ready.owner_application == value.owner_application && ready.member_identity == value.case_identity {
+        && ready.owner_application == value.owner_application && ready.member_identity == value.case_identity
+        && local.name == "Ready" && local.has_stable_number && local.stable_number == 19
+        && local.owner_identity != ready.owner_identity {
         true -> finish(plan),
         false -> refuse()
     }
@@ -294,7 +298,7 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
                 ("build.omg", &caller),
                 (
                     "main.omg",
-                    "use {api}/main.omg as table; public data Header { value: |table|::Table; }",
+                    "use {api}/main.omg as table; public data LocalState { #2 case Idle; #19 case Ready(value: |table|::Table); }",
                 ),
                 ("library/build.omg", &library),
                 ("library/main.omg", definitions),
