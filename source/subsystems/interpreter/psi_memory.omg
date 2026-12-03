@@ -1281,3 +1281,100 @@ public machine psi_exec_resume_parked(
         _ -> CHK_MEM_PARK_STATE
     }
 }
+
+// --- Bulk Byte-Slice Bridge & `--entry-ram` Seeding ---
+
+// Read `len` initialized bytes from a live extent at `off` into `dst[0..len]`.
+public machine psi_mem_read_bytes(
+    mem: @PsiMemArena,
+    slot: u64,
+    off: u64,
+    len: u64,
+    dst: @mutable [u8],
+    out_read: @mutable u64
+) -> u8 terminates? {
+    out_read = 0;
+    transition len <= dst.length && len <= 16384 && off <= 16384 {
+        true -> walk(mem, slot, off, len, dst, 0, out_read),
+        _ -> CHK_MEM_OOB
+    }
+    machine walk(
+        mem: @PsiMemArena, slot: u64, off: u64, len: u64, dst: @mutable [u8], i: u64, out_read: @mutable u64
+    ) -> u8
+    requires len <= dst.length, len <= 16384, off <= 16384 terminates? {
+        transition i < len {
+            true -> step(mem, slot, off, len, dst, i, out_read),
+            _ -> { out_read = len; CHK_MEM_OK }
+        }
+    }
+    machine step(
+        mem: @PsiMemArena, slot: u64, off: u64, len: u64, dst: @mutable [u8], i: u64, out_read: @mutable u64
+    ) -> u8
+    requires len <= dst.length, len <= 16384, off <= 16384, i < len terminates? {
+        let mutable bv: u64 = 0;
+        let rc: u8 = psi_mem_load_u8(mem, slot, off + i, @mutable bv);
+        transition rc == CHK_MEM_OK {
+            true -> {
+                dst[i] = (bv & 255) as u8;
+                walk(mem, slot, off, len, dst, i + 1, out_read)
+            },
+            _ -> rc
+        }
+    }
+}
+
+// Write `len` bytes from `src[0..len]` into a live writable extent at `off`.
+public machine psi_mem_write_bytes(
+    mem: @mutable PsiMemArena,
+    slot: u64,
+    off: u64,
+    src: @[u8],
+    len: u64
+) -> u8 terminates? {
+    transition len <= src.length && len <= 16384 && off <= 16384 {
+        true -> walk(mem, slot, off, src, len, 0),
+        _ -> CHK_MEM_OOB
+    }
+    machine walk(
+        mem: @mutable PsiMemArena, slot: u64, off: u64, src: @[u8], len: u64, i: u64
+    ) -> u8
+    requires len <= src.length, len <= 16384, off <= 16384 terminates? {
+        transition i < len {
+            true -> step(mem, slot, off, src, len, i),
+            _ -> CHK_MEM_OK
+        }
+    }
+    machine step(
+        mem: @mutable PsiMemArena, slot: u64, off: u64, src: @[u8], len: u64, i: u64
+    ) -> u8
+    requires len <= src.length, len <= 16384, off <= 16384, i < len terminates? {
+        let rc: u8 = psi_mem_store_u8(mem, slot, off + i, src[i]);
+        transition rc == CHK_MEM_OK {
+            true -> walk(mem, slot, off, src, len, i + 1),
+            _ -> rc
+        }
+    }
+}
+
+// Allocate an `--entry-ram` root extent (`size` bytes, default >= 256) and seed `(pos, val & 0xFF)`.
+public machine psi_mem_seed_entry_ram(
+    mem: @mutable PsiMemArena,
+    ram_size: u64,
+    pos: u64,
+    val: u64,
+    out_slot: @mutable u64
+) -> u8 terminates? {
+    out_slot = 0;
+    let eff_sz: u64 = match ram_size >= 256 && ram_size <= 4096 { true -> ram_size, _ -> 256 };
+    let slot: u64 = psi_mem_issue_root(mem, eff_sz, EXT_PERM_RWF);
+    transition slot > 0 && pos < eff_sz {
+        true -> {
+            let rc: u8 = psi_mem_store_u8(mem, slot, pos, (val & 255) as u8);
+            match rc == CHK_MEM_OK {
+                true -> { out_slot = slot; CHK_MEM_OK },
+                _ -> rc
+            }
+        },
+        _ -> CHK_MEM_OOB
+    }
+}
