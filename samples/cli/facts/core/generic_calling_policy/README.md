@@ -70,14 +70,20 @@ Earlier runs covered [local Psi](https://github.com/CathedralOS/Omega/pull/7758)
 [selected placement cases](https://github.com/CathedralOS/Omega/pull/7760)
 and [all 33 cases on macOS ARM64](https://github.com/CathedralOS/Omega/pull/7997).
 
-The package review at `0c46704c2d44` reached its 1,800-second limit on
-the root and `const_name` projects. Both programs completed through direct
-native and Psi runs on Linux. The sample gate checks package review as well.
-Run each project on its own to reproduce that stage. [Run report](https://github.com/CathedralOS/Omega/pull/8234)
+At `0c46704c2d44`, package review reached its 1,800-second limit on the
+root and `const_name` projects. Both programs completed through direct
+native and Psi runs on Linux. The earlier 33-project qualification also ran
+package review for these two programs. Their Linux entry and calling-policy
+selections are the same at both revisions. [Run report](https://github.com/CathedralOS/Omega/pull/8234)
+
+Run these gates one at a time because the root project contains
+`const_name`. Each gate writes package state in the project it checks.
+The stage timings in the run's `update.stderr` show which package the
+compiler was reviewing when a timeout occurred.
 
 ```sh
-mbx xtask sample-gate --jobs 1 --exact --filter samples/cli/facts/core/generic_calling_policy
-mbx xtask sample-gate --jobs 1 --exact --filter samples/cli/facts/core/generic_calling_policy/const_name
+OMEGA_REVIEW_TIMINGS=1 mbx xtask sample-gate --jobs 1 --exact --filter samples/cli/facts/core/generic_calling_policy
+OMEGA_REVIEW_TIMINGS=1 mbx xtask sample-gate --jobs 1 --exact --filter samples/cli/facts/core/generic_calling_policy/const_name
 ```
 
 ## Governing contracts
