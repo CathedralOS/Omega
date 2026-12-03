@@ -2289,24 +2289,12 @@ pub(crate) fn resolved_data_definition_for_type<'program>(
     program: &'program resolved::SymbolResolvedTrees,
     type_reference: &'program TypeReference,
 ) -> Option<&'program resolved::data::DataDefinition> {
-    if let TypeReference::Generic(application) = type_reference {
-        let constructor = program
-            .data_definitions
-            .iter()
-            .find(|definition| definition.symbol == application.base_symbol);
-        if constructor.is_some_and(|constructor| {
-            constructor.name.as_str() == "LayoutStorage"
-                && constructor.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
-                && program.symbols.symbol_source_origin(constructor.symbol)
-                    == Some(source_admission::SourceOrigin::Toolchain)
-                && constructor.conformance_bounds.len() == 1
-                && program.child_type_references(application.arguments).len() == 2
-        }) {
-            return resolved_data_definition_for_type(
-                program,
-                &program.child_type_references(application.arguments)[0],
-            );
-        }
+    if let TypeReference::Generic(application) = type_reference
+        && program.symbols.sealed_intrinsic(application.base_symbol)
+            == Some(language_core::sealed_intrinsics::SealedIntrinsic::LayoutStorageData)
+        && let [semantic, _policy] = program.child_type_references(application.arguments)
+    {
+        return resolved_data_definition_for_type(program, semantic);
     }
     let (symbol, name) = match type_reference {
         TypeReference::Named { symbol, name, .. } => (*symbol, Some(name)),
