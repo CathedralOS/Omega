@@ -266,7 +266,7 @@ impl<'a> Storage<'a> {
         let declared = match self.shape(&sum, concerns)? {
             Shape::Typed(sum_type) => matches!(
                 &self.declaration(sum_type, concerns)?.shape,
-                StructuralTypeShape::Sum { cases }
+                terminal_psi::sum_or_mixed_shape_pattern!(cases)
                     if cases.iter().any(|declared| declared.id == case)
             ),
             _ => false,

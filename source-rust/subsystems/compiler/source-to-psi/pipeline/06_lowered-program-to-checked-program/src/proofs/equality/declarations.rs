@@ -554,10 +554,9 @@ impl<'a> Declarations<'a> {
             return self.entry(key, universe);
         };
         if let Some(cases) = self.module.structural_type(record).and_then(|declaration| {
-            let terminal_psi::StructuralTypeShape::Sum { cases } = &declaration.shape else {
-                return None;
-            };
-            (declaration.quotient_carrier.is_none()
+            let (common, cases) = declaration.shape.sum_members()?;
+            (common.is_empty()
+                && declaration.quotient_carrier.is_none()
                 && declaration.scalar_restriction.is_none()
                 && !cases.is_empty()
                 && cases.iter().all(|case| case.fields.is_empty()))

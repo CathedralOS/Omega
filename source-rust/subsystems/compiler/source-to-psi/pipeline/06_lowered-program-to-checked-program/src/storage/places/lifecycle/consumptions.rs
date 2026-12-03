@@ -822,37 +822,13 @@ impl<'a> Storage<'a> {
                     | StructuralTypeShape::ElementView {
                         element: referent, ..
                     } => pending.push(*referent),
-                    StructuralTypeShape::Record { fields, .. } => {
-                        for field in fields {
-                            if let terminal_psi::StructuralFieldType::Structural(next) =
-                                field.field_type
-                            {
-                                pending.push(next);
-                            }
-                        }
-                    }
-                    StructuralTypeShape::Sum { cases } => {
-                        for case in cases {
-                            for field in &case.fields {
-                                if let terminal_psi::StructuralFieldType::Structural(next) =
-                                    field.field_type
-                                {
-                                    pending.push(next);
-                                }
-                            }
-                        }
-                    }
-                    StructuralTypeShape::Mixed { fields, cases } => {
-                        for field in fields
-                            .iter()
-                            .chain(cases.iter().flat_map(|case| case.fields.iter()))
-                        {
-                            if let terminal_psi::StructuralFieldType::Structural(next) =
-                                field.field_type
-                            {
-                                pending.push(next);
-                            }
-                        }
+                    StructuralTypeShape::Record { .. }
+                    | terminal_psi::sum_or_mixed_shape_pattern!() => {
+                        pending.extend(
+                            decl.shape
+                                .fields()
+                                .filter_map(|field| field.field_type.as_structural()),
+                        );
                     }
                     StructuralTypeShape::PrimitiveScalar(_)
                     | StructuralTypeShape::ByteSequence(_) => {}

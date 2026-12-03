@@ -650,7 +650,9 @@ impl<'a> Storage<'a> {
         let Shape::Typed(sum) = self.shape(subject, concerns)? else {
             return Err(self.foreign(concerns, "a dispatch on storage that is no sum"));
         };
-        let StructuralTypeShape::Sum { cases } = &self.declaration(sum, concerns)?.shape else {
+        let terminal_psi::sum_or_mixed_shape_pattern!(cases) =
+            &self.declaration(sum, concerns)?.shape
+        else {
             return Err(self.foreign(concerns, "a dispatch on storage that is no sum"));
         };
         let mut listed = vec![false; cases.len()];
