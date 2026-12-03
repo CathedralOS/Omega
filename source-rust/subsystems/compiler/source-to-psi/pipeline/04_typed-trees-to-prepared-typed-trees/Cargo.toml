@@ -10,6 +10,9 @@ autobenches = false
 [features]
 test-support = ["prepared-source/test-support"]
 
+[lib]
+path = "src/preparation.rs"
+
 [dependencies]
 prepared-source = { path = "../../representations/prepared-source" }
 prepared-source-issuer = { path = "../../representations/prepared-source/issuer" }

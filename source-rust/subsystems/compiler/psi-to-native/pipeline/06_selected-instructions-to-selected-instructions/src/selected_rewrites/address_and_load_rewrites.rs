@@ -7,6 +7,8 @@ prior store still governs a subsequent read.
 
 pub(crate) use crate::selected_rewrites::rewrites::*;
 
+#[path = "address_and_load_rewrites/address_fold/address_fold.rs"]
 pub(crate) mod address_fold;
 
+#[path = "address_and_load_rewrites/load_forwarding/load_forwarding.rs"]
 pub(crate) mod load_forwarding;

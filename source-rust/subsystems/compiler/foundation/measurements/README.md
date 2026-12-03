@@ -1,6 +1,6 @@
 # Compilation measurements
 
-[compile_timings](src/compile_timings/mod.rs) records opt-in phase durations:
+[compile_timings](src/compile_timings/compile_timings.rs) records opt-in phase durations:
 one row per stage through `record_result`/`add_completed`, collected into the
 ladder the CLI prints under `--timings`. A disabled accumulator does the
 same work without keeping rows. The CLI decides presentation.

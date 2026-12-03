@@ -30,7 +30,7 @@ selection that combines its phases with each other or with a recovery rule.
 
 [`AllocatedBody`](../../../../representations/register-homes/published) publishes
 the admitted program and allocation facts to machine lowering.
-[RetainedAllocation](output.rs) keeps producer history separately when replay is
+[RetainedAllocation](output/output.rs) keeps producer history separately when replay is
 requested. On an explicit audit, [publication validation](publication_validation.rs)
 checks the selected recovery and manifest against that history.
 Plain, fixed-view-copy, rematerialization and executable-spill results share
@@ -70,7 +70,7 @@ raw-plan range validator still replays liveness on every call.
 
 ## Home assignment and recovery
 
-[Home assignment](home_assignment.rs) solves the constraint problem with
+[Home assignment](home_assignment/home_assignment.rs) solves the constraint problem with
 no transitions and no spills. Nothing replays its answer: the default compile
 trusts the solver ([verification placement](../../../../../README.md#verification-placement)),
 and `RegisterHomeReceipt` only ties the plan to its inputs' identities and
@@ -203,7 +203,7 @@ spill plan or stack-slot coloring.
 
 ## Preservation and frame handoff
 
-[Preservation discovery](preservation.rs) intersects each selected write,
+[Preservation discovery](preservation/preservation.rs) intersects each selected write,
 through its assigned view's exact `write_units` (implicit definitions and
 clobbers included), with the target ABI's full callee-saved list. It keeps ordered
 witnesses and explicit rows for functions that write none. Replay uses

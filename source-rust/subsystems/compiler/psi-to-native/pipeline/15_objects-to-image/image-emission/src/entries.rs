@@ -37,10 +37,14 @@ impl crate::ObjectArtifact {
     }
 }
 
+#[path = "entries/callable_entry_transport/callable_entry_transport.rs"]
 pub(crate) mod callable_entry_transport;
 pub(crate) mod foreign_adapter;
 pub(crate) mod hosted_entry_storage;
+#[path = "entries/hosted_receiver/hosted_receiver.rs"]
 pub(crate) mod hosted_receiver;
+#[path = "entries/hosted_unit_entry/hosted_unit_entry.rs"]
 pub(crate) mod hosted_unit_entry;
+#[path = "entries/physical_entry/physical_entry.rs"]
 pub(crate) mod physical_entry;
 pub(crate) mod private_entry_origin;

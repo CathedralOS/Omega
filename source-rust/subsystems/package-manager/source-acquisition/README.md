@@ -42,7 +42,7 @@ source-acquisition/
 
 Native process handling, concrete resource limits and bounded duplex capture
 live in [`bounded-process`](../../../foundation/bounded-process/README.md).
-`git/git_command.rs` launches every Git process: ordinary calls, blob batches
+`git/git_command/git_command.rs` launches every Git process: ordinary calls, blob batches
 and exact-object probes. Callers supply arguments, stdin and stdout limits;
 it applies command policy, counts the launch, limits capture and
 checks the shared resolution budget. Batch callers still interpret the

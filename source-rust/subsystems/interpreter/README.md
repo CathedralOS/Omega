@@ -7,7 +7,7 @@ and [structural ownership](../../../wiki/spec/terminal-psi/ownership.md) rules.
 The crate also owns the live storage ledgers under `memory/`: the
 [extent ledger](memory/extents/) (`extents`), the
 [live access checks](memory/storage_access/) (`storage_access`) and the
-[layout materializer](memory/materialization/mod.rs) (`storage_materialization`).
+[layout materializer](memory/materialization/materialization.rs) (`storage_materialization`).
 The host runtime reaches the first two as `terminal_interpreter::extents` and
 `terminal_interpreter::storage_access`.
 
@@ -49,11 +49,11 @@ bytes are decoded once; in-process callers borrow a sealed Terminal artifact
 view. Both build instances of the same execution engine. Loading does not
 verify proofs.
 
-- [execution.rs](instructions/execution.rs) is the engine: the live state
-  and the resumable dispatch loop.
-- [Call frames](instructions/calls.rs) bind calls and save the caller's live
+- [execution.rs](instructions/execution/execution.rs) resumes a program and dispatches each
+  operation. [state.rs](instructions/execution/state.rs) holds its live execution state.
+- [Call frames](instructions/calls/calls.rs) bind calls and save the caller's live
   state.
-- [Custody](memory/custody.rs) checks and transfers structural ownership
+- [Custody](memory/custody/custody.rs) checks and transfers structural ownership
   and claims.
 - [primitives.rs](memory/primitives.rs) allocates local
   identities for the whole execution and holds host reservations. Record copies
@@ -146,7 +146,7 @@ one of two routes:
   `psi_authorization::authorize_terminal_artifact`. Only that authorized copy
   executes; `borrow` and `retain` refuse received code with
   `ArtifactTrustError::ProducerTrustRequired`. `decode_closed_parts`
-  (`psi/artifact/wire/src/semantic_module.rs`) decodes canonically, then runs
+  (`psi/artifact/wire/src/semantic_module/semantic_module.rs`) decodes canonically, then runs
   `validate_storage_foundation` and `validate_structural_foundation`
   (`foundation_validation.rs`). The latter calls
   `machine_foundations::validate_machine` and `validate_operation_foundation`
@@ -178,8 +178,8 @@ liveness, access permissions, operand safety and admitted resource limits").
 | `instructions/structural.rs:981` `validate_vacant_structural_local` | An `EstablishStructuralLocal` result names one declared storage type, carries no claims or establishments, and declares only memberships its shape allows. | Bytes route: yes, `validate_establish_structural_local` (`foundation_validation.rs:10429`) runs the same function against the base type catalog. In-process route: only the checker. Execution checks against `structural_types()`, which may substitute target-layout or scalar-geometry records. | No. It reads only the operation and the type catalog. | Move to preparation: run once per operation against the selected catalog, then delete the per-operation call. |
 | `instructions/structural.rs:1247` `content_transformations::validate_memberships` | A `TransformContent` result's memberships follow from its derivations and from the memberships the source value actually carries. | No. | Yes: the inherited memberships come from the staged runtime value. | Keep the comparison with the value's memberships. The derivation-only part could move to preparation if a later change splits the function. |
 | `memory/custody.rs:48` `validate_complete_claim_frontier` | A whole-value claim is complete over the live linear claims and stored cases under one place. | No. | Yes: live claims, the live affine frontier and stored cases. | Keep. Its claim roster is now prepared once per program (see below). |
-| `memory/custody.rs:554` `ClaimTypes::new` + `validate_owned_claim_frontier` | `ClaimTypes::new` sorts and classifies every structural type on every owned argument. The validator checks that the live claims under an owned argument form an exact frontier. | `ClaimTypes::new` on the base catalog: yes, `validate_intrinsic_claim_roots` (`psi/semantics/src/structural/owned_structure.rs:141`) builds it during `validate_storage_foundation`, after `StorageTypeGraph::validate_acyclic`. | `ClaimTypes::new`: no. The frontier: yes, live claims. | Done: `AdmittedTerminalProgram::claim_roster` prepares the `ClaimRoster` once over `structural_types()`, and each check reads it through `ClaimTypes::prepared`, including `stage_constructor_claims` in `records_and_arrays.rs`. A roster error is still refused where the check runs. Keep the frontier check. |
-| `memory/references.rs:1047` `validate_access_view_content` | A view lifecycle plan's content agrees with the module's declarations. | Bytes route: yes, `validate_access_lifecycle_plans` (`psi/semantics/src/access/access_lifecycles.rs:242`, called from `foundation_validation.rs:11758`) runs it on every plan. `admit_target_layouts` (`psi/execution-inputs/target-layouts/admission.rs:155`) only filters and clones those plans. In-process route: only the checker. | No. | Move to preparation once per plan, then delete. The neighbouring `access_result_contract` call is static in the same way. |
+| `memory/custody.rs:554` `ClaimTypes::new` + `validate_owned_claim_frontier` | `ClaimTypes::new` sorts and classifies every structural type on every owned argument. The validator checks that the live claims under an owned argument form an exact frontier. | `ClaimTypes::new` on the base catalog: yes, `validate_intrinsic_claim_roots` (`psi/semantics/src/structural/owned_structure/owned_structure.rs`) builds it during `validate_storage_foundation`, after `StorageTypeGraph::validate_acyclic`. | `ClaimTypes::new`: no. The frontier: yes, live claims. | Done: `AdmittedTerminalProgram::claim_roster` prepares the `ClaimRoster` once over `structural_types()`, and each check reads it through `ClaimTypes::prepared`, including `stage_constructor_claims` in `records_and_arrays.rs`. A roster error is still refused where the check runs. Keep the frontier check. |
+| `memory/references.rs:1047` `validate_access_view_content` | A view lifecycle plan's content agrees with the module's declarations. | Bytes route: yes, `validate_access_lifecycle_plans` (`psi/semantics/src/access/access_lifecycles/access_lifecycles.rs`, called from `foundation_validation/foundation_validation.rs:358`) runs it on every plan. `admit_target_layouts` (`psi/execution-inputs/target-layouts/target_layouts.rs`) only filters and clones those plans. In-process route: only the checker. | No. | Move to preparation once per plan, then delete. The neighbouring `access_result_contract` call is static in the same way. |
 
 ### `VerifiedOperationContractInvalid`
 
@@ -208,7 +208,7 @@ site. Each later change confirms the verdict for the sites it moves.
 | 5. Static numeric conversion (part of 6) | An operation index, argument index or dispatch slot fits `u32` or `usize`. | Mostly: decoders bound counts by the remaining input, but no single function states the bound. | No. | Move to preparation with the result-kind pass, or fold into the table indexes of family 3. |
 | 6. Run-time bounds and arithmetic (368, includes 5) | Byte offsets, lengths, extents, element indexes and checked arithmetic on actual values. | No. | Yes. | Keep. The spec requires the interpreter to enforce actual bounds and operand safety. |
 | 7. Live storage, claims and loans (140) | A result place is not already in use, claims and loans are live, restorations match, reservations exist. | No. | Yes. | Keep: storage liveness and access permissions. |
-| 8. Host and provider input (625) | Values, storage, effects and results that the host or a provider supplies (`embedding/boundary_*.rs`, `memory/providers.rs`, `embedding/instance/storage_observation`). | No. | Yes. | Keep. Host adapters must enforce what they rely on. Declaration-dependent parts of a boundary's signature can move to preparation with family 3. |
+| 8. Host and provider input (625) | Values, storage, effects and results that the host or a provider supplies (`embedding/boundary_*.rs`, `memory/providers/providers.rs`, `embedding/instance/storage_observation`). | No. | Yes. | Keep. Host adapters must enforce what they rely on. Declaration-dependent parts of a boundary's signature can move to preparation with family 3. |
 | 9. Operand and stored type agreement (449) | Operand types agree with each other and with the result; a stored field cell has the scalar type the operation names; element counts match. | Not on the bytes route; the checker types every operation. | Mostly no. Stored cell type is static for checked programs. | Same as family 2: one typing pass in preparation, then delete. A few of these sites compare actual stored contents and stay; each change names them. |
 
 Order of work: the claim roster is prepared once per program. The two
@@ -240,7 +240,7 @@ execution. Fixed byte arrays, including initialized empty ones, use ordinary
 compact storage; borrowed descriptors and opaque contents are never invented.
 Erased fields have no runtime cell but still must be established explicitly.
 Contents give no claims, qualifications or reference authority. The shared
-[storage contents](memory/records_and_arrays.rs) walker and constructor
+[storage contents](memory/records_and_arrays/structural_storage/contents.rs) walker and constructor
 transaction own this operation, including sponsored reservations and cleanup
 on failure. Complete initializers cannot overlap each other or a partial
 input. Cases with and without payloads use this same route.
@@ -276,7 +276,7 @@ Owned inputs follow their normal transfer rules. An opaque identity cannot
 supply materialized storage, reference companions, write-only access or a
 borrowed result; those need their own carriers and are refused. A bare
 borrowed entry annotation supplies no host storage either. See
-[component arguments](instructions/calls.rs).
+[component arguments](instructions/calls/component_arguments/component_arguments.rs).
 
 A component receiving a mutable byte slice borrows the caller's original array
 cells for that invocation. The slice retains its bounds and element addresses
@@ -346,7 +346,7 @@ accounting.
   transfer reservations without charging again.
 - Root activations and suspended call headers each reserve one
   cell before creation. The shared frame capture in
-  [calls.rs](instructions/calls.rs) handles scalar, structural and
+  [calls.rs](instructions/calls/calls.rs) handles scalar, structural and
   cleanup calls; return restores the caller and releases its saved header. The
   root activation stays reserved through result readback until close. A
   refused capture keeps its outgoing cleanup continuation, including byte
@@ -434,7 +434,7 @@ it rewrites `0 < remaining` as the unsigned premise `1 <= remaining` and checks
 exact subtraction before creating resumable state. Running here grants no
 native, fixed-work, provider-installation or mixed-work authority.
 
-[terminators.rs](instructions/terminators.rs) captures every selected
+[terminators.rs](instructions/terminators/terminators.rs) captures every selected
 operand before cleanup and before installing all successor bindings at once.
 Affine inputs move once; Unrestricted descriptors stay reusable. Rebinding changes the descriptor place,
 not its referent or field backing. Missing or duplicate owners and overlapping transfer
@@ -484,7 +484,7 @@ an adapter directly keeps its declared result contract.
 
 ## Primitive array results
 
-[records_and_arrays.rs](memory/records_and_arrays.rs) builds and
+[Scalar array storage](memory/records_and_arrays/scalar_array/scalar_array.rs) builds and
 returns complete primitive arrays. Ordinary and installed checked-provider
 structural calls return the exact unrestricted payload into a fresh result
 place in the saved caller, beside the caller's earlier arrays. Return preflight
@@ -514,7 +514,7 @@ does not provide native allocation or permit owned local escape; see
 
 ## References stored in records
 
-[records_and_arrays.rs](memory/records_and_arrays.rs) stages descriptor relocation together with ordinary
+[Record storage](memory/records_and_arrays/record/storage.rs) stages descriptor relocation together with ordinary
 record payload construction. Nested packing changes the carrier's owner and
 field path, never the original primitive backing. [references.rs](memory/references.rs)
 resolves typed field paths ending in `Referent`; whole-owner cleanup removes
@@ -655,7 +655,7 @@ route does not itself implement source-owned construction or native storage.
 
 ## Boundary responses
 
-[boundary_effects.rs](embedding/boundary_effects.rs) tells Unit, scalar and opaque
+[boundary_effects.rs](embedding/boundary_effects/boundary_effects.rs) tells Unit, scalar and opaque
 structural values apart from an explicit `Crash(Trap | Abort)` response. A
 host crash is accepted only if the program published a crash route with the
 same cause, judged against the invocation's already evaluated scalar inputs; a
@@ -749,7 +749,7 @@ live. The exact producer/result root and claim map survive suspension; no
 partly moved ancestor becomes whole again.
 
 Structural storage copies and constructor staging use
-[`records_and_arrays`](memory/records_and_arrays.rs) ranges bounded
+[structural storage](memory/records_and_arrays/structural_storage/structural_storage.rs) ranges bounded
 by carrier identity. Keys sort by carrier identity before path and field, so a
 copy does not scan unrelated old carriers; subtree selection still checks the
 full path. Each transaction stages its shared storage families before pruning

@@ -2,5 +2,6 @@
 
 pub(crate) mod atomic;
 pub mod calls;
+#[path = "operations/instructions/instructions.rs"]
 pub mod instructions;
 pub mod values;

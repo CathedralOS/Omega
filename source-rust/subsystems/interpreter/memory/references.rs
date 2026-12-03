@@ -109,6 +109,7 @@ pub(crate) mod entry_returns;
 pub(crate) mod origin_backings;
 #[cfg(test)]
 mod package_opening_tests;
+#[path = "references/placed/placed.rs"]
 pub(crate) mod placed;
 mod projection;
 mod returns;

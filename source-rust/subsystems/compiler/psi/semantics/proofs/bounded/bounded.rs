@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod admission;
+#[path = "bounded_denotation/bounded_denotation.rs"]
 mod bounded_denotation;
 #[cfg(test)]
 mod bounded_observations;
@@ -18,10 +19,13 @@ pub use float_integer::{
 mod float_meaning;
 mod ieee_float_rules;
 mod integer_rules;
+#[path = "kernel/kernel.rs"]
 mod kernel;
 mod mismatch;
+#[path = "predicate_denotation/predicate_denotation.rs"]
 mod predicate_denotation;
 pub use mismatch::StatementMismatch;
+#[path = "proof/proof.rs"]
 mod proof;
 pub(crate) mod term_matchers;
 

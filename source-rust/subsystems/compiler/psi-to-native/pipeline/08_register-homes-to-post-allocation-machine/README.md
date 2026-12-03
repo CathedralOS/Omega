@@ -12,5 +12,5 @@ without linking this stage. Optional `RetainedPostAllocationMachine` replay
 evidence is returned separately only when the body requests verification, and
 stays with the native driver and published-object verification.
 
-Start at [`src/machine/mod.rs`](src/machine/mod.rs); `plan` constructs the machine
+Start at [`src/machine/machine.rs`](src/machine/machine.rs); `plan` constructs the machine
 operations and the selected optimization phase transforms that plan.

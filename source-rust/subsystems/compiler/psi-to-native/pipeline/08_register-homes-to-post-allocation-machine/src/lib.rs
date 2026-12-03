@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+#[path = "machine/machine.rs"]
 mod machine;
 
 pub use machine::{

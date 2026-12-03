@@ -51,7 +51,7 @@ callee-save requirements, target preservation-storage groups, exact frame geomet
 stored geometry and protocol plans live in `machine-code`; these modules
 compute and independently replay them.
 
-[Frame layout](../09_post-allocation-machine-to-framed-machine/src/frame_layout.rs) takes the selected machine,
+[Frame layout](../09_post-allocation-machine-to-framed-machine/src/frame_layout/frame_layout.rs) takes the selected machine,
 requirements, storage, target, register environment, ABI and policy. It
 places outgoing ABI storage before preservation storage and accounts for
 call alignment and the target's return-address location. Geometry today
@@ -86,11 +86,11 @@ selects the protocol. [Frame encoding](../11_bound-framed-machine-to-selected-fo
 uses target encoders and produces protocol bytes over one packed byte buffer with a span per function. It leaves out
 the selected return instruction.
 
-[Fragment emission](src/fragment_emission.rs) writes each block, instruction
+[Fragment emission](src/fragment_emission/fragment_emission.rs) writes each block, instruction
 and fixup at its framed offset. A return gets an epilogue immediately before
-its instruction bytes. Once every block has an offset, [branch patching](src/frame_application.rs)
+its instruction bytes. Once every block has an offset, [branch patching](src/frame_application/frame_application.rs)
 widens branches that exceed their encoding's reach and writes the final
-displacements. [Text placement](src/text_placement.rs) resolves internal calls
+displacements. [Text placement](src/text_placement/text_placement.rs) resolves internal calls
 and records external relocations in section coordinates.
 
 On an explicit audit request, placement also projects the unframed instruction
@@ -99,7 +99,7 @@ widths and frame insertions, and verifies the bytes and relocations in the
 placed section. Ordinary placement releases the pre-layout encoding before
 object construction.
 
-[Private callback materialization](../../driver/image/callback_thunks.rs)
+[Private callback materialization](../../driver/image/callback_thunks/callback_thunks.rs)
 uses this stage to place the callable body. The driver then asks object and
 image construction to bind the callback entry to that placed body.
 
@@ -132,7 +132,7 @@ prove full coverage; leaving one out requires validated removal of that
 exact occurrence. Neither frame geometry nor optimization supplies a
 missing firmware adapter or executable-region proof.
 
-The [image reporting projection](../15_objects-to-image/image-emission/src/function_fragments.rs)
+The [image reporting projection](../15_objects-to-image/image-emission/src/function_fragments/function_fragments.rs)
 uses replayed fragment and frame data. Instruction counts mean selected spans,
 including zero-byte spans, not ISA instruction counts: one materialization may
 encode several instructions. Inserted prologue/epilogue bytes are counted

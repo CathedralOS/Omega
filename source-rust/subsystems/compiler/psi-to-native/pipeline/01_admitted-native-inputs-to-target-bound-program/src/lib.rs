@@ -52,18 +52,23 @@
 // Source inspection and nominations belong to the source coordinator; missing
 // provider authority never becomes a source fallback or a fabricated proof.
 
+#[path = "calling_policy_plans/calling_policy_plans.rs"]
 mod calling_policy_plans;
 mod execution;
 mod folded_entry;
 mod native_bindings;
+#[path = "native_execution/native_execution.rs"]
 mod native_execution;
 mod package_review;
+#[path = "program_entry/program_entry.rs"]
 mod program_entry;
 mod provider_execution_inputs;
 mod provider_rows;
 mod provider_selection;
+#[path = "published_application/published_application.rs"]
 mod published_application;
 mod selected_execution;
+#[path = "target_supply/target_supply.rs"]
 mod target_supply;
 
 use diagnostics::Diagnostic;
