@@ -20,7 +20,7 @@ pub(super) fn placement(
         let Value::Case { variant, payload } = field(cell, "representation")? else {
             return Err("layout representation is not a FieldPlan case".into());
         };
-        let name = variant.rsplit("::").next().unwrap_or(variant);
+        let name = variant.rsplit("::").next().unwrap_or(variant.as_str());
         match (name, payload.as_slice()) {
             ("CaseTag", [(offset, start), (width, bits), (value, tag)])
                 if offset == "offset" && width == "width" && value == "value" =>

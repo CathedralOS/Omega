@@ -8,7 +8,7 @@ use crate::source_state::{PlanLaidSchemaField, TypedTrees};
 use layout_plans::{LayoutFieldEntryReport, LayoutPlanReport};
 use semantic_vocabulary::AuthoredFieldStorage;
 
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
+pub(super) fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
     let Value::Struct { fields, .. } = value else {
         return Err(format!("layout result `{name}` requires a record"));
     };
