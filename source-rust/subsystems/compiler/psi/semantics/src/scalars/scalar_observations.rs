@@ -486,9 +486,29 @@ pub fn structural_read_type_with_crossings<'a>(
     types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
     path: &[ScalarReadProjection],
+    indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
+    crossed: impl FnMut(usize, StructuralAccess),
+) -> Option<ScalarType> {
+    scalar_read_endpoint(types, root, path, indexed, crossed).map(|(scalar, _)| scalar)
+}
+
+/// The exact declared scalar storage reached by a borrowed path. A computed
+/// scalar observation such as the extent of a view does not select storage.
+pub fn indexed_borrowed_scalar_declaration<'a>(
+    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    path: &[ScalarReadProjection],
+) -> Option<StructuralTypeId> {
+    scalar_read_endpoint(types, root, path, |_, _| (), |_, _| ())?.1
+}
+
+fn scalar_read_endpoint<'a>(
+    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    path: &[ScalarReadProjection],
     mut indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
     mut crossed: impl FnMut(usize, StructuralAccess),
-) -> Option<ScalarType> {
+) -> Option<(ScalarType, Option<StructuralTypeId>)> {
     let declaration = |identity| {
         let mut matches = types.clone().filter(|candidate| candidate.id == identity);
         let found = matches.next()?;
@@ -506,8 +526,9 @@ pub fn structural_read_type_with_crossings<'a>(
                 if let Target::Declaration(root) = target {
                     declaration(root)?;
                 }
-                return Some(ScalarType::Integer(
-                    IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
+                return Some((
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).ok()?),
+                    None,
                 ));
             }
             ScalarReadProjection::Extent => {
@@ -693,9 +714,9 @@ pub fn structural_read_type_with_crossings<'a>(
         return None;
     }
     match target {
-        Target::Scalar(scalar) => Some(scalar),
+        Target::Scalar(scalar) => Some((scalar, None)),
         Target::Declaration(root) => match declaration(root)?.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) => Some(scalar),
+            StructuralTypeShape::PrimitiveScalar(scalar) => Some((scalar, Some(root))),
             _ => None,
         },
         Target::Bytes(_) => None,

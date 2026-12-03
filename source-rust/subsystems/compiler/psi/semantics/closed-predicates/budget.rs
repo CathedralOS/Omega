@@ -94,6 +94,12 @@ impl PredicateBudget {
                             arguments,
                             ..
                         } => self.count(arguments.len())?,
+                        semantic_vocabulary::ClauseOperand::ProjectedInput(subject) => {
+                            self.count(subject.path.len())?;
+                            for index in subject.indices() {
+                                self.scalar(index, depth + 1)?;
+                            }
+                        }
                         semantic_vocabulary::ClauseOperand::Input(subject) => {
                             self.count(subject.path().len())?
                         }

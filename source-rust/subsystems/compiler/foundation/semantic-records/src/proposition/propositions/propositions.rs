@@ -415,6 +415,16 @@ impl PropositionContext {
                     for value in &clause.values {
                         match &value.operand {
                             crate::ClauseOperand::Scalar(term) => self.validate_term(term)?,
+                            crate::ClauseOperand::ProjectedInput(subject) => {
+                                if !self.structural_places.contains_key(&subject.root) {
+                                    return Err(PropositionError::UnknownStructuralPlace(
+                                        subject.root,
+                                    ));
+                                }
+                                for index in subject.indices() {
+                                    self.validate_term(index)?;
+                                }
+                            }
                             crate::ClauseOperand::Input(subject)
                                 if !self.structural_places.contains_key(&subject.root()) =>
                             {

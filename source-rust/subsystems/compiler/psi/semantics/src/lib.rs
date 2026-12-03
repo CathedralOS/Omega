@@ -312,10 +312,11 @@ pub use structural::structural_claims::{
 };
 
 pub use scalars::scalar_observations::{
-    fixed_array_length, known_storage_alignment, layout_observation_bound,
-    scalar_application_read_equation, storage_alignment_bounds, storage_alignment_fact,
-    structural_observation_bound, structural_observation_upper_bound, structural_read_scalar_type,
-    structural_read_type_with_crossings, structural_read_type_with_extents,
+    fixed_array_length, indexed_borrowed_scalar_declaration, known_storage_alignment,
+    layout_observation_bound, scalar_application_read_equation, storage_alignment_bounds,
+    storage_alignment_fact, structural_observation_bound, structural_observation_upper_bound,
+    structural_read_scalar_type, structural_read_type_with_crossings,
+    structural_read_type_with_extents,
 };
 
 pub use access::access_ram_origins::{

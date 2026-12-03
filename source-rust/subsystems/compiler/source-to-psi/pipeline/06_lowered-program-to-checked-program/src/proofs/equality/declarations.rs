@@ -28,6 +28,7 @@ pub(super) enum Named {
     Input(PlaceId),
     /// A projected scalar place passed by reference to a proof-only relation.
     BorrowedPlace(PlaceId, Vec<CanonicalStructuralPathSegment>),
+    IndexedBorrow(semantic_vocabulary::ProjectedClauseInput),
     /// A field of an input whose entry value no clause observed: one opaque
     /// value of its carrier.
     Field(PlaceId, Vec<CanonicalStructuralPathSegment>),
@@ -1083,6 +1084,25 @@ impl<'a> Declarations<'a> {
         for value in &clause.values {
             let ty = self.carrier(value.carrier)?;
             let term = match &value.operand {
+                ClauseOperand::ProjectedInput(input) => {
+                    let ClauseCarrier::Structural(storage) = value.carrier else {
+                        return Err("indexed borrow has no structural carrier");
+                    };
+                    let root_type = self
+                        .machine
+                        .structural_place_type(input.root)
+                        .ok_or("indexed borrow has no structural root")?;
+                    if !binders.is_empty()
+                        || terminal_semantics::indexed_borrowed_scalar_declaration(
+                            self.module.types.structural_types.iter(),
+                            root_type,
+                            &input.path,
+                        ) != Some(storage)
+                    {
+                        return Err("indexed borrow has no matching endpoint");
+                    }
+                    self.entry(Named::IndexedBorrow(input.clone()), ty)?
+                }
                 ClauseOperand::Input(input) => {
                     self.input(input.root(), input.path(), value.carrier, binders)?
                 }

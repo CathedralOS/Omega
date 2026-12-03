@@ -296,3 +296,47 @@ fn symbolic_layout_detection_distinguishes_type_parameters_from_descriptors() {
     assert!(!crate::layout_is_symbolic(&types, reference_to_param));
     assert!(!crate::layout_is_symbolic(&types, view_of_param));
 }
+#[test]
+fn a_runtime_borrow_selects_the_array_elements_declared_scalar() {
+    let array = StructuralTypeId::new(1).unwrap();
+    let first = StructuralTypeId::new(2).unwrap();
+    let second = StructuralTypeId::new(3).unwrap();
+    let int = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar = ScalarType::Integer(int);
+    let mut types = [
+        declaration(
+            array,
+            StructuralTypeShape::FixedArray {
+                element: first,
+                length: terminal_psi::ArrayExtent::Literal(2),
+            },
+        ),
+        declaration(first, StructuralTypeShape::PrimitiveScalar(scalar)),
+        declaration(second, StructuralTypeShape::PrimitiveScalar(scalar)),
+    ];
+    let index = ScalarReadProjection::Index(Box::new(ScalarTerm::value(
+        semantic_vocabulary::ValueId::new(1).unwrap(),
+        scalar,
+    )));
+    let path = [index];
+    assert_eq!(
+        indexed_borrowed_scalar_declaration(types.iter(), array, &path),
+        Some(first)
+    );
+    types[0].shape = StructuralTypeShape::FixedArray {
+        element: second,
+        length: terminal_psi::ArrayExtent::Literal(2),
+    };
+    assert_eq!(
+        indexed_borrowed_scalar_declaration(types.iter(), array, &path),
+        Some(second)
+    );
+    assert_eq!(
+        indexed_borrowed_scalar_declaration(
+            types.iter(),
+            array,
+            &[ScalarReadProjection::Alignment]
+        ),
+        None
+    );
+}

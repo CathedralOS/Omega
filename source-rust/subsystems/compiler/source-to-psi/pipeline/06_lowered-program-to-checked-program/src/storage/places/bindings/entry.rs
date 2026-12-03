@@ -64,6 +64,20 @@ impl crate::Bindings for AtEntry<'_, '_> {
         self.input_place(root, &[]).map(|place| place.root)
     }
 
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        if let Some(fixed) = subject.static_subject() {
+            return self.identity_input(&fixed).map(Into::into);
+        }
+        let root = self.whole_input(subject.root)?;
+        Ok(semantic_vocabulary::ProjectedClauseInput {
+            root,
+            path: subject.path.clone(),
+        })
+    }
+
     fn identity_input(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,

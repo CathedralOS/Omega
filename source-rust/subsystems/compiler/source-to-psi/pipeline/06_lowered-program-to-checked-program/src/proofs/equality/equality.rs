@@ -312,6 +312,24 @@ pub(crate) fn discharge(
             // A clause over an input's field, such as a raw float Identity
             // of `a.x`, is known over the value that field held, as these
             // bindings state it.
+            let mut current = true;
+            for value in &actual.values {
+                current = match &value.operand {
+                    ClauseOperand::Input(subject) => {
+                        storage.entry_borrow_is_current(&subject.clone().into(), point)?
+                    }
+                    ClauseOperand::ProjectedInput(subject) => {
+                        storage.entry_borrow_is_current(subject, point)?
+                    }
+                    _ => true,
+                };
+                if !current {
+                    break;
+                }
+            }
+            if !current {
+                continue;
+            }
             let declared = machine.requires.get(*clause as usize);
             let mut stated = || {
                 let declared = declared?;
@@ -377,16 +395,18 @@ pub(crate) fn discharge(
         // A repeated comparison relates the values the call read, which are
         // the entry values only if nothing in the machine writes them, a
         // structural parameter declared `mutable` included.
-        let fresh = actual.values.iter().all(|value| match &value.operand {
-            ClauseOperand::Input(subject) => {
-                (!congruence && machine.structural_parameter(subject.root()).is_some())
-                    || matches!(
-                        call.site,
-                        terminal_check_tables::InvocationSite::Operation(operation)
-                            if storage.unmodified_since(subject.root(), operation)
-                    )
-            }
-            _ => true,
+        let fresh = actual.values.iter().all(|value| {
+            let root = match &value.operand {
+                ClauseOperand::Input(subject) => subject.root(),
+                ClauseOperand::ProjectedInput(subject) => subject.root,
+                _ => return true,
+            };
+            (!congruence && machine.structural_parameter(root).is_some())
+                || matches!(
+                    call.site,
+                    terminal_check_tables::InvocationSite::Operation(operation)
+                        if storage.unmodified_since(root, operation)
+                )
         });
         if !fresh {
             continue;

@@ -46,6 +46,7 @@ pub mod dependency_reach;
 mod synchronous_invocation;
 pub use clause_identity::{
     ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue,
+    ProjectedClauseInput,
 };
 pub use declaration_contracts::callable::{
     CallableCrashPolicy, CallableShapeMismatch, TargetMachineCallable, Termination,

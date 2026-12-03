@@ -1,8 +1,8 @@
 //! Typed values on either side of a source Identity. Applications refer to
 //! the selected declaration and, for a requirement, its supplying record.
 use crate::{
-    FloatMeaningClauseValue, IeeeFloatFormat, ScalarTerm, ScalarType, StructuralCaseSubject,
-    StructuralTypeId,
+    FloatMeaningClauseValue, IeeeFloatFormat, PlaceId, ScalarReadProjection, ScalarTerm,
+    ScalarType, StructuralCaseSubject, StructuralTypeId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -39,10 +39,55 @@ impl ClauseDeclaration {
     }
 }
 
+/// A structural argument in the caller's coordinates. An index is a term in
+/// that caller, so forwarding the borrow must preserve both root and selector.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct ProjectedClauseInput {
+    pub root: PlaceId,
+    pub path: Vec<ScalarReadProjection>,
+}
+
+impl ProjectedClauseInput {
+    pub fn operand(self) -> ClauseOperand {
+        match self.static_subject() {
+            Some(subject) => ClauseOperand::Input(subject),
+            None => ClauseOperand::ProjectedInput(self),
+        }
+    }
+
+    pub fn indices(&self) -> impl DoubleEndedIterator<Item = &ScalarTerm> {
+        self.path.iter().filter_map(|projection| match projection {
+            ScalarReadProjection::Index(term) => Some(term.as_ref()),
+            _ => None,
+        })
+    }
+
+    pub fn static_subject(&self) -> Option<StructuralCaseSubject> {
+        let path = self
+            .path
+            .iter()
+            .map(ScalarReadProjection::static_segment)
+            .collect::<Option<_>>()?;
+        Some(StructuralCaseSubject::new(self.root, path))
+    }
+}
+
+impl From<StructuralCaseSubject> for ProjectedClauseInput {
+    fn from(subject: StructuralCaseSubject) -> Self {
+        Self {
+            root: subject.root(),
+            path: subject.path().iter().copied().map(Into::into).collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum ClauseOperand {
     Scalar(ScalarTerm),
     Input(StructuralCaseSubject),
+    /// The exact element passed to an opaque binder relation while checking
+    /// its generic body. Closed callbacks substitute their ordinary guarantees.
+    ProjectedInput(ProjectedClauseInput),
     Formal(u32),
     Application {
         declaration: ClauseDeclaration,
@@ -58,6 +103,23 @@ pub enum ClauseOperand {
     /// A meaning projection of a float, or a float-semantics catalog
     /// application whose meaning operands name earlier values.
     FloatMeaning(FloatMeaningClauseValue),
+}
+
+impl ClauseOperand {
+    /// Scalar computations that contribute to this operand, including the
+    /// selectors of structural arguments. Float meanings have their own walk.
+    pub fn scalar_inputs_mut(&mut self) -> impl Iterator<Item = &mut ScalarTerm> {
+        let (term, path): (_, &mut [ScalarReadProjection]) = match self {
+            Self::Scalar(term) => (Some(term), &mut []),
+            Self::ProjectedInput(subject) => (None, &mut subject.path),
+            _ => (None, &mut []),
+        };
+        term.into_iter()
+            .chain(path.iter_mut().filter_map(|step| match step {
+                ScalarReadProjection::Index(index) => Some(index.as_mut()),
+                _ => None,
+            }))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -169,6 +231,29 @@ impl ClauseIdentity {
         }
         for (position, value) in self.values.iter().enumerate() {
             match &value.operand {
+                ClauseOperand::ProjectedInput(subject) => {
+                    if !matches!(value.carrier, ClauseCarrier::Structural(_))
+                        || !subject
+                            .path
+                            .iter()
+                            .any(|step| matches!(step, ScalarReadProjection::Index(_)))
+                        || subject.path.iter().any(|step| {
+                            matches!(
+                                step,
+                                ScalarReadProjection::Extent | ScalarReadProjection::Alignment
+                            )
+                        })
+                    {
+                        return Err(invalid());
+                    }
+                    for index in subject.indices() {
+                        index.validate()?;
+                        if !matches!(index.scalar_type(), ScalarType::Integer(ty) if !ty.is_address())
+                        {
+                            return Err(invalid());
+                        }
+                    }
+                }
                 ClauseOperand::Scalar(term) => {
                     term.validate()?;
                     if value.carrier != ClauseCarrier::Scalar(term.scalar_type()) {

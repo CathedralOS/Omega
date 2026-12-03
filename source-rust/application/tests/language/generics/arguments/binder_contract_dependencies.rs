@@ -1595,3 +1595,76 @@ machine main() reaches none {
     );
     assert!(!report.contains("not supported yet"), "{report}");
 }
+
+#[test]
+fn borrowed_callback_result_relation_tracks_the_runtime_element_index() {
+    let wrapper = r#"
+public data Reader = machine(value: @u64) -> u64 reaches none;
+public machine forward<const F: Reader>(words: @[u64; 2], which: u64, other: u64) -> u64
+requires which < 2u64 && other < 2u64
+ensures F::ensures(@words[which], result)
+reaches none { F(@words[which]) }
+"#;
+    let selected = r#"
+machine read(value: @u64) -> u64 ensures result == $value reaches none { $value }
+machine expect(value: u64, wanted: u64) requires value == wanted reaches none {}
+machine main() reaches none {
+    let words: [u64; 2] = [7u64, 9u64];
+    expect(forward::<read>(@words, 0u64, 1u64), 7u64);
+    expect(forward::<read>(@words, 1u64, 0u64), 9u64);
+}
+"#;
+    program::assert_silent_return(&[wrapper, selected].concat());
+    let open = [wrapper, "machine main() reaches none {}"].concat();
+    let (output, report) = program::invoke(&open, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    let wrong = open.replace("F::ensures(@words[which]", "F::ensures(@words[other]");
+    let (output, report) = program::invoke(&wrong, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("cannot prove ensures contract for exit from forward")
+            && report.contains("words[other]"),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_indexed_callback_requirement_needs_a_bound_for_its_borrow() {
+    let source = r#"public data Reader = machine(value: @u64) -> u64 reaches none;
+public machine verify<const F: Reader>(words: @[u64; 2], which: u64, got: u64)
+requires which < 2u64
+requires F::ensures(@words[which], got)
+reaches none {}
+machine main() reaches none {}
+"#;
+    let (bounded, report) = program::invoke(source, &["--check"]);
+    assert!(bounded.status.success(), "{report}");
+    let unbounded = source.replace("requires which < 2u64\n", "");
+    let (output, report) = program::invoke(&unbounded, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("contract index is not proved within its collection extent"),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_entry_callback_relation_expires_when_its_borrowed_element_is_overwritten() {
+    let source = r#"
+public data Reader = machine(value: @u64) -> u64 reaches none;
+public machine forward<const F: Reader>(words: @mutable [u64; 2], known: u64, next: u64)
+requires F::ensures(@words[0u64], known)
+ensures F::ensures(@words[0u64], known)
+reaches none { words[1u64] = next; }
+machine main() reaches none {}
+"#;
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    let overwritten = source.replace("words[1u64] = next", "words[0u64] = next");
+    let (output, report) = program::invoke(&overwritten, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("cannot prove ensures contract for exit from forward"),
+        "{report}"
+    );
+}
