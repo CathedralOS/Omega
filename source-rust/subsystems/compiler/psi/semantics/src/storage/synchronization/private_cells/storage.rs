@@ -283,7 +283,7 @@ impl Storage {
         if location.tracks_selection() {
             for (home, stored) in self.selected.iter() {
                 if let Some(path) = home.suffix(location) {
-                    return stored.project(path).clone();
+                    return stored.read(path);
                 }
             }
         }

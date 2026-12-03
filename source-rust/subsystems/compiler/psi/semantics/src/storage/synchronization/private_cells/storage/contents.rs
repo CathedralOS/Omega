@@ -26,6 +26,8 @@ pub(in super::super) enum Stored {
         identity: usize,
         value: Rc<Self>,
     },
+    /// Immutable backing for a byte literal. Subviews share the same allocation.
+    LiteralBytes(Rc<[u8]>),
     Reference(Location),
     View {
         backing: Location,
@@ -308,6 +310,7 @@ impl Stored {
                 *self = left.join(*right).contents().clone();
             }
             (Self::Scalar(a), Self::Scalar(b)) if a == b => {}
+            (Self::LiteralBytes(a), Self::LiteralBytes(b)) if Rc::ptr_eq(a, b) || a == b => {}
             (
                 Self::View {
                     backing,
