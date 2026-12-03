@@ -1180,15 +1180,35 @@ public const PE_POOL_CAP: u64       = 2048;
 public const PE_MAX_LINKED_CODE: u64 = 134217728; // 128 MiB .text ceiling for multi-MiB self-hosted binaries
 public const PE_MAX_LINKED_RVA: u64  = 268435456; // 256 MiB RVA/file ceiling (well within signed 32-bit rel32)
 
-// Extended Windows runtime import IDs (0..11 mirror emit.omg WIN32_IMP_*; 12..17 add threading & synch):
-public const PE_IMP_CREATE_THREAD: u32       = 12; // KERNEL32.dll!CreateThread
-public const PE_IMP_WAIT_FOR_SINGLE_OBJ: u32 = 13; // KERNEL32.dll!WaitForSingleObject
-public const PE_IMP_GET_SYSTEM_INFO: u32     = 14; // KERNEL32.dll!GetSystemInfo
-public const PE_IMP_WAIT_ON_ADDRESS: u32     = 15; // api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress
-public const PE_IMP_WAKE_BY_ADDR_SINGLE: u32 = 16; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressSingle
-public const PE_IMP_WAKE_BY_ADDR_ALL: u32    = 17; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressAll
-public const PE_IMP_SYNCH_MASK: u32          = (1u32 << 15) | (1u32 << 16) | (1u32 << 17);
-public const PE_IMP_THREAD_SYNCH_MASK: u32   = (1u32 << 5) | (1u32 << 12) | (1u32 << 13) | (1u32 << 14) | (1u32 << 15) | (1u32 << 16) | (1u32 << 17);
+// Extended Windows runtime import IDs (0..11 mirror emit.omg WIN32_IMP_*; 12..30 cover
+// threading, synch, self-hosted `{system}` KERNEL32/msvcrt/ntdll imports):
+public const PE_IMP_CREATE_THREAD: u32            = 12; // KERNEL32.dll!CreateThread
+public const PE_IMP_WAIT_FOR_SINGLE_OBJ: u32      = 13; // KERNEL32.dll!WaitForSingleObject
+public const PE_IMP_GET_SYSTEM_INFO: u32          = 14; // KERNEL32.dll!GetSystemInfo
+public const PE_IMP_WAIT_ON_ADDRESS: u32          = 15; // api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress
+public const PE_IMP_WAKE_BY_ADDR_SINGLE: u32      = 16; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressSingle
+public const PE_IMP_WAKE_BY_ADDR_ALL: u32         = 17; // api-ms-win-core-synch-l1-2-0.dll!WakeByAddressAll
+public const PE_IMP_GET_CURRENT_PROCESS: u32      = 18; // KERNEL32.dll!GetCurrentProcess
+public const PE_IMP_DUPLICATE_HANDLE: u32         = 19; // KERNEL32.dll!DuplicateHandle
+public const PE_IMP_GET_LAST_ERROR: u32           = 20; // KERNEL32.dll!GetLastError
+public const PE_IMP_SET_LAST_ERROR: u32           = 21; // KERNEL32.dll!SetLastError
+public const PE_IMP_GET_FILE_SIZE_EX: u32         = 22; // KERNEL32.dll!GetFileSizeEx
+public const PE_IMP_GET_CMDLINE_W: u32            = 23; // KERNEL32.dll!GetCommandLineW
+public const PE_IMP_VIRTUAL_FREE: u32             = 24; // KERNEL32.dll!VirtualFree
+public const PE_IMP_GET_LOGICAL_PROC_INFO_EX: u32 = 25; // KERNEL32.dll!GetLogicalProcessorInformationEx
+public const PE_IMP_MSVCRT_WRITE: u32             = 26; // msvcrt.dll!_write
+public const PE_IMP_MSVCRT_READ: u32              = 27; // msvcrt.dll!_read
+public const PE_IMP_MSVCRT_SETMODE: u32           = 28; // msvcrt.dll!_setmode
+public const PE_IMP_NT_QUERY_INFO_FILE: u32       = 29; // ntdll.dll!NtQueryInformationFile
+public const PE_IMP_RTL_NTSTATUS_TO_DOS_ERR: u32  = 30; // ntdll.dll!RtlNtStatusToDosError
+public const PE_IMP_SYNCH_MASK: u32               = (1u32 << 15) | (1u32 << 16) | (1u32 << 17);
+public const PE_IMP_MSVCRT_MASK: u32              = (1u32 << 26) | (1u32 << 27) | (1u32 << 28);
+public const PE_IMP_NTDLL_MASK: u32               = (1u32 << 29) | (1u32 << 30);
+public const PE_IMP_THREAD_SYNCH_MASK: u32        = (1u32 << 5) | (1u32 << 12) | (1u32 << 13) | (1u32 << 14) | (1u32 << 15) | (1u32 << 16) | (1u32 << 17);
+public const PE_IMP_SELFHOST_MASK: u32            = (1u32 << 2) | (1u32 << 3) | (1u32 << 4) | (1u32 << 5) | (1u32 << 6) | (1u32 << 7)
+    | (1u32 << 12) | (1u32 << 13) | (1u32 << 14) | PE_IMP_SYNCH_MASK
+    | (1u32 << 18) | (1u32 << 19) | (1u32 << 20) | (1u32 << 21)
+    | PE_IMP_MSVCRT_MASK | PE_IMP_NTDLL_MASK;
 
 public data PeLinkSpec {
     subsystem: u16;
@@ -1612,7 +1632,7 @@ public machine write_pe64_linked_headers(
 ) -> bool terminates? {
     let mach: u16 = match spec.is_arm64 { true -> 43620, _ -> 34404 };
     let chars: u16 = match spec.is_dll { true -> PE_CHAR_DLL, _ -> PE_CHAR_EXE };
-    let stack_res: u64 = match spec.subsystem == PE_SUBSYS_EFI_APP { true -> 131072, _ -> 1048576 };
+    let stack_res: u64 = match spec.subsystem == PE_SUBSYS_EFI_APP { true -> 131072, _ -> 33554432 };
     let stack_com: u64 = match spec.subsystem == PE_SUBSYS_EFI_APP { true -> 131072, _ -> 65536 };
     let init_u64: u64 = (lay.idata_raw as u64) + (lay.edata_raw as u64) + (lay.reloc_raw as u64);
     let init_data: u32 = (init_u64 & 4294967295) as u32;
@@ -1794,6 +1814,98 @@ public machine write_pe64_linked_idata_section(
             true -> { img.len = 4096; true },
             _ -> false
         }
+    }
+}
+
+// Streaming helper: emit the x86-64 `.text` prefix (32B `_start` entry stub + 6B IAT import thunks
+// + 16B alignment padding = `uc_rel` bytes) into `prefix_buf[0..uc_rel]` for any multi-MiB layout.
+// Returns `uc_rel` (> 0) on success, or 0 on failure.
+public machine write_pe64_linked_text_prefix(
+    spec: @PeLinkSpec,
+    lay: Pe64LinkedLayout,
+    main_off: u64,
+    img: @mutable |slab|::ImageView,
+    prefix_buf: @mutable [u8]
+) -> u64 terminates? {
+    let uc_rel: u64 = match lay.user_code_file >= lay.text_file {
+        true -> (lay.user_code_file - lay.text_file) as u64,
+        _ -> 0
+    };
+    transition !spec.is_arm64 && lay.ok && uc_rel >= 32 && uc_rel <= 512 && uc_rel <= img.cap && uc_rel <= prefix_buf.length && main_off <= PE_MAX_LINKED_CODE {
+        true -> do_prefix(spec, lay, main_off, uc_rel, img, prefix_buf),
+        _ -> 0
+    }
+    machine do_prefix(
+        spec: @PeLinkSpec,
+        lay: Pe64LinkedLayout,
+        main_off: u64,
+        uc_rel: u64,
+        img: @mutable |slab|::ImageView,
+        b: @mutable [u8]
+    ) -> u64
+    requires uc_rel >= 32, uc_rel <= 512, main_off <= PE_MAX_LINKED_CODE terminates? {
+        let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, uc_rel);
+        let e_ok: bool = z_ok && write_entry(spec, lay, main_off, img, b);
+        let th_ok: bool = e_ok && write_thunks(spec, lay, img, b, 0);
+        match th_ok {
+            true -> { img.len = uc_rel; uc_rel },
+            _ -> 0
+        }
+    }
+    machine write_entry(spec: @PeLinkSpec, lay: Pe64LinkedLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires main_off <= PE_MAX_LINKED_CODE terminates? {
+        transition {
+            spec.is_dll -> (|slab|::img_view_put_u8(img, b, 0, 184)
+                && |slab|::img_view_put_u32_le(img, b, 1, 1)
+                && |slab|::img_view_put_u8(img, b, 5, 195)),
+            spec.subsystem == PE_SUBSYS_EFI_APP || spec.import_count == 0 -> write_ret(lay, main_off, img, b),
+            _ -> write_exit(lay, main_off, img, b)
+        }
+    }
+    machine write_ret(lay: Pe64LinkedLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires main_off <= PE_MAX_LINKED_CODE terminates? {
+        let tgt: u64 = (lay.user_code_rva as u64) + main_off;
+        let next_ip: u64 = (lay.text_rva as u64) + 9;
+        let rel: u32 = match tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA { true -> ((tgt - next_ip) & 4294967295) as u32, _ -> 0 };
+        |slab|::img_view_put_u8(img, b, 0, 72) && |slab|::img_view_put_u8(img, b, 1, 131)
+            && |slab|::img_view_put_u8(img, b, 2, 236) && |slab|::img_view_put_u8(img, b, 3, 40)
+            && |slab|::img_view_put_u8(img, b, 4, 232) && |slab|::img_view_put_u32_le(img, b, 5, rel)
+            && |slab|::img_view_put_u8(img, b, 9, 72) && |slab|::img_view_put_u8(img, b, 10, 131)
+            && |slab|::img_view_put_u8(img, b, 11, 196) && |slab|::img_view_put_u8(img, b, 12, 40)
+            && |slab|::img_view_put_u8(img, b, 13, 195)
+    }
+    machine write_exit(lay: Pe64LinkedLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+    requires main_off <= PE_MAX_LINKED_CODE terminates? {
+        let tgt: u64 = (lay.user_code_rva as u64) + main_off;
+        let next_ip: u64 = (lay.text_rva as u64) + 9;
+        let rel: u32 = match tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA { true -> ((tgt - next_ip) & 4294967295) as u32, _ -> 0 };
+        let iat0: u64 = lay.iat_rvas[0] as u64;
+        let call_next: u64 = (lay.text_rva as u64) + 17;
+        let disp: u32 = match iat0 >= call_next && iat0 <= PE_MAX_LINKED_RVA { true -> ((iat0 - call_next) & 4294967295) as u32, _ -> 0 };
+        |slab|::img_view_put_u8(img, b, 0, 72) && |slab|::img_view_put_u8(img, b, 1, 131)
+            && |slab|::img_view_put_u8(img, b, 2, 236) && |slab|::img_view_put_u8(img, b, 3, 40)
+            && |slab|::img_view_put_u8(img, b, 4, 232) && |slab|::img_view_put_u32_le(img, b, 5, rel)
+            && |slab|::img_view_put_u8(img, b, 9, 137) && |slab|::img_view_put_u8(img, b, 10, 193)
+            && |slab|::img_view_put_u8(img, b, 11, 255) && |slab|::img_view_put_u8(img, b, 12, 21)
+            && |slab|::img_view_put_u32_le(img, b, 13, disp)
+            && |slab|::img_view_put_u8(img, b, 17, 204)
+    }
+    machine write_thunks(spec: @PeLinkSpec, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
+        transition i < (spec.import_count as u64) && i < PE_MAX_IMPORTS {
+            true -> step_th(spec, lay, img, b, i),
+            _ -> true
+        }
+    }
+    machine step_th(spec: @PeLinkSpec, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
+    requires i < PE_MAX_IMPORTS terminates? {
+        let tf: u64 = 32 + i * 6;
+        let tr: u64 = lay.thunk_rvas[i] as u64;
+        let ir: u64 = lay.iat_rvas[i] as u64;
+        let disp: u32 = match ir >= tr + 6 && ir <= PE_MAX_LINKED_RVA { true -> ((ir - (tr + 6)) & 4294967295) as u32, _ -> 0 };
+        let ok: bool = |slab|::img_view_put_u8(img, b, tf, 255)
+            && |slab|::img_view_put_u8(img, b, tf + 1, 37)
+            && |slab|::img_view_put_u32_le(img, b, tf + 2, disp);
+        transition ok { true -> write_thunks(spec, lay, img, b, i + 1), _ -> false }
     }
 }
 
@@ -2048,7 +2160,7 @@ public machine emit_pe64_linked(
 }
 
 // Populate `PeLinkSpec` with standard Windows runtime imports for `KERNEL32.dll`, optional
-// `ucrtbase.dll`, and optional `api-ms-win-core-synch-l1-2-0.dll` (`WaitOnAddress`/`WakeByAddress*`).
+// `ucrtbase.dll`, optional `api-ms-win-core-synch-l1-2-0.dll`, optional `msvcrt.dll`, and optional `ntdll.dll`.
 public machine pe_link_populate_runtime_imports(
     spec: @mutable PeLinkSpec,
     mask: u32,
@@ -2072,6 +2184,14 @@ public machine pe_link_populate_runtime_imports(
     add_if(spec, imp_map, d_k32, mask, 12, "CreateThread");
     add_if(spec, imp_map, d_k32, mask, 13, "WaitForSingleObject");
     add_if(spec, imp_map, d_k32, mask, 14, "GetSystemInfo");
+    add_if(spec, imp_map, d_k32, mask, 18, "GetCurrentProcess");
+    add_if(spec, imp_map, d_k32, mask, 19, "DuplicateHandle");
+    add_if(spec, imp_map, d_k32, mask, 20, "GetLastError");
+    add_if(spec, imp_map, d_k32, mask, 21, "SetLastError");
+    add_if(spec, imp_map, d_k32, mask, 22, "GetFileSizeEx");
+    add_if(spec, imp_map, d_k32, mask, 23, "GetCommandLineW");
+    add_if(spec, imp_map, d_k32, mask, 24, "VirtualFree");
+    add_if(spec, imp_map, d_k32, mask, 25, "GetLogicalProcessorInformationEx");
 
     let need_ucrt: bool = (mask & ((1u32 << 9) | (1u32 << 10))) != 0;
     let ucrt_ok: bool = match need_ucrt {
@@ -2083,7 +2203,17 @@ public machine pe_link_populate_runtime_imports(
         true -> add_synch_imports(spec, imp_map, mask),
         _ -> true
     };
-    d_k32 == 0 && imp_map[0] == 0 && ucrt_ok && synch_ok
+    let need_msvcrt: bool = (mask & PE_IMP_MSVCRT_MASK) != 0;
+    let msvcrt_ok: bool = match need_msvcrt {
+        true -> add_msvcrt_imports(spec, imp_map, mask),
+        _ -> true
+    };
+    let need_ntdll: bool = (mask & PE_IMP_NTDLL_MASK) != 0;
+    let ntdll_ok: bool = match need_ntdll {
+        true -> add_ntdll_imports(spec, imp_map, mask),
+        _ -> true
+    };
+    d_k32 == 0 && imp_map[0] == 0 && ucrt_ok && synch_ok && msvcrt_ok && ntdll_ok
 
     machine init_map(m: @mutable [u8; 32], i: u64) terminates? {
         transition i < 32 { true -> step_im(m, i), _ -> {} }
@@ -2124,6 +2254,33 @@ public machine pe_link_populate_runtime_imports(
             add_if(spec, m, d_synch, mask, 15, "WaitOnAddress");
             add_if(spec, m, d_synch, mask, 16, "WakeByAddressSingle");
             add_if(spec, m, d_synch, mask, 17, "WakeByAddressAll");
+            true
+        }
+    }
+    machine add_msvcrt_imports(spec: @mutable PeLinkSpec, m: @mutable [u8; 32], mask: u32) -> bool terminates? {
+        let msvcrt_name: [u8; 10] = "msvcrt.dll";
+        let d_msvcrt: u8 = pe_link_add_dll(spec, @msvcrt_name[..]);
+        transition d_msvcrt != 255 {
+            true -> do_m(spec, m, d_msvcrt, mask),
+            _ -> false
+        }
+        machine do_m(spec: @mutable PeLinkSpec, m: @mutable [u8; 32], d_msvcrt: u8, mask: u32) -> bool terminates? {
+            add_if(spec, m, d_msvcrt, mask, 26, "_write");
+            add_if(spec, m, d_msvcrt, mask, 27, "_read");
+            add_if(spec, m, d_msvcrt, mask, 28, "_setmode");
+            true
+        }
+    }
+    machine add_ntdll_imports(spec: @mutable PeLinkSpec, m: @mutable [u8; 32], mask: u32) -> bool terminates? {
+        let ntdll_name: [u8; 9] = "ntdll.dll";
+        let d_ntdll: u8 = pe_link_add_dll(spec, @ntdll_name[..]);
+        transition d_ntdll != 255 {
+            true -> do_n(spec, m, d_ntdll, mask),
+            _ -> false
+        }
+        machine do_n(spec: @mutable PeLinkSpec, m: @mutable [u8; 32], d_ntdll: u8, mask: u32) -> bool terminates? {
+            add_if(spec, m, d_ntdll, mask, 29, "NtQueryInformationFile");
+            add_if(spec, m, d_ntdll, mask, 30, "RtlNtStatusToDosError");
             true
         }
     }
@@ -2209,6 +2366,127 @@ public machine patch_output_view_call_fixups(
         transition ok {
             true -> walk(out_view, code_bytes, fk, fp, ft, doff, dem, fcnt, clen, i + 1),
             _ -> false
+        }
+    }
+}
+
+// Patch all `FIXUP_DLL_IMPORT` and `FIXUP_IAT_EXIT_PROCESS` entries in-place inside `code_bytes`
+// for zero-copy streaming PE64 emission (supports multi-MiB `.text` up to `PE_MAX_LINKED_CODE` and
+// unlimited slice-backed fixups; fails closed on unmapped import IDs or out-of-bounds patch offsets).
+public machine patch_output_view_dll_fixups(
+    lay: Pe64LinkedLayout,
+    imp_map: @[u8; 32],
+    out_view: @mutable |slab|::OutputView,
+    code_bytes: @mutable [u8],
+    fix_kind: @[u8],
+    fix_pos: @[u32],
+    fix_target: @[u32]
+) -> bool terminates? {
+    let fcnt: u64 = out_view.fixup_count;
+    let clen: u64 = out_view.len;
+    transition lay.ok && out_view.ok && clen > 0 && clen <= PE_MAX_LINKED_CODE && clen <= code_bytes.length && fcnt <= fix_kind.length && fcnt <= fix_pos.length && fcnt <= fix_target.length {
+        true -> walk(lay, imp_map, out_view, code_bytes, fix_kind, fix_pos, fix_target, fcnt, clen, 0),
+        _ -> false
+    }
+    machine rel32_calc(tgt: u64, next_ip: u64) -> u32 terminates? {
+        match tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA {
+            true -> ((tgt - next_ip) & 4294967295) as u32,
+            _ -> match next_ip > tgt && next_ip <= PE_MAX_LINKED_RVA {
+                true -> ((0u32 as + |numeric_policy|::Wrapping) - ((((next_ip - tgt) & 4294967295) as u32) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping,
+                _ -> 0
+            }
+        }
+    }
+    machine walk(
+        lay: Pe64LinkedLayout,
+        imp_map: @[u8; 32],
+        out_view: @mutable |slab|::OutputView,
+        code_bytes: @mutable [u8],
+        fk: @[u8], fp: @[u32], ft: @[u32],
+        fcnt: u64, clen: u64, i: u64
+    ) -> bool
+    requires clen <= PE_MAX_LINKED_CODE, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length terminates? {
+        transition i < fcnt {
+            true -> step(lay, imp_map, out_view, code_bytes, fk, fp, ft, fcnt, clen, i),
+            _ -> true
+        }
+    }
+    machine step(
+        lay: Pe64LinkedLayout,
+        imp_map: @[u8; 32],
+        out_view: @mutable |slab|::OutputView,
+        code_bytes: @mutable [u8],
+        fk: @[u8], fp: @[u32], ft: @[u32],
+        fcnt: u64, clen: u64, i: u64
+    ) -> bool
+    requires clen <= PE_MAX_LINKED_CODE, i < fcnt, fcnt <= fk.length, fcnt <= fp.length, fcnt <= ft.length terminates? {
+        let kind: u8 = fk[i];
+        let ppos: u64 = fp[i] as u64;
+        let tid: u64 = ft[i] as u64;
+        let ok: bool = match kind == |emit|::FIXUP_DLL_IMPORT {
+            true -> patch_dll(lay, imp_map, out_view, code_bytes, clen, ppos, tid),
+            _ -> match kind == |emit|::FIXUP_IAT_EXIT_PROCESS {
+                true -> patch_exit(lay, out_view, code_bytes, clen, ppos),
+                _ -> true
+            }
+        };
+        transition ok {
+            true -> walk(lay, imp_map, out_view, code_bytes, fk, fp, ft, fcnt, clen, i + 1),
+            _ -> false
+        }
+    }
+    machine patch_dll(
+        lay: Pe64LinkedLayout,
+        imp_map: @[u8; 32],
+        out_view: @mutable |slab|::OutputView,
+        code_bytes: @mutable [u8],
+        clen: u64, coff: u64, tid: u64
+    ) -> bool
+    requires clen <= PE_MAX_LINKED_CODE terminates? {
+        transition coff <= PE_MAX_LINKED_CODE && coff + 5 <= clen && tid < 32 && coff < code_bytes.length {
+            true -> do_dll(lay, imp_map, out_view, code_bytes, coff, tid),
+            _ -> false
+        }
+        machine do_dll(
+            lay: Pe64LinkedLayout,
+            imp_map: @[u8; 32],
+            out_view: @mutable |slab|::OutputView,
+            code_bytes: @mutable [u8],
+            coff: u64, tid: u64
+        ) -> bool
+        requires coff <= PE_MAX_LINKED_CODE, tid < 32, coff < code_bytes.length terminates? {
+            let imp_i: u64 = imp_map[tid] as u64;
+            let site_r: u64 = (lay.user_code_rva as u64) + coff;
+            let tgt_r: u64 = match imp_i < PE_MAX_IMPORTS { true -> lay.thunk_rvas[imp_i] as u64, _ -> 0 };
+            let rel32: u32 = rel32_calc(tgt_r, site_r + 5);
+            code_bytes[coff] = 232;
+            imp_i < PE_MAX_IMPORTS && |slab|::out_view_put_u32_le(out_view, code_bytes, coff + 1, rel32)
+        }
+    }
+    machine patch_exit(
+        lay: Pe64LinkedLayout,
+        out_view: @mutable |slab|::OutputView,
+        code_bytes: @mutable [u8],
+        clen: u64, p: u64
+    ) -> bool
+    requires clen <= PE_MAX_LINKED_CODE terminates? {
+        transition p <= PE_MAX_LINKED_CODE && p + 4 <= clen {
+            true -> do_ex(lay, out_view, code_bytes, p),
+            _ -> false
+        }
+        machine do_ex(
+            lay: Pe64LinkedLayout,
+            out_view: @mutable |slab|::OutputView,
+            code_bytes: @mutable [u8],
+            p: u64
+        ) -> bool
+        requires p <= PE_MAX_LINKED_CODE terminates? {
+            let iat0: u64 = lay.iat_rvas[0] as u64;
+            let next_ip: u64 = (lay.user_code_rva as u64) + p + 4;
+            transition iat0 >= next_ip && iat0 <= PE_MAX_LINKED_RVA {
+                true -> |slab|::out_view_put_u32_le(out_view, code_bytes, p, ((iat0 - next_ip) & 4294967295) as u32),
+                _ -> false
+            }
         }
     }
 }
@@ -2369,68 +2647,72 @@ public machine emit_pe64_from_output_linked(
         pe_link_spec_init(PE_SUBSYS_CONSOLE, false, false, @mutable spec);
         let mutable imp_map: [u8; 32];
         let pop_ok: bool = pe_link_populate_runtime_imports(@mutable spec, out.dll_imp_mask, @mutable imp_map);
-        let patch_ok: bool = pop_ok && collect_dll_patches(out, @imp_map, @mutable spec, 0);
-        transition patch_ok {
-            true -> run_emit_and_patch_iat(out, @spec, main_off, img, b),
+        transition pop_ok {
+            true -> run_emit_and_patch_all(out, @spec, @imp_map, main_off, img, b),
             _ -> fail_out(img)
         }
     }
-    machine collect_dll_patches(out: @|emit|::OutputBuffer, m: @[u8; 32], spec: @mutable PeLinkSpec, i: u64) -> bool terminates? {
-        transition i < out.fixup_count && i < 2048 {
-            true -> step_cp(out, m, spec, i),
-            _ -> true
-        }
-    }
-    machine step_cp(out: @|emit|::OutputBuffer, m: @[u8; 32], spec: @mutable PeLinkSpec, i: u64) -> bool
-    requires i < 2048 terminates? {
-        let f: |emit|::Fixup = out.fixups[i];
-        transition f.kind == |emit|::FIXUP_DLL_IMPORT {
-            true -> add_one_patch(out, m, spec, i, f.patch_pos, f.target_id as u64),
-            _ -> collect_dll_patches(out, m, spec, i + 1)
-        }
-    }
-    machine add_one_patch(out: @|emit|::OutputBuffer, m: @[u8; 32], spec: @mutable PeLinkSpec, i: u64, ppos: u32, tid: u64) -> bool
-    requires i < 2048 terminates? {
-        let ok: bool = tid < 32 && m[tid] != 255 && pe_link_add_call_patch(spec, ppos, m[tid]);
-        transition ok {
-            true -> collect_dll_patches(out, m, spec, i + 1),
-            _ -> false
-        }
-    }
-    machine run_emit_and_patch_iat(
+    machine run_emit_and_patch_all(
         out: @|emit|::OutputBuffer,
         spec: @PeLinkSpec,
+        imp_map: @[u8; 32],
         main_off: u64,
         img: @mutable |slab|::ImageView,
         b: @mutable [u8]
     ) -> Pe64LinkedLayout
     requires out.len > 0, out.len <= 65536, main_off < out.len terminates? {
         let lay: Pe64LinkedLayout = emit_pe64_linked(spec, @out.bytes[..], out.len, main_off, img, b);
-        let iat_ok: bool = lay.ok && match out.has_iat_fixup != 0 {
-            true -> patch_exit_iat(out, lay, img, b, 0),
-            _ -> true
-        };
-        transition iat_ok {
+        let fix_ok: bool = lay.ok && patch_out_fixups(out, lay, imp_map, img, b, 0);
+        transition fix_ok {
             true -> lay,
             _ -> fail_out(img)
         }
     }
-    machine patch_exit_iat(out: @|emit|::OutputBuffer, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
+    machine rel32_out(tgt: u64, next_ip: u64) -> u32 terminates? {
+        match tgt >= next_ip && tgt <= PE_MAX_LINKED_RVA {
+            true -> ((tgt - next_ip) & 4294967295) as u32,
+            _ -> match next_ip > tgt && next_ip <= PE_MAX_LINKED_RVA {
+                true -> ((0u32 as + |numeric_policy|::Wrapping) - ((((next_ip - tgt) & 4294967295) as u32) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping,
+                _ -> 0
+            }
+        }
+    }
+    machine patch_out_fixups(out: @|emit|::OutputBuffer, lay: Pe64LinkedLayout, imp_map: @[u8; 32], img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
         transition i < out.fixup_count && i < 2048 {
-            true -> step_pi(out, lay, img, b, i),
+            true -> step_pf(out, lay, imp_map, img, b, i),
             _ -> true
         }
     }
-    machine step_pi(out: @|emit|::OutputBuffer, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
+    machine step_pf(out: @|emit|::OutputBuffer, lay: Pe64LinkedLayout, imp_map: @[u8; 32], img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
     requires i < 2048 terminates? {
         let f: |emit|::Fixup = out.fixups[i];
-        let ok: bool = match f.kind == |emit|::FIXUP_IAT_EXIT_PROCESS {
-            true -> write_iat_disp(lay, f.patch_pos as u64, img, b),
-            _ -> true
+        let ok: bool = match f.kind == |emit|::FIXUP_DLL_IMPORT {
+            true -> write_dll_call(lay, imp_map, f.patch_pos as u64, f.target_id as u64, out.len, img, b),
+            _ -> match f.kind == |emit|::FIXUP_IAT_EXIT_PROCESS {
+                true -> write_iat_disp(lay, f.patch_pos as u64, img, b),
+                _ -> true
+            }
         };
         transition ok {
-            true -> patch_exit_iat(out, lay, img, b, i + 1),
+            true -> patch_out_fixups(out, lay, imp_map, img, b, i + 1),
             _ -> false
+        }
+    }
+    machine write_dll_call(lay: Pe64LinkedLayout, imp_map: @[u8; 32], coff: u64, tid: u64, clen: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
+        transition coff <= 65531 && coff + 5 <= clen && tid < 32 {
+            true -> do_dc(lay, imp_map, coff, tid, img, b),
+            _ -> false
+        }
+        machine do_dc(lay: Pe64LinkedLayout, imp_map: @[u8; 32], coff: u64, tid: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
+        requires coff <= 65531, tid < 32 terminates? {
+            let imp_i: u64 = imp_map[tid] as u64;
+            let site_f: u64 = (lay.user_code_file as u64) + coff;
+            let site_r: u64 = (lay.user_code_rva as u64) + coff;
+            let tgt_r: u64 = match imp_i < PE_MAX_IMPORTS { true -> lay.thunk_rvas[imp_i] as u64, _ -> 0 };
+            let rel32: u32 = rel32_out(tgt_r, site_r + 5);
+            imp_i < PE_MAX_IMPORTS
+                && |slab|::img_view_put_u8(img, b, site_f, 232)
+                && |slab|::img_view_put_u32_le(img, b, site_f + 1, rel32)
         }
     }
     machine write_iat_disp(lay: Pe64LinkedLayout, p: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
