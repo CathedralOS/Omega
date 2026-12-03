@@ -132,17 +132,11 @@ impl ClaimsState {
         if argument.access != StructuralAccess::Owned {
             return Ok(Vec::new());
         }
-        // An inline array element cannot carry a logical claim when its entire
-        // place has none. The availability walk still checks the indexed move.
-        let inline = argument.path.iter().all(|part| match part {
-            Path::Field(_) | Path::Case(_) | Path::FixedIndex(_) => true,
-            Path::RuntimeIndex { .. } => self
-                .place_ids
-                .binary_search(&argument.place)
-                .is_ok_and(|position| self.at_place[position].is_empty()),
-            _ => false,
-        });
-        if !inline {
+        if argument
+            .path
+            .iter()
+            .any(|part| !matches!(part, Path::Field(_) | Path::Case(_) | Path::FixedIndex(_)))
+        {
             return Err(Error::unsupported(
                 "owned claim transport requires an exact inline path",
             ));
@@ -600,6 +594,8 @@ pub(super) enum FieldCustody<'a> {
 }
 
 pub(super) struct Flow<'types> {
+    machine: &'types TerminalMachine,
+    types: &'types [StructuralTypeDeclaration],
     mode: Mode,
     catalogues: Catalogues<'types>,
     fresh_results: Vec<OperationClaims>,
@@ -609,7 +605,7 @@ pub(super) struct Flow<'types> {
 }
 impl<'types> Flow<'types> {
     pub fn new(
-        machine: &TerminalMachine,
+        machine: &'types TerminalMachine,
         types: &'types [StructuralTypeDeclaration],
         mode: Mode,
         transports_result: impl Fn(&Op) -> bool,
@@ -881,6 +877,8 @@ impl<'types> Flow<'types> {
         Ok((
             Self {
                 mode,
+                machine,
+                types,
                 catalogues: cache,
                 fresh_results,
                 disposable_type_parameters,
@@ -920,13 +918,52 @@ impl<'types> Flow<'types> {
         }
         Ok(())
     }
+    fn take(
+        &self,
+        state: &mut ClaimsState,
+        argument: &StructuralArgument,
+    ) -> Result<Vec<ClaimLocation>, Error> {
+        // A bounded element of inline storage cannot carry a logical claim
+        // when its whole place has none. A view can refer to another place.
+        if argument.access == StructuralAccess::Owned
+            && argument
+                .path
+                .iter()
+                .any(|part| matches!(part, Path::RuntimeIndex { .. }))
+            && argument.path.iter().all(|part| {
+                matches!(
+                    part,
+                    Path::Field(_)
+                        | Path::Case(_)
+                        | Path::FixedIndex(_)
+                        | Path::RuntimeIndex { .. }
+                )
+            })
+            && state.at(argument.place).next().is_none()
+            && self
+                .machine
+                .structural_place_type(argument.place)
+                .is_some_and(|root| {
+                    crate::projection_stays_in_inline_storage(
+                        self.types.iter(),
+                        root,
+                        &argument.path,
+                    )
+                })
+        {
+            return Ok(Vec::new());
+        }
+        state.take(argument)
+    }
+
     fn relocate(
+        &self,
         state: &mut ClaimsState,
         argument: &StructuralArgument,
         destination: PlaceId,
         prefix: &[Path],
     ) -> Result<(), Error> {
-        for mut claim in state.take(argument)? {
+        for mut claim in self.take(state, argument)? {
             let mut path = prefix.to_vec();
             path.extend(claim.path);
             claim.place = destination;
@@ -965,7 +1002,7 @@ impl<'types> Flow<'types> {
                     incoming: false,
                 } => {
                     if state.at(resident.place).next().is_some() {
-                        Self::relocate(state, resident, result.place, &[])?;
+                        self.relocate(state, resident, result.place, &[])?;
                     }
                 }
                 _ => {
@@ -1016,7 +1053,7 @@ impl<'types> Flow<'types> {
             .enumerate()
             .skip(1)
         {
-            for mut claim in state.take(replacement)? {
+            for mut claim in self.take(state, replacement)? {
                 receipts.push(CompletionReceipt {
                     claim: claim.identity,
                     argument_index: u32::try_from(ordinal)
@@ -1102,7 +1139,7 @@ impl<'types> Flow<'types> {
                 .iter()
                 .enumerate()
             {
-                for claim in state.take(argument)? {
+                for claim in self.take(state, argument)? {
                     transfers.push(ClaimTransfer {
                         claim: claim.identity,
                         argument_index: u32::try_from(ordinal)
@@ -1165,11 +1202,14 @@ impl<'types> Flow<'types> {
             {
                 // Only the borrowed region changes hands. The ordinary loan and
                 // availability judgments still require an intact return.
-                state.take(&StructuralArgument {
-                    place: completion.place,
-                    path: completion.path.clone(),
-                    access: StructuralAccess::Owned,
-                })?;
+                self.take(
+                    state,
+                    &StructuralArgument {
+                        place: completion.place,
+                        path: completion.path.clone(),
+                        access: StructuralAccess::Owned,
+                    },
+                )?;
                 for binding in &completion.claims {
                     state.put(ClaimLocation {
                         identity: binding.claim,
@@ -1217,7 +1257,7 @@ impl<'types> Flow<'types> {
                 }
                 Op::MoveStructuralValue { source } | Op::TransformContent { source, .. } => {
                     if let Some(result) = operation.result.as_structural() {
-                        Self::relocate(state, source, result.place, &[])?;
+                        self.relocate(state, source, result.place, &[])?;
                     }
                 }
                 Op::MoveStructuralField {
@@ -1253,7 +1293,7 @@ impl<'types> Flow<'types> {
                         Vec::new()
                     };
                     if let Some(result) = operation.result.as_structural() {
-                        Self::relocate(
+                        self.relocate(
                             state,
                             &StructuralArgument {
                                 place: *source,
@@ -1279,13 +1319,13 @@ impl<'types> Flow<'types> {
                     {
                         // The checked store restores the caller's storage. Its
                         // replacement claims leave this activation with it.
-                        state.take(value)?;
+                        self.take(state, value)?;
                         return Ok(());
                     }
                     if state.at(value.place).next().is_some() {
                         let selected =
                             super::field_path(types, root_type(*destination)?, path, *field)?;
-                        Self::relocate(state, value, *destination, &selected)?;
+                        self.relocate(state, value, *destination, &selected)?;
                     }
                 }
                 Op::EstablishRecord { fields } | Op::EstablishStructuralCase { fields, .. } => {
@@ -1314,7 +1354,7 @@ impl<'types> Flow<'types> {
                                 Vec::with_capacity(1 + usize::from(namespace.is_some()));
                             prefix.extend(namespace.map(Path::Case));
                             prefix.push(Path::Field(member.identity));
-                            Self::relocate(state, argument, result.place, &prefix)?;
+                            self.relocate(state, argument, result.place, &prefix)?;
                         }
                         if members.next().is_some() {
                             return Err(Error::malformed(
@@ -1341,7 +1381,7 @@ impl<'types> Flow<'types> {
                 Op::EstablishStructuralArray { elements } => {
                     if let Some(result) = operation.result.as_structural() {
                         for (index, argument) in elements.iter().enumerate() {
-                            Self::relocate(
+                            self.relocate(
                                 state,
                                 argument,
                                 result.place,
@@ -1432,7 +1472,7 @@ impl<'types> Flow<'types> {
                 // An owned argument may lend to a borrowed destination. That
                 // attenuation preserves its owner's custody at the source.
                 if formal.access == StructuralAccess::Owned {
-                    state.take(argument)
+                    self.take(state, argument)
                 } else {
                     Ok(Vec::new())
                 }
@@ -1472,7 +1512,7 @@ impl<'types> Flow<'types> {
             self.snapshot(site, state, settled);
             let mut rows = Vec::new();
             for (ordinal, argument) in structural_arguments.iter().enumerate() {
-                for claim in state.take(argument)? {
+                for claim in self.take(state, argument)? {
                     rows.push(ClaimTransfer {
                         claim: claim.identity,
                         argument_index: u32::try_from(ordinal)
@@ -1499,7 +1539,7 @@ impl<'types> Flow<'types> {
         {
             self.snapshot(InvocationSite::ExternalCompletion(*edge), state, settled);
             for argument in structural_arguments {
-                if !state.take(argument)?.is_empty() {
+                if !self.take(state, argument)?.is_empty() {
                     return Err(Error::unsupported(
                         "external completion with owned claims needs its declared custody handoff",
                     ));
