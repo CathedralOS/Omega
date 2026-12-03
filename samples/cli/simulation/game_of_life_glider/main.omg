@@ -15,34 +15,25 @@ use {system}/console.omg;
 // Expected exit: 0.
 // Expected output contains: #
 
-domain [u8]::Utf8
-requires
-    valid_utf8(self);
-domain [u8; 24]::Utf8
-requires
-    valid_utf8(self);
-domain [u8; 3]::Utf8
-requires
-    valid_utf8(self);
 data Main {
     grid: [i32; 364]; // 26 x 14, padded; real cells rows 1..12, cols 1..24
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("game_of_life_glider: a glider crossing a 24x12 field, animated in place");
     transition { _ -> blocks? clear_grid(main, 0) }
 
-    machine clear_grid(main: @mutable Main, cell_index: i32) blocks? {
+    machine clear_grid(main: @mutable Main, cell_index: i32) terminates? blocks? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> blocks? clear_cell(main, cell_index),
             _ -> blocks? seed(main)
         }
     }
-    machine clear_cell(main: @mutable Main, cell_index: i32) blocks? {
+    machine clear_cell(main: @mutable Main, cell_index: i32) terminates? blocks? {
         main.grid[cell_index] = 0;
         transition { _ -> blocks? clear_grid(main, cell_index + 1) }
     }
-    machine seed(main: @mutable Main) blocks? {
+    machine seed(main: @mutable Main) terminates? blocks? {
         // Glider at padded rows 1..3, columns 1..3.
         main.grid[28] = 1;
         main.grid[55] = 1;
@@ -51,20 +42,20 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         main.grid[81] = 1;
         transition { _ -> blocks? generation_loop(main, 0) }
     }
-    machine generation_loop(main: @mutable Main, generation: i32) blocks? {
+    machine generation_loop(main: @mutable Main, generation: i32) terminates? blocks? {
         transition generation >= 0 && generation < 40 {
             true -> blocks? render(main, generation),
             _ -> blocks? finish(main)
         }
     }
-    machine render(main: @mutable Main, generation: i32) blocks? {
+    machine render(main: @mutable Main, generation: i32) terminates? blocks? {
         let rendered: bool = main_render(main);
         transition rendered {
             true -> blocks? advance(main, generation),
             _ -> blocks? bad(main)
         }
     }
-    machine advance(main: @mutable Main, generation: i32) blocks? {
+    machine advance(main: @mutable Main, generation: i32) terminates? blocks? {
         blocks? |clock|::Clock::sleep(90);
         let advanced: bool = advance_generation(@mutable main.grid);
         transition advanced {
@@ -72,23 +63,23 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
             _ -> blocks? bad(main)
         }
     }
-    machine next_generation(main: @mutable Main, generation: i32) blocks? {
+    machine next_generation(main: @mutable Main, generation: i32) terminates? blocks? {
         transition generation >= 0 && generation < 40 {
             true -> blocks? increment_generation(main, generation),
             _ -> blocks? finish(main)
         }
     }
-    machine increment_generation(main: @mutable Main, generation: i32) blocks? {
+    machine increment_generation(main: @mutable Main, generation: i32) terminates? blocks? {
         transition { _ -> blocks? generation_loop(main, generation + 1) }
     }
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("PASS: 40 generations rendered (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) blocks? {
+    machine bad(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("FAIL: internal bounds check failed (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
@@ -99,17 +90,17 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
 
 // The next grid is invocation-owned scratch, not part of the persistent model.
 // It stays private until every cell has been computed from the original grid.
-machine advance_generation(grid: @mutable [i32; 364]) -> bool {
+machine advance_generation(grid: @mutable [i32; 364]) -> bool terminates? {
     let mutable next: [i32; 364];
     transition { _ -> cells(grid, @mutable next, 0) }
 
-    machine cells(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool {
+    machine cells(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool terminates? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> locate_cell(grid, next, cell_index),
             _ -> copy_cells(grid, next, 0)
         }
     }
-    machine locate_cell(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool {
+    machine locate_cell(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool terminates? {
         let row: i32 = cell_index / 26;
         let column: i32 = cell_index % 26;
         transition row >= 1 && row <= 12 && column >= 1 && column <= 24 {
@@ -117,13 +108,13 @@ machine advance_generation(grid: @mutable [i32; 364]) -> bool {
             _ -> write_cell(grid, next, cell_index, 0)
         }
     }
-    machine count_neighbors(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool {
+    machine count_neighbors(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool terminates? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> apply_rules(grid, next, cell_index),
             _ -> invalid()
         }
     }
-    machine apply_rules(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool {
+    machine apply_rules(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool terminates? {
         let count: i32 = live_neighbors(grid, cell_index);
         let cell: i32 = grid[cell_index];
         transition count == 3 || (cell == 1 && count == 2) {
@@ -131,23 +122,23 @@ machine advance_generation(grid: @mutable [i32; 364]) -> bool {
             _ -> write_cell(grid, next, cell_index, 0)
         }
     }
-    machine write_cell(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32, cell: i32) -> bool {
+    machine write_cell(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32, cell: i32) -> bool terminates? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> store_cell(grid, next, cell_index, cell),
             _ -> invalid()
         }
     }
-    machine store_cell(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32, cell: i32) -> bool {
+    machine store_cell(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32, cell: i32) -> bool terminates? {
         next[cell_index] = cell;
         transition { _ -> cells(grid, next, cell_index + 1) }
     }
-    machine copy_cells(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool {
+    machine copy_cells(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool terminates? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> copy_cell(grid, next, cell_index),
             _ -> done()
         }
     }
-    machine copy_cell(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool {
+    machine copy_cell(grid: @mutable [i32; 364], next: @mutable [i32; 364], cell_index: i32) -> bool terminates? {
         let cell: i32 = next[cell_index];
         grid[cell_index] = cell;
         transition { _ -> copy_cells(grid, next, cell_index + 1) }
@@ -156,50 +147,50 @@ machine advance_generation(grid: @mutable [i32; 364]) -> bool {
     machine invalid() -> bool { false }
 }
 
-machine live_neighbors(grid: @[i32; 364], cell_index: i32) -> i32
+machine live_neighbors(grid: @[i32; 364], cell_index: i32) -> i32 terminates?
 requires cell_index >= 0 && cell_index < 364
 {
     transition { _ -> neighbors(grid, cell_index, 0, 0) }
 
-    machine neighbors(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 {
+    machine neighbors(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 terminates? {
         transition offset >= 0 && offset < 9 {
             true -> skip_center(grid, cell_index, offset, count),
             _ -> done(count)
         }
     }
-    machine skip_center(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 {
+    machine skip_center(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 terminates? {
         transition offset == 4 {
             true -> advance(grid, cell_index, offset, count),
             _ -> cell_bounds(grid, cell_index, offset, count)
         }
     }
-    machine cell_bounds(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 {
+    machine cell_bounds(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 terminates? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> locate_neighbor(grid, cell_index, offset, count),
             _ -> done(count)
         }
     }
-    machine locate_neighbor(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 {
+    machine locate_neighbor(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 terminates? {
         let neighbor_index: i32 = cell_index + (offset / 3 - 1) * 26 + (offset % 3 - 1);
         transition neighbor_index >= 0 && neighbor_index < 364 {
             true -> read_neighbor(grid, cell_index, offset, count, neighbor_index),
             _ -> advance(grid, cell_index, offset, count)
         }
     }
-    machine read_neighbor(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32, neighbor_index: i32) -> i32 {
+    machine read_neighbor(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32, neighbor_index: i32) -> i32 terminates? {
         let neighbor: i32 = grid[neighbor_index];
         transition neighbor == 1 {
             true -> advance(grid, cell_index, offset, (count % 9 + 1) % 9),
             _ -> advance(grid, cell_index, offset, count)
         }
     }
-    machine advance(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 {
+    machine advance(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 terminates? {
         transition offset >= 0 && offset < 9 {
             true -> increment(grid, cell_index, offset, count),
             _ -> done(count)
         }
     }
-    machine increment(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 {
+    machine increment(grid: @[i32; 364], cell_index: i32, offset: i32, count: i32) -> i32 terminates? {
         transition { _ -> neighbors(grid, cell_index, offset + 1, count) }
     }
     machine done(count: i32) -> i32 { count }
@@ -207,78 +198,78 @@ requires cell_index >= 0 && cell_index < 364
 
 // Rendering owns its row buffer for one invocation. The grid and bindings stay
 // in Main; row/column positions travel as values on the edges that use them.
-machine main_render(main: @mutable Main) -> bool reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let mutable home: [u8; 3] in Utf8 = "XXX";
+machine main_render(main: @mutable Main) -> bool terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+    let mutable home: [u8; 3] = "XXX";
     home[0] = 27;
     home[1] = 91;
     home[2] = 72;
-    |console|::Console::write(home);
-    let mutable line: [u8; 24] in Utf8 = "                        ";
+    |console|::Console::write(@home[..]);
+    let mutable line: [u8; 24] = "                        ";
     transition { _ -> render_row(main, @mutable line, 1) }
 
-    machine render_row(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32) -> bool {
+    machine render_row(main: @mutable Main, line: @mutable [u8; 24], row: i32) -> bool terminates? {
         transition row >= 1 && row <= 12 {
             true -> render_column(main, line, row, 0),
             _ -> done()
         }
     }
-    machine render_column(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32, column: i32) -> bool {
+    machine render_column(main: @mutable Main, line: @mutable [u8; 24], row: i32, column: i32) -> bool terminates? {
         transition column >= 0 && column < 24 {
             true -> cell_bounds(main, line, row, column),
             _ -> emit_row(main, line, row)
         }
     }
-    machine cell_bounds(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32, column: i32) -> bool {
+    machine cell_bounds(main: @mutable Main, line: @mutable [u8; 24], row: i32, column: i32) -> bool terminates? {
         transition row >= 1 && row <= 12 {
             true -> locate_cell(main, line, row, column),
             _ -> invalid()
         }
     }
-    machine locate_cell(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32, column: i32) -> bool {
+    machine locate_cell(main: @mutable Main, line: @mutable [u8; 24], row: i32, column: i32) -> bool terminates? {
         let cell_index: i32 = row * 26 + (column + 1);
         transition cell_index >= 0 && cell_index < 364 {
             true -> read_cell(main, line, row, column, cell_index),
             _ -> invalid()
         }
     }
-    machine read_cell(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32, column: i32, cell_index: i32) -> bool {
+    machine read_cell(main: @mutable Main, line: @mutable [u8; 24], row: i32, column: i32, cell_index: i32) -> bool terminates? {
         let cell: i32 = main.grid[cell_index];
         transition cell >= 0 && cell < 2 {
             true -> put_cell(main, line, row, column, cell),
             _ -> invalid()
         }
     }
-    machine put_cell(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32, column: i32, cell: i32) -> bool {
+    machine put_cell(main: @mutable Main, line: @mutable [u8; 24], row: i32, column: i32, cell: i32) -> bool terminates? {
         transition cell == 1 {
             true -> live_glyph(main, line, row, column),
             _ -> dead_glyph(main, line, row, column)
         }
     }
-    machine live_glyph(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32, column: i32) -> bool {
+    machine live_glyph(main: @mutable Main, line: @mutable [u8; 24], row: i32, column: i32) -> bool terminates? {
         line[column] = 35; // '#', an ASCII byte.
         transition { _ -> column_bounds(main, line, row, column) }
     }
-    machine dead_glyph(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32, column: i32) -> bool {
+    machine dead_glyph(main: @mutable Main, line: @mutable [u8; 24], row: i32, column: i32) -> bool terminates? {
         line[column] = 32; // Space, an ASCII byte.
         transition { _ -> column_bounds(main, line, row, column) }
     }
-    machine column_bounds(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32, column: i32) -> bool {
+    machine column_bounds(main: @mutable Main, line: @mutable [u8; 24], row: i32, column: i32) -> bool terminates? {
         transition column >= 0 && column < 24 {
             true -> advance_column(main, line, row, column),
             _ -> emit_row(main, line, row)
         }
     }
-    machine advance_column(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32, column: i32) -> bool {
+    machine advance_column(main: @mutable Main, line: @mutable [u8; 24], row: i32, column: i32) -> bool terminates? {
         transition { _ -> render_column(main, line, row, column + 1) }
     }
-    machine emit_row(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32) -> bool {
-        |console|::Console::write_line(line);
+    machine emit_row(main: @mutable Main, line: @mutable [u8; 24], row: i32) -> bool terminates? {
+        |console|::Console::write_line(@line[..]);
         transition row >= 0 && row <= 12 {
             true -> advance_row(main, line, row),
             _ -> done()
         }
     }
-    machine advance_row(main: @mutable Main, line: @mutable [u8; 24] in Utf8, row: i32) -> bool {
+    machine advance_row(main: @mutable Main, line: @mutable [u8; 24], row: i32) -> bool terminates? {
         transition { _ -> render_row(main, line, row + 1) }
     }
     machine done() -> bool { true }
@@ -286,7 +277,7 @@ machine main_render(main: @mutable Main) -> bool reaches |process_exit|::Process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
