@@ -10,7 +10,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 2.
 // Expected output contains: ERROR invalid input
 data Main { }
-machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let verified: bool = |oracles|::reference_checks();
     transition verified { true -> blocks? read_input(), false -> oracle_error() }
     machine oracle_error() terminates? { |console|::Console::write_line("ERROR internal oracle"); |process_exit|::ProcessExit::exit_process(4); }
@@ -63,7 +63,7 @@ machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExi
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

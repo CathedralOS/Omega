@@ -16,7 +16,8 @@ public data Planner {
 // wall clearance; every circular obstacle uses the whole segment projection.
 public machine edge(scene: @|fixtures|::Scene, from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping,
                  radius: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping
-requires from >= 0 && from < 6 && to >= 0 && to < 6 terminates? {
+requires from >= 0 && from < 6 && to >= 0 && to < 6
+{
     let wall: i64 in |numeric_policy|::Wrapping = |geometry|::minimum(
         |geometry|::minimum(scene.x[from] + 5, 15 - scene.x[from]),
         |geometry|::minimum(scene.y[from] + 5, 15 - scene.y[from]));
@@ -31,7 +32,8 @@ requires from >= 0 && from < 6 && to >= 0 && to < 6 terminates? {
     machine obstacle(scene: @|fixtures|::Scene, from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping,
                    radius: i64 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping,
                    clearance: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping
-    requires from >= 0 && from < 6 && to >= 0 && to < 6 terminates? {
+    requires from >= 0 && from < 6 && to >= 0 && to < 6
+    {
         transition index >= 0 && index < scene.obstacle_count && index < 2 {
             true -> measure(scene, from, to, radius, index, clearance),
             false -> clearance
@@ -40,7 +42,8 @@ requires from >= 0 && from < 6 && to >= 0 && to < 6 terminates? {
     machine measure(scene: @|fixtures|::Scene, from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping,
                   radius: i64 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping,
                   clearance: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping
-    requires from >= 0 && from < 6 && to >= 0 && to < 6 && index >= 0 && index < 2 terminates? {
+    requires from >= 0 && from < 6 && to >= 0 && to < 6 && index >= 0 && index < 2
+    {
         let distance: |geometry|::Fraction = |geometry|::distance(scene.x[from], scene.y[from],
             scene.x[to], scene.y[to], scene.obstacle_x[index], scene.obstacle_y[index]);
         transition distance.numerator >= (radius + 1) * (radius + 1) * distance.denominator {
@@ -50,7 +53,7 @@ requires from >= 0 && from < 6 && to >= 0 && to < 6 terminates? {
         }
     }
 }
-public machine build(planner: @mutable Planner, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping) terminates? {
+public machine build(planner: @mutable Planner, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping) {
     planner.weights = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; planner.clearances = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     planner.distances = [-1, -1, -1, -1, -1, -1]; planner.parents = [-1, -1, -1, -1, -1, -1];
     planner.settled = [false, false, false, false, false, false]; planner.route = [0, 0, 0, 0, 0, 0];
@@ -58,7 +61,7 @@ public machine build(planner: @mutable Planner, scene: @|fixtures|::Scene, radiu
     planner.distances[0] = 0;
     transition { _ -> row(planner, scene, radius, 0) }
     machine row(planner: @mutable Planner, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping,
-              from: i32 in |numeric_policy|::Wrapping) terminates? {
+              from: i32 in |numeric_policy|::Wrapping) {
         transition from >= 0 && from < 6 {
             true -> column(planner, scene, radius, from, 0),
             false -> done()
@@ -66,7 +69,8 @@ public machine build(planner: @mutable Planner, scene: @|fixtures|::Scene, radiu
     }
     machine column(planner: @mutable Planner, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping,
                  from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping)
-    requires from >= 0 && from < 6 terminates? {
+    requires from >= 0 && from < 6
+    {
         transition to >= 0 && to < 6 {
             true -> fill(planner, scene, radius, from, to),
             false -> row(planner, scene, radius, from + 1)
@@ -74,7 +78,8 @@ public machine build(planner: @mutable Planner, scene: @|fixtures|::Scene, radiu
     }
     machine fill(planner: @mutable Planner, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping,
                from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping)
-    requires from >= 0 && from < 6 && to >= 0 && to < 6 terminates? {
+    requires from >= 0 && from < 6 && to >= 0 && to < 6
+    {
         let clearance: i64 in |numeric_policy|::Wrapping = edge(scene, from, to, radius);
         let dx: i64 in |numeric_policy|::Wrapping = scene.x[from] - scene.x[to];
         let dy: i64 in |numeric_policy|::Wrapping = scene.y[from] - scene.y[to];
@@ -87,18 +92,19 @@ public machine build(planner: @mutable Planner, scene: @|fixtures|::Scene, radiu
     machine store(planner: @mutable Planner, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping,
                 from: i32 in |numeric_policy|::Wrapping, to: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping,
                 clearance: i64 in |numeric_policy|::Wrapping, weight: i64 in |numeric_policy|::Wrapping)
-    requires from >= 0 && from < 6 && to >= 0 && to < 6 && position >= 0 && position < 36 terminates? {
+    requires from >= 0 && from < 6 && to >= 0 && to < 6 && position >= 0 && position < 36
+    {
         planner.weights[position] = weight; planner.clearances[position] = clearance;
         transition { _ -> column(planner, scene, radius, from, to + 1) }
     }
-    machine done() terminates? { }
+    machine done() { }
 }
 // Dijkstra owns its whole fixed graph. -1 is an explicit unreachable distance,
 // independent of zero handles; every published parent is a node ordinal.
-public machine solve(planner: @mutable Planner) -> bool terminates? {
+public machine solve(planner: @mutable Planner) -> bool {
     transition { _ -> scan(planner, 0, -1, 1000000) }
     machine scan(planner: @mutable Planner, index: i32 in |numeric_policy|::Wrapping,
-               best: i32 in |numeric_policy|::Wrapping, cost: i64 in |numeric_policy|::Wrapping) -> bool terminates? {
+               best: i32 in |numeric_policy|::Wrapping, cost: i64 in |numeric_policy|::Wrapping) -> bool {
         transition index >= 0 && index < 6 {
             true -> consider(planner, index, best, cost),
             false -> select(planner, best)
@@ -106,21 +112,23 @@ public machine solve(planner: @mutable Planner) -> bool terminates? {
     }
     machine consider(planner: @mutable Planner, index: i32 in |numeric_policy|::Wrapping,
                    best: i32 in |numeric_policy|::Wrapping, cost: i64 in |numeric_policy|::Wrapping) -> bool
-    requires index >= 0 && index < 6 terminates? {
+    requires index >= 0 && index < 6
+    {
         let distance: i64 in |numeric_policy|::Wrapping = planner.distances[index];
         transition !planner.settled[index] && distance >= 0 && distance < cost {
             true -> scan(planner, index + 1, index, distance),
             false -> scan(planner, index + 1, best, cost)
         }
     }
-    machine select(planner: @mutable Planner, best: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine select(planner: @mutable Planner, best: i32 in |numeric_policy|::Wrapping) -> bool {
         transition best >= 0 && best < 6 {
             true -> settle(planner, best),
             false -> false
         }
     }
     machine settle(planner: @mutable Planner, best: i32 in |numeric_policy|::Wrapping) -> bool
-    requires best >= 0 && best < 6 terminates? {
+    requires best >= 0 && best < 6
+    {
         planner.settled[best] = true;
         planner.witness = planner.witness | (1i32 << best);
         transition best == 1 {
@@ -129,7 +137,8 @@ public machine solve(planner: @mutable Planner) -> bool terminates? {
         }
     }
     machine relax(planner: @mutable Planner, best: i32 in |numeric_policy|::Wrapping, next: i32 in |numeric_policy|::Wrapping) -> bool
-    requires best >= 0 && best < 6 terminates? {
+    requires best >= 0 && best < 6
+    {
         transition next >= 0 && next < 6 {
             true -> read_edge(planner, best, next, best * 6 + next),
             false -> scan(planner, 0, -1, 1000000)
@@ -137,7 +146,8 @@ public machine solve(planner: @mutable Planner) -> bool terminates? {
     }
     machine read_edge(planner: @mutable Planner, best: i32 in |numeric_policy|::Wrapping, next: i32 in |numeric_policy|::Wrapping,
                     position: i32 in |numeric_policy|::Wrapping) -> bool
-    requires best >= 0 && best < 6 && next >= 0 && next < 6 && position >= 0 && position < 36 terminates? {
+    requires best >= 0 && best < 6 && next >= 0 && next < 6 && position >= 0 && position < 36
+    {
         let weight: i64 in |numeric_policy|::Wrapping = planner.weights[position];
         let candidate: i64 in |numeric_policy|::Wrapping = planner.distances[best] + weight;
         transition weight > 0 && !planner.settled[next] &&
@@ -148,18 +158,20 @@ public machine solve(planner: @mutable Planner) -> bool terminates? {
     }
     machine improve(planner: @mutable Planner, best: i32 in |numeric_policy|::Wrapping, next: i32 in |numeric_policy|::Wrapping,
                   candidate: i64 in |numeric_policy|::Wrapping) -> bool
-    requires best >= 0 && best < 6 && next >= 0 && next < 6 terminates? {
+    requires best >= 0 && best < 6 && next >= 0 && next < 6
+    {
         planner.distances[next] = candidate; planner.parents[next] = best;
         transition { _ -> relax(planner, best, next + 1) }
     }
-    machine trace(planner: @mutable Planner, node: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine trace(planner: @mutable Planner, node: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) -> bool {
         transition node >= 0 && node < 6 && count >= 0 && count < 6 {
             true -> append(planner, node, count),
             false -> false
         }
     }
     machine append(planner: @mutable Planner, node: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) -> bool
-    requires node >= 0 && node < 6 && count >= 0 && count < 6 terminates? {
+    requires node >= 0 && node < 6 && count >= 0 && count < 6
+    {
         planner.route[count] = node; planner.route_count = count + 1;
         let previous: i32 in |numeric_policy|::Wrapping = planner.parents[node];
         transition node == 0 {
@@ -169,7 +181,8 @@ public machine solve(planner: @mutable Planner) -> bool terminates? {
     }
     machine parent(planner: @mutable Planner, node: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping,
                  previous: i32 in |numeric_policy|::Wrapping) -> bool
-    requires node >= 0 && node < 6 && count >= 0 && count < 6 terminates? {
+    requires node >= 0 && node < 6 && count >= 0 && count < 6
+    {
         transition previous >= 0 && previous < 6 {
             true -> clearance(planner, previous * 6 + node, previous, count),
             false -> false
@@ -177,7 +190,8 @@ public machine solve(planner: @mutable Planner) -> bool terminates? {
     }
     machine clearance(planner: @mutable Planner, position: i32 in |numeric_policy|::Wrapping,
                     previous: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) -> bool
-    requires position >= 0 && position < 36 terminates? {
+    requires position >= 0 && position < 36
+    {
         planner.clearance = |geometry|::minimum(planner.clearance, planner.clearances[position]);
         transition { _ -> trace(planner, previous, count + 1) }
     }

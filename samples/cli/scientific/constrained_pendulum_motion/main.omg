@@ -14,7 +14,7 @@ data Main {
     initial_energy: f64;
 }
 
-machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("NEW021 constrained pendulum; signed micro-units; dt=0.01; gravity=9.81; mass=1");
     let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition input {
@@ -157,7 +157,7 @@ machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExi
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

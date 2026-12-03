@@ -13,7 +13,7 @@ machine digit(code: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_
         false -> undefined()
     }
     machine divide(code: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Saturating terminates? {
-        ((code / divisor) % 10) as -Wrapping as i32 + |numeric_policy|::Saturating
+        (((code / divisor) % 10) as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Saturating
     }
     machine undefined() -> i32 in |numeric_policy|::Saturating terminates? { 0 }
 }

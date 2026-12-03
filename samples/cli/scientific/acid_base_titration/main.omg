@@ -9,7 +9,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: status=ok
 data Main { reader: |input|::Reader; }
-machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     main.reader.consumed = 0;
     let mutable input: |input|::Input;
     let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable input);
@@ -31,7 +31,7 @@ machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExi
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -1,16 +1,9 @@
 use out_of_bounds.omg;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/process_authority.omg;
-use {omega}/language/core/process_exit.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "bounded_sequence_alignment_invalid" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 2] = [
-        Build::service::<|process_exit|::ProcessExit>(builder),
-        Build::service::<|process_authority|::StandardOutput>(builder)
-    ];
-    _ = |dependency|::add(builder, system, @allowed[..]);
+    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
     Build::bind(builder, linux_x86_64::ProgramEntry, |out_of_bounds|::entry_start);
     Build::bind(builder, linux_arm64::ProgramEntry, |out_of_bounds|::entry_start);
     Build::bind(builder, windows_x86_64::ProgramEntry, |out_of_bounds|::entry_start);

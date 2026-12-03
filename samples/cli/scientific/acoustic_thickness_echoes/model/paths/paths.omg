@@ -53,7 +53,7 @@ public machine match_echo(acquisition: @|records|::Acquisition, arrival: i64 in 
         // A unique primary has nonnegative delta: any arrival before the
         // previous boundary would also match that earlier primary path.
         let estimate: i64 in |numeric_policy|::Saturating = (relative - previous) * acquisition.speeds[layer] / 2000;
-        let next: |records|::EchoResult = |records|::EchoResult { matches: result.matches + 1, layer: (layer as i64 + |numeric_policy|::Saturating) + 1, order: order, thickness: estimate };
+        let next: |records|::EchoResult = |records|::EchoResult { matches: result.matches + 1, layer: (layer as - |numeric_policy|::Saturating as i64 + |numeric_policy|::Saturating) + 1, order: order, thickness: estimate };
         transition { _ -> advance(acquisition, relative, layer, previous, order, next) }
     }
     machine advance(acquisition: @|records|::Acquisition, relative: i64 in |numeric_policy|::Saturating, layer: u64 in |numeric_policy|::Saturating, previous: i64 in |numeric_policy|::Saturating, order: i64 in |numeric_policy|::Saturating, result: |records|::EchoResult) -> |records|::EchoResult

@@ -4,7 +4,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Fraction { numerator: i64 in |numeric_policy|::Wrapping; denominator: i64 in |numeric_policy|::Wrapping; }
 public machine distance(ax: i64 in |numeric_policy|::Wrapping, ay: i64 in |numeric_policy|::Wrapping,
                      bx: i64 in |numeric_policy|::Wrapping, by: i64 in |numeric_policy|::Wrapping,
-                     cx: i64 in |numeric_policy|::Wrapping, cy: i64 in |numeric_policy|::Wrapping) -> Fraction terminates? {
+                     cx: i64 in |numeric_policy|::Wrapping, cy: i64 in |numeric_policy|::Wrapping) -> Fraction {
     let dx: i64 in |numeric_policy|::Wrapping = bx - ax;
     let dy: i64 in |numeric_policy|::Wrapping = by - ay;
     let px: i64 in |numeric_policy|::Wrapping = cx - ax;
@@ -17,40 +17,40 @@ public machine distance(ax: i64 in |numeric_policy|::Wrapping, ay: i64 in |numer
     }
     machine other(dx: i64 in |numeric_policy|::Wrapping, dy: i64 in |numeric_policy|::Wrapping,
                 px: i64 in |numeric_policy|::Wrapping, py: i64 in |numeric_policy|::Wrapping,
-                length: i64 in |numeric_policy|::Wrapping, projection: i64 in |numeric_policy|::Wrapping) -> Fraction terminates? {
+                length: i64 in |numeric_policy|::Wrapping, projection: i64 in |numeric_policy|::Wrapping) -> Fraction {
         transition projection >= length {
             true -> Fraction { numerator: (px - dx) * (px - dx) + (py - dy) * (py - dy), denominator: 1 },
             false -> interior(dx, dy, px, py, length)
         }
     }
     machine interior(dx: i64 in |numeric_policy|::Wrapping, dy: i64 in |numeric_policy|::Wrapping,
-                   px: i64 in |numeric_policy|::Wrapping, py: i64 in |numeric_policy|::Wrapping, length: i64 in |numeric_policy|::Wrapping) -> Fraction terminates? {
+                   px: i64 in |numeric_policy|::Wrapping, py: i64 in |numeric_policy|::Wrapping, length: i64 in |numeric_policy|::Wrapping) -> Fraction {
         let cross: i64 in |numeric_policy|::Wrapping = px * dy - py * dx;
         Fraction { numerator: cross * cross, denominator: length }
     }
 }
 // Lower bound in thousandths, using integer binary search. All authored geometry
 // lies in [-5,15], so [0,30000] brackets every distance; no numeric package.
-public machine root_milli(numerator: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping terminates? {
+public machine root_milli(numerator: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping {
     transition denominator > 0 && numerator >= 0 {
         true -> search(numerator, denominator, 0, 30001),
         false -> 0
     }
     machine search(numerator: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping,
-                 low: i64 in |numeric_policy|::Wrapping, high: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping terminates? {
+                 low: i64 in |numeric_policy|::Wrapping, high: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping {
         transition high - low > 1 {
             true -> test(numerator, denominator, low, high, (low + high) / 2),
             false -> low
         }
     }
     machine test(numerator: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping,
-               low: i64 in |numeric_policy|::Wrapping, high: i64 in |numeric_policy|::Wrapping, middle: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping terminates? {
+               low: i64 in |numeric_policy|::Wrapping, high: i64 in |numeric_policy|::Wrapping, middle: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping {
         transition middle * middle * denominator <= numerator * 1000000 {
             true -> search(numerator, denominator, middle, high),
             false -> search(numerator, denominator, low, middle)
         }
     }
 }
-public machine minimum(left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping terminates? {
+public machine minimum(left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping {
     transition left < right { true -> left, false -> right }
 }

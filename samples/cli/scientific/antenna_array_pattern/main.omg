@@ -34,7 +34,7 @@ machine number(main: @mutable Main, value: f64) terminates? reaches |process_aut
     }
     machine done() terminates? { }
 }
-machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("antenna_array_pattern scalar far-field u=-1:0.25:1; powers in millionths");
     let first: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition first {
@@ -182,7 +182,7 @@ machine main(main: @mutable Main) terminates? reaches |process_exit|::ProcessExi
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -9,25 +9,25 @@ blocks?
 crashes? Trap
 {
     input.length = 0;
-    transition { _ -> read(input, 0) }
+    transition { _ -> blocks? read(input, 0) }
     machine read(input: @mutable |model|::InputBuffer, index: i32) -> bool terminates? blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> invalid(),
             |console|::ByteRead::Eof -> done(input, index),
-            |console|::ByteRead::Byte { value } -> capacity(input, index, value)
+            |console|::ByteRead::Byte { value } -> blocks? capacity(input, index, value)
         }
     }
-    machine capacity(input: @mutable |model|::InputBuffer, index: i32, value: i32) -> bool terminates? {
+    machine capacity(input: @mutable |model|::InputBuffer, index: i32, value: i32) -> bool terminates? blocks? {
         transition index >= 0 && index < 56 && value >= 0 && value <= 255 {
-            true -> store(input, index, value),
+            true -> blocks? store(input, index, value),
             _ -> invalid()
         }
     }
     machine store(input: @mutable |model|::InputBuffer, index: i32, value: i32) -> bool
-    requires index >= 0 && index < 56 && value >= 0 && value <= 255  terminates? {
+    requires index >= 0 && index < 56 && value >= 0 && value <= 255  terminates? blocks? {
         input.bytes[index] = value as u8;
-        transition { _ -> read(input, index + 1) }
+        transition { _ -> blocks? read(input, index + 1) }
     }
     machine done(input: @mutable |model|::InputBuffer, index: i32) -> bool terminates? { input.length = index; true }
     machine invalid() -> bool terminates? { false }
