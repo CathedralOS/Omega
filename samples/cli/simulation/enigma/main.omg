@@ -176,12 +176,14 @@ machine core_perm(main: @mutable Main, v: i32, l: i32, m: i32, r: i32)
         let j: i32 = ((w - m + 26) % 26 + r) % 26;
         let w2: i32 = main.inv_right[j];
         transition w2 >= 0 && w2 < 26 {
-            true -> pstore(main, (w2 - r + 26) % 26),
+            true -> pfin(main, w2, r),
             _ -> pdone(main)
         }
     }
-    machine pstore(main: @mutable Main, t: i32) {
-        main.pout = t;
+    machine pfin(main: @mutable Main, w2: i32, r: i32)
+        requires 0 <= w2 && w2 < 26 && 0 <= r && r < 26
+    {
+        main.pout = (w2 - r + 26) % 26;
         transition { _ -> pdone(main) }
     }
     machine pdone(main: @mutable Main) {}

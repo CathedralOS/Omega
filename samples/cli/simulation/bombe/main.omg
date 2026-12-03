@@ -1388,6 +1388,7 @@ machine verify_stop(main: @mutable Main) terminates? {
 // a non-flooded register deduce the board and decrypt the crib. The caller
 // records the seed-0 test row (main.srow) itself when k == 0.
 machine try_hypothesis(main: @mutable Main)
+    terminates?
     reaches |process_authority|::StandardOutput
 {
     transition { _ -> th_prop(main) }
