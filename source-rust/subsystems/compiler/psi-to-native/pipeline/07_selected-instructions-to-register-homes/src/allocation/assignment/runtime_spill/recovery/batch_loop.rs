@@ -58,27 +58,37 @@ pub(super) fn recover_over(
             );
             (index, res, local_pressure)
         };
-        let initial_results: Vec<_> = if worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
-            let mut jobs: Vec<(usize, usize)> = range_functions
-                .iter()
-                .enumerate()
-                .map(|(idx, r)| (idx, r.virtual_registers.len()))
-                .collect();
-            jobs.sort_unstable_by(|&(a_idx, a_len), &(b_idx, b_len)| {
-                (b_len, a_idx).cmp(&(a_len, b_idx))
-            });
-            let mut done: Vec<_> = jobs
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|(idx, _)| check_one(idx))
-                .collect();
-            done.sort_unstable_by_key(|(idx, _, _)| *idx);
-            done
-        } else {
-            (0..count).map(check_one).collect()
-        };
         let env_id = environment.identity();
+        let pending_indices: Vec<usize> = (0..count)
+            .filter(|&index| {
+                !home_reuse.has_matching(
+                    env_id,
+                    index,
+                    &legality_functions[index],
+                    &range_functions[index],
+                )
+            })
+            .collect();
+        let initial_results: Vec<_> =
+            if worker_budget::current_workers() > 1 && pending_indices.len() >= 2 {
+                use rayon::prelude::*;
+                let mut jobs: Vec<(usize, usize)> = pending_indices
+                    .into_iter()
+                    .map(|idx| (idx, range_functions[idx].virtual_registers.len()))
+                    .collect();
+                jobs.sort_unstable_by(|&(a_idx, a_len), &(b_idx, b_len)| {
+                    (b_len, a_idx).cmp(&(a_len, b_idx))
+                });
+                let mut done: Vec<_> = jobs
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|(idx, _)| check_one(idx))
+                    .collect();
+                done.sort_unstable_by_key(|(idx, _, _)| *idx);
+                done
+            } else {
+                pending_indices.into_iter().map(check_one).collect()
+            };
         let mut failing = Vec::new();
         for (index, res, mut local_pressure) in initial_results {
             match res {

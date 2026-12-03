@@ -457,53 +457,6 @@ impl ReplayScope<'_> {
         }
     }
 
-    /// A contract can change the scalar facts of a borrowed slice, even across
-    /// several calls. A copied loop head can also acquire a new invariant after
-    /// its call became a jump. Recheck both against the new module.
-    fn discard_contract_facts_for(&mut self, machine: MachineId) {
-        if let Some(structures) = &mut self.structures {
-            for &id in
-                std::iter::once(&machine).chain(self.callers.get(machine).into_iter().flatten())
-            {
-                if let Some(Ok(row)) = structures.get_mut(id) {
-                    row.inputs.take();
-                    row.structure.join_plan.discard_checked();
-                }
-            }
-        }
-        let ids: Vec<MachineId> = std::iter::once(machine)
-            .chain(self.callers.get(machine).into_iter().flatten().copied())
-            .collect();
-        for id in ids {
-            if let Some(slot) = self.machine_slot(id) {
-                self.invalidated_analyses.push(slot);
-            }
-        }
-    }
-
-    fn discard_contract_facts_for_callers(&mut self, machine: MachineId) {
-        if let Some(structures) = &mut self.structures {
-            for &id in self.callers.get(machine).into_iter().flatten() {
-                if let Some(Ok(row)) = structures.get_mut(id) {
-                    row.inputs.take();
-                    row.structure.join_plan.discard_checked();
-                }
-            }
-        }
-        let ids: Vec<MachineId> = self
-            .callers
-            .get(machine)
-            .into_iter()
-            .flatten()
-            .copied()
-            .collect();
-        for id in ids {
-            if let Some(slot) = self.machine_slot(id) {
-                self.invalidated_analyses.push(slot);
-            }
-        }
-    }
-
     pub(crate) fn take_reusable_analyses(
         &mut self,
     ) -> (
@@ -596,7 +549,9 @@ impl ReplayScope<'_> {
         incoming: &crate::crashes::IncomingCalls,
         activity: &mut crate::ProofSearchActivity,
     ) -> Checked<()> {
-        self.discard_contract_facts_for(machine);
+        // Crash route publication only updates `contract.crash_routes` and
+        // caller `crash_continuations`. None of `MachineProofInputs`,
+        // `JoinPlan`, or `ModuleAnalyses` depend on crash routes.
         crate::crashes::publish(self.elaboration, machine, routes, incoming, activity)
     }
 
@@ -626,43 +581,55 @@ impl ReplayScope<'_> {
         Ok(())
     }
 
-    pub(crate) fn summarize(
+    pub(crate) fn summarize_batch(
         &mut self,
-        proposal: crate::result_summaries::ResultProposal,
+        proposals: Vec<crate::result_summaries::ResultProposal>,
     ) -> Checked<()> {
         // This publisher also forms the complete replacement before use.
         // A machine's new result summary is observed only by its callers
-        // (including itself if it is directly recursive).
-        let machine = proposal.machine;
-        self.discard_contract_facts_for_callers(machine);
-        crate::result_summaries::publish(self.elaboration, proposal)?;
-        if self
-            .elaboration
-            .module
-            .identities
-            .invocation_scope()
-            .is_some()
-        {
-            let declaration =
-                crate::terminal_machine(&self.elaboration.module.machines, machine, machine)?;
-            let (ordinal, added) = declaration
-                .ensures
-                .iter()
-                .enumerate()
-                .next_back()
-                .ok_or_else(|| {
-                    crate::refusal(
-                        terminal_check_tables::RefusalReason::ForeignIdentity,
-                        machine,
-                        terminal_check_tables::Construct::Machine,
-                        "the checked result summary was not installed",
-                    )
-                })?;
-            self.inferred_results.push((
-                machine,
-                crate::position(ordinal, machine)?,
-                added.clone(),
-            ));
+        // (including itself if it is directly recursive). Deduplicate callers
+        // across the wave so shared callers are invalidated once.
+        let mut invalidated_callers: Vec<MachineId> = proposals
+            .iter()
+            .flat_map(|proposal| self.callers.get(proposal.machine).into_iter().flatten())
+            .copied()
+            .collect();
+        invalidated_callers.sort_unstable();
+        invalidated_callers.dedup();
+        for caller in invalidated_callers {
+            self.discard_contract_facts_for_machine(caller);
+        }
+        for proposal in proposals {
+            let machine = proposal.machine;
+            crate::result_summaries::publish(self.elaboration, proposal)?;
+            if self
+                .elaboration
+                .module
+                .identities
+                .invocation_scope()
+                .is_some()
+            {
+                let declaration =
+                    crate::terminal_machine(&self.elaboration.module.machines, machine, machine)?;
+                let (ordinal, added) = declaration
+                    .ensures
+                    .iter()
+                    .enumerate()
+                    .next_back()
+                    .ok_or_else(|| {
+                        crate::refusal(
+                            terminal_check_tables::RefusalReason::ForeignIdentity,
+                            machine,
+                            terminal_check_tables::Construct::Machine,
+                            "the checked result summary was not installed",
+                        )
+                    })?;
+                self.inferred_results.push((
+                    machine,
+                    crate::position(ordinal, machine)?,
+                    added.clone(),
+                ));
+            }
         }
         Ok(())
     }
@@ -692,7 +659,7 @@ impl ReplayScope<'_> {
         // `finalize_callable_refinements` only attaches certificates to
         // callable descriptors; `finalize_citations` only updates erased proof
         // arguments on the machines that own theorem citations.
-        let cited_machines: Vec<MachineId> = self
+        let mut cited_machines: Vec<MachineId> = self
             .elaboration
             .module
             .proofs
@@ -700,8 +667,10 @@ impl ReplayScope<'_> {
             .iter()
             .map(|row| row.machine)
             .collect();
+        cited_machines.sort_unstable();
+        cited_machines.dedup();
         for machine in cited_machines {
-            self.discard_contract_facts_for(machine);
+            self.discard_contract_facts_for_machine(machine);
         }
         crate::finalize_callable_refinements(&mut self.elaboration.module, activity)?;
         crate::theorems::finalize_citations(&mut self.elaboration.module, activity)

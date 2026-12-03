@@ -70,15 +70,29 @@ pub(crate) fn promote_and_simplify(
     let vec128_class = constraint_row(environment, packed_keys.add_reg)?.operands[2].class;
     let gpr64_class = copy_row.operands[0].class;
 
-    for function in functions.iter_mut() {
-        promote_function(
-            function,
-            environment,
-            &keys,
-            &packed_keys,
-            vec128_class,
-            gpr64_class,
-        )?;
+    if functions.len() > 1 && worker_budget::current_workers() > 1 {
+        use rayon::prelude::*;
+        functions.par_iter_mut().try_for_each(|function| {
+            promote_function(
+                function,
+                environment,
+                &keys,
+                &packed_keys,
+                vec128_class,
+                gpr64_class,
+            )
+        })?;
+    } else {
+        for function in functions.iter_mut() {
+            promote_function(
+                function,
+                environment,
+                &keys,
+                &packed_keys,
+                vec128_class,
+                gpr64_class,
+            )?;
+        }
     }
     Ok(())
 }

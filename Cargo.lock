@@ -3068,6 +3068,7 @@ dependencies = [
  "operation-operands",
  "optimization-core",
  "physical-program",
+ "rayon",
  "register-environment",
  "register-homes",
  "register-model",
@@ -3080,6 +3081,7 @@ dependencies = [
  "target",
  "target-vocabulary",
  "terminal-psi",
+ "worker-budget",
 ]
 
 [[package]]

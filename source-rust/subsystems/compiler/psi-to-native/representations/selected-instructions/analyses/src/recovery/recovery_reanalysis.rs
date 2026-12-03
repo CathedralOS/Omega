@@ -51,10 +51,7 @@ impl UnsealedRecoveryFacts {
     }
 
     /// Recomputes facts only for functions whose selected body changed
-    /// between `previous` and `selected`. Changed functions get the liveness
-    /// live ranges need and nothing more; `seal` fills in the per-instruction
-    /// live sets once, so a caller that reanalyzes many times before sealing
-    /// pays for them only at the end.
+    /// between `previous` and `selected`.
     pub fn reanalyze_changed_functions(
         &self,
         previous: &impl SelectedProgramView,
@@ -63,14 +60,7 @@ impl UnsealedRecoveryFacts {
         physical: &register_model::ValidatedPhysicalRegisterModel,
         reservations: &register_model::ValidatedRegisterReservationProfile,
     ) -> Result<Self, RecoveryReanalysisError> {
-        self.reanalyze_functions(
-            previous,
-            selected,
-            availability,
-            physical,
-            reservations,
-            LivenessDetail::RangesOnly,
-        )
+        self.reanalyze_functions(previous, selected, availability, physical, reservations)
     }
 
     fn reanalyze_functions(
@@ -80,7 +70,6 @@ impl UnsealedRecoveryFacts {
         availability: &ValidatedAllocatorAvailability,
         physical: &register_model::ValidatedPhysicalRegisterModel,
         reservations: &register_model::ValidatedRegisterReservationProfile,
-        detail: LivenessDetail,
     ) -> Result<Self, RecoveryReanalysisError> {
         if !self.belongs_to(previous)
             || availability.receipt().physical() != physical.identity()
@@ -119,23 +108,12 @@ impl UnsealedRecoveryFacts {
                     Arc::clone(&self.range_functions[index]),
                 )
             } else {
-                let liveness = match detail {
-                    LivenessDetail::RangesOnly => {
-                        liveness::compute::compute_function_for_ranges(index, function)
-                    }
-                    LivenessDetail::Complete => {
-                        liveness::compute::compute_function(index, function)
-                    }
-                }
-                .map_err(RecoveryReanalysisError::Liveness)?;
+                let liveness = liveness::compute::compute_function(index, function)
+                    .map_err(RecoveryReanalysisError::Liveness)?;
                 let ranges =
                     live_ranges::compute::compute_function(index, function, &liveness, abi)
                         .map_err(RecoveryReanalysisError::Ranges)?;
-                (
-                    Arc::new(liveness),
-                    detail == LivenessDetail::Complete,
-                    Arc::new(ranges),
-                )
+                (Arc::new(liveness), true, Arc::new(ranges))
             };
             let legality = if function_unchanged && availability_unchanged {
                 Arc::clone(&self.legality_functions[index])
@@ -265,33 +243,7 @@ impl UnsealedRecoveryFacts {
         }
         let anchor_plan = anchor_selected.selected_plan();
         let next_plan = selected.selected_plan();
-        let mut liveness_functions = self.liveness_functions;
-        let unmaterialized: Vec<usize> = self
-            .liveness_materialized
-            .into_iter()
-            .enumerate()
-            .filter_map(|(index, materialized)| (!materialized).then_some(index))
-            .collect();
-        if unmaterialized.len() >= 2 && worker_budget::current_workers() > 1 {
-            use rayon::prelude::*;
-            let computed: Vec<_> = unmaterialized
-                .into_par_iter()
-                .map(|index| {
-                    liveness::compute::compute_function(index, &next_plan.functions[index])
-                        .map(|full| (index, Arc::new(full)))
-                        .map_err(|_| AllocationLegalityError::RootMismatch)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            for (index, full) in computed {
-                liveness_functions[index] = full;
-            }
-        } else {
-            for index in unmaterialized {
-                let full = liveness::compute::compute_function(index, &next_plan.functions[index])
-                    .map_err(|_| AllocationLegalityError::RootMismatch)?;
-                liveness_functions[index] = Arc::new(full);
-            }
-        }
+        let liveness_functions = self.liveness_functions;
         // A function whose body and range and legality rows are unchanged
         // keeps the anchor's counts instead of counting its rows again.
         let carried: Vec<bool> = next_plan
@@ -351,15 +303,6 @@ impl UnsealedRecoveryFacts {
     }
 }
 
-/// How much liveness `UnsealedRecoveryFacts` computes for a changed function.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LivenessDetail {
-    /// Only what live ranges read; `seal` adds per-instruction live sets.
-    RangesOnly,
-    /// The full liveness `analyze_liveness` publishes, so `seal` adds nothing.
-    Complete,
-}
-
 /// Liveness, live ranges and allocation legality for `selected`, a rewrite of
 /// `previous`, given `previous`'s validated facts. Only the functions whose
 /// selected body changed are recomputed; every other function keeps its rows
@@ -391,7 +334,6 @@ pub fn reanalyze_rewritten_functions(
             availability,
             environment.physical(),
             environment.reservations(),
-            LivenessDetail::Complete,
         )?
         .seal(
             previous,
