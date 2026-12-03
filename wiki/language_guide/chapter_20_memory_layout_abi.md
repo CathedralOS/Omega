@@ -150,11 +150,15 @@ Omega checks the arguments, the lifetime of the borrow and the caller’s reach
 and resource authority. A separately assembled `Gate` needs its own evidence.
 See [function-table bindings](../spec/build/foreign_bindings.md#function-table-bindings).
 
-For example, a UEFI entry adapter can lend a memory manager the authority to
-call Boot Services. If firmware allocates four pages, the manager can pass the
-application a grant for those four pages while keeping the Boot Services borrow
-scoped to the allocation work. The application can use the pages without
-acquiring permission to call firmware. [UEFI entry authority](../spec/build/uefi_entry.md#firmware-api-authority-and-storage-grants)
+For example, a UEFI loader bound to `uefi_x86_64::PhysicalEntry` receives a
+linear `EfiBootSession in Active` and can lend it to a memory manager for
+Boot Services calls. If firmware allocates four pages, the manager can pass
+the application a grant for those four pages while keeping the session borrow
+scoped to the allocation work. Once `ExitBootServices` runs, the session
+leaves `Active`—entering a memory-allocation-only `ExitRetry` state on a
+stale map key or `Exited` on success—so later code can neither call general
+Boot Services nor return to dead firmware.
+[UEFI entry authority](../spec/build/uefi_entry.md#firmware-api-authority-and-storage-grants)
 
 ## Access policies and externally mutable memory
 
