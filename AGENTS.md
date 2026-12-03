@@ -425,7 +425,7 @@ refuses a second build or test run while one is active.
 
 In each Rust compiler half, `pipeline/` contains the numbered transformations
 and `representations/` contains the forms they exchange. Follow source and
-native stage ordering from the source [driver](source-rust/subsystems/compiler/source-to-psi/driver.rs) and native [driver](source-rust/subsystems/compiler/psi-to-native/driver/mod.rs). Compile-time
+native stage ordering from the source [driver](source-rust/subsystems/compiler/source-to-psi/driver.rs) and native [driver](source-rust/subsystems/compiler/psi-to-native/driver/driver.rs). Compile-time
 constant and call evaluation belongs to the source compiler. The native root
 entry and private callables use the shared body driver. The former component
 export scheduler is in the root archive. Restored exports also use the shared

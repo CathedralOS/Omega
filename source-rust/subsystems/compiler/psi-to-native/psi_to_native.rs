@@ -1,6 +1,7 @@
 //! Compile an authorized Psi program for one receiving target.
 #![forbid(unsafe_code)]
 
+#[path = "driver/driver.rs"]
 mod driver;
 
 #[cfg(test)]

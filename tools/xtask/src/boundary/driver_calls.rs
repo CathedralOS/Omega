@@ -52,7 +52,10 @@ fn operation_owner(relative: &str, name: &str) -> Option<&'static str> {
         return (!matches!(
             owner,
             Some(
-                "psi_to_native.rs" | "driver/mod.rs" | "driver/request.rs" | "driver/inputs/mod.rs"
+                "psi_to_native.rs"
+                    | "driver/driver.rs"
+                    | "driver/request.rs"
+                    | "driver/inputs/inputs.rs"
             )
         ))
         .then_some("submit the published Psi program to the native driver");
@@ -205,7 +208,7 @@ mod tests {
         );
         assert!(
             operation_owner(
-                "source-rust/subsystems/compiler/psi-to-native/driver/mod.rs",
+                "source-rust/subsystems/compiler/psi-to-native/driver/driver.rs",
                 "recover_native_derivation_inputs"
             )
             .is_some()

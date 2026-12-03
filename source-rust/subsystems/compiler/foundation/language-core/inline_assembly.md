@@ -84,7 +84,7 @@ provider with permission for the hardware it uses. A build that selects both
 firmware and a hosted process must check those permissions independently.
 See [Build permissions](../../../../../wiki/spec/build/permissions.md#where-the-operation-can-run).
 
-The [implicit freestanding entry plan](../../psi-to-native/targets/calling-conventions/src/plans.rs)
+The [implicit freestanding entry plan](../../psi-to-native/targets/calling-conventions/src/plans/plans.rs)
 adds instruction-pointer, stack-pointer and control-state use to its ordinary
 limit on volatile state. This compatibility path applies only to the
 compiler-selected boot root; it must not widen an explicit source-selected

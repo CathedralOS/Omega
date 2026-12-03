@@ -4,6 +4,7 @@ mod constraint_keys;
 pub mod frame_protocol;
 pub mod import_thunk;
 mod preservation_storage;
+#[path = "register_model/register_model.rs"]
 pub mod register_model;
 pub use constraint_keys::*;
 pub use frame_protocol::{
@@ -26,6 +27,7 @@ pub use generated_entry::decode_x86_64_generated_entry;
 pub const ORDINARY_DIRECT_CALL_BYTES: [u8; 5] = [0xe8, 0, 0, 0, 0];
 pub mod float_sizes;
 pub mod form_effects;
+#[path = "machine_effects/machine_effects.rs"]
 pub mod machine_effects;
 pub fn encoder_resolved(
     minimum_bytes: u16,

@@ -87,8 +87,10 @@ mod constants {
 
 mod headers;
 mod imports;
+#[path = "sections/sections.rs"]
 mod sections;
 mod shared_component;
+#[path = "unwind/unwind.rs"]
 mod unwind;
 mod unwind_records;
 

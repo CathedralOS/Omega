@@ -6,6 +6,7 @@ segment homes and fixed-view copies (`fixed_view`), and shifting settlement
 indices across inserted instructions (`settlement_gaps`).
 */
 
+#[path = "rewrites/rematerialization/rematerialization.rs"]
 pub(crate) mod rematerialization;
 
 pub(crate) use selected_instruction_analyses::rewriting::*;
