@@ -3442,7 +3442,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.reference_token(source) {
             OmegaTokenKind::Punctuation -> state_body_punctuation()
             OmegaTokenKind::Identifier -> state_body_identifier()
-            OmegaTokenKind::Integer -> begin_integer_expression_statement()
+            OmegaTokenKind::Integer -> begin_numeric_expression_statement()
+            OmegaTokenKind::Float -> begin_numeric_expression_statement()
             OmegaTokenKind::StringLiteral -> begin_string_expression_statement()
             OmegaTokenKind::Keyword -> state_body_keyword()
             _ -> incomplete_root()
@@ -3819,7 +3820,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> begin_type() }
     }
 
-    machine begin_integer_expression_statement() {
+    machine begin_numeric_expression_statement() {
         self.state_has_body_syntax = 1;
         self.statement_start = self.scan.token_start;
         self.expression_consumer = OmegaExpressionConsumer::ExpressionStatement;
@@ -3827,7 +3828,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
         self.expression_prefix_count = 0;
-        transition true { true -> check_integer_expression() }
+        transition true { true -> check_numeric_expression() }
     }
 
     machine begin_string_expression_statement() {
@@ -4086,7 +4087,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.reference_token(source) {
             OmegaTokenKind::Punctuation -> transition_subject_punctuation()
             OmegaTokenKind::Identifier -> begin_named_transition_subject()
-            OmegaTokenKind::Integer -> begin_integer_transition_subject()
+            OmegaTokenKind::Integer -> begin_numeric_transition_subject()
+            OmegaTokenKind::Float -> begin_numeric_transition_subject()
             OmegaTokenKind::StringLiteral -> retain_string_expression()
             OmegaTokenKind::Keyword -> transition_subject_keyword()
             _ -> incomplete_root()
@@ -4129,9 +4131,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
 
-    machine begin_integer_transition_subject() {
+    machine begin_numeric_transition_subject() {
         self.expression_consumer = OmegaExpressionConsumer::TransitionHead;
-        transition true { true -> check_integer_expression() }
+        transition true { true -> check_numeric_expression() }
     }
 
     machine begin_boolean_transition_subject(value: i32) {
@@ -6165,7 +6167,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine retain_integer_pattern() {
-        self.append_integer_expression();
+        self.append_numeric_expression(OmegaExpressionKind::Integer);
         self.match_frames[self.match_depth - 1].subject = self.expression_result;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(169) }
@@ -7808,7 +7810,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.reference_token(source) {
             OmegaTokenKind::Punctuation -> call_argument_or_end_punctuation()
             OmegaTokenKind::Identifier -> begin_named_call_argument()
-            OmegaTokenKind::Integer -> begin_call_integer_argument()
+            OmegaTokenKind::Integer -> begin_call_numeric_argument()
+            OmegaTokenKind::Float -> begin_call_numeric_argument()
             OmegaTokenKind::StringLiteral -> begin_call_string_argument()
             OmegaTokenKind::Keyword -> call_argument_or_end_keyword()
             _ -> incomplete_root()
@@ -7923,13 +7926,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> retain_boolean_expression(0) }
     }
 
-    machine begin_call_integer_argument() {
+    machine begin_call_numeric_argument() {
         self.expression_consumer = OmegaExpressionConsumer::CallArgument;
         self.expression_frame_value_count = 0;
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
         self.expression_prefix_count = 0;
-        transition true { true -> check_integer_expression() }
+        transition true { true -> check_numeric_expression() }
     }
 
     machine begin_call_string_argument() {
@@ -9323,7 +9326,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.reference_token(source) {
             OmegaTokenKind::Punctuation -> assignment_value_punctuation()
             OmegaTokenKind::Identifier -> begin_named_assignment_value()
-            OmegaTokenKind::Integer -> check_integer_expression()
+            OmegaTokenKind::Integer -> check_numeric_expression()
+            OmegaTokenKind::Float -> check_numeric_expression()
             OmegaTokenKind::StringLiteral -> retain_string_expression()
             OmegaTokenKind::Keyword -> assignment_keyword_value()
             _ -> incomplete_root()
@@ -9367,13 +9371,28 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
 
-    // Integer tokens of every lexer-admitted radix retain the same source
-    // interval and suffix boundary. The selected carrier checks the magnitude.
+    // Preserve the token kind and exact suffix. Numeric values are checked after parsing.
+    machine check_numeric_expression() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Float -> check_float_expression()
+            _ -> check_integer_expression()
+        }
+    }
+    machine check_float_expression() {
+        transition (self.scan.numeric_empty_exponent == 0) &&
+            ((self.scan.numeric_has_suffix == 0) ||
+            (self.scan.span_equals(source, self.scan.numeric_suffix_start, self.scan.token_end, "f32") == 1) ||
+            (self.scan.span_equals(source, self.scan.numeric_suffix_start, self.scan.token_end, "f64") == 1)) {
+            true -> retain_numeric_expression(OmegaExpressionKind::Float)
+            _ -> syntax_failure(OmegaParseDiagnosticCode::InvalidFloatLiteral,
+                self.scan.token_start, self.scan.token_end)
+        }
+    }
     machine check_integer_expression() {
         transition (self.scan.numeric_empty_digits == 0) && (self.scan.numeric_has_exponent == 0) &&
             ((self.scan.numeric_has_suffix == 0) || omega_integer_suffix(
                 source[self.scan.numeric_suffix_start..self.scan.token_end], "18446744073709551615")) {
-            true -> retain_integer_expression()
+            true -> retain_numeric_expression(OmegaExpressionKind::Integer)
             _ -> incomplete_root()
         }
     }
@@ -9395,9 +9414,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> scan_semantic(54) }
     }
 
-    machine retain_integer_expression() {
+    machine retain_numeric_expression(kind: OmegaExpressionKind) {
         transition self.expression_count < 16384 {
-            true -> retain_integer_expression_bounded()
+            true -> retain_numeric_expression_bounded(kind)
             _ -> resource_failure(
                 OmegaParserResource::Expressions,
                 16384,
@@ -9406,8 +9425,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
 
-    machine retain_integer_expression_bounded() {
-        self.append_integer_expression();
+    machine retain_numeric_expression_bounded(kind: OmegaExpressionKind) {
+        self.append_numeric_expression(kind);
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(54) }
     }
@@ -10926,7 +10945,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine requirement_token() {
         transition self.reference_token(source) {
             OmegaTokenKind::Identifier -> begin_named_assignment_value()
-            OmegaTokenKind::Integer -> check_integer_expression()
+            OmegaTokenKind::Integer -> check_numeric_expression()
+            OmegaTokenKind::Float -> check_numeric_expression()
             OmegaTokenKind::StringLiteral -> retain_string_expression()
             OmegaTokenKind::Keyword -> assignment_keyword_value()
             OmegaTokenKind::Punctuation -> requirement_punctuation()
@@ -13570,11 +13590,11 @@ machine OmegaParser::write_path_expression(
 }
 
 // Expression and pattern literals share the same source span and suffix.
-machine OmegaParser::append_integer_expression(@mutable self) {
+machine OmegaParser::append_numeric_expression(@mutable self, kind: OmegaExpressionKind) {
     self.expression_result = self.expression_count;
     self.expression_result_start = self.scan.token_start;
     self.expression_end = self.scan.token_end;
-    self.expressions[self.expression_count].kind = OmegaExpressionKind::Integer;
+    self.expressions[self.expression_count].kind = kind;
     self.expressions[self.expression_count].path_kind =
         OmegaPathExpressionKind::Name;
     self.expressions[self.expression_count].payload0 = self.scan.token_start;

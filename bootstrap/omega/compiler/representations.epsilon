@@ -821,6 +821,7 @@ data OmegaExpressionKind {
     case Path;
     case Boolean;
     case Integer;
+    case Float;
     case String;
     case StructLiteral;
     case Binary;
@@ -1120,6 +1121,7 @@ data OmegaParseDiagnosticCode {
     case ExpectedCallArgumentEnd;
     case ExpectedCallSemicolon;
     case ExpectedAssignmentValue;
+    case InvalidFloatLiteral;
     case ExpectedAssignmentSemicolon;
     case ExpectedStaticArgument;
     case ExpectedStaticArgumentEnd;

@@ -11,6 +11,13 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_float_nodes("machine f(a:f32)->f32{a - 16.0 + 2.5e-2f32}");
+    self.parser.parse_view("machine f()->f64{.5f64}");
+    self.check_complete();
+    self.parser.parse_view("machine f()->f32{1e+}");
+    self.check_syntax_refused(17, 20);
+    self.parser.parse_view("machine f()->f32{1.0u32}");
+    self.check_syntax_refused(17, 23);
     self.check_operation_binders("boundary trait Print { machine first<'a,T,const Count:u64>(bytes:@'a [T;Count]) reaches none; machine second<T>(limit:T) reaches none; }");
     self.check_type_aliases("public data Outer<'a> [copy] = Box<Inner<'a>>; data Byte=u8; data Record { byte:Byte; }");
     self.parser.parse_view("data Outer<'a> { x: [Box<Inner<'a>>; 2]; }");
@@ -2130,5 +2137,26 @@ machine Main::check_operation_binders(@mutable self, source: @[u8]) {
     transition lifetime.kind {
         OmegaStaticParameterKind::Lifetime -> return
         _ -> self.console.exit_process(1)
+    }
+}
+
+machine Main::check_float_nodes(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.expression_count == 5;
+    self.check_float_node(source, self.parser.expressions[1], "16.0", "");
+    self.check_float_node(source, self.parser.expressions[3], "2.5e-2f32", "f32");
+}
+
+machine Main::check_float_node(@mutable self, source: @[u8], row: OmegaExpressionSyntax,
+    spelling: @[u8], suffix: @[u8]) {
+    transition row.kind { OmegaExpressionKind::Float -> spelling_and_suffix() _ -> self.console.exit_process(1) }
+    machine spelling_and_suffix() {
+        assert self.parser.scan.span_equals(source, row.payload0, row.payload1, spelling) == 1;
+        transition suffix.len == 0 { true -> no_suffix() _ -> has_suffix() }
+    }
+    machine no_suffix() { assert row.payload2 == 0; }
+    machine has_suffix() {
+        assert self.parser.scan.span_equals(source, row.payload2, row.payload1, suffix) == 1;
     }
 }

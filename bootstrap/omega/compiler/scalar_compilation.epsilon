@@ -1795,6 +1795,7 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::StructLiteral -> return self.check_record_literal(source, owner, state_index, before, expression, expected)
         OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
         OmegaExpressionKind::Integer -> integer(row)
+        OmegaExpressionKind::Float -> unsupported(row.payload0)
         OmegaExpressionKind::Boolean -> boolean(row)
         OmegaExpressionKind::PolicyBinary{rule} -> return self.check_policy_operator(source, owner, state_index, before,
             expression, expected, rule, self.parser.binary_expressions[row.payload0])
@@ -9634,6 +9635,7 @@ machine OmegaScalarCompiler::eval_const_expr(
     transition row.kind {
         OmegaExpressionKind::Boolean -> boolean_lit(row)
         OmegaExpressionKind::Integer -> integer_lit(row)
+        OmegaExpressionKind::Float -> unsupported(row.payload0)
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Path -> path_ref(row)
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
