@@ -1300,7 +1300,8 @@ machine decl_matches_query(src: @[u8], prog: @ProgramArena, cur: u64, parent_dec
         let d: Decl = prog.decls[cur];
         let pub_ok: bool = !require_pub || (d.flags & FLAG_PUBLIC) != 0;
         let fid_ok: bool = file_id == 0 || d.file_id == file_id;
-        d.parent_decl == parent_decl && d.kind == want_kind && fid_ok && pub_ok
+        let kind_ok: bool = want_kind == 0 || d.kind == want_kind;
+        d.parent_decl == parent_decl && kind_ok && fid_ok && pub_ok
             && spans_equal_arena(src, d.name_start, d.name_len, name_s, name_l)
     }
 }
@@ -2621,21 +2622,27 @@ machine reset_struct_preds(t: @mutable StructPredTable) terminates? {
     }
 }
 
-machine reset_modules(m: @mutable ModuleTable, prev_files: u64, prev_imps: u64) terminates? {
+machine reset_modules(m: @mutable ModuleTable, prev_files: u64, prev_imps: u64, keep_deps: bool) terminates? {
     let was: u8 = m.dirty;
     let prev_deps: u64 = m.dep_count;
-    m.dirty = 0;
+    m.dirty = match keep_deps && prev_deps > 0 { true -> 1, _ -> 0 };
     m.active_fid = 0;
-    m.dep_count = 0;
+    match !keep_deps {
+        true -> { m.dep_count = 0; },
+        _ -> {}
+    };
     match was != 0 {
-        true -> clear_all(m, prev_files, prev_imps, prev_deps),
+        true -> clear_all(m, prev_files, prev_imps, prev_deps, keep_deps),
         _ -> {}
     };
 
-    machine clear_all(m: @mutable ModuleTable, pf: u64, pi: u64, pd: u64) terminates? {
+    machine clear_all(m: @mutable ModuleTable, pf: u64, pi: u64, pd: u64, keep_deps: bool) terminates? {
         clear_f(m, 1, pf);
         clear_i(m, 1, pi);
-        clear_d(m, 1, pd);
+        match !keep_deps {
+            true -> clear_d(m, 1, pd),
+            _ -> {}
+        };
     }
     machine clear_f(m: @mutable ModuleTable, i: u64, lim: u64) terminates? {
         transition i <= lim && i < 64 { true -> step_f(m, i, lim), _ -> {} }
@@ -3070,6 +3077,14 @@ public machine push_struct_pred(prog: @mutable ProgramArena, decl_id: u16, shape
 }
 
 public machine reset_program(prog: @mutable ProgramArena) terminates? {
+    reset_program_ex(prog, false);
+}
+
+public machine reset_program_keep_deps(prog: @mutable ProgramArena) terminates? {
+    reset_program_ex(prog, true);
+}
+
+machine reset_program_ex(prog: @mutable ProgramArena, keep_deps: bool) terminates? {
     prog.has_atomic_types = false;
     prog.private_progress_checked = false;
     let dbc: u64 = prog.dirty_bucket_count;
@@ -3130,7 +3145,7 @@ public machine reset_program(prog: @mutable ProgramArena) terminates? {
     reset_quotients(@mutable prog.quotients);
     reset_preopt(@mutable prog.preopt);
     reset_struct_preds(@mutable prog.struct_preds);
-    reset_modules(@mutable prog.mods, prev_files, prev_imps);
+    reset_modules(@mutable prog.mods, prev_files, prev_imps, keep_deps);
     reset_deadlock_graph(@mutable prog.deadlock);
     clear_dirty(prog, 0, dbc);
 
@@ -3840,7 +3855,7 @@ public machine stream_decl_record_batch(
     machine step(src: @[u8], prog: @ProgramArena, pkg_id: u16, fhash: u32, inc_priv: bool, sidx: @mutable StreamDeclIndex, did: u64)
     requires did < 512 terminates? {
         let d: Decl = prog.decls[did];
-        let is_top: bool = d.parent_decl == 0 && d.kind != DECL_NONE && d.name_len > 0;
+        let is_top: bool = d.parent_decl == 0 && d.file_id == 1 && d.kind != DECL_NONE && d.name_len > 0;
         let is_pub: bool = (d.flags & FLAG_PUBLIC) != 0;
         match is_top && (is_pub || inc_priv) {
             true -> record_one(src, prog, d, pkg_id, fhash, sidx),
@@ -3976,9 +3991,13 @@ public machine stream_decl_record_batch(
         machine step_p(src: @[u8], prog: @ProgramArena, fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, k: u64, pslot: u64, acc: u16) -> u16
         requires k < 64, pslot < 1024, sidx.param_ty_count < 16384 terminates? {
             let p: Param = prog.params[pslot];
-            let pty: u16 = match p.type_id > 0 && p.type_id < 100 {
+            let pty_raw: u16 = match p.type_id > 0 && p.type_id < 100 {
                 true -> p.type_id,
                 _ -> resolve_stream_scalar_ty(src, p.type_start, p.type_len)
+            };
+            let pty: u16 = match pty_raw == 0 && p.type_len > 0 {
+                true -> 100,
+                _ -> pty_raw
             };
             let pidx: u64 = sidx.param_ty_count;
             sidx.param_tys[pidx] = pty;
@@ -3987,12 +4006,48 @@ public machine stream_decl_record_batch(
             transition { _ -> record_mach_params(src, prog, fp, pc, sidx, k + 1, nacc) }
         }
     }
+    machine extract_stream_type_name_hash(src: @[u8], s: u64, l: u64) -> u64 terminates? {
+        transition l > 0 && s <= src.length && l <= src.length - s && src.length <= 1000000000 {
+            true -> scan(src, s, s + l, s),
+            _ -> 0
+        }
+        machine scan(src: @[u8], cur: u64, end: u64, name_s: u64) -> u64
+        requires end <= src.length, end <= 1000000000, cur <= end, name_s <= end terminates? {
+            transition cur < end {
+                true -> step_n(src, cur, end, name_s),
+                _ -> finish_n(src, name_s, end)
+            }
+        }
+        machine step_n(src: @[u8], cur: u64, end: u64, name_s: u64) -> u64
+        requires end <= src.length, end <= 1000000000, cur < end, name_s <= end terminates? {
+            let b: u8 = src[cur];
+            let nxt: u64 = cur + 1;
+            transition {
+                b == 58 && nxt < end -> check_col(src, nxt, end, name_s),
+                b == 60 || b == 32 || b == 9 || b == 10 || b == 13 -> finish_n(src, name_s, cur),
+                _ -> scan(src, nxt, end, name_s)
+            }
+        }
+        machine check_col(src: @[u8], nxt: u64, end: u64, name_s: u64) -> u64
+        requires end <= src.length, end <= 1000000000, nxt < end, name_s <= end terminates? {
+            transition src[nxt] == 58 {
+                true -> scan(src, nxt + 1, end, nxt + 1),
+                _ -> scan(src, nxt, end, name_s)
+            }
+        }
+        machine finish_n(src: @[u8], name_s: u64, name_e: u64) -> u64 terminates? {
+            transition name_e > name_s {
+                true -> fnv1a_span(src, name_s, name_e - name_s),
+                _ -> 0
+            }
+        }
+    }
     machine insert_one(src: @[u8], prog: @ProgramArena, d: Decl, nh: u64, pkg_id: u16, fhash: u32, sidx: @mutable StreamDeclIndex)
     requires sidx.count < 8191 terminates? {
         let slot: u64 = sidx.count + 1;
         let b: u64 = nh & 8191;
         let is_arr_const: bool = d.kind == DECL_CONST && d.alias_type_len >= 2 && d.alias_type_start < src.length && src[d.alias_type_start] == 91;
-        let rty: u16 = match is_arr_const {
+        let raw_rty: u16 = match is_arr_const {
             true -> 6,
             _ -> match d.kind == DECL_MACHINE {
                 true -> resolve_stream_scalar_ty(src, d.ret_type_start, d.ret_type_len),
@@ -4002,11 +4057,16 @@ public machine stream_decl_record_batch(
                 }
             }
         };
+        let is_data_ret: bool = d.kind == DECL_MACHINE && raw_rty == 0 && d.ret_type_len > 0;
+        let rty: u16 = match is_data_ret { true -> 100, _ -> raw_rty };
         let cval: u64 = match is_arr_const {
             true -> ((d.alias_type_start & 1099511627775) << 24) | (d.alias_type_len & 16777215),
             _ -> match d.kind == DECL_CONST {
                 true -> d.const_val,
-                _ -> d.byte_size
+                _ -> match is_data_ret {
+                    true -> extract_stream_type_name_hash(src, d.ret_type_start, d.ret_type_len),
+                    _ -> d.byte_size
+                }
             }
         };
         let is_rec: bool = d.kind == DECL_DATA && (d.flags & FLAG_IS_SUM) == 0 && d.member_count > 0;

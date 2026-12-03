@@ -1,6 +1,6 @@
 //! A selected allocation-recovery rule whose input has nothing it can rewrite
 //! must still build: the rule is recorded as run, with no action. Selecting
-//! `ActiveResidentImmediateU64MultiUseRematerializationV1` used to fail every
+//! `ActiveResidentImmediateU64MultiUseRematerialization` used to fail every
 //! program it found nothing in, with `NoAction`, `NoCommonCandidate` or
 //! `FutureUseMismatch`.
 //!
@@ -38,7 +38,7 @@ const ONE_FUTURE_USE: &str = "public machine main() crashes? Trap {
 const BUILD: &str = "use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"remat\" };
-    Optimizations::enable(@mutable builder.optimizations, Optimization::ActiveResidentImmediateU64MultiUseRematerializationV1);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ActiveResidentImmediateU64MultiUseRematerialization);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
 }

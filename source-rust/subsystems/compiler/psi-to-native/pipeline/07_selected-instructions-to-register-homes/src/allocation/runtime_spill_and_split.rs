@@ -10,6 +10,8 @@ mod tests;
 
 pub(crate) mod runtime_rematerialization;
 
+#[path = "runtime_spill_and_split/runtime_spill/runtime_spill.rs"]
 pub(crate) mod runtime_spill;
 
+#[path = "runtime_spill_and_split/runtime_split/runtime_split.rs"]
 pub(crate) mod runtime_split;

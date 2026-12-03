@@ -61,13 +61,17 @@ fn prepare_fixture(typed: source_state::TypedTrees) -> prepared_source::Prepared
 }
 
 // Stage orchestration: publication (single entry) -> verdict -> discharge.
+#[path = "discharge/discharge.rs"]
 mod discharge;
+#[path = "publication/publication.rs"]
 mod publication;
+#[path = "verdict/verdict.rs"]
 mod verdict;
 
 mod calls {
     pub(crate) mod call_contracts;
     pub(crate) mod callable_arrivals;
+    #[path = "entry_inputs/entry_inputs.rs"]
     pub(crate) mod entry_inputs;
     pub(crate) mod external_providers;
     pub(crate) mod nominal_calls;
@@ -88,10 +92,12 @@ mod control_flow {
     pub(crate) mod rankings;
 }
 mod proofs {
+    #[path = "equality/equality.rs"]
     pub(crate) mod equality;
     pub(crate) mod known;
     pub(crate) mod laws;
     pub(crate) mod membership_tests;
+    #[path = "prove/prove.rs"]
     pub(crate) mod prove;
     pub(crate) mod reuse;
     pub(crate) mod theorems;

@@ -8,6 +8,7 @@
 */
 
 pub(crate) mod access_views;
+#[path = "boundary_inputs/byte_arrays/byte_arrays.rs"]
 pub(crate) mod byte_arrays;
 pub(crate) mod case_membership;
 pub(crate) mod contents;

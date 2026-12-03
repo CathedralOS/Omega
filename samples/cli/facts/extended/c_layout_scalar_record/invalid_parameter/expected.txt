@@ -1,1 +1,3 @@
-argument `value` for state `observe` expects `LayoutStorage<Record, OtherPolicy>`
+LayoutStorage<Record, OtherPolicy>
+LayoutStorage<Record, CAbiPolicy<Record>>
+these types select different implementations

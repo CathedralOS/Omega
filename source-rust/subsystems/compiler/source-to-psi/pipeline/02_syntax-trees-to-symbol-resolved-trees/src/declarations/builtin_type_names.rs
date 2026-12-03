@@ -1,16 +1,16 @@
 /*
     A builtin type name such as `u32`, `bool` or `u7` exists only in the type
-    role, and no declaration may introduce a competing type or namespace name
-    with its spelling (`wiki/spec/language/modules.md#builtin-type-names`).
+    role, and no declaration may introduce a competing type name with its
+    spelling (`wiki/spec/language/modules.md#builtin-type-names`).
     `data u7 { ... }` would otherwise make every later `u7` mean one of two
     types, so it is refused where it is written, before any later pass expands
     an alias or reads a declaration header.
 
     The resolver checks names introduced by data declarations, trait schemas,
-    type aliases and generic type binders. The parser checks a file import's
-    explicit alias or implicit filename stem when it constructs the import.
-    Locals, parameters, fields, constants, value binders and machines may use
-    a builtin spelling because they introduce names in the value role.
+    type aliases and generic type binders. Locals, parameters, fields,
+    constants, value binders, machines and pipe-delimited file import aliases
+    (`|alias|::`) may use a builtin spelling because they never compete with
+    bare type lookup.
 */
 
 use crate::source_symbols::is_builtin_type_spelling;
@@ -27,7 +27,7 @@ pub(crate) fn validate(syntax: &SyntaxTrees) -> Result<(), Vec<Diagnostic>> {
             diagnostics.push(
                 Diagnostic::error(format!(
                     "{role} `{spelling}` is spelled like the builtin type `{spelling}`: a \
-                     declaration that introduces a type or namespace name may not redefine a \
+                     declaration that introduces a type name may not redefine a \
                      builtin type name; choose another name"
                 ))
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::BuiltinTypeNameShadowing)

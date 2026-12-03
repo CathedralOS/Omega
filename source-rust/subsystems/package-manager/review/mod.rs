@@ -11,7 +11,9 @@
 
 mod audit;
 mod candidate;
+#[path = "compare/compare.rs"]
 mod compare;
+#[path = "decision/decision.rs"]
 mod decision;
 mod restricted_build_grants;
 pub(crate) mod timings;
@@ -40,9 +42,12 @@ pub(crate) use decision::{
 pub(crate) use restricted_build_grants::OccurrenceBuildGrants;
 pub use restricted_build_grants::UngrantedRestrictedBuildRequest;
 
+#[path = "build_session/build_session.rs"]
 pub(crate) mod build_session;
+#[path = "inspect_packages/inspect_packages.rs"]
 mod inspect_packages;
 pub mod inspect_source;
+#[path = "package_change/package_change.rs"]
 mod package_change;
 mod rendering;
 

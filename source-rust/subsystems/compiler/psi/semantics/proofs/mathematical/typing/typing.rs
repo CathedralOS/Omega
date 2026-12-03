@@ -1,0 +1,421 @@
+/*
+    Predicative dependent typing, sort inference, and typed conversion judgments
+    for the mathematical core (`Pi`, `Sigma`, `Two`, `Id`, native inductives, and strict
+    propositions).
+
+    We infer sorts and types, check dependent pair and lambda continuations off
+    the host call stack, and decide typed conversion with strict proof
+    irrelevance gated solely on the shared type's `Strict` sort.
+*/
+
+use crate::conversion::{Budget, weak_head_normalize};
+use crate::signature::Signature;
+use crate::substitution::{instantiate_levels, shift};
+use crate::term::{Level, Sort, Term, TermArena, TermHandle};
+
+macro_rules! row {
+    (Apply => $function:expr => $argument:expr) => {
+        Term::Apply {
+            function: $function,
+            argument: $argument,
+        }
+    };
+    (Pi => $domain:expr => $codomain:expr) => {
+        Term::Pi {
+            domain: $domain,
+            codomain: $codomain,
+        }
+    };
+    (TypeMismatch => $expected:expr => $actual:expr) => {
+        CoreError::TypeMismatch {
+            expected: $expected,
+            actual: $actual,
+        }
+    };
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Context {
+    bindings: Vec<TermHandle>,
+    level_arity: u32,
+    signature: Signature,
+}
+
+impl Context {
+    pub fn empty() -> Self {
+        Self {
+            bindings: Vec::new(),
+            level_arity: 0,
+            signature: Signature::new(),
+        }
+    }
+
+    pub fn with_level_arity(level_arity: u32) -> Self {
+        Self {
+            bindings: Vec::new(),
+            level_arity,
+            signature: Signature::new(),
+        }
+    }
+
+    pub fn level_arity(&self) -> u32 {
+        self.level_arity
+    }
+
+    pub fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    pub fn with_signature(&self, signature: Signature) -> Context {
+        Context {
+            bindings: self.bindings.clone(),
+            level_arity: self.level_arity,
+            signature,
+        }
+    }
+
+    pub fn extend(&self, domain: TermHandle) -> Context {
+        let mut bindings = self.bindings.clone();
+        bindings.push(domain);
+        Context {
+            bindings,
+            level_arity: self.level_arity,
+            signature: self.signature.clone(),
+        }
+    }
+
+    pub fn lookup(&self, arena: &mut TermArena, index: u32) -> Option<TermHandle> {
+        let (position, distance) = binding_position(self.bindings.len(), index)?;
+        let stored = self.bindings[position];
+        Some(shift(arena, stored, 0, distance))
+    }
+
+    pub fn len(&self) -> usize {
+        self.bindings.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bindings.is_empty()
+    }
+}
+
+/// The binding lies this many slots behind the end of the context. Shifting
+/// its stored type needs the same distance in the kernel's variable width.
+fn binding_position(depth: usize, index: u32) -> Option<(usize, u32)> {
+    let distance = index.checked_add(1)?;
+    let position = depth.checked_sub(usize::try_from(distance).ok()?)?;
+    Some((position, distance))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CoreError {
+    DummyTerm,
+    UnboundVariable {
+        index: u32,
+        context_depth: usize,
+    },
+    LevelOverflow,
+    UnboundLevelParameter {
+        index: u32,
+        arity: u32,
+    },
+    NotASort {
+        term: TermHandle,
+        actual_type: TermHandle,
+    },
+    NotAFunction {
+        function: TermHandle,
+        actual_type: TermHandle,
+    },
+    NotAPair {
+        pair: TermHandle,
+        actual_type: TermHandle,
+    },
+    StrictCaseMotiveCodomain {
+        codomain: TermHandle,
+    },
+    CaseMotiveCodomainNotAUniverse {
+        codomain: TermHandle,
+    },
+    StrictIdentityDomain {
+        domain: TermHandle,
+    },
+    NotAnIdentity {
+        proof: TermHandle,
+        actual_type: TermHandle,
+    },
+    IdentityMotiveCodomainNotAFunction {
+        codomain: TermHandle,
+    },
+    StrictIdentityMotiveCodomain {
+        codomain: TermHandle,
+    },
+    IdentityMotiveCodomainNotAUniverse {
+        codomain: TermHandle,
+    },
+    StrictSquashDomain {
+        domain: TermHandle,
+    },
+    NotASquash {
+        scrutinee: TermHandle,
+        actual_type: TermHandle,
+    },
+    SquashTargetNotStrict {
+        proposition: TermHandle,
+    },
+    NonStrictBoxDomain {
+        domain: TermHandle,
+    },
+    NotABox {
+        scrutinee: TermHandle,
+        actual_type: TermHandle,
+    },
+    BoxMotiveCodomainNotAUniverse {
+        codomain: TermHandle,
+    },
+    UnknownDeclaration {
+        declaration: u32,
+        signature_len: usize,
+    },
+    DeclarationArityMismatch {
+        declaration: u32,
+        expected: u32,
+        supplied: usize,
+    },
+    ArgumentTypeMismatch {
+        expected: TermHandle,
+        actual: TermHandle,
+    },
+    TypeMismatch {
+        expected: TermHandle,
+        actual: TermHandle,
+    },
+    InvalidInductiveDeclaration,
+    InductiveSortNotRelevant,
+    InductiveParameterMismatch,
+    InductiveUniverseViolation,
+    NonStrictlyPositiveOccurrence,
+    InvalidConstructorReturnType,
+    InvalidRecursorType,
+    StepCeiling,
+}
+
+pub fn infer_sort(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    budget: &mut Budget,
+) -> Result<Sort, CoreError> {
+    let inferred = infer_type(arena, context, term, budget)?;
+    inferred_sort(arena, context, term, inferred, budget)
+}
+
+fn inferred_sort(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    inferred: TermHandle,
+    budget: &mut Budget,
+) -> Result<Sort, CoreError> {
+    let head = weak_head_normalize(arena, context.signature(), inferred, budget)?;
+    match arena.get(head) {
+        Term::Sort(sort) => Ok(sort),
+        _ => Err(CoreError::NotASort {
+            term,
+            actual_type: head,
+        }),
+    }
+}
+
+pub fn infer_type(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    budget: &mut Budget,
+) -> Result<TermHandle, CoreError> {
+    match arena.node(term) {
+        Term::Pi { .. }
+        | Term::Sigma { .. }
+        | Term::Squash { .. }
+        | Term::Box { .. }
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::SquashIntro { .. }
+        | Term::BoxIntro { .. }
+        | Term::EmptyElim { .. }
+        | Term::CaseTwo { .. }
+        | Term::BoxElim { .. }
+        | Term::SquashElim { .. }
+        | Term::IdElim { .. } => judgments::infer(arena, context, term, budget),
+        _ => infer_leaf_type(arena, context, term),
+    }
+}
+
+fn infer_leaf_type(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+) -> Result<TermHandle, CoreError> {
+    match arena.node(term) {
+        Term::Dummy => Err(CoreError::DummyTerm),
+        &Term::Variable(index) => context
+            .lookup(arena, index)
+            .ok_or(CoreError::UnboundVariable {
+                index,
+                context_depth: context.len(),
+            }),
+        Term::Sort(sort) => {
+            check_level(context.level_arity(), &sort.level())?;
+            let level = sort.level().successor().ok_or(CoreError::LevelOverflow)?;
+            Ok(arena.insert(Term::Sort(Sort::Type(level))))
+        }
+        Term::Pi { .. }
+        | Term::Sigma { .. }
+        | Term::Squash { .. }
+        | Term::Box { .. }
+        | Term::Lambda { .. }
+        | Term::Apply { .. }
+        | Term::Pair { .. }
+        | Term::Fst { .. }
+        | Term::Snd { .. }
+        | Term::Id { .. }
+        | Term::Refl { .. }
+        | Term::SquashIntro { .. }
+        | Term::BoxIntro { .. }
+        | Term::EmptyElim { .. }
+        | Term::CaseTwo { .. }
+        | Term::BoxElim { .. }
+        | Term::SquashElim { .. }
+        | Term::IdElim { .. } => unreachable!("constructor inference owns these nodes"),
+        Term::Two => Ok(arena.insert(Term::Sort(Sort::Type(Level::Constant(0))))),
+        Term::TwoZero | Term::TwoOne => Ok(arena.insert(Term::Two)),
+        Term::Empty => Ok(arena.insert(Term::Sort(Sort::Strict(Level::Constant(0))))),
+        Term::Constant {
+            declaration,
+            levels,
+        } => {
+            let index = *declaration;
+            let signature = context.signature();
+            let Some(declaration) = signature.get(index) else {
+                return Err(CoreError::UnknownDeclaration {
+                    declaration: index,
+                    signature_len: signature.len(),
+                });
+            };
+            if levels.len() != declaration.level_arity as usize {
+                return Err(CoreError::DeclarationArityMismatch {
+                    declaration: index,
+                    expected: declaration.level_arity,
+                    supplied: levels.len(),
+                });
+            }
+            for level in levels {
+                check_level(context.level_arity(), level)?;
+            }
+            if levels.is_empty() || arena.has_level_params(declaration.ty) == Some(false) {
+                return Ok(declaration.ty);
+            }
+            let levels = levels.clone();
+            instantiate_levels(arena, declaration.ty, &levels).map_err(|index| {
+                CoreError::UnboundLevelParameter {
+                    index,
+                    arity: declaration.level_arity,
+                }
+            })
+        }
+    }
+}
+
+pub(crate) fn convert_retaining(
+    arena: &mut TermArena,
+    context: &Context,
+    left: TermHandle,
+    right: TermHandle,
+    shared_type: TermHandle,
+    budget: &mut Budget,
+    retained: &impl Fn(u32) -> bool,
+) -> Result<bool, CoreError> {
+    judgments::convert(arena, context, left, right, shared_type, budget, retained)
+}
+
+fn check_level(arity: u32, level: &Level) -> Result<(), CoreError> {
+    let mut pending: Vec<&Level> = Vec::new();
+    let mut current = level;
+    loop {
+        match current {
+            Level::Constant(_) => {}
+            Level::Parameter(index) if *index < arity => {}
+            Level::Parameter(index) => {
+                return Err(CoreError::UnboundLevelParameter {
+                    index: *index,
+                    arity,
+                });
+            }
+            Level::Successor(inner) => {
+                current = inner;
+                continue;
+            }
+            Level::Maximum(left, right) => {
+                pending.push(right);
+                current = left;
+                continue;
+            }
+        }
+        match pending.pop() {
+            Some(next) => current = next,
+            None => return Ok(()),
+        }
+    }
+}
+
+pub(crate) fn box_body_type(
+    arena: &mut TermArena,
+    payload: TermHandle,
+    motive: TermHandle,
+) -> TermHandle {
+    let shifted_motive = shift(arena, motive, 0, 1);
+    let shifted_payload = shift(arena, payload, 0, 1);
+    let bound = arena.insert(Term::Variable(0));
+    let boxed = arena.insert(Term::BoxIntro {
+        ty: shifted_payload,
+        value: bound,
+    });
+    let body_codomain = arena.insert(row!(Apply => shifted_motive => boxed));
+    arena.insert(row!(Pi => payload => body_codomain))
+}
+
+#[path = "judgments/judgments.rs"]
+mod judgments;
+
+pub(crate) use judgments::{
+    InferredTypes, check_cached, check_certificate_context, check_certificate_context_with_cache,
+    infer_sort_cached,
+};
+
+pub fn check_type(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    expected: TermHandle,
+    budget: &mut Budget,
+) -> Result<(), CoreError> {
+    judgments::check(arena, context, term, expected, budget)
+}
+
+#[macro_export]
+macro_rules! argument_error_pair_pattern {
+    () => {
+        $crate::CoreError::TypeMismatch { .. } | $crate::CoreError::ArgumentTypeMismatch { .. }
+    };
+}
+
+#[cfg(test)]
+mod inference_reuse_tests;
+
+#[cfg(test)]
+mod context_lookup_tests;

@@ -47,12 +47,15 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "arena/arena.rs"]
 mod arena;
 mod index_map;
 mod owned_index;
+#[path = "paged/paged.rs"]
 mod paged;
 mod retained;
 mod retained_rows;
+#[path = "rooted/rooted.rs"]
 mod rooted;
 pub use retained::RetainedArena;
 pub use retained_rows::{RetainedRows, RetainedRowsIter};

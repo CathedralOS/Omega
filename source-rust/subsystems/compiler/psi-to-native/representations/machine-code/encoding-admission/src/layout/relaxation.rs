@@ -55,7 +55,7 @@ fn validate_current_x86_branch_relaxation<'a>(
     if artifact.machine != source.machine
         || artifact.pre_layout != source.pre_layout
         || artifact.target != target
-        || artifact.policy != X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8V1
+        || artifact.policy != X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8
         || !artifact.usage.within(artifact.budget)
     {
         return Err(OptimizedX86BranchRelaxationError::ArtifactMismatch);

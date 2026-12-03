@@ -22,6 +22,7 @@ profiles such as Windows and UEFI).
 occurrences from Psi's closed value recipes and Terminal structural types.
 */
 
+#[path = "boundary_values/boundary_values.rs"]
 mod boundary_values;
 
 pub use boundary_values::{

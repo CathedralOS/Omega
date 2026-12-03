@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod admission;
+#[path = "bounded_denotation/bounded_denotation.rs"]
 mod bounded_denotation;
 #[cfg(test)]
 mod bounded_observations;
@@ -18,10 +19,13 @@ pub use float_integer::{
 mod float_meaning;
 mod ieee_float_rules;
 mod integer_rules;
+#[path = "kernel/kernel.rs"]
 mod kernel;
 mod mismatch;
+#[path = "predicate_denotation/predicate_denotation.rs"]
 mod predicate_denotation;
 pub use mismatch::StatementMismatch;
+#[path = "proof/proof.rs"]
 mod proof;
 pub(crate) mod term_matchers;
 
@@ -89,10 +93,10 @@ pub use mathematical_kernel::{
     weak_head_normalize_retaining,
 };
 pub use predicate_denotation::{
-    CheckedPredicateDenotations, CheckedValueEquations, PredicateDenotationError,
-    check_predicate_denotations, check_predicate_denotations_with_value_equalities,
-    check_predicate_evaluation_size, check_value_equality_denotation,
-    check_value_equality_substitution, closed_integer_relation,
+    CheckedPredicateDenotations, CheckedValueEquations, OwnedCheckedValueEquations,
+    PredicateDenotationError, check_predicate_denotations,
+    check_predicate_denotations_with_value_equalities, check_predicate_evaluation_size,
+    check_value_equality_denotation, check_value_equality_substitution, closed_integer_relation,
 };
 pub use proof::subtract_antitone::{UnsignedDifference, unsigned_difference};
 pub use proof::{

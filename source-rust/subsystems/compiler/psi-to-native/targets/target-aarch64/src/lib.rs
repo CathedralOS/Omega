@@ -21,6 +21,7 @@ pub use generated_entry::decode_aarch64_generated_entry;
 pub const ORDINARY_DIRECT_CALL_BYTES: [u8; 4] = 0x9400_0000_u32.to_le_bytes();
 pub mod float_sizes;
 pub mod form_effects;
+#[path = "machine_effects/machine_effects.rs"]
 pub mod machine_effects;
 pub mod saturating_forms;
 pub use machine_effects::{

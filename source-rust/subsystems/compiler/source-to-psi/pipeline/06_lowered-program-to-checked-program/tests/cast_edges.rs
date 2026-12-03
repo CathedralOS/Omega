@@ -868,3 +868,225 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
     .judged(|_| {})
     .accepted();
 }
+
+#[test]
+fn slice_element_domain_casts() {
+    // 1. Shared zero-copy removal: spec example (`@[f32 in Km]` -> `@[f32]`),
+    //    keep + remove (`[=Km -Positive]`), simultaneous remove + add (`[-Km +Miles]`),
+    //    and record elements (`@[Point in Valid]` -> `@[Point]`).
+    Program::of(
+        "domain f32::Km;
+         domain i32::IKm;
+         domain i32::IMiles;
+         domain i32::Positive requires self > 0;
+         data Point { x: i32; }
+         domain Point::Valid requires self.x > 0;
+
+         machine plain_distances<'a>(samples: @'a [f32 in Km]) -> @'a [f32] {
+             samples as [-Km]
+         }
+
+         machine keep_km<'a>(samples: @'a [i32 in IKm & Positive]) -> @'a [i32 in IKm] {
+             samples as [=IKm -Positive]
+         }
+
+         machine swap_unit<'a>(samples: @'a [i32 in IKm]) -> @'a [i32 in IMiles] {
+             samples as [-IKm +IMiles]
+         }
+
+         machine plain_points<'a>(points: @'a [Point in Valid]) -> @'a [Point] {
+             points as [-Valid]
+         }
+
+         machine run() -> i32 {
+             let d: [f32 in Km; 2] = [1.5f32 as +Km, 2.5f32 as +Km];
+             let plain_d: @[f32] = plain_distances(@d[0..2]);
+             let nums: [i32 in IKm & Positive; 2] = [10 as +IKm +Positive, 20 as +IKm +Positive];
+             let kms: @[i32 in IKm] = keep_km(@nums[0..2]);
+             let miles: @[i32 in IMiles] = swap_unit(kms);
+             let pts: [Point in Valid; 2] = [Point { x: 3 } as +Valid, Point { x: 4 } as +Valid];
+             let plain_pts: @[Point] = plain_points(@pts[0..2]);
+             match plain_d.length == 2 && miles.length == 2 && plain_pts.length == 2 {
+                 true -> (miles[0] as -IMiles) + plain_pts[1].x,
+                 false -> 0,
+             }
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    // 2. Unaccounted element domain, duplicate entry, non-slice operand, and nested lookup reject.
+    for (name, source) in [
+        (
+            "unaccounted_element_domain",
+            "domain i32::Km;
+             domain i32::Positive requires self > 0;
+             machine bad<'a>(s: @'a [i32 in Km & Positive]) -> @'a [i32] {
+                 s as [-Km]
+             }",
+        ),
+        (
+            "non_slice_scalar",
+            "domain i32::Km;
+             machine bad(x: i32 in Km) -> i32 { x as [-Km] }",
+        ),
+        (
+            "non_slice_borrowed_scalar",
+            "domain i32::Km;
+             machine bad<'a>(x: @'a i32 in Km) -> @'a i32 { x as [-Km] }",
+        ),
+        (
+            "non_slice_fixed_array",
+            "domain i32::Km;
+             machine bad(x: [i32 in Km; 2]) -> [i32; 2] { x as [-Km] }",
+        ),
+        (
+            "non_slice_borrowed_fixed_array",
+            "domain i32::Km;
+             machine bad<'a>(x: @'a [i32 in Km; 2]) -> @'a [i32; 2] { x as [-Km] }",
+        ),
+        (
+            "unproved_element_predicate",
+            "domain i32::Positive requires self > 0;
+             machine bad<'a>(s: @'a [i32]) -> @'a [i32 in Positive] {
+                 s as [+Positive]
+             }",
+        ),
+        (
+            "unproved_record_element_predicate",
+            "data Point { x: i32; }
+             domain Point::Valid requires self.x > 0;
+             machine bad<'a>(s: @'a [Point]) -> @'a [Point in Valid] {
+                 s as [+Valid]
+             }",
+        ),
+        (
+            "cleanup_domain_removal_rejects",
+            "data Guard { v: i32; }
+             machine release_guard(g: Guard) { let _v: i32 = g.v; }
+             domain Guard::Held dropped by release_guard;
+             machine bad<'a>(s: @'a [Guard in Held]) -> @'a [Guard] {
+                 s as [-Held]
+             }",
+        ),
+    ] {
+        match Program::try_of(&[("product/main.omg", source)]) {
+            Err(_) => {}
+            Ok(program) => {
+                let verdict = program.judged(|_| {});
+                assert!(
+                    !matches!(verdict, Verdict::Accepted),
+                    "{name} must reject: {verdict:?}"
+                );
+            }
+        }
+    }
+
+    // 3. Mutable slice restoration:
+    //    - Predicate-free domain (`Km`) accepted with nothing owed (both local array & formal).
+    //    - Predicate domain (`Positive`) accepted when lender repairs elements afterward.
+    //    - Predicate domain (`Positive`) rejected when callee overwrites without repair,
+    //      or when direct store through weakened slice breaks predicate without repair.
+    Program::of(
+        "domain i32::Km;
+         machine zero_first(s: @mutable [i32]) requires s.length > 0 {
+             s[0] = 0;
+         }
+         machine forward(s: @mutable [i32 in Km]) requires s.length > 0 {
+             zero_first(s as [-Km]);
+         }
+         machine run() -> i32 {
+             let mutable arr: [i32 in Km; 2] = [1 as +Km, 2 as +Km];
+             zero_first(@mutable arr[0..2] as [-Km]);
+             forward(@mutable arr[0..2]);
+             arr[0] as -Km
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    Program::of(
+        "domain i32::Positive requires self > 0;
+         machine scribble(s: @mutable [i32]) requires s.length > 0 {
+             s[0] = 0;
+         }
+         machine run() -> i32 {
+             let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+             scribble(@mutable arr[0..2] as [-Positive]);
+             arr[0] = 3 as +Positive;
+             arr[1] = 4 as +Positive;
+             arr[0] as -Positive
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    for (name, source) in [
+        (
+            "mutable_slice_unrepaired_local_array",
+            "domain i32::Positive requires self > 0;
+             machine scribble(s: @mutable [i32]) requires s.length > 0 {
+                 s[0] = 0;
+             }
+             machine run() -> i32 {
+                 let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+                 scribble(@mutable arr[0..2] as [-Positive]);
+                 arr[0] as -Positive
+             }",
+        ),
+        (
+            "mutable_slice_unrepaired_formal",
+            "domain i32::Positive requires self > 0;
+             machine scribble(s: @mutable [i32]) requires s.length > 0 {
+                 s[0] = 0;
+             }
+             machine caller(s: @mutable [i32 in Positive]) requires s.length > 0 {
+                 scribble(s as [-Positive]);
+             }",
+        ),
+        (
+            "mutable_slice_direct_store_unrepaired",
+            "domain i32::Positive requires self > 0;
+             machine run() -> i32 {
+                 let mutable arr: [i32 in Positive; 2] = [1 as +Positive, 2 as +Positive];
+                 let view: @mutable [i32] = @mutable arr[0..2] as [-Positive];
+                 view[0] = 0;
+                 arr[0] as -Positive
+             }",
+        ),
+    ] {
+        match Program::try_of(&[("product/main.omg", source)]) {
+            Err(_) => {}
+            Ok(program) => {
+                let verdict = program.judged(|_| {});
+                assert!(
+                    matches!(verdict, Verdict::Rejected(_)),
+                    "{name}: expected Rejected, got {verdict:?}"
+                );
+            }
+        }
+    }
+
+    // 4. Slice-level versus element-level qualifications:
+    //    unbracketed cast accounts for the slice itself; bracketed accounts for elements;
+    //    both can be chained in either order.
+    Program::of(
+        "domain i32::Km;
+         domain [i32 in Km]::Tagged;
+         domain [i32]::PlainTagged;
+
+         machine drop_slice_domain<'a>(s: @'a [i32 in Km] in Tagged) -> @'a [i32 in Km] {
+             s as -Tagged
+         }
+
+         machine drop_both_slice_then_elem<'a>(s: @'a [i32 in Km] in Tagged) -> @'a [i32] {
+             s as -Tagged as [-Km]
+         }
+
+         machine drop_elem_keeps_none<'a>(s: @'a [i32 in Km]) -> @'a [i32] in PlainTagged {
+             s as [-Km] as +PlainTagged
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+}

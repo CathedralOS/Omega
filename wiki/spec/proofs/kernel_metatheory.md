@@ -353,7 +353,7 @@ Meaning preservation of the denotation table (atoms as `Type 0`
 assumptions, scalar `Equal` as `Id` over its denoted carrier, connectives
 as `Σ`/tagged sums/`Π`, a decided non-reflexive primitive as a named
 decision assumption) is argued per connective in
-`mathematical_core/bounded_denotation.rs`'s module documentation. Every
+[the bounded denotation module](../../../source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation.rs). Every
 certificate rule family denotes. Propositional constructions and identity
 symmetry/transitivity, including `ContentConservation`, elaborate to kernel
 terms. Liftable scalar integers and `IntegerMath*` share `Int` and its
@@ -579,7 +579,7 @@ reference derivation, but not every reference derivation is available.
 *Extension* means the kernel accepts derivations the printed rules do not;
 an extension needs its own justification and is not part of the selection
 merely because the kernel implements it. Kernel anchors are `typing.rs`,
-`typing/judgments.rs` and `conversion.rs`.
+`typing/judgments/judgments.rs` and `conversion.rs`.
 
 | Reference rule | Kernel rule | Correspondence |
 | --- | --- | --- |

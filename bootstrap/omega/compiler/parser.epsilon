@@ -57,6 +57,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.boundary_trait_count = 0;
     self.ordinary_trait_count = 0;
     self.trait_static_parameter_count = 0;
+    self.trait_parent_count = 0;
     self.boundary_requirement_count = 0;
     self.in_trait = 0;
     self.member_count = 0;
@@ -454,6 +455,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.state_first_requirement = 0;
     self.state_block_bound = -1;
     self.state_crash_bound = 0;
+    self.state_may_diverge = 0;
     self.machine_parameter_has_more = 0;
     self.machine_path_member_count = 0;
     self.machine_is_public = 0;
@@ -819,6 +821,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             182 -> match_statement_semicolon()
             183 -> match_head_token()
             184 -> match_guard_token()
+            185 -> trait_parent_name()
+            186 -> trait_parent_suffix()
+            187 -> trait_parent_argument()
+            188 -> trait_parent_argument_end()
+            189 -> trait_parent_end()
+            190 -> assembly_open()
+            191 -> assembly_instruction()
+            192 -> assembly_operand()
+            193 -> assembly_operand_tail()
+            194 -> assembly_member()
             _ -> internal_failure()
         }
     }
@@ -1295,6 +1307,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             153 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitStaticParameterColon, source.len, source.len)
             154 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitStaticParameterType, source.len, source.len)
             155 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitStaticParameterEnd, source.len, source.len)
+            185 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitParent, source.len, source.len)
+            186 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
+            187 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, source.len, source.len)
+            188 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, source.len, source.len)
+            189 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
+            190 -> assembly_eof()
+            191 -> assembly_eof()
+            192 -> assembly_eof()
+            193 -> assembly_eof()
+            194 -> assembly_eof()
             165 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedInvokesBinding, source.len, source.len)
             166 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedMachineBody, source.len, source.len)
             173 -> restore_ordinary_callee()
@@ -1791,6 +1813,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.state_first_requirement = self.requirement_count;
         self.state_block_bound = -1;
         self.state_crash_bound = 0;
+        self.state_may_diverge = 0;
         self.state_first_statement = self.statement_count;
         self.state_has_body_syntax = 0;
         self.state_is_explicit = 0;
@@ -2849,6 +2872,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_bodyless_external_machine() {
+        self.machine_clause_end = self.machine_clause_count;
         self.machine_is_bodyless = 1;
         transition true { true -> begin_retain_implicit_state(0) }
     }
@@ -2917,6 +2941,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_terminates_question() {
+        self.state_may_diverge = 1;
         self.members[self.member_count].start = self.machine_clause_start;
         self.members[self.member_count].end = self.scan.token_end;
         self.member_count = self.member_count + 1;
@@ -3212,8 +3237,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.machine_clauses[self.machine_clause_count].end = self.members[self.member_count - 1].end;
         self.machine_clause_count = self.machine_clause_count + 1;
         transition kind {
+            OmegaMachineClauseKind::Reaches -> resume_reach_header()
             OmegaMachineClauseKind::EventualTermination -> scan_semantic(29)
             OmegaMachineClauseKind::Blocks -> scan_semantic(113)
+            _ -> machine_header_end_token()
+        }
+    }
+
+    machine resume_reach_header() {
+        transition self.state_is_explicit {
+            1 -> explicit_state_header_token()
             _ -> machine_header_end_token()
         }
     }
@@ -3232,6 +3265,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine machine_body_or_requirement() {
+        self.machine_clause_end = self.machine_clause_count;
         transition (self.in_trait == 1) || (self.machine_is_boundary == 1) {
             true -> incomplete_root()
             _ -> enter_current_state_body()
@@ -3305,6 +3339,146 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine state_body_identifier() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "asm") {
+            1 -> assembly_next(190)
+            _ -> ordinary_statement_identifier()
+        }
+    }
+    // Packed catalog operations produce a value into an ordinary writable place.
+    // Reusing assignment preserves the usual access checks and invalidation.
+    machine assembly_next(purpose: i32) {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(purpose) }
+    }
+    machine assembly_open() {
+        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> assembly_open_punctuation() _ -> assembly_error() }
+    }
+    machine assembly_open_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> assembly_next(191)
+            _ -> assembly_error()
+        }
+    }
+    machine assembly_instruction() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Identifier -> assembly_mnemonic()
+            OmegaTokenKind::Punctuation -> assembly_end()
+            _ -> incomplete_root()
+        }
+    }
+    machine assembly_end() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::RightBrace -> finish_assembly()
+            _ -> assembly_error()
+        }
+    }
+    machine assembly_mnemonic() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "vpcmpeqb") {
+            1 -> assembly_start(OmegaExpressionKind::PackedByteEquality)
+            _ -> assembly_mask_mnemonic()
+        }
+    }
+    machine assembly_mask_mnemonic() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "vpmovmskb") {
+            1 -> assembly_start(OmegaExpressionKind::PackedByteMovemask)
+            _ -> incomplete_root()
+        }
+    }
+    machine assembly_start(operation: OmegaExpressionKind) {
+        self.assembly_operation = operation;
+        self.state_has_body_syntax = 1;
+        self.assembly_name.start = self.scan.token_start;
+        self.assembly_name.end = self.scan.token_end;
+        self.assembly_first_operand = self.expression_count;
+        transition true { true -> assembly_next(192) }
+    }
+    machine assembly_operand() {
+        self.assembly_first_member = self.member_count;
+        transition true { true -> assembly_member() }
+    }
+    machine assembly_member() {
+        transition self.ordinary_name_token() { 1 -> assembly_capacity() _ -> operand_error() }
+    }
+    machine assembly_capacity() {
+        transition self.member_count < 16384 { true -> append_member()
+            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1) }
+    }
+    machine append_member() {
+        self.members[self.member_count].start = self.scan.token_start;
+        self.members[self.member_count].end = self.scan.token_end;
+        self.member_count = self.member_count + 1;
+        transition true { true -> assembly_next(193) }
+    }
+    machine assembly_operand_tail() {
+        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> assembly_separator() _ -> operand_error() }
+    }
+    machine assembly_separator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Dot -> assembly_next(194)
+            OmegaPunctuationKind::Comma -> assembly_place()
+            OmegaPunctuationKind::Semicolon -> assembly_place()
+            OmegaPunctuationKind::RightBrace -> assembly_place()
+            _ -> incomplete_root()
+        }
+    }
+    machine assembly_place() {
+        transition self.expression_count < 16384 {
+            true -> assembly_path(self.member_count - self.assembly_first_member)
+            _ -> assembly_expressions_full()
+        }
+    }
+    machine assembly_path(count: i32) {
+        transition count == 1 { true -> write_assembly_path(count, OmegaPathExpressionKind::Name)
+            _ -> write_assembly_path(count, OmegaPathExpressionKind::Member) }
+    }
+    machine write_assembly_path(count: i32, kind: OmegaPathExpressionKind) {
+        self.write_path_expression(self.assembly_first_member, count, kind, 0, 1);
+        self.expression_count = self.expression_count + 1;
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> assembly_next(192)
+            _ -> assembly_result()
+        }
+    }
+    machine assembly_result() {
+        transition self.expression_count < 16384 { true -> assembly_statement_capacity() _ -> assembly_expressions_full() }
+    }
+    machine assembly_statement_capacity() {
+        transition (self.statement_count < 16384) && (self.assignment_statement_count < 16384) {
+            true -> append_assembly_result(self.expression_count)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+        }
+    }
+    machine append_assembly_result(value: i32) {
+        self.expressions[value].kind = self.assembly_operation;
+        self.expressions[value].payload0 = self.assembly_name.start;
+        self.expressions[value].payload1 = self.assembly_name.end;
+        self.expressions[value].payload2 = self.assembly_first_operand + 1;
+        self.expressions[value].payload3 = value - self.assembly_first_operand - 1;
+        self.expression_count = value + 1;
+        self.append_assignment(self.assembly_first_operand, value, self.assembly_name.start, self.scan.token_end);
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Semicolon -> assembly_next(191)
+            _ -> finish_assembly()
+        }
+    }
+    machine finish_assembly() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> resume_state_body() }
+    }
+    machine operand_error() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAssemblyOperand, self.scan.token_start, self.scan.token_end) }
+    }
+    machine assembly_error() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAssemblyInstruction, self.scan.token_start, self.scan.token_end) }
+    }
+    machine assembly_eof() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAssemblyInstruction, source.len, source.len) }
+    }
+    machine assembly_expressions_full() {
+        transition true { true -> resource_failure(OmegaParserResource::Expressions, 16384, self.expression_count + 1) }
+    }
+
+    machine ordinary_statement_identifier() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "crash") {
             1 -> begin_crash_statement()
             _ -> begin_named_statement_path()
@@ -3590,11 +3764,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     // declarations cannot replace that entry or inherit its result contract.
 
     machine begin_explicit_state() {
+        self.state_first_reach_clause = self.machine_clause_count;
         self.state_is_explicit = 1;
         self.state_first_parameter = self.machine_parameter_count;
         self.state_first_requirement = self.requirement_count;
         self.state_block_bound = -1;
         self.state_crash_bound = 0;
+        self.state_may_diverge = 0;
         self.state_first_statement = self.statement_count;
         self.state_has_body_syntax = 0;
         self.state_has_return_type = 0;
@@ -3638,6 +3814,12 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.machine_predicate_keyword(source) {
             1 -> begin_machine_predicate(OmegaPredicateDirection::Entry)
             2 -> begin_machine_predicate(OmegaPredicateDirection::Exit)
+            _ -> explicit_state_reach_identifier()
+        }
+    }
+    machine explicit_state_reach_identifier() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "reaches") {
+            1 -> begin_reaches_clause()
             _ -> explicit_state_block_identifier()
         }
     }
@@ -3676,6 +3858,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine finish_nested_terminates_question() {
+        self.state_may_diverge = 1;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(59) }
     }
@@ -3718,8 +3901,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine explicit_state_parameters_position() {
-        transition (self.requirement_count == self.state_first_requirement) && (self.state_block_bound < 0) &&
-            (self.state_crash_bound == 0) {
+        transition (self.state_first_reach_clause == self.machine_clause_count) && (self.requirement_count == self.state_first_requirement) && (self.state_block_bound < 0) &&
+            (self.state_crash_bound == 0) && (self.state_may_diverge == 0) {
             true -> begin_machine_parameters()
             _ -> incomplete_root()
         }
@@ -5872,18 +6055,53 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine match_value_operand() {
-        transition self.match_frames[self.match_depth - 1].block_test < 0 {
+        let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
+        transition frame.block_test < 0 {
             true -> assignment_value_token()
-            _ -> incomplete_root()
+            _ -> start_otherwise_operand(frame.block_test)
         }
+    }
+    machine start_otherwise_operand(test: i32) {
+        transition self.statement_count < 16384 {
+            true -> otherwise_operand(test)
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+        }
+    }
+    machine otherwise_operand(test: i32) {
+        self.statements[self.statement_count].kind = OmegaStatementKind::MatchOtherwise;
+        self.statements[self.statement_count].item_index = test;
+        self.statement_count = self.statement_count + 1;
+        transition true { true -> assignment_value_token() }
     }
     machine match_arm_block() {
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
-        transition (frame.guarded == 0) && (frame.at_statement_start == 1) &&
-            ((frame.reading_false_arm == 0) || (frame.block_test >= 0)) {
-            true -> statement_arm_capacity(frame)
+        transition (frame.guarded == 0) && (frame.at_statement_start == 1) {
+            true -> select_statement_arm(frame)
             _ -> incomplete_root()
         }
+    }
+    // A block fixes the match result to Unit. If the preceding arm was an
+    // expression, keep its checked evaluation on the true branch.
+    machine select_statement_arm(frame: OmegaMatchExpressionFrame) {
+        transition (frame.reading_false_arm == 1) && (frame.block_test < 0) {
+            true -> previous_operand_capacity(frame)
+            _ -> statement_arm_capacity(frame)
+        }
+    }
+    machine previous_operand_capacity(frame: OmegaMatchExpressionFrame) {
+        transition self.statement_count <= 16381 {
+            true -> previous_operand(frame, self.statement_count, self.match_arms[frame.first_arm])
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 3)
+        }
+    }
+    machine previous_operand(frame: OmegaMatchExpressionFrame, test: i32, value: OmegaValueMatchArm) {
+        self.statements[test].kind = OmegaStatementKind::MatchTest;
+        self.statements[test].item_index = value.condition;
+        self.statements[test + 1].kind = OmegaStatementKind::UnitExpression;
+        self.statements[test + 1].item_index = value.value;
+        self.statement_count = test + 2;
+        self.match_frames[self.match_depth - 1].block_test = test;
+        transition true { true -> open_statement_arm(self.match_frames[self.match_depth - 1]) }
     }
     machine statement_arm_capacity(frame: OmegaMatchExpressionFrame) {
         transition self.statement_count < 16384 {
@@ -6110,6 +6328,27 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine match_after_false_arm() {
+        transition self.match_frames[self.match_depth - 1].block_test < 0 {
+            true -> match_value_tail()
+            _ -> otherwise_operand_end()
+        }
+    }
+    machine otherwise_operand_end() {
+        transition self.statement_count < 16384 {
+            true -> retain_otherwise_operand()
+            _ -> resource_failure(OmegaParserResource::Statements, 16384, self.statement_count + 1)
+        }
+    }
+    machine retain_otherwise_operand() {
+        self.statements[self.statement_count].kind = OmegaStatementKind::UnitExpression;
+        self.statements[self.statement_count].item_index = self.expression_result;
+        self.statement_count = self.statement_count + 1;
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> match_statement_tail()
+            _ -> incomplete_root()
+        }
+    }
+    machine match_value_tail() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> match_false_arm_punct()
             _ -> incomplete_root()
@@ -9281,20 +9520,40 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_assignment_statement_bounded() {
-        self.assignment_statements[self.assignment_statement_count].target =
-            self.assignment_target_expression;
-        self.assignment_statements[self.assignment_statement_count].value =
-            self.assignment_value_expression;
-        self.assignment_statements[self.assignment_statement_count].start =
-            self.statement_start;
-        self.assignment_statements[self.assignment_statement_count].end =
-            self.scan.token_end;
-        self.statements[self.statement_count].kind =
-            OmegaStatementKind::Assignment;
-        self.statements[self.statement_count].item_index =
-            self.assignment_statement_count;
-        self.assignment_statement_count = self.assignment_statement_count + 1;
+        let row: OmegaExpressionSyntax = self.expressions[self.assignment_target_expression];
+        transition row.kind {
+            OmegaExpressionKind::Path -> assignment_path(row)
+            _ -> ordinary_assignment()
+        }
+    }
+    machine assignment_path(row: OmegaExpressionSyntax) {
+        transition row.path_kind {
+            OmegaPathExpressionKind::Name -> assignment_members(row)
+            _ -> ordinary_assignment()
+        }
+    }
+    machine assignment_members(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> assignment_name(self.members[row.payload0])
+            _ -> ordinary_assignment()
+        }
+    }
+    machine assignment_name(name: OmegaRelativeSpan) {
+        transition self.scan.span_equals(source, name.start, name.end, "_") {
+            1 -> discard_statement()
+            _ -> ordinary_assignment()
+        }
+    }
+    machine discard_statement() {
+        self.statements[self.statement_count].kind = OmegaStatementKind::Discard;
+        self.statements[self.statement_count].item_index = self.assignment_value_expression;
         self.statement_count = self.statement_count + 1;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> resume_state_body() }
+    }
+    machine ordinary_assignment() {
+        self.append_assignment(self.assignment_target_expression, self.assignment_value_expression,
+            self.statement_start, self.scan.token_end);
         self.cursor = self.scan.next_cursor;
         transition true { true -> resume_state_body() }
     }
@@ -9363,8 +9622,11 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_implicit_state_bounded(continuation: i32) {
+        self.machine_states[self.machine_state_count].first_reach_clause = 0;
+        self.machine_states[self.machine_state_count].reach_clause_count = 0;
         self.machine_states[self.machine_state_count].block_bound = -1;
         self.machine_states[self.machine_state_count].crash_bound = 0;
+        self.machine_states[self.machine_state_count].may_diverge = self.state_may_diverge;
         self.machine_states[self.machine_state_count].name.start = 0;
         self.machine_states[self.machine_state_count].name.end = 0;
         self.machine_states[self.machine_state_count].first_parameter =
@@ -9421,8 +9683,11 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_explicit_state_bounded(continuation: i32) {
+        self.machine_states[self.machine_state_count].first_reach_clause = self.state_first_reach_clause;
+        self.machine_states[self.machine_state_count].reach_clause_count = self.machine_clause_count - self.state_first_reach_clause;
         self.machine_states[self.machine_state_count].block_bound = self.state_block_bound;
         self.machine_states[self.machine_state_count].crash_bound = self.state_crash_bound;
+        self.machine_states[self.machine_state_count].may_diverge = self.state_may_diverge;
         self.machine_states[self.machine_state_count].name_kind =
             OmegaMachineStateNameKind::Authored;
         self.machine_states[self.machine_state_count].name.start =
@@ -9488,7 +9753,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.machine_items[self.machine_count].first_clause =
             self.machine_first_clause;
         self.machine_items[self.machine_count].clause_count =
-            self.machine_clause_count - self.machine_first_clause;
+            self.machine_clause_end - self.machine_first_clause;
         self.machine_items[self.machine_count].is_public = self.machine_is_public;
         self.machine_items[self.machine_count].is_bodyless =
             self.machine_is_bodyless;
@@ -9685,6 +9950,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.pending_trait.keyword.end = end;
         self.pending_trait.is_public = is_public;
         self.pending_trait.first_requirement = self.boundary_requirement_count;
+        self.pending_trait.first_parent = self.trait_parent_count;
+        self.pending_trait.parent_count = 0;
         self.pending_trait.first_static_parameter = self.trait_static_parameter_count;
         self.pending_trait.static_parameter_count = 0;
         self.in_trait = 1;
@@ -9714,8 +9981,101 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             OmegaPunctuationKind::LeftBrace -> next_trait_member()
             OmegaPunctuationKind::Less -> trait_parameter_list()
             OmegaPunctuationKind::Equal -> incomplete_root()
-            OmegaPunctuationKind::Colon -> incomplete_root()
+            OmegaPunctuationKind::Colon -> next_parent_token(185)
             _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, self.scan.token_start, self.scan.token_end)
+        }
+    }
+    machine next_parent_token(purpose: i32) {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(purpose) }
+    }
+    machine trait_parent_name() {
+        transition self.reference_token(source) {
+            OmegaTokenKind::Identifier -> begin_trait_parent()
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitParent, self.scan.token_start, self.scan.token_end)
+        }
+    }
+    machine begin_trait_parent() {
+        transition self.trait_parent_count < 16384 {
+            true -> retain_trait_parent(self.trait_parent_count)
+            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.trait_parent_count + 1)
+        }
+    }
+    machine retain_trait_parent(index: i32) {
+        self.trait_parents[index].name.start = self.scan.token_start;
+        self.trait_parents[index].name.end = self.scan.token_end;
+        self.trait_parents[index].first_argument = self.member_count;
+        self.trait_parents[index].argument_count = 0;
+        self.trait_parent_count = index + 1;
+        self.pending_trait.parent_count = self.pending_trait.parent_count + 1;
+        transition true { true -> next_parent_token(186) }
+    }
+    machine trait_parent_suffix() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> trait_parent_punctuation()
+            _ -> incomplete_root()
+        }
+    }
+    machine trait_parent_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Less -> next_parent_token(187)
+            _ -> trait_parent_separator()
+        }
+    }
+    machine trait_parent_argument() {
+        transition self.reference_token(source) {
+            OmegaTokenKind::Identifier -> record_parent_argument()
+            OmegaTokenKind::Punctuation -> other_parent_argument()
+            _ -> incomplete_root()
+        }
+    }
+    machine other_parent_argument() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Greater -> missing_parent_argument()
+            OmegaPunctuationKind::Comma -> missing_parent_argument()
+            _ -> incomplete_root()
+        }
+    }
+    machine missing_parent_argument() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, self.scan.token_start, self.scan.token_end) }
+    }
+    machine record_parent_argument() {
+        transition self.member_count < 16384 {
+            true -> retain_parent_argument(self.trait_parent_count - 1)
+            _ -> resource_failure(OmegaParserResource::PathMembers, 16384, self.member_count + 1)
+        }
+    }
+    machine retain_parent_argument(index: i32) {
+        self.members[self.member_count].start = self.scan.token_start;
+        self.members[self.member_count].end = self.scan.token_end;
+        self.member_count = self.member_count + 1;
+        self.trait_parents[index].argument_count = self.trait_parents[index].argument_count + 1;
+        transition true { true -> next_parent_token(188) }
+    }
+    machine trait_parent_argument_end() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> trait_parent_argument_separator()
+            _ -> incomplete_root()
+        }
+    }
+    machine trait_parent_argument_separator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> next_parent_token(187)
+            OmegaPunctuationKind::Greater -> next_parent_token(189)
+            _ -> incomplete_root()
+        }
+    }
+    machine trait_parent_end() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> trait_parent_separator()
+            _ -> incomplete_root()
+        }
+    }
+    machine trait_parent_separator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Plus -> next_parent_token(185)
+            OmegaPunctuationKind::LeftBrace -> next_trait_member()
+            _ -> incomplete_root()
         }
     }
     machine trait_parameter_list() {
@@ -9890,6 +10250,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> close_trait() }
     }
     machine boundary_root(row: OmegaTraitSyntax) {
+        self.boundary_traits[self.boundary_trait_count].first_parent = row.first_parent;
+        self.boundary_traits[self.boundary_trait_count].parent_count = row.parent_count;
         self.boundary_traits[self.boundary_trait_count].name = row.name;
         self.boundary_traits[self.boundary_trait_count].boundary_keyword = row.keyword;
         self.boundary_traits[self.boundary_trait_count].start = row.start;
@@ -11948,7 +12310,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine check_machine_return_position() {
         transition ((self.in_trait == 0) || (self.machine_clause_count == self.machine_first_clause)) &&
             (self.state_has_return_type == 0) && (self.state_block_bound < 0) &&
-            (self.state_crash_bound == 0) &&
+            (self.state_crash_bound == 0) && (self.state_may_diverge == 0) &&
             (self.requirement_count == self.state_first_requirement) {
             true -> begin_machine_return_type()
             _ -> incomplete_root()
@@ -12561,6 +12923,17 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine internal_failure() {
         self.status = OmegaParserStatus::InternalFailure;
     }
+}
+
+machine OmegaParser::append_assignment(@mutable self, target: i32, value: i32, start: i32, end: i32) {
+    self.assignment_statements[self.assignment_statement_count].target = target;
+    self.assignment_statements[self.assignment_statement_count].value = value;
+    self.assignment_statements[self.assignment_statement_count].start = start;
+    self.assignment_statements[self.assignment_statement_count].end = end;
+    self.statements[self.statement_count].kind = OmegaStatementKind::Assignment;
+    self.statements[self.statement_count].item_index = self.assignment_statement_count;
+    self.assignment_statement_count = self.assignment_statement_count + 1;
+    self.statement_count = self.statement_count + 1;
 }
 
 machine OmegaParser::write_path_expression(

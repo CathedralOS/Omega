@@ -355,3 +355,159 @@ fn applied_description_retains_real_dependencies_without_executable_or_invalid_r
     );
     assert!(!references.symbols.contains(&SymbolHandle::invalid()));
 }
+
+#[test]
+fn authored_cleanup_selections_reach_their_cleanup_machines_without_derived_duplication() {
+    use crate::source_state::data::DataDefinition;
+    use crate::source_state::domain::{
+        AppliedDataCleanupSelection, CleanupSelection, DomainDefinition,
+    };
+
+    let mut symbols = SymbolTableBuilder::default();
+    let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let names = symbols.insert_children(
+        root,
+        [
+            (SymbolKind::Data, SymbolNameRef::Static("Keeper")),
+            (SymbolKind::Domain, SymbolNameRef::Static("Guarded")),
+            (SymbolKind::Machine, SymbolNameRef::Static("release_keeper")),
+            (
+                SymbolKind::Machine,
+                SymbolNameRef::Static("release_guarded"),
+            ),
+            (SymbolKind::Data, SymbolNameRef::Static("Tag")),
+            (
+                SymbolKind::Machine,
+                SymbolNameRef::Static("derived_release"),
+            ),
+            (SymbolKind::Machine, SymbolNameRef::Static("unused_release")),
+        ],
+    );
+    let keeper = names.handle_at(0);
+    let guarded = names.handle_at(1);
+    let release_keeper = names.handle_at(2);
+    let release_guarded = names.handle_at(3);
+    let tag = names.handle_at(4);
+    let derived_release = names.handle_at(5);
+    let unused_release = names.handle_at(6);
+
+    let mut program = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let tag_type = program
+        .type_reference_table
+        .insert(TypeReferenceNode::Named {
+            symbol: tag,
+            name: Identifier::generated("Tag"),
+        });
+    let synthesized_subject = program
+        .type_reference_table
+        .insert(TypeReferenceNode::Named {
+            symbol: keeper,
+            name: Identifier::generated("Keeper"),
+        });
+    let derived_subject = program
+        .type_reference_table
+        .insert(TypeReferenceNode::Named {
+            symbol: keeper,
+            name: Identifier::generated("Keeper"),
+        });
+
+    let data_cleanup_app = program.expression_table.retain_static_machine_application(
+        release_keeper,
+        Identifier::generated("release_keeper"),
+        &[StaticMachineArgument {
+            symbol: tag,
+            type_reference: tag_type,
+            ..Default::default()
+        }],
+    );
+    let domain_cleanup_app = program.expression_table.retain_static_machine_application(
+        release_guarded,
+        Identifier::generated("release_guarded"),
+        &[],
+    );
+    let derived_cleanup_app = program.expression_table.retain_static_machine_application(
+        derived_release,
+        Identifier::generated("derived_release"),
+        &[],
+    );
+
+    program.push_data_definition(DataDefinition {
+        symbol: keeper,
+        name: Identifier::generated("Keeper"),
+        cleanup_selection: Some(CleanupSelection {
+            application: data_cleanup_app,
+            authorization: None,
+            subject: synthesized_subject,
+        }),
+        ..Default::default()
+    });
+    program.push_domain_definition(DomainDefinition {
+        symbol: guarded,
+        name: Identifier::generated("Guarded"),
+        cleanup_selection: Some(CleanupSelection {
+            application: domain_cleanup_app,
+            authorization: None,
+            subject: TypeReferenceHandle::invalid(),
+        }),
+        ..Default::default()
+    });
+    program
+        .applied_data_cleanup_selections
+        .push(AppliedDataCleanupSelection {
+            declaration: keeper,
+            selection: CleanupSelection {
+                application: derived_cleanup_app,
+                authorization: None,
+                subject: derived_subject,
+            },
+        });
+
+    let dependencies = ComputationDependencyRows::of(&program);
+    let keeper_rows = dependencies
+        .rows()
+        .iter()
+        .filter(|(owner, _)| *owner == keeper)
+        .count();
+    assert_eq!(
+        keeper_rows, 1,
+        "derived applied_data_cleanup_selections must not add a duplicate computation row"
+    );
+
+    let from_keeper =
+        DeclarationSelection::from_computation_roots(&program, &dependencies, [keeper]).unwrap();
+    assert!(from_keeper.contains(release_keeper));
+    assert!(from_keeper.contains(tag));
+    assert!(!from_keeper.contains(derived_release));
+    assert!(!from_keeper.contains(unused_release));
+
+    let from_guarded =
+        DeclarationSelection::from_computation_roots(&program, &dependencies, [guarded]).unwrap();
+    assert!(from_guarded.contains(release_guarded));
+    assert!(!from_guarded.contains(unused_release));
+
+    let authored_types = authored_type_occurrences(&program, &[keeper]);
+    assert!(authored_types.contains(&TypeOccurrence {
+        lexical_owner: keeper,
+        reference: tag_type,
+    }));
+    assert!(!authored_types.contains(&TypeOccurrence {
+        lexical_owner: keeper,
+        reference: synthesized_subject,
+    }));
+    assert!(!authored_types.contains(&TypeOccurrence {
+        lexical_owner: keeper,
+        reference: derived_subject,
+    }));
+
+    let derived = collect_selected_program_references(
+        &program,
+        &DeclarationSelection::from_symbols([keeper]),
+    );
+    assert!(derived.symbols.contains(&release_keeper));
+    assert!(derived.symbols.contains(&derived_release));
+    assert!(derived.type_references.contains(&synthesized_subject));
+    assert!(derived.type_references.contains(&derived_subject));
+}

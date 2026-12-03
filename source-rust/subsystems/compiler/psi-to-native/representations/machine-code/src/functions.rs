@@ -58,7 +58,7 @@ pub enum WholeFunctionHardeningPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WholeFunctionExitLayoutCustody {
     BaselineNearLayoutV1,
-    X86RelaxConditionalBranchesToRel8V1,
+    X86RelaxConditionalBranchesToRel8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -267,7 +267,7 @@ fn a_linux_exit_abi_cannot_authorize_a_windows_exit_on_the_same_register_model()
 fn layout_custody_and_frame_disposition_distinguish_contracts() {
     let baseline = contract_with_custody(WholeFunctionExitLayoutCustody::BaselineNearLayoutV1);
     let mut relaxed = baseline.clone();
-    relaxed.layout_custody = WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8V1;
+    relaxed.layout_custody = WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8;
     let mut other_layout = relaxed.clone();
     Arc::make_mut(&mut other_layout.resolved_layout).target = NativeTarget::windows_x64();
     let layout = crate::test_plans::frame_plan();

@@ -6,16 +6,16 @@ authority findings beside the lock's accepted policy.
 It does not accept changes, certify an audit or publish native artifacts.
 
 ```text
-inspect_packages.rs  transaction, target admission, policy/report joins and completion
 inspect_packages/
+├── inspect_packages.rs  transaction, target admission, policy/report joins and completion
 ├── sources.rs       executed source custody, review and comparison
-├── report.rs        bounded graph and policy presentation
 └── report/
+    ├── report.rs        bounded graph and policy presentation
     ├── policy.rs        typed policy summary and full-detail delegation
     └── policy/callables.rs  callable reach, invocation, and checked behavior
 ```
 
-The [inspection transaction](../inspect_packages.rs) takes the project Build session
+The [inspection transaction](inspect_packages.rs) takes the project Build session
 from its caller. The caller runs shared source Builds and requests each target's
 review in order. Each selected source Build runs once, before any target's
 review; review passes read its kept result and request no new execution or

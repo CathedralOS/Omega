@@ -1649,16 +1649,7 @@ impl TypedTrees {
         // A parameter's callback may capture a region from its own named
         // machine, trait, or requirement. Bind it before encoding the callback:
         // asking for that declaration's portable name would re-enter this key.
-        let lifetimes =
-            signature_lifetime_binders(lifetime_owners.iter().map(|&(owner, count)| {
-                let original = self.lifetime_declaration_owner(owner);
-                let count = if original == owner {
-                    count
-                } else {
-                    declaration_lifetime_parameters(self, original).map_or(count, <[_]>::len)
-                };
-                (original, count)
-            }));
+        let lifetimes = signature_lifetime_binders(self, lifetime_owners.iter().copied());
         let context = TypeIdentityContext {
             binders: &binders,
             lifetime_binders: &lifetimes,
@@ -1704,13 +1695,20 @@ impl TypedTrees {
 }
 
 pub(super) fn signature_lifetime_binders(
+    program: &TypedTrees,
     owners: impl IntoIterator<Item = (SymbolHandle, usize)>,
 ) -> Vec<(LifetimeParameterIdentity, usize)> {
     owners
         .into_iter()
-        .flat_map(|(declaration, count)| {
+        .flat_map(|(owner, count)| {
+            let original = program.lifetime_declaration_owner(owner);
+            let declared = if original == owner {
+                count
+            } else {
+                declaration_lifetime_parameters(program, original).map_or(count, <[_]>::len)
+            };
             (0..count).map(move |ordinal| LifetimeParameterIdentity {
-                declaration,
+                declaration: if ordinal < declared { original } else { owner },
                 ordinal,
             })
         })

@@ -76,7 +76,9 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "body/body.rs"]
 mod body;
+#[path = "entries/entries.rs"]
 mod entries;
 
 #[cfg(feature = "test-support")]

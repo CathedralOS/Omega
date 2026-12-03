@@ -185,10 +185,10 @@ source inventory, then concatenates bytes without separators. It does not parse
 or lower Delta. Bootstrap callers use `OMEGA_PATH_EPSILON_EVALUATOR_SOURCES`
 from the shared role registry rather than reading the entrance as the full source.
 
-The packed evaluator is 12,100 lines / 615,649 bytes, SHA-256
-`9db254181ea02c7428d18dc89e6feaf4be99f2384429851ab900165abb416f86`.
+The packed evaluator is 12,153 lines / 619,276 bytes, SHA-256
+`602151e1598255c199addcd502736f046fe76bf99adff5820659d27f03d28032`.
 The manifest itself is 16,780 bytes, SHA-256
-`c81aa3fbd3c06311cc2aa199e16fb7b0012f7f7e4a676351d93470e14dc6f9a7`;
+`bba7a9c1d2b3f778e33792e504aab3a130d85c347a4489e3ba747ace4b2dc6b7`;
 `tools/bootstrap/epsilon/evaluator_env.sh` checks both identities against every
 materialization. The [portable envelope profile](../../../tests/bootstrap/interpreted/epsilon/README.md)
 checks refusals for each byte of the claimed closure digest.
@@ -196,7 +196,7 @@ A digest is an identity check on the bytes being evaluated, not a proof that
 the evaluator implements Epsilon.
 
 The public entry appends [interpreter.delta](../interpreter.delta) to the
-packed evaluator. The Delta compiler produces a 700,335-byte Gamma program
+packed evaluator. The Delta compiler produces a 705,516-byte Gamma program
 from that source. The [entry contract](EVALUATOR_ENTRY.md) gives its identity
 and request format. One [executable test](../../../tests/bootstrap/interpreted/omega-executable/README.md)
 appends its own diagnostic driver to exercise a private frame instead.
@@ -286,7 +286,7 @@ or existing snapshot backing and expose no assignable place; strings, range
 slices, `.as_slice`, indexing, lengths, and all four
 Console operations execute in this staging path. Sparse typed zero homes avoid
 eager array allocation; they do not establish the final application's physical
-storage profile. Record fields retain exact checked identities in a sparse list.
+storage profile. Record fields share immutable AVL subtrees keyed by checked declaration coordinates.
 The projection entrance admits only a data-owned field and carries its owner
 start/end, member start/end, and field type into runtime storage. Comparisons
 check member coordinates first, then both owner coordinates; they do not unpack

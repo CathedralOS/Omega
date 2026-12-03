@@ -14,6 +14,7 @@ pub(crate) mod closed_integer;
 
 pub(crate) mod fixed_integer;
 pub(crate) use crate::integer_affine;
+#[path = "integer_rules/integer_cast/integer_cast.rs"]
 pub(crate) mod integer_cast;
 pub(crate) mod integer_forbidden_root;
 pub(crate) mod integer_shift;
