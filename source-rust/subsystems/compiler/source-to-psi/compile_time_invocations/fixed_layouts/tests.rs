@@ -620,9 +620,10 @@ fn repeated_inactive_fields_still_require_established_alignment() {
 
 #[test]
 fn an_authored_tagged_policy_keeps_its_scoped_payloads_and_case_mapping() {
-    let fixture = include_str!(
-        "../../../../../../application/tests/fixtures/layouts/run/tagged_reading/main.omg"
-    );
+    let fixture = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../application/tests/fixtures/layouts/run/tagged_reading/main.omg"
+    ));
     let mut source = with_reflection(fixture).unwrap();
     let entry = query_machine(&source, "main");
     let target = "linux_x86_64";
@@ -724,13 +725,15 @@ fn record_field_capacity_admits_46_fields_and_refuses_65_fields() {
         panic!("expected one evaluated 46-field layout plan");
     };
     let [realization] = plan.target_layouts(&valid_source).as_array().unwrap();
-    assert_eq!(realization.geometry.validated_layout.size, Some(46 * 8));
-    assert_eq!(realization.geometry.validated_layout.align, 8);
+    let crate::source_state::FixedStoragePlan::Record(layout) =
+        &realization.geometry.validated_layout
+    else {
+        panic!("expected record storage for the 46-field CLayout");
+    };
+    assert_eq!(layout.size, Some(46 * 8));
+    assert_eq!(layout.align, 8);
     let expected_offsets: Vec<u64> = (0..46).map(|index| index * 8).collect();
-    assert_eq!(
-        realization.geometry.validated_layout.offsets.as_deref(),
-        Some(expected_offsets.as_slice())
-    );
+    assert_eq!(layout.offsets.as_deref(), Some(expected_offsets.as_slice()));
 
     let mut oversized_source = with_reflection(&wide_record_source(65)).unwrap();
     let oversized_entry = query_machine(&oversized_source, "entry");
