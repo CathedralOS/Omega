@@ -349,7 +349,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     }
     machine name(unit: i32, local: i32, row: OmegaMachineSyntax) {
         transition (row.bound_operator.end == 0) && (row.file_qualifier.end == 0) && (row.path_member_count == 1) && (row.state_count >= 1) &&
-            (row.is_bodyless == 0) && (row.has_target == 0) {
+            (row.has_target == 0) {
             true -> clauses(unit, local, row, 0)
             _ -> mark_ineligible(unit, row.start)
         }
