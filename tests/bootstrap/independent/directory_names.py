@@ -243,7 +243,7 @@ def quoted_byte_cases(packet):
                             ("traversal", b"alpha/../build.omg", False),
                             ("empty-component", b"alpha//build.omg", False)]:
         arms = b"true -> 42, _ -> 7" if yes else b"true -> 7, _ -> 42"
-        main = b'machine main() -> u8 crashes Trap { transition build_path_valid("' + path + b'") { ' + arms + b" } }"
+        main = b'machine main() -> u8 crashes? Trap { transition build_path_valid("' + path + b'") { ' + arms + b" } }"
         yield "quoted-image-original-" + name, packet([helpers + main], ["main.omg"])[0], 42
 
     for name, source, at, status in [
@@ -671,9 +671,9 @@ def sum_equality_cases(encode):
          b"machine main()->u8{let mutable counter:Counter;"
          b"transition first(@mutable counter)!=second(@mutable counter)" + finish + b"}"),
         ("sum-equality-authorized-effect", carrier +
-         b"machine risky()->Mode crashes Trap{Mode::First}"
-         b"machine compare()->bool crashes Trap{Mode::First==risky()}"
-         b"machine main()->u8 crashes Trap{transition compare()" + finish + b"}"),
+         b"machine risky()->Mode crashes? Trap{Mode::First}"
+         b"machine compare()->bool crashes? Trap{Mode::First==risky()}"
+         b"machine main()->u8 crashes? Trap{transition compare()" + finish + b"}"),
         ("sum-equality-loan-independent-place", carrier + b"data Holder{mode:Mode;}"
          b"machine blocked(holder:@mutable Holder)->bool{transition{_->next(holder,Mode::First==Mode::First)}"
          b"machine next(holder:@mutable Holder,answer:bool)->bool{answer}}"
@@ -725,8 +725,8 @@ def sum_equality_cases(encode):
         ("sum-equality-no-ordering", carrier + b"machine main()->u8{transition Mode::First<Mode::Second" + finish + b"}", b"<", 1),
         ("sum-equality-no-scalar-coercion", carrier + b"machine main()->u8{transition Mode::First==0" + finish + b"}", b"==", 1),
         ("sum-equality-retains-effects", carrier +
-         b"machine risky()->Mode crashes Trap{Mode::First}"
-         b"machine compare()->bool crashes none{Mode::First==risky()}"
+         b"machine risky()->Mode crashes? Trap{Mode::First}"
+         b"machine compare()->bool{Mode::First==risky()}"
          b"machine main()->u8{42}", b"machine compare", 2),
         ("sum-equality-retains-loans", carrier + b"data Holder{mode:Mode;}"
          b"machine blocked(holder:@mutable Holder)->bool{transition{_->next(holder,holder.mode==Mode::First)}"
@@ -1251,7 +1251,7 @@ def private_arrival_full_cases(encode):
     yield "private-arrival-full-product-compile", syntax_request(encode, b"machine main()->u8{42}", units), 42
     def caller(second_magnitude):
         return (f"use {SYNTAX_FILE} as syntax;\nuse {NUMERIC_FILE};\n".encode() +
-                b"machine main()->u8 crashes Trap {let mutable store:|syntax|::SyntaxTrees;"
+                b"machine main()->u8 crashes? Trap {let mutable store:|syntax|::SyntaxTrees;"
                 b"store.integer_literal_count=2;"
                 b"store.integer_literals[0]=|syntax|::IntegerLiteral{magnitude:4u64 as +Wrapping,"
                 b"exact:true,empty_digits:false,suffix:|numeric|::IntegerSuffix::None};"

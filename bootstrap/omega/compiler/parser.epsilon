@@ -454,7 +454,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.state_first_parameter = 0;
     self.state_first_requirement = 0;
     self.state_block_bound = -1;
-    self.state_crash_bound = 0;
     self.state_may_diverge = 0;
     self.machine_parameter_has_more = 0;
     self.machine_path_member_count = 0;
@@ -761,8 +760,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             106 -> requirement_or_body_token()
             107 -> qualified_type_member()
             108 -> crash_clause_cause()
-            109 -> named_effect_end(OmegaMachineClauseKind::CrashesTrap)
-            110 -> named_effect_end(OmegaMachineClauseKind::CrashesNone)
+            109 -> crash_cause_name()
+            110 -> named_effect_end(self.crash_modality)
             111 -> crash_statement_cause()
             112 -> crash_statement_semicolon()
             113 -> block_clause_value()
@@ -1815,7 +1814,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.state_first_parameter = self.machine_parameter_count;
         self.state_first_requirement = self.requirement_count;
         self.state_block_bound = -1;
-        self.state_crash_bound = 0;
         self.state_may_diverge = 0;
         self.state_first_statement = self.statement_count;
         self.state_has_body_syntax = 0;
@@ -2328,6 +2326,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine begin_crash_clause() {
+        self.crash_modality = OmegaMachineClauseKind::MustCrash;
         self.machine_clause_start = self.scan.token_start;
         self.machine_clause_first_member = self.member_count;
         self.cursor = self.scan.next_cursor;
@@ -2336,49 +2335,25 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine crash_clause_cause() {
         transition self.scan.token_kind {
-            OmegaTokenKind::Identifier -> crash_clause_spelling()
+            OmegaTokenKind::Punctuation -> crash_modality_mark()
+            _ -> crash_cause_name()
+        }
+    }
+    machine crash_modality_mark() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Question -> may_crash()
             _ -> expected_crash_cause()
         }
     }
-
-    machine crash_clause_spelling() {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "none") {
-            1 -> crash_bound(1, 110)
-            _ -> crash_clause_trap()
-        }
-    }
-
-    machine crash_clause_trap() {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "Trap") {
-            1 -> crash_bound(2, 109)
-            _ -> other_crash_cause()
-        }
-    }
-
-    machine crash_bound(bound: i32, resume: i32) {
-        transition self.state_is_explicit {
-            1 -> check_nested_crash_bound(bound)
-            _ -> admit_effect_member(resume)
-        }
-    }
-
-    machine check_nested_crash_bound(bound: i32) {
-        transition (self.state_crash_bound == 0) || (self.state_crash_bound == bound) {
-            true -> retain_nested_crash_bound(bound)
-            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedCrashCause,
-                self.scan.token_start, self.scan.token_end)
-        }
-    }
-
-    machine retain_nested_crash_bound(bound: i32) {
-        self.state_crash_bound = bound;
+    machine may_crash() {
+        self.crash_modality = OmegaMachineClauseKind::MayCrash;
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(59) }
+        transition true { true -> scan_semantic(109) }
     }
-
-    machine other_crash_cause() {
-        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "Abort") {
-            1 -> incomplete_root()
+    machine crash_cause_name() {
+        transition (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "Trap") == 1) ||
+            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "Abort") == 1) {
+            true -> admit_effect_member(110)
             _ -> expected_crash_cause()
         }
     }
@@ -3200,6 +3175,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.machine_clauses[self.machine_clause_count].end = self.members[self.member_count - 1].end;
         self.machine_clause_count = self.machine_clause_count + 1;
         transition kind {
+            OmegaMachineClauseKind::MayCrash -> current_machine_header_token()
+            OmegaMachineClauseKind::MustCrash -> current_machine_header_token()
             OmegaMachineClauseKind::Reaches -> current_machine_header_token()
             OmegaMachineClauseKind::EventualTermination -> resume_machine_header()
             OmegaMachineClauseKind::Blocks -> scan_semantic(113)
@@ -3458,7 +3435,14 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine crash_statement_spelling() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "Trap") {
             1 -> after_statement_cause()
-            _ -> other_crash_cause()
+            _ -> other_crash_statement_cause()
+        }
+    }
+
+    machine other_crash_statement_cause() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "Abort") {
+            1 -> incomplete_root()
+            _ -> expected_crash_cause()
         }
     }
 
@@ -3726,7 +3710,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.state_first_parameter = self.machine_parameter_count;
         self.state_first_requirement = self.requirement_count;
         self.state_block_bound = -1;
-        self.state_crash_bound = 0;
         self.state_may_diverge = 0;
         self.state_first_statement = self.statement_count;
         self.state_has_body_syntax = 0;
@@ -3852,7 +3835,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine explicit_state_parameters_position() {
         transition (self.state_first_header_clause == self.machine_clause_count) && (self.requirement_count == self.state_first_requirement) && (self.state_block_bound < 0) &&
-            (self.state_crash_bound == 0) && (self.state_may_diverge == 0) {
+            (self.state_may_diverge == 0) {
             true -> begin_machine_parameters()
             _ -> incomplete_root()
         }
@@ -9602,7 +9585,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.machine_states[self.machine_state_count].first_header_clause = 0;
         self.machine_states[self.machine_state_count].header_clause_count = 0;
         self.machine_states[self.machine_state_count].block_bound = -1;
-        self.machine_states[self.machine_state_count].crash_bound = 0;
         self.machine_states[self.machine_state_count].may_diverge = self.state_may_diverge;
         self.machine_states[self.machine_state_count].name.start = 0;
         self.machine_states[self.machine_state_count].name.end = 0;
@@ -9663,7 +9645,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.machine_states[self.machine_state_count].first_header_clause = self.state_first_header_clause;
         self.machine_states[self.machine_state_count].header_clause_count = self.machine_clause_count - self.state_first_header_clause;
         self.machine_states[self.machine_state_count].block_bound = self.state_block_bound;
-        self.machine_states[self.machine_state_count].crash_bound = self.state_crash_bound;
         self.machine_states[self.machine_state_count].may_diverge = self.state_may_diverge;
         self.machine_states[self.machine_state_count].name_kind =
             OmegaMachineStateNameKind::Authored;
@@ -12315,7 +12296,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine check_machine_return_position() {
         transition ((self.in_trait == 0) || (self.machine_clause_count == self.machine_first_clause)) &&
             (self.state_has_return_type == 0) && (self.state_block_bound < 0) &&
-            (self.state_crash_bound == 0) && (self.state_may_diverge == 0) &&
+            (self.state_may_diverge == 0) &&
             (self.requirement_count == self.state_first_requirement) {
             true -> begin_machine_return_type()
             _ -> incomplete_root()

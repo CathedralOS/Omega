@@ -159,7 +159,7 @@ REFUSALS = (
         }
         machine main() -> u8 { 0 }
     """),
-    ("forbidden-trap", "machine main() -> u8 crashes none { helper() machine helper() -> u8 crashes Trap { crash Trap; } }"),
+    ("forbidden-trap", "machine main() -> u8 { helper() machine helper() -> u8 crashes? Trap { crash Trap; } }"),
 )
 
 

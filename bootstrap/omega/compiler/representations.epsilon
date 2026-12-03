@@ -550,8 +550,8 @@ data OmegaMachineParameterSyntax {
 data OmegaMachineClauseKind {
     case Satisfies;
     case Reaches;
-    case CrashesTrap;
-    case CrashesNone;
+    case MayCrash;
+    case MustCrash;
     case Blocks;
     case BlocksFalse;
     case Terminates;
@@ -568,7 +568,7 @@ data OmegaExternalBindingKind {
 // and retains each authored component separately. Reaches owns one or more
 // source-ordered service identifiers. Invokes owns one synchronous-entry name
 // per authored row. An unguarded crash clause owns its
-// single cause or none spelling. Terminates owns one path-shaped
+// single Trap or Abort cause. Terminates owns one path-shaped
 // subject in first_member/member_count and one qualified ranking-view path in
 // first_view_member/view_member_count; it is a private witness, not the bare
 // public termination guarantee. EventualTermination retains that bare keyword
@@ -966,8 +966,6 @@ data OmegaMachineStateSyntax {
     header_clause_count: i32;
     // An explicit nested ceiling is independent of the enclosing machine.
     block_bound: i32;
-    // 0 = omitted, 1 = crashes none, 2 = crashes Trap.
-    crash_bound: i32;
     may_diverge: i32;
     name_kind: OmegaMachineStateNameKind;
     name: OmegaRelativeSpan;
@@ -1410,7 +1408,7 @@ data OmegaParser {
     state_first_parameter: i32;
     state_first_requirement: i32;
     state_block_bound: i32;
-    state_crash_bound: i32;
+    crash_modality: OmegaMachineClauseKind;
     state_may_diverge: i32;
     machine_parameter_has_more: i32;
     machine_path_member_count: i32;
