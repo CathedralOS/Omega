@@ -40,3 +40,21 @@ The original `(counter + 1) % 101` expression replaces the redundant inner
 remainder. Its pre-store 0..=100 owner invariant proves the exact intermediate
 is 1..=101, and the stored remainder is again 0..=100. The invariant is the
 premise for forming the addition; the desired result is not its own premise.
+
+## Phase and failure controls
+
+Run `bash samples/cli/simulation/traffic_light/check_controls.sh` from the
+repository root to run the sample and its four controls on native and Psi.
+Each fixture patches a temporary copy of the sample, uses the same newline
+input and empty stderr fixture, and pins its complete stdout and exit.
+
+| Control | Expected observation | Exit |
+| --- | --- | ---: |
+| `phase_trace` | Red, Green, Yellow, Red, Green | 70 |
+| `wrong_count` | The counter never increments | 71 |
+| `wrong_final` | The fourth advance leaves Yellow | 72 |
+| `stuck_green` | The third advance fails to return to Red | 73 |
+
+Every exit path reads a line before exiting. Those paths and their callers
+declare `terminates? blocks?` because the console can wait indefinitely for
+input. The phase and counter updates in `advance` still guarantee termination.
