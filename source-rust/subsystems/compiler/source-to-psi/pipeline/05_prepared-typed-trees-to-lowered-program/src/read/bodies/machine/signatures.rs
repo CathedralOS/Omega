@@ -407,10 +407,20 @@ impl<'t> Program<'t> {
                                     machine,
                                     requirement,
                                     |program| {
+                                        let own =
+                                            program.requirement_value_sources(id, requirement)?;
+                                        let values = if own.is_empty() && !binders.is_empty() {
+                                            RequirementValues::BoundWithEnclosing {
+                                                arguments: &[],
+                                                enclosing: &binders,
+                                            }
+                                        } else {
+                                            RequirementValues::Rigid
+                                        };
                                         program.applied_requirement_signature(
                                             id,
                                             requirement,
-                                            RequirementValues::Rigid,
+                                            values,
                                         )
                                     },
                                 );

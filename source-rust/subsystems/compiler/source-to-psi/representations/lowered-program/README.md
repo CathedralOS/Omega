@@ -33,6 +33,14 @@ lookup is one index.
 | `edges` | `EdgeId` | Source, destination, and the fate of every conserved obligation crossing the edge. |
 | `invocations` | `InvocationId` | The one entry operation of ordinary and terminal calls: callee, ordered actuals, one requirement obligation per callee clause. |
 
+The mutable omission tables name the literal constructor, the generated
+structural defaults placed in its fields, and the store when the literal
+directly initializes a mutable destination. The checker follows those
+operation identities to the actual field paths as it checks each pending
+predicate and vacancy against later reads and writes. A block's normal exit also
+names the locally bound homes whose scope ends there. This lets the checker enforce the same predicate on a copyable
+local when the edge needs no executable cleanup.
+
 `ValueId`, `EdgeId`, `ObligationId`, `MachineId`, `BlockId`, `OperationId` and
 root `PlaceId` are the lowered form's own identities, so the checker and the
 emitted product name the same things. `ExactPlaceId`, `KnowledgeId` and
@@ -128,10 +136,10 @@ closure in `PreparedCompilation::mathematics`:
   missing from its form's table is refused, and so is every Identity goal of
   a form whose table the kernel refuses.
 
-Stage 05 writes the table ([`read/typing/signature.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/read/typing/signature.rs);
-Identity tables in [`identity_tables.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/identity_tables.rs)).
+Stage 05 writes the table ([`signature.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/signature.rs);
+Identity tables in [`identity_tables.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/compilation/identity_tables.rs)).
 Stage 06 checks every declaration once with the kernel and judges each law
-([`laws.rs`](../../pipeline/06_lowered-program-to-checked-program/src/laws.rs)).
+([`laws.rs`](../../pipeline/06_lowered-program-to-checked-program/src/proofs/laws/laws.rs)).
 Once the compilation is accepted, stage 06 writes each data declaration,
 quotients included, into
 the root module's Psi mathematical carrier table, under the type identity text

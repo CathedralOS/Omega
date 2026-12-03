@@ -13,7 +13,20 @@ pub fn translate(
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<Vec<CanonicalStructuralPathSegment>> {
     use CanonicalStructuralPathSegment::{Case, Field, FixedIndex, Referent};
-    use StructuralTypeShape::{FixedArray, Reference};
+    use StructuralTypeShape::{ElementView, FixedArray, Reference};
+
+    let access_compatible = |formal: StructuralAccess, actual: StructuralAccess| {
+        matches!(
+            (formal, actual),
+            (
+                StructuralAccess::SharedBorrow,
+                StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+            ) | (
+                StructuralAccess::MutableBorrow,
+                StructuralAccess::MutableBorrow
+            )
+        )
+    };
 
     let mut translated = Vec::with_capacity(path.len());
     let mut payload = None;
@@ -72,8 +85,8 @@ pub fn translate(
                 translated.push(Case(corresponding.id));
                 payload = Some((case.fields.as_slice(), corresponding.fields.as_slice()));
             }
-            FixedIndex(index) if payload.is_none() => {
-                let (
+            FixedIndex(index) if payload.is_none() => match (&left.shape, &right.shape) {
+                (
                     FixedArray {
                         element: left_element,
                         length: left_length,
@@ -82,17 +95,40 @@ pub fn translate(
                         element: right_element,
                         length: right_length,
                     },
-                ) = (&left.shape, &right.shape)
-                else {
-                    return None;
-                };
-                if index >= left_length.literal()? || index >= right_length.literal()? {
-                    return None;
+                ) => {
+                    if index >= left_length.literal()? || index >= right_length.literal()? {
+                        return None;
+                    }
+                    translated.push(FixedIndex(index));
+                    source = *left_element;
+                    destination = *right_element;
                 }
-                translated.push(FixedIndex(index));
-                source = *left_element;
-                destination = *right_element;
-            }
+                (
+                    ElementView {
+                        element: left_element,
+                        access: left_access,
+                    },
+                    ElementView {
+                        element: right_element,
+                        access: right_access,
+                    },
+                ) => {
+                    let compatible = match (*left_access, *right_access) {
+                        (None, None) => true,
+                        (None, Some(actual)) => actual != StructuralAccess::WriteOnlyBorrow,
+                        (Some(StructuralAccess::SharedBorrow), None) => true,
+                        (Some(formal), Some(actual)) => access_compatible(formal, actual),
+                        _ => false,
+                    };
+                    if !compatible {
+                        return None;
+                    }
+                    translated.push(FixedIndex(index));
+                    source = *left_element;
+                    destination = *right_element;
+                }
+                _ => return None,
+            },
             Referent if payload.is_none() => {
                 let (
                     Reference {
@@ -107,8 +143,7 @@ pub fn translate(
                 else {
                     return None;
                 };
-                if left_access != right_access || *left_access == StructuralAccess::WriteOnlyBorrow
-                {
+                if !access_compatible(*left_access, *right_access) {
                     return None;
                 }
                 translated.push(Referent);

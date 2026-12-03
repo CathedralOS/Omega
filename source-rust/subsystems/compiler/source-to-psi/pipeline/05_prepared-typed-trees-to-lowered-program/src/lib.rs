@@ -11,9 +11,9 @@
 //! - `read` -> `body` -> `lower`: per-construct reading of typed trees into
 //!   closed bodies, then lowering into Terminal Psi blocks, operations, edges,
 //!   and proof obligations.
-//! - `declare`, `callables`, `components`, `mathematics`, `policy`,
-//!   `publication`, `qualifications`, `references`, `sum_disposal`: supporting
-//!   lowering subsystems.
+//! - `compilation/` also assembles the mathematical signature and identity tables.
+//! - `elaboration/` expands unmatched sum disposal while finalizing storage.
+//! - `publication/` builds qualification and proof records for the result.
 //!
 //! Input and output representations (`prepared-source`,
 //! `lowered-source-publication`, `terminal-check-tables`) are imported directly
@@ -80,22 +80,36 @@ use source_symbol_table::{source_symbols, source_tables};
 use typed_trees::source_state;
 
 // Stage orchestration: compilation (single entry) -> elaboration -> read/body/lower.
+#[path = "body/body.rs"]
 mod body;
+#[path = "callables/callables.rs"]
 mod callables;
 mod canonical;
+#[path = "compilation/compilation.rs"]
 mod compilation;
+#[path = "components/components.rs"]
 mod components;
+#[path = "declare/declare.rs"]
 mod declare;
+#[path = "elaboration/elaboration.rs"]
 mod elaboration;
+#[path = "compilation/identity_tables.rs"]
 mod identity_tables;
+#[path = "lower/lower.rs"]
 mod lower;
+#[path = "compilation/mathematics.rs"]
 mod mathematics;
 mod policy;
+#[path = "publication/publication.rs"]
 mod publication;
+#[path = "publication/qualifications.rs"]
 mod qualifications;
+#[path = "read/read.rs"]
 mod read;
 mod references;
+#[path = "read/shared.rs"]
 mod shared;
+#[path = "elaboration/sum_disposal.rs"]
 mod sum_disposal;
 mod unserved;
 
@@ -227,4 +241,5 @@ pub use unserved::Unserved;
 pub(crate) use unserved::Unserved;
 
 #[cfg(test)]
+#[path = "tests/tests.rs"]
 mod tests;

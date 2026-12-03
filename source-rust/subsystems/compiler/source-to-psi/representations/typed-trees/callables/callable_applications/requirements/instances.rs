@@ -659,6 +659,12 @@ impl TypedTrees {
                 "closed requirement needs exactly one binding per authored local parameter",
             );
         }
+        let instance = self.symbols.insert_generated_root_from(
+            template,
+            self.symbols.get(template).kind,
+            declared.name.as_str(),
+        );
+        let mut generalized_lifetimes = declared.lifetime_parameters.clone();
         let mut substitutions = CallableApplication {
             region_scope: template,
             static_argument_owner: lexical_owner,
@@ -672,15 +678,27 @@ impl TypedTrees {
                 .zip(trait_arguments)
                 .map(|(parameter, argument)| (parameter.symbol, *argument))
                 .collect(),
+            owned_signature: instance,
             ..CallableApplication::default()
         };
+        substitutions
+            .declaration_symbols
+            .insert_execution(template, instance);
         for (parameter, binding) in parameters.iter().zip(&bindings) {
             match (&parameter.kind, &binding.value) {
                 (
                     data::TypeParameterKind::Type,
                     static_applications::StaticMachineBindingValue::Type(actual),
-                )
-                | (
+                ) if actual.is_valid() => {
+                    let generalized = self.generalize_static_type_regions(
+                        *actual,
+                        lexical_owner,
+                        instance,
+                        &mut generalized_lifetimes,
+                    )?;
+                    substitutions.types.push((parameter.symbol, generalized));
+                }
+                (
                     data::TypeParameterKind::Const { .. } | data::TypeParameterKind::Value { .. },
                     static_applications::StaticMachineBindingValue::Const(actual),
                 ) if actual.is_valid() => {
@@ -709,14 +727,8 @@ impl TypedTrees {
                 }
             }
         }
-        let instance = self.symbols.insert_generated_root_from(
-            template,
-            self.symbols.get(template).kind,
-            declared.name.as_str(),
-        );
-        substitutions.symbols.push((template, instance));
-        substitutions.owned_signature = instance;
         let mut closed = substitutions.signature(self, &declared)?;
+        closed.lifetime_parameters = generalized_lifetimes;
         let invocation_contract_parameters = closed.type_parameters;
         closed.type_parameters = HandleSpan::empty();
         let trait_arguments = self

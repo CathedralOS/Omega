@@ -150,6 +150,7 @@ impl From<BuildOperation> for AuthoredDeclarationSelectionIntrinsic {
         match operation {
             BuildOperation::ParameterDescription => Self::BuildParameterDescription,
             BuildOperation::FieldDescription => Self::BuildFieldDescription,
+            BuildOperation::CaseDescription => Self::BuildCaseDescription,
             BuildOperation::ServiceDescription => Self::BuildServiceDescription,
             BuildOperation::EnableUnsafe => Self::BuildEnableUnsafe,
             BuildOperation::NativeBinding => Self::BuildNativeBinding,
@@ -207,6 +208,7 @@ pub enum AuthoredDeclarationSelectionIntrinsic {
     QuotientLift,
     BuildParameterDescription,
     BuildFieldDescription,
+    BuildCaseDescription,
     CoreIntegerOperator(numerics::intrinsics::CoreIntegerOperatorSignature),
     AtomicCellOperation(language_core::atomic::AtomicCellMember),
 }

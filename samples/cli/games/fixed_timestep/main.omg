@@ -15,17 +15,17 @@ data Simulation {
     current_position: i32 in |numeric_policy|::Wrapping;
 }
 
-public machine main() reaches |streams|::StandardOutput {
+public machine main() terminates? reaches |streams|::StandardOutput {
     let frames: [i32; 6] = [4, 16, 27, 120, 3, 10];
     let mutable simulation: Simulation;
     |console|::Console::write_line("frame_ms used_ms ticks left_ms position");
     replay(@frames, @mutable simulation);
 }
 
-machine replay(frames: @[i32; 6], simulation: @mutable Simulation) reaches |streams|::StandardOutput {
+machine replay(frames: @[i32; 6], simulation: @mutable Simulation) terminates? reaches |streams|::StandardOutput {
     transition { _ -> next_frame(frames, simulation, 0) }
 
-    machine next_frame(frames: @[i32; 6], simulation: @mutable Simulation, frame: u64) {
+    machine next_frame(frames: @[i32; 6], simulation: @mutable Simulation, frame: u64) terminates? {
         transition frame < 6 {
             true -> show_frame(frames, simulation, frame),
             _ -> done()
@@ -33,6 +33,7 @@ machine replay(frames: @[i32; 6], simulation: @mutable Simulation) reaches |stre
     }
 
     machine show_frame(frames: @[i32; 6], simulation: @mutable Simulation, frame: u64)
+    terminates?
     requires frame < 6 {
         let elapsed_ms: i32 = frames[frame];
         let used_ms: i32 = match elapsed_ms > MAX_FRAME_MS {
@@ -48,17 +49,17 @@ machine replay(frames: @[i32; 6], simulation: @mutable Simulation) reaches |stre
     machine done() {}
 }
 
-machine consume_ticks(simulation: @mutable Simulation) -> i32 in |numeric_policy|::Wrapping {
+machine consume_ticks(simulation: @mutable Simulation) -> i32 in |numeric_policy|::Wrapping terminates? {
     transition { _ -> ready(simulation, 0i32 as + |numeric_policy|::Wrapping) }
 
-    machine ready(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    machine ready(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
         transition (simulation.accumulator_ms as - |numeric_policy|::Wrapping) >= TICK_MS {
             true -> step(simulation, ticks),
             _ -> ticks
         }
     }
 
-    machine step(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    machine step(simulation: @mutable Simulation, ticks: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
         // Each tick adds the same acceleration and advances by the new velocity.
         simulation.previous_position = simulation.current_position;
         simulation.velocity = simulation.velocity + 2;

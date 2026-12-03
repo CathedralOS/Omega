@@ -11,7 +11,7 @@ and [fact validity](../../spec/terminal-psi/fact_validity.md#borrowed-read-depen
 Contract clause calls now read lent scalar, record and slice formals, nested
 fields, array and slice elements and shared references stored in fields or
 elements, under the stage 06 checks in
-`06_lowered-program-to-checked-program/tests/borrowed_clause_calls.rs`. Behind
+`06_lowered-program-to-checked-program/tests/contracts/borrowed_clause_calls.rs`. Behind
 a `@mutable` slice, element and referent facts reach a call only where no
 write in the machine may reach the input, since a callee lent the view can
 write its elements without writing the descriptor. This document records

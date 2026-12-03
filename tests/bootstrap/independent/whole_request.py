@@ -27,7 +27,7 @@ def constructor_source(work):
 
 
 def small_constructor_case(root):
-    builder = runpy.run_path(str(root / "source/application/construction/construct.py"))
+    builder = runpy.run_path(str(root / "tests/bootstrap/independent/construct.py"))
     source = b"machine main() -> u8 { 42 }\n"
     stdin, _, _, _ = builder["encode"]([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])
     with tempfile.TemporaryDirectory() as temp:
@@ -44,10 +44,12 @@ def main():
                         help="also frame the original package graph with just its entry source unit")
     parser.add_argument("--frame-result", type=Path, metavar="OBSERVATION",
                         help="use the prepared directory and frame the Epsilon compiler output for Delta")
+    parser.add_argument("--product-cli", action="store_true",
+                        help="capture source/application/build.omg and its packages instead of the construction application")
     args = parser.parse_args()
     work = args.output.resolve()
     if args.frame_result:
-        if args.receipt or args.entry_control:
+        if args.receipt or args.entry_control or args.product_cli:
             parser.error("--frame-result uses an already prepared directory")
         try:
             program = linked_program(args.frame_result.read_bytes())
@@ -59,8 +61,11 @@ def main():
         return
     work.mkdir(parents=True)
     product = work / "product.bin"
-    constructor = ROOT / "source/application/construction/construct.py"
-    subprocess.run([sys.executable, constructor, "--input", product], check=True)
+    constructor = ROOT / "tests/bootstrap/independent/construct.py"
+    command = [sys.executable, constructor, "--input", product]
+    if args.product_cli:
+        command.append("--product-cli")
+    subprocess.run(command, check=True)
     guest = constructor_source(work)
     evaluator = pack("bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
                      work / "evaluator.delta")
@@ -78,10 +83,11 @@ def main():
         if sha256(source).hexdigest() != entry["sha256"]:
             raise SystemExit("entry source changed after the constructor captured it")
         builder = runpy.run_path(str(constructor))
-        packages = [(name, role) for name, _, role in builder["PACKAGES"]]
-        package_root = builder["PACKAGES"][entry["package"]][1]
+        package_specs, edges = builder["package_graph"](args.product_cli)
+        packages = [(name, role) for name, _, role in package_specs]
+        package_root = package_specs[entry["package"]][1]
         logical_path = Path(entry["path"]).relative_to(package_root).as_posix()
-        stdin, _, _, _ = builder["encode"](packages, builder["EDGES"], [(entry["package"], source)],
+        stdin, _, _, _ = builder["encode"](packages, edges, [(entry["package"], source)],
                                             0, builder["ENTRY_NAME"], paths=[logical_path])
         write(work, "entry-unit.bin", stdin)
         write(work, "entry-unit.eereq", epsilon_request(evaluator, guest, stdin))

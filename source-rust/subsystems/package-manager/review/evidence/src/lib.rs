@@ -4,4 +4,5 @@
 
 pub mod encoding;
 pub mod permission_acceptance;
+#[path = "record/record.rs"]
 pub mod record;

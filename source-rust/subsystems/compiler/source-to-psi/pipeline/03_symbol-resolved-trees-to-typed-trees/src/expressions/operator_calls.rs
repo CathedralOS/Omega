@@ -679,6 +679,12 @@ fn retain_intrinsic_application(
             })
             .collect::<Vec<_>>();
     }
+    if occurrences.is_empty() && span == source_text::SourceSpan::default() {
+        // Compiler-generated operations (such as inline-assembly arithmetic
+        // and zero-flag updates) carry no source span and no authored
+        // operator selection occurrence.
+        return Ok(());
+    }
     let [occurrence] = occurrences.as_slice() else {
         return Err(
             Diagnostic::error("core operator lost its unique source selection")

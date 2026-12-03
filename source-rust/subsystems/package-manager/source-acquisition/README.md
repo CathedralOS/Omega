@@ -4,11 +4,11 @@ This crate turns untrusted local or Git input into a read-only,
 content-verified source tree. It owns source identity, bounded tree capture,
 snapshot publication, the cache and resolved-source records.
 
-Start at [lib.rs](lib.rs) and follow the source through acquisition and verification.
+Start at [source_acquisition.rs](source_acquisition.rs) and follow the source through acquisition and verification.
 
 ```text
 source-acquisition/
-├── lib.rs          stable resolution entrance and public results
+├── source_acquisition.rs          stable resolution entrance and public results
 ├── capture/        immutable source trees and per-invocation lookup across selected roots
 ├── selection.rs    inventory obligations and bounded member selection shared with Build
 ├── identity/       lineages, locators, immutable revisions, and digests
@@ -18,7 +18,7 @@ source-acquisition/
 │   └── identity.rs   canonical exact-tree identity
 ├── snapshot/       source-neutral construction, verification, and publication
 ├── custody/        locks, retained-tree validation, and cache publication
-├── source_resolver.rs session entrance: retain storage and select host Git once
+├── source_acquisition.rs session entrance: retain storage and select host Git once
 ├── storage.rs      retained root and lane directory custody
 ├── local/          local-source adapter and issued local observations
 │   ├── recovery.rs     verified historical bytes from the existing snapshot cache
@@ -42,7 +42,7 @@ source-acquisition/
 
 Native process handling, concrete resource limits and bounded duplex capture
 live in [`bounded-process`](../../../foundation/bounded-process/README.md).
-`git/git_command.rs` launches every Git process: ordinary calls, blob batches
+`git/git_command/git_command.rs` launches every Git process: ordinary calls, blob batches
 and exact-object probes. Callers supply arguments, stdin and stdout limits;
 it applies command policy, counts the launch, limits capture and
 checks the shared resolution budget. Batch callers still interpret the

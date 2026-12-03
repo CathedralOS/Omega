@@ -6,6 +6,96 @@ use super::{
     TargetMachineCallable, TerminalModule, Terminator, Trace, Word,
 };
 
+/// Whole-module O(V + E) equivalent of
+/// `module.machines.iter().any(|machine| may_spin(module, machine))`.
+/// Computes direct non-store atomic observers first and propagates backward
+/// along structural-argument call edges instead of running a fresh DFS per call.
+pub(super) fn may_any_machine_spin(module: &TerminalModule) -> bool {
+    let machines = &module.machines;
+    let count = machines.len();
+    if count == 0 {
+        return false;
+    }
+    let mut has_backedge = vec![false; count];
+    let mut direct_atomic = vec![false; count];
+    let mut any_atomic = false;
+    for (slot, machine) in machines.iter().enumerate() {
+        let backedge = machine.blocks.iter().any(|block| {
+            block
+                .terminator
+                .successor_edges()
+                .iter()
+                .any(|(_, target)| *target <= block.id)
+        });
+        has_backedge[slot] = backedge;
+        let atomic = machine.operations().any(|op| {
+            matches!(
+                op.kind,
+                terminal_psi::OperationKind::AtomicAccess { event, .. }
+                    if !matches!(event, terminal_psi::AtomicAccessEvent::Store { .. })
+            )
+        });
+        if atomic {
+            if backedge {
+                return true;
+            }
+            direct_atomic[slot] = true;
+            any_atomic = true;
+        }
+    }
+    if !any_atomic {
+        return false;
+    }
+    let mut by_id = Facts::default();
+    let mut dense = true;
+    for (slot, machine) in machines.iter().enumerate() {
+        if machine.id.get() != (slot as u64) + 1 {
+            dense = false;
+        }
+        by_id.insert(machine.id, slot);
+    }
+    let slot_of = |id: semantic_vocabulary::MachineId| -> Option<usize> {
+        if dense {
+            let idx = usize::try_from(id.get().checked_sub(1)?).ok()?;
+            (idx < count).then_some(idx)
+        } else {
+            by_id.get(&id).copied()
+        }
+    };
+    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (caller_slot, machine) in machines.iter().enumerate() {
+        for block in &machine.blocks {
+            for op in &block.operations {
+                if let Some(call) = op.declared_invocation()
+                    && !call.structural_arguments.is_empty()
+                    && let TargetMachineCallable::Machine(callee_id) = call.callee
+                    && let Some(callee_slot) = slot_of(callee_id)
+                {
+                    callers[callee_slot].push(caller_slot);
+                }
+            }
+        }
+    }
+    let mut visited = direct_atomic.clone();
+    let mut queue: Vec<usize> = direct_atomic
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &is_atomic)| is_atomic.then_some(slot))
+        .collect();
+    while let Some(callee_slot) = queue.pop() {
+        for &caller_slot in &callers[callee_slot] {
+            if has_backedge[caller_slot] {
+                return true;
+            }
+            if !visited[caller_slot] {
+                visited[caller_slot] = true;
+                queue.push(caller_slot);
+            }
+        }
+    }
+    false
+}
+
 /// Ordinary scalar calls in loops are common. Only visit the caller's wait
 /// state if a reachable scalar helper can actually observe an atomic word.
 pub(super) fn may_observe(module: &TerminalModule, entry: TargetMachineCallable) -> bool {

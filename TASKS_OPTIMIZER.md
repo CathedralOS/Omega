@@ -239,7 +239,7 @@ advanced rewrites and promotion are not needed for the first useful compiler.
 
 - **ALIAS-AWARE-MEMORY.** Run dead-store elimination and store motion through
   the selected-stage catalog, and widen forwarding with a real alias premise.
-  - `SelectedStoredLoadForwardingV1` already runs
+  - `SelectedStoredLoadForwarding` already runs
     (`pass/optimizer/stored_load_forwarding_selection_exit`, exit 0).
     Dead-store elimination and store motion remain under
     [rewrites/unexecuted/](omega-rust/omega/compilation/pipeline/04_selected-instructions-to-selected-instructions/src/rewrites/unexecuted/mod.rs)

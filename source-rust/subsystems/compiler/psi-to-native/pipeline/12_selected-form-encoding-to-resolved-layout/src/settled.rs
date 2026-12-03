@@ -102,7 +102,7 @@ mod tests {
         assert_eq!(
             x86_rel8_selected(&phase, Architecture::Aarch64),
             Err(FunctionRelativeLayoutCatalogError::UnsupportedTarget {
-                optimization: Optimization::X86RelaxConditionalBranchesToRel8V1,
+                optimization: Optimization::X86RelaxConditionalBranchesToRel8,
                 required: Architecture::X86_64,
                 actual: Architecture::Aarch64,
             })
@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(x86_rel8_selected(&foreign, Architecture::X86_64), Ok(false));
 
         let mixed = OptimizationSelections::new([
-            Optimization::X86RelaxConditionalBranchesToRel8V1,
+            Optimization::X86RelaxConditionalBranchesToRel8,
             Optimization::SelectedIncomingU12ExactAddImmediate,
         ])
         .unwrap()
@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(x86_rel8_selected(&mixed, Architecture::X86_64), Ok(true));
 
         let wrong_phase =
-            OptimizationSelections::new([Optimization::X86RelaxConditionalBranchesToRel8V1])
+            OptimizationSelections::new([Optimization::X86RelaxConditionalBranchesToRel8])
                 .unwrap()
                 .project_phase(OptimizationExecutionPhase::SelectedLowering);
         assert_eq!(

@@ -1,6 +1,6 @@
 # Terminal inspection
 
-[mod.rs](mod.rs) owns the reusable inspection operation;
+[inspection.rs](inspection.rs) owns the reusable inspection operation;
 [summary.rs](summary.rs) formats the Terminal module summary;
 [commands/inspect.rs](../commands/inspect.rs) runs the CLI command and writes
 its output; and [arguments/inspect.rs](../arguments/inspect.rs) parses the
@@ -20,7 +20,7 @@ work ceiling; the
 owns quantitative analysis.
 
 CLI regressions live in
-[named_psi_inspection.rs](../../tests/named_psi_inspection.rs).
+[named_psi_inspection.rs](../../tests/commands/psi/named_psi_inspection.rs).
 
 `--artifact <file>` reads an external canonical envelope through the same
 public decoder that Terminal installation uses. It reports malformed semantics

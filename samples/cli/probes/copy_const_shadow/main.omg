@@ -48,5 +48,5 @@ machine copy_const_shadow() crashes? Trap {
     }
 
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

@@ -5,9 +5,12 @@
 
 pub mod dependencies;
 mod framing;
+#[path = "lockfile/lockfile.rs"]
 pub mod lockfile;
+#[path = "project/project.rs"]
 pub mod project;
 pub mod review;
+#[path = "transaction/transaction.rs"]
 pub mod transaction;
 
 pub use dependencies::declarations;

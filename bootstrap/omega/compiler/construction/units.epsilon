@@ -32,7 +32,7 @@ data OmegaConstructionState {
     first_parameter: i32;
     parameter_count: i32;
     block_bound: i32;
-    crash_bound: i32;
+    may_diverge: i32;
     name_start: i32;
 }
 
@@ -45,12 +45,14 @@ data OmegaConstructionDirectory {
     unit_root_parameters: i32;
     max_nested_parameters: i32;
     parameter_rows: [i32; 16384];
+    parameter_states: [i32; 16384];
     // The field, payload field and parameter each own a disjoint range of 16384 rows.
     arrays: [OmegaConstructionArray; 49152];
     machines: [OmegaConstructionDeclaration; 4096];
     types: [OmegaConstructionDeclaration; 4096];
     data_empty: [i32; 4096];
     services: [OmegaConstructionDeclaration; 4096];
+    service_has_parents: [i32; 4096];
     service_kinds: [i32; 4096];
     service_starts: [i32; 4096];
     consts: [OmegaConstructionDeclaration; 4096];
@@ -60,22 +62,7 @@ data OmegaConstructionDirectory {
     unit_first: i32;
     unit_end: i32;
     parameter_cells: i32;
-    // Pooled fallback budgets accumulated during per-unit parsing. When
-    // combined syntax rows exceed pooled tables, an ineligible multi-unit
-    // closure reports its first unsupported construct rather than overflowing
-    // parse_set's 16,384-slot arenas.
-    pooled_fits: i32;
     ineligible_coordinate: i32;
-    pooled_roots: i32;
-    pooled_states: i32;
-    pooled_members: i32;
-    pooled_parameters: i32;
-    pooled_types: i32;
-    pooled_statements: i32;
-    pooled_expressions: i32;
-    pooled_data_members: i32;
-    pooled_payloads: i32;
-    pooled_clauses: i32;
 }
 
 machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], entry: @[u8]) {
@@ -92,21 +79,19 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     self.construction.total.payload_count = 0;
     self.construction.total.service_count = 0;
     self.construction.total.const_count = 0;
-    self.construction.pooled_fits = 1;
     self.construction.ineligible_coordinate = -1;
-    self.construction.pooled_roots = 0;
-    self.construction.pooled_states = 0;
-    self.construction.pooled_members = 0;
-    self.construction.pooled_parameters = 0;
-    self.construction.pooled_types = 0;
-    self.construction.pooled_statements = 0;
-    self.construction.pooled_expressions = 0;
-    self.construction.pooled_data_members = 0;
-    self.construction.pooled_payloads = 0;
-    self.construction.pooled_clauses = 0;
-    transition (self.parser.sources.unit_count > 1) && (self.parser.sources.valid(source) == 1) {
-        true -> units(0, 1)
-        _ -> pooled()
+    // Keep one syntax tree for all phases when the complete set fits. Only
+    // a full arena can justify retrying with file-local expression storage.
+    self.parser.parse_set(source);
+    transition self.parser.status {
+        OmegaParserStatus::ResourceFailure -> retry_multi_unit()
+        _ -> return
+    }
+    machine retry_multi_unit() {
+        transition self.parser.sources.unit_count > 1 {
+            true -> units(0, 1)
+            _ -> return
+        }
     }
     machine units(unit: i32, eligible: i32) {
         self.construction.units[unit] = self.construction.total;
@@ -128,7 +113,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     machine declarations(unit: i32, eligible: i32) {
         self.parser.append_unit(source[0..self.parser.sources.units[unit].end], self.parser.sources.units[unit].start);
         transition self.parser.status {
-            OmegaParserStatus::Complete -> check_pooled_fit(unit, eligible)
+            OmegaParserStatus::Complete -> index_unit(unit, eligible)
             OmegaParserStatus::ResourceFailure -> stream_large_unit(unit)
             _ -> return
         }
@@ -140,46 +125,9 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.parser.parse_unit_streaming(source[0..self.parser.sources.units[unit].end],
             self.parser.sources.units[unit].start);
         transition self.parser.status {
-            OmegaParserStatus::Complete -> streamed_unit(unit)
+            OmegaParserStatus::Complete -> mark_ineligible(unit, self.parser.sources.units[unit].start)
             _ -> return
         }
-    }
-    machine streamed_unit(unit: i32) {
-        self.construction.pooled_fits = 0;
-        transition true { true -> mark_ineligible(unit, self.parser.sources.units[unit].start) }
-    }
-    machine check_pooled_fit(unit: i32, eligible: i32) {
-        transition (self.construction.pooled_fits == 1) &&
-            (self.parser.root_count <= 4096 - self.construction.pooled_roots) &&
-            (self.parser.machine_state_count <= 4096 - self.construction.pooled_states) &&
-            (self.parser.member_count <= 16384 - self.construction.pooled_members) &&
-            (self.parser.machine_parameter_count <= 16384 - self.construction.pooled_parameters) &&
-            (self.parser.type_reference_count <= 16384 - self.construction.pooled_types) &&
-            (self.parser.statement_count <= 16384 - self.construction.pooled_statements) &&
-            (self.parser.expression_count <= 16384 - self.construction.pooled_expressions) &&
-            (self.parser.data_member_count <= 16384 - self.construction.pooled_data_members) &&
-            (self.parser.data_payload_field_count <= 16384 - self.construction.pooled_payloads) &&
-            (self.parser.machine_clause_count <= 16384 - self.construction.pooled_clauses) {
-            true -> accumulate_pooled(unit, eligible)
-            _ -> overflow_pooled(unit, eligible)
-        }
-    }
-    machine accumulate_pooled(unit: i32, eligible: i32) {
-        self.construction.pooled_roots = self.construction.pooled_roots + self.parser.root_count;
-        self.construction.pooled_states = self.construction.pooled_states + self.parser.machine_state_count;
-        self.construction.pooled_members = self.construction.pooled_members + self.parser.member_count;
-        self.construction.pooled_parameters = self.construction.pooled_parameters + self.parser.machine_parameter_count;
-        self.construction.pooled_types = self.construction.pooled_types + self.parser.type_reference_count;
-        self.construction.pooled_statements = self.construction.pooled_statements + self.parser.statement_count;
-        self.construction.pooled_expressions = self.construction.pooled_expressions + self.parser.expression_count;
-        self.construction.pooled_data_members = self.construction.pooled_data_members + self.parser.data_member_count;
-        self.construction.pooled_payloads = self.construction.pooled_payloads + self.parser.data_payload_field_count;
-        self.construction.pooled_clauses = self.construction.pooled_clauses + self.parser.machine_clause_count;
-        transition true { true -> index_unit(unit, eligible) }
-    }
-    machine overflow_pooled(unit: i32, eligible: i32) {
-        self.construction.pooled_fits = 0;
-        transition true { true -> index_unit(unit, eligible) }
     }
     machine mark_ineligible(unit: i32, coordinate: i32) {
         transition self.construction.ineligible_coordinate < 0 {
@@ -231,6 +179,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.services[global].unit = unit;
         self.construction.services[global].is_public = row.is_public;
         self.construction.service_kinds[global] = kind;
+        self.construction.service_has_parents[global] = row.parent_count > 0;
         self.construction.service_starts[global] = row.boundary_keyword.start;
         transition true { true -> service_item(unit, index + 1) }
     }
@@ -328,7 +277,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine reference_parameter(unit: i32, index: i32, kind: i32) {
-        transition (kind == omega_shared_byte_slice()) || (omega_array_reference_row(kind) >= 0) {
+        transition (omega_slice_element(kind) > 0) || (omega_array_reference_row(kind) >= 0) {
             true -> parameter(unit, index + 1)
             _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
         }
@@ -340,6 +289,12 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
+        transition row.static_parameter_count == 0 {
+            true -> result_signature(unit, index, row)
+            _ -> mark_ineligible(unit, self.parser.static_parameters[row.first_static_parameter].name.start)
+        }
+    }
+    machine result_signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
         transition (row.has_return_type == 0) || (self.construction_value_type(source, row.return_type) == 1) {
             true -> retain_state(unit, index, self.construction.total.state_count + index, row)
             _ -> mark_ineligible(unit, row.name.start)
@@ -349,7 +304,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.states[global].first_parameter = self.construction.total.parameter_count + row.first_parameter;
         self.construction.states[global].parameter_count = row.parameter_count;
         self.construction.states[global].block_bound = row.block_bound;
-        self.construction.states[global].crash_bound = row.crash_bound;
+        self.construction.states[global].may_diverge = row.may_diverge;
         self.construction.states[global].name_start = row.name.start;
         transition row.lexical_parent < 0 {
             true -> root_parameters(unit, index, row.parameter_count)
@@ -383,18 +338,14 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     }
     machine clause(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32, kind: OmegaMachineClauseKind) {
         transition kind {
-            OmegaMachineClauseKind::CrashesTrap -> clauses(unit, local, row, offset + 1)
-            OmegaMachineClauseKind::CrashesNone -> clauses(unit, local, row, offset + 1)
+            OmegaMachineClauseKind::MayCrash -> clauses(unit, local, row, offset + 1)
+            OmegaMachineClauseKind::MustCrash -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::Blocks -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::BlocksFalse -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::Reaches -> clauses(unit, local, row, offset + 1)
-            OmegaMachineClauseKind::EventualTermination -> mark_eventual(unit, local, row, offset)
+            OmegaMachineClauseKind::EventualTermination -> clauses(unit, local, row, offset + 1)
             _ -> mark_ineligible(unit, self.parser.machine_clauses[row.first_clause + offset].start)
         }
-    }
-    machine mark_eventual(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32) {
-        self.allow_recursion = 1;
-        transition true { true -> clauses(unit, local, row, offset + 1) }
     }
     machine retain(unit: i32, local: i32, row: OmegaMachineSyntax, global: i32) {
         self.construction.machines[global].name = self.parser.members[row.first_path_member];
@@ -428,12 +379,6 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
             (self.entry_unit >= 0) && (self.entry_unit < self.parser.sources.unit_count) &&
             (self.construction.total.root_parameters <= 16384 - self.construction.max_nested_parameters) {
             true -> install()
-            _ -> fallback()
-        }
-    }
-    machine fallback() {
-        transition self.construction.pooled_fits {
-            1 -> pooled()
             _ -> streaming_incomplete()
         }
     }
@@ -448,7 +393,6 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.parser.incomplete_start = coordinate;
         self.parser.incomplete_end = coordinate;
     }
-    machine pooled() { self.parser.parse_set(source); }
     machine install() {
         self.parser.reset_syntax();
         self.construction.active = 1;
@@ -566,6 +510,7 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     }
     machine bind_parameter(row: i32, root: i32, nested: i32, slot: i32, syntax: i32, count: i32) {
         self.construction.parameter_rows[slot] = syntax;
+        self.construction.parameter_states[slot] = self.construction.state_first + row;
         transition true { true -> parameter_row(row, root, nested, slot + 1, syntax + 1, count - 1) }
     }
 
@@ -722,10 +667,10 @@ machine OmegaScalarCompiler::state_block_bound(@mutable self, index: i32) -> i32
     }
 }
 
-machine OmegaScalarCompiler::state_crash_bound(@mutable self, index: i32) -> i32 {
+machine OmegaScalarCompiler::state_may_diverge(@mutable self, index: i32) -> i32 {
     transition self.construction.active {
-        1 -> return self.construction.states[index].crash_bound
-        _ -> return self.parser.machine_states[index].crash_bound
+        1 -> return self.construction.states[index].may_diverge
+        _ -> return self.parser.machine_states[index].may_diverge
     }
 }
 
@@ -765,7 +710,7 @@ machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[
     }
     machine assign(slot: i32, limit: i32, kind: i32) {
         self.parameter_types[slot] = kind;
-        transition self.require_cell(source, slot, kind) {
+        transition self.require_cell(source, self.construction.parameter_states[slot], slot, kind) {
             1 -> slots(slot + 1, limit)
             _ -> return 0
         }

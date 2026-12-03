@@ -4,15 +4,14 @@
 // spilling when register pressure remains, and none depends on which
 // Omega 04 phase produced its input: that history is in the legality
 // stage's record and reaches the manifest unchanged.
+use crate::RegisterAllocationError;
 use crate::allocation::FixedViewCopyPolicy;
 use crate::allocation::output::StagedAllocation;
+use crate::allocation::stage_optimized_active_resident_rematerialization_pressure;
 use crate::allocation::{
     PressureRematerializationPolicy, StagedOptimizedSelectedReanalysis,
     probe_optimized_fixed_precolored_segment_homes, stage_optimized_fixed_precolored_segment_homes,
     stage_optimized_fixed_view_copies, stage_optimized_selected_reanalysis,
-};
-use crate::allocation::{
-    RegisterAllocationError, stage_optimized_active_resident_rematerialization_pressure,
 };
 use register_homes::{RecoveryClassificationPolicy, SpillChoicePolicy};
 use selected_instruction_analyses::StagedOptimizedAllocationLegality;

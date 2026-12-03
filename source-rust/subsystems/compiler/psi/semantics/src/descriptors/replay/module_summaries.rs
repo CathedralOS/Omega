@@ -195,17 +195,30 @@ impl<'m> ModuleSummaries<'m> {
         rows: DescriptorRowView<'_>,
         nominal_calls: &[NominalCallType],
     ) -> bool {
-        let same_rows = match self.family {
-            Some(family) => rows.family() == Some(family),
-            None => {
-                std::ptr::eq(types, self.types) && std::ptr::eq(nominal_calls, self.nominal_calls)
+        if slot_kind != DescriptorSlotKind::BorrowedStorage {
+            return false;
+        }
+        match self.family {
+            Some(family) => {
+                if rows.family() != Some(family) {
+                    return false;
+                }
+                if self.dynamic.is_empty() {
+                    return true;
+                }
+                rows.iter()
+                    .all(|row| self.dynamic.binary_search(&row.id).is_err())
             }
-        };
-        slot_kind == DescriptorSlotKind::BorrowedStorage
-            && same_rows
-            && rows.iter().all(|row| {
-                self.rank(row.id).is_some() && self.dynamic.binary_search(&row.id).is_err()
-            })
+            None => {
+                std::ptr::eq(types, self.types)
+                    && std::ptr::eq(nominal_calls, self.nominal_calls)
+                    && rows.iter().all(|row| {
+                        self.rank(row.id).is_some()
+                            && (self.dynamic.is_empty()
+                                || self.dynamic.binary_search(&row.id).is_err())
+                    })
+            }
+        }
     }
 
     fn rank(&self, machine: MachineId) -> Option<usize> {

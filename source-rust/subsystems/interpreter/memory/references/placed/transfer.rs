@@ -229,6 +229,7 @@ impl TerminalExecution<'_> {
         }
         if let (Some(argument), Some(place)) = (incoming, local_owner) {
             self.restore_store_frontier(&mut frontier, place, local_path, &hole, value_type)?;
+            self.require_owned_value_claims(argument)?;
             self.stage_window_store_claims(
                 &mut claims,
                 place,

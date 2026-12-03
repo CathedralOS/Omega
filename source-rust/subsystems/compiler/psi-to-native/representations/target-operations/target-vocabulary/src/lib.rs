@@ -89,10 +89,12 @@ pub use scalar_operands::{
     LegalizedScalarArgument, LegalizedScalarCall, LegalizedStructuralCasePayload,
     LegalizedValueDefinition,
 };
+#[path = "publication/publication.rs"]
 pub mod publication;
 pub(crate) use ::wire::codec_bytes;
 pub use code_catalogs::NativeCodeCatalogs;
 pub use publication::{NativeByteLiteral, NativeFunctionPublication, NativePublicationFacts};
+#[path = "identity/identity.rs"]
 pub mod identity;
 pub use identity::{
     encode_access_call_bindings, encode_call_binding, encode_call_plan, encode_external_execution,

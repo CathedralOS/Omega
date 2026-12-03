@@ -1,0 +1,60 @@
+; Insert fields in declaration order, in reverse, and interleaved. Keep an
+; old root while replacing every field so aliasing errors remain observable.
+(def field_test_key ((ordinal Int)) EpsilonRuntimeProjection
+  (EpsilonRuntimeField 0 10000 ordinal (+ ordinal 1) (EpsilonI32Type 0 1)))
+
+(def field_test_order ((ordinal Int) (count Int) (mode Int)) Int
+  (if (eq mode 0) ordinal
+    (if (eq mode 1) (- count (+ ordinal 1)) (% (* ordinal 73) count))))
+
+(def field_test_fill ((tree EpsilonRuntimeFieldChildren) (ordinal Int) (count Int)
+  (mode Int) (offset Int)) EpsilonRuntimeFieldChildren
+  (if (eq ordinal count) tree
+    (let key Int (field_test_order ordinal count mode)
+      (field_test_fill
+        (epsilon_runtime_put_field (field_test_key key) (EpsilonRuntimeInteger (+ key offset)) tree)
+        (+ ordinal 1) count mode offset))))
+
+(def field_test_value ((tree EpsilonRuntimeFieldChildren) (key EpsilonRuntimeProjection)) Int
+  (match (epsilon_runtime_find_field_child key tree)
+    (NoEpsilonRuntimeValue -1)
+    ((SomeEpsilonRuntimeValue v)
+      (match v
+        ((EpsilonRuntimeInteger i) i)
+        ((EpsilonRuntimeAggregate t children) -2)
+        ((EpsilonRuntimeViewValue view) -2)
+        ((EpsilonRuntimeSumValue c payloads) -2)))))
+
+(def field_test_check ((tree EpsilonRuntimeFieldChildren) (ordinal Int) (count Int)
+  (offset Int)) Int
+  (if (eq ordinal count) (eq (field_test_value tree (field_test_key count)) -1)
+    (if (eq (field_test_value tree (field_test_key ordinal)) (+ ordinal offset))
+      (field_test_check tree (+ ordinal 1) count offset) 0)))
+
+(def field_test_snapshots ((mode Int)) Int
+  (let initial EpsilonRuntimeFieldChildren
+    (field_test_fill NoEpsilonRuntimeFieldChildren 0 1024 mode 0)
+    (let changed EpsilonRuntimeFieldChildren (field_test_fill initial 0 1024 mode 10000)
+      (if (lt 15 (epsilon_runtime_field_height changed)) 0
+        (* (field_test_check changed 0 1024 10000) (field_test_check initial 0 1024 0))))))
+
+; Equal member starts alone do not identify a field. Updating the type in a
+; projection still addresses the same key and leaves the prior snapshot intact.
+(def field_test_collisions () Int
+  (let base EpsilonRuntimeFieldChildren
+    (epsilon_runtime_put_field (field_test_key 6) (EpsilonRuntimeInteger 2) NoEpsilonRuntimeFieldChildren)
+    (let owner EpsilonRuntimeProjection (EpsilonRuntimeField 1 10000 6 7 (EpsilonI32Type 0 1))
+      (let end EpsilonRuntimeProjection (EpsilonRuntimeField 0 10000 6 8 (EpsilonI32Type 0 1))
+        (let changed EpsilonRuntimeFieldChildren
+          (epsilon_runtime_put_field owner (EpsilonRuntimeInteger 3)
+            (epsilon_runtime_put_field end (EpsilonRuntimeInteger 5) base))
+          (* (eq (field_test_value base owner) -1)
+            (* (eq (field_test_value changed owner) 3)
+              (* (eq (field_test_value changed end) 5)
+                (eq (field_test_value changed
+                      (EpsilonRuntimeField 0 10000 6 7 (EpsilonU8Type 8 9))) 2)))))))))
+
+(def main ((input Bytes)) Bytes
+  (bytes_concat (bytes_single (field_test_snapshots 0))
+    (bytes_concat (bytes_single (field_test_snapshots 1))
+      (bytes_concat (bytes_single (field_test_snapshots 2)) (bytes_single (field_test_collisions))))))

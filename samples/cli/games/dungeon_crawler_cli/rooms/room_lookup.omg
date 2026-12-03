@@ -12,6 +12,7 @@ machine find_room(level: |rooms|::Level,
 ensures
     out_room.label.storage in |buffer|::Utf8,
     out_room.event.enemy.name.storage in |buffer|::Utf8
+terminates?
 {
     let rooms: @[|rooms|::Room] = @level.rooms[..];
 
@@ -27,6 +28,7 @@ ensures
         out_room: @mutable |rooms|::Room,
         index: u64 in |numeric_policy|::Wrapping)
     requires room_count <= 16, index < 16, rooms.length == 16
+    terminates?
     {
         let found: bool = rooms[index as - |numeric_policy|::Wrapping].cell == cell;
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
@@ -42,7 +44,7 @@ ensures
     }
 
     machine apply_room(room: |rooms|::Room,
-        out_room: @mutable |rooms|::Room) {
+        out_room: @mutable |rooms|::Room) terminates? {
         out_room.cell = room.cell;
         out_room.depth = room.depth;
         out_room.branch = room.branch;
@@ -66,7 +68,7 @@ ensures
 }
 
 machine find_room_mut(level: @mutable |rooms|::Level,
-    cell: |map|::CellId) -> @mutable |rooms|::Room {
+    cell: |map|::CellId) -> @mutable |rooms|::Room terminates? {
     let rooms: @mutable [|rooms|::Room] = @mutable level.rooms[..];
 
     transition level.room_count > 0 {
@@ -80,6 +82,7 @@ machine find_room_mut(level: @mutable |rooms|::Level,
         cell: |map|::CellId,
         index: u64 in |numeric_policy|::Wrapping) -> @mutable |rooms|::Room
     requires room_count <= 16, index < 16, rooms.length == 16
+    terminates?
     {
         let found: bool = rooms[index as - |numeric_policy|::Wrapping].cell == cell;
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;

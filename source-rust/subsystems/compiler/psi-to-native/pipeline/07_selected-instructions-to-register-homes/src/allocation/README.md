@@ -2,8 +2,8 @@
 
 This private operation gives each value of the selected-instruction program a physical
 home (register view) and recovers from register pressure as the build allows.
-Start at [stage_register_allocation](register_allocation.rs), which runs the
-steps; [lib.rs](../lib.rs) lists every module and its re-exports. The earlier
+Start at [stage_register_allocation](../../allocate_registers.rs) for the allocation steps.
+The [allocation module](mod.rs) groups the procedures used by that stage. The earlier
 selected-to-selected stage owns rewrites and reusable control-flow analyses;
 allocation does not rerun it. The [optimization overview](../../../../README.md#optimization-phases)
 gives the stage order.
@@ -30,8 +30,8 @@ selection that combines its phases with each other or with a recovery rule.
 
 [`AllocatedBody`](../../../../representations/register-homes/published) publishes
 the admitted program and allocation facts to machine lowering.
-[RetainedAllocation](output.rs) keeps producer history separately when replay is
-requested. On an explicit audit, [publication validation](publication_validation.rs)
+[RetainedAllocation](output/output.rs) keeps producer history separately when replay is
+requested. On an explicit audit, [publication validation](publication_validation/mod.rs)
 checks the selected recovery and manifest against that history.
 Plain, fixed-view-copy, rematerialization and executable-spill results share
 one allocation view.
@@ -70,7 +70,7 @@ raw-plan range validator still replays liveness on every call.
 
 ## Home assignment and recovery
 
-[Home assignment](home_assignment.rs) solves the constraint problem with
+[Home assignment](home_assignment/home_assignment.rs) solves the constraint problem with
 no transitions and no spills. Nothing replays its answer: the default compile
 trusts the solver ([verification placement](../../../../../README.md#verification-placement)),
 and `RegisterHomeReceipt` only ties the plan to its inputs' identities and
@@ -106,7 +106,7 @@ semantic target anchor of an edge-copy block.
 Fixed-use recovery keeps the facts (intervals, incompatible fixed-use splits
 and segment homes) apart from the decision to insert a copy. Different fixed
 views may alias, and needing a split does not by itself move anything. The
-[recovery entrance](assignment.rs) takes the exact selected policy and
+[recovery entrance](assignment/mod.rs) takes the exact selected policy and
 validated inputs. A changed graph needs fresh liveness, ranges and legality
 before its homes are accepted. Unsupported ties, early-clobber cases,
 use/definition patterns or graph shapes are refused by the analysis that owns
@@ -129,7 +129,7 @@ validated homes. If a refused call-crossing spill proposal exposes such a
 conflict, recovery falls back to the bounded proposal before refining.
 
 Without an optional recovery selection, genuine `NoCompatibleHome` pressure can
-enter [runtime spill recovery](assignment.rs). A declared fixed-view
+enter [runtime spill recovery](assignment/mod.rs). A declared fixed-view
 selection reaches it two more ways. First, the segment-home front end is tried
 on the borrowed legality before the sequence commits; if it declines for
 capacity (`SegmentPressure` from placement or `BudgetExceeded` from a front-end
@@ -158,7 +158,7 @@ rematerialization policies.
 The selected rewrite code admits ordinary non-address fixed 8/16/32/64-bit
 integer, Boolean and GPR-resident IEEE payloads whose single defining
 instruction dominates their uses, cyclic functions included. It also spills a
-128-bit packed vector that vector promotion (`SelectedPackedVectorPromotionV1`)
+128-bit packed vector that vector promotion (`SelectedPackedVectorPromotion`)
 created in a `VECTOR128` register:
 the register's `u128` type selects a 16-byte private slot written by
 `FrameAddress` plus `PackedStore128` and read back by `PackedLoad128`. The
@@ -197,13 +197,13 @@ final frame authority. These private slots hold full payloads, eight bytes for
 a GPR word and sixteen for a packed vector; they do not widen source reads,
 change scalar signedness or normalize floating-point bits.
 
-The [assignment group](assignment.rs) holds the procedures the entrance runs.
+The [assignment group](assignment/mod.rs) holds the procedures the entrance runs.
 Runtime-spill recovery rewrites physical victims directly; there is no logical
 spill plan or stack-slot coloring.
 
 ## Preservation and frame handoff
 
-[Preservation discovery](preservation.rs) intersects each selected write,
+[Preservation discovery](preservation/preservation.rs) intersects each selected write,
 through its assigned view's exact `write_units` (implicit definitions and
 clobbers included), with the target ABI's full callee-saved list. It keeps ordered
 witnesses and explicit rows for functions that write none. Replay uses

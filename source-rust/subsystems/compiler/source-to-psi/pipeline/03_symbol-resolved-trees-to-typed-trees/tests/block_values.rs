@@ -2,7 +2,7 @@
 //! typed arm value is a block that owns its statements, and its final value
 //! names the block's own local. The program is
 //! `05_prepared-typed-trees-to-lowered-program/tests/support/dispatch_arms.rs`;
-//! stage 05's side of the handoff is that stage's `tests/block_values.rs`.
+//! stage 05's side of the handoff is that stage's `tests/values/block_values.rs`.
 //!
 //! The rule: `wiki/spec/language/expressions.md`, "A blocks? introduces local
 //! scope and cleanup edges, not a new machine declaration", and

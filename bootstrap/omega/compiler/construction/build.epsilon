@@ -58,7 +58,7 @@ machine OmegaScalarCompiler::ground_builder(@mutable self, source: @[u8], machin
         }
     }
     machine parameter(id: i32, row: OmegaMachineParameterSyntax) {
-        transition (row.is_const == 0) && (row.is_self == 0) && (self.build_prelude_name(source, row.name) == 0) &&
+        transition (row.is_const == 0) && (self.build_prelude_name(source, row.name) == 0) &&
             (self.build_target(source, row.name) < 0) &&
             (self.file_import_named(source, self.parser.sources.unit_at(row.name.start), row.name) < 0) {
             true -> reference(id, self.parser.type_references[row.type_reference])

@@ -72,6 +72,7 @@ impl PlanningSource {
         let inputs = match query.operation {
             TerminalBuildQueryOperation::Parameter
             | TerminalBuildQueryOperation::Field
+            | TerminalBuildQueryOperation::Case
             | TerminalBuildQueryOperation::Entry
             | TerminalBuildQueryOperation::Schema
             | TerminalBuildQueryOperation::Provider => {
@@ -161,6 +162,13 @@ fn describe(
                 &query.path,
             )
             .map(BuildProductDescription::Field),
+        TerminalBuildQueryOperation::Case => source
+            .describe_case(
+                occurrence,
+                selecting.ok_or("case query lost its author")?,
+                &query.path,
+            )
+            .map(BuildProductDescription::Case),
         TerminalBuildQueryOperation::Schema => source
             .describe_schema(occurrence, &query.path)
             .map(BuildProductDescription::Schema),

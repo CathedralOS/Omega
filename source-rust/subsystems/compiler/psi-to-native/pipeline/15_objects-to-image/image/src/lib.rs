@@ -94,19 +94,26 @@ macro_rules! rejection_carrier {
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+#[path = "builder/builder.rs"]
 mod builder;
+#[path = "imports/import_code.rs"]
 mod import_code;
 #[cfg(test)]
 pub(crate) use ::wire::codec_bytes;
 
+#[path = "final_image/final_image.rs"]
 mod final_image;
 pub(crate) use ::wire::digest_encoder;
 mod output;
+#[path = "relocation/patch_bytes/patch_bytes.rs"]
 mod patch_bytes;
 
 mod region_extent;
+#[path = "relocation/relocation_envelope/relocation_envelope.rs"]
 mod relocation_envelope;
+#[path = "relocation/relocations/relocations.rs"]
 mod relocations;
+#[path = "imports/slot_thunk.rs"]
 mod slot_thunk;
 mod symbols;
 

@@ -117,22 +117,39 @@ fn expect_error(error: &ParseError, needle: &str) {
     );
 }
 
+#[path = "types/alias_properties.rs"]
 pub(crate) mod alias_properties;
+#[path = "types/bindings_and_conformances.rs"]
 pub(crate) mod bindings_and_conformances;
+#[path = "control_flow/body_sequences.rs"]
 pub(crate) mod body_sequences;
+#[path = "expressions/constructors.rs"]
 pub(crate) mod constructors;
+#[path = "declarations/definitions_and_contracts.rs"]
 pub(crate) mod definitions_and_contracts;
+#[path = "control_flow/domains_and_transitions.rs"]
 pub(crate) mod domains_and_transitions;
+#[path = "expressions/expression_stack.rs"]
 pub(crate) mod expression_stack;
 pub(crate) mod inline_assembly;
+#[path = "declarations/items_and_selections.rs"]
 pub(crate) mod items_and_selections;
+#[path = "declarations/mathematical_definitions.rs"]
 pub(crate) mod mathematical_definitions;
+#[path = "declarations/nested_data.rs"]
 pub(crate) mod nested_data;
+#[path = "declarations/numbered_data.rs"]
 pub(crate) mod numbered_data;
+#[path = "types/properties_and_requirements.rs"]
 pub(crate) mod properties_and_requirements;
 pub(crate) mod source_parsing;
+#[path = "types/static_parameters.rs"]
 pub(crate) mod static_parameters;
+#[path = "control_flow/subjectless_guards.rs"]
 pub(crate) mod subjectless_guards;
+#[path = "types/type_constraints.rs"]
 pub(crate) mod type_constraints;
+#[path = "declarations/unannotated_constants.rs"]
 pub(crate) mod unannotated_constants;
+#[path = "expressions/value_dispatch.rs"]
 pub(crate) mod value_dispatch;

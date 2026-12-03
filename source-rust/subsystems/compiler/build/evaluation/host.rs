@@ -8,10 +8,14 @@ requests (`requests`). Each adapter authenticates its compiler-issued facet or
 activation ticket before recording or executing an effect.
 */
 
+#[path = "host/bindings/bindings.rs"]
 pub mod bindings;
+#[path = "host/filesystem/filesystem.rs"]
 pub(crate) mod filesystem;
 pub(crate) mod network;
+#[path = "host/programs/programs.rs"]
 pub(crate) mod programs;
+#[path = "host/requests/requests.rs"]
 pub mod requests;
 
 // The original Output occupies the top existing host-marker slot. Dynamic

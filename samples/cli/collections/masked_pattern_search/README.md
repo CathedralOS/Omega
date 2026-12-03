@@ -3,7 +3,8 @@
 Search a borrowed byte snapshot using exact, wildcard and nibble-masked bytes.
 Results carry the actual matched slice and its position, not copied bytes.
 Searching one byte after a match finds overlapping windows. The authored
-oracle checks three overlapping windows, a masked rejection, short/empty input,
+oracle checks three overlapping windows, an exact pattern that skips an earlier
+near-match, a masked rejection, short/empty input,
 an empty pattern, a start beyond the input, and untouched boundary sentinels.
 
 ```sh

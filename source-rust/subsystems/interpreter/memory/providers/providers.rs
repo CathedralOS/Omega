@@ -1,0 +1,340 @@
+/*
+    Provider-backed storage slots, value-image encoding and decoding, lifecycle
+    transitions, relocation, and profile supply in the Terminal Psi interpreter.
+
+    We manage host-supplied and interpreter-allocated provider storage slots,
+    validate layout geometry and field access, and preserve image custody across
+    relocation and extraction.
+*/
+
+use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::engine::execution::TerminalExecution;
+use crate::extents::Extent;
+use crate::storage::record::owned_value::StagedOwnedValue;
+use crate::storage::runtime_rows::RuntimeRows;
+use crate::storage_access::AdmittedResourceProfile;
+use access_admission::InitializationResourceCompatibility;
+use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
+use terminal_psi::TerminalAccessLifecyclePlan;
+
+pub(crate) mod backing;
+#[path = "runs/empty_run.rs"]
+pub(crate) mod empty_run;
+#[path = "entry/entry.rs"]
+pub(crate) mod entry;
+#[path = "resident/extraction.rs"]
+pub(crate) mod extraction;
+#[path = "resident/field_access.rs"]
+pub(crate) mod field_access;
+#[path = "entry/initialization.rs"]
+pub(crate) mod initialization;
+pub(crate) mod lifecycle;
+#[path = "profiles/profile_values.rs"]
+pub(crate) mod profile_values;
+#[path = "profiles/profiles.rs"]
+pub(crate) mod profiles;
+#[path = "runs/relocation.rs"]
+pub(crate) mod relocation;
+#[path = "resident/resident_fields.rs"]
+pub(crate) mod resident_fields;
+#[path = "resident/structural_custody.rs"]
+pub(crate) mod structural_custody;
+#[path = "entry/supply.rs"]
+pub(crate) mod supply;
+#[path = "value_image/value_image.rs"]
+pub(crate) mod value_image;
+pub(crate) mod view;
+
+use backing::ProviderBytes;
+pub use backing::TerminalProviderBacking;
+pub use entry::{
+    TerminalProviderStorageInput, TerminalProviderStorageRejection, TerminalReturnedProviderStorage,
+};
+pub use supply::{
+    TerminalProviderStorageRequest, TerminalProviderStorageResolver, TerminalProviderStorageSupply,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProviderStorageBinding {
+    pub(crate) allocation: arena::Handle<ProviderStorageSlot>,
+    pub(crate) offset: u64,
+    pub(crate) length: u64,
+    pub(crate) resident: arena::Handle<ResidentStorageSlot>,
+}
+
+#[derive(Default)]
+pub(crate) enum ResidentStorageSlot {
+    #[default]
+    Empty,
+    Live {
+        window: ProviderStorageBinding,
+        initialized_by: semantic_vocabulary::BoundaryMachineId,
+        cells: Vec<crate::storage::record::owned_value::StagedOwnedValue>,
+        compatibility: access_admission::InitializationResourceCompatibility,
+        _lease: Option<EvaluationStorageLease>,
+    },
+}
+
+#[derive(Debug, Default)]
+pub(crate) enum ProviderStorageSlot {
+    #[default]
+    Empty,
+    Live {
+        allocation: ProviderByteAllocation,
+        profile: AdmittedResourceProfile,
+        _lease: Option<EvaluationStorageLease>,
+    },
+}
+
+pub(crate) struct RuntimeProviderStorage {
+    pub(crate) allocations: arena::Arena<ProviderStorageSlot>,
+    pub(crate) residents: arena::Arena<ResidentStorageSlot>,
+    pub(crate) descriptors:
+        RuntimeRows<crate::boundary::values::StructuralRuntimePlace, ProviderStorageBinding>,
+    pub(crate) completed_profiles: RuntimeRows<
+        crate::boundary::values::StructuralRuntimePlace,
+        profiles::CompletedResourceProfile,
+    >,
+}
+
+impl RuntimeProviderStorage {
+    pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
+        Self {
+            allocations: Default::default(),
+            residents: Default::default(),
+            descriptors: RuntimeRows::new(account),
+            completed_profiles: RuntimeRows::new(account),
+        }
+    }
+
+    pub(crate) fn binding_is_live(&self, binding: ProviderStorageBinding) -> bool {
+        let ProviderStorageSlot::Live { allocation, .. } = self.allocations.get(binding.allocation)
+        else {
+            return false;
+        };
+        if binding
+            .offset
+            .checked_add(binding.length)
+            .is_none_or(|end| end > allocation.extent.length())
+        {
+            return false;
+        }
+        if binding.resident != arena::Handle::default() {
+            let ResidentStorageSlot::Live { window, .. } = self.residents.get(binding.resident)
+            else {
+                return false;
+            };
+            if *window
+                != (ProviderStorageBinding {
+                    resident: arena::Handle::default(),
+                    ..binding
+                })
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(crate) fn live_provider_allocation(
+        &self,
+        binding: &ProviderStorageBinding,
+    ) -> Result<(&ProviderByteAllocation, &AdmittedResourceProfile, u64), TerminalInterpretError>
+    {
+        let ProviderStorageSlot::Live {
+            allocation,
+            profile,
+            ..
+        } = self.allocations.get(binding.allocation)
+        else {
+            return Err(malformed());
+        };
+        let base = allocation
+            .extent
+            .base()
+            .checked_add(binding.offset)
+            .ok_or(malformed())?;
+        Ok((allocation, profile, base))
+    }
+}
+
+pub(crate) fn validate_access_result_contract(
+    result: &terminal_psi::StructuralOperationResult,
+    declaration: &terminal_psi::BoundaryStructuralResultDeclaration,
+    mismatch: Option<&'static str>,
+) -> Result<(), TerminalInterpretError> {
+    if result.structural_type != declaration.structural_type
+        || result.multiplicity != declaration.multiplicity
+        || result.qualifications != declaration.qualifications
+        || result.projected_qualifications != declaration.projected_qualifications
+    {
+        return Err(match mismatch {
+            Some(message) => TerminalInterpretError::ContentTransformationMismatch(message),
+            None => malformed(),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_resident_plan_matches(
+    initialized: &TerminalAccessLifecyclePlan,
+    plan: &TerminalAccessLifecyclePlan,
+    mismatch: &'static str,
+) -> Result<(), TerminalInterpretError> {
+    if initialized.schema != plan.schema
+        || initialized.schema_identity != plan.schema_identity
+        || initialized.policy_identity != plan.policy_identity
+        || initialized.policy_plan_machine_identity != plan.policy_plan_machine_identity
+        || !initialized.storage.same_custody(&plan.storage)
+        || initialized.placement != plan.placement
+        || initialized.image_fields != plan.image_fields
+    {
+        return Err(TerminalInterpretError::ContentTransformationMismatch(
+            mismatch,
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn restrict_allocation_profile(
+    allocation: &ProviderByteAllocation,
+    profile: &AdmittedResourceProfile,
+    binding: &ProviderStorageBinding,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    loan_context: &str,
+) -> Result<access_admission::ValidatedResourceProfile, TerminalInterpretError> {
+    let loan = allocation
+        .extent
+        .loan(binding.offset, binding.length)
+        .map_err(|diagnostic| TerminalInterpretError::ResourceProfile {
+            boundary,
+            diagnostic: access_vocabulary::AccessPlanDiagnostic(format!(
+                "{loan_context}: {diagnostic}"
+            )),
+        })?;
+    profile
+        .restrict_to_loan(&loan)
+        .map_err(|diagnostic| TerminalInterpretError::ResourceProfile {
+            boundary,
+            diagnostic,
+        })
+}
+
+pub(crate) fn restrict_allocation_profile_for_access(
+    allocation: &ProviderByteAllocation,
+    profile: &AdmittedResourceProfile,
+    binding: &ProviderStorageBinding,
+) -> Result<access_admission::ValidatedResourceProfile, TerminalInterpretError> {
+    let loan = allocation
+        .extent
+        .loan(binding.offset, binding.length)
+        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))?;
+    profile
+        .restrict_to_loan(&loan)
+        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))
+}
+
+impl TerminalExecution<'_> {
+    pub(crate) fn require_fresh_access_result<'a>(
+        &self,
+        operation: &'a terminal_psi::Operation,
+    ) -> Result<&'a terminal_psi::StructuralOperationResult, TerminalInterpretError> {
+        let result = operation.result.structural().ok_or(malformed())?;
+        if self.result_place_in_use(result.place)
+            || !result.qualification_establishments.is_empty()
+            || !self
+                .loan_completions_for_operation(operation.id)?
+                .is_empty()
+        {
+            return Err(malformed());
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn bind_expected_access_claims(
+        &self,
+        result: &terminal_psi::StructuralOperationResult,
+        expected: &mut std::collections::BTreeSet<Vec<terminal_psi::StructuralPathSegment>>,
+        selected: &impl Fn(
+            &terminal_psi::StructuralAffineDiscard,
+        ) -> Option<semantic_vocabulary::StructuralCaseId>,
+        mut bind: impl FnMut(
+            &terminal_psi::StructuralResultClaimBinding,
+        ) -> Result<(), TerminalInterpretError>,
+    ) -> Result<(), TerminalInterpretError> {
+        for binding in &result.claims {
+            if !self.constructor_claim_is_active(result, &binding.path, selected)? {
+                continue;
+            }
+            if !expected.remove(&binding.path) {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+            bind(binding)?;
+        }
+        if !expected.is_empty() {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn live_run_custody(
+        &self,
+        resident: arena::Handle<ResidentStorageSlot>,
+    ) -> Result<
+        (
+            &TerminalAccessLifecyclePlan,
+            &[StagedOwnedValue],
+            &InitializationResourceCompatibility,
+        ),
+        TerminalInterpretError,
+    > {
+        let ResidentStorageSlot::Live {
+            initialized_by,
+            cells,
+            compatibility,
+            ..
+        } = self.provider_storage.residents.get(resident)
+        else {
+            return Err(malformed());
+        };
+        let initialized = self
+            .program
+            .access_lifecycle_plans()
+            .iter()
+            .find(|plan| plan.boundary == *initialized_by)
+            .ok_or(malformed())?;
+        Ok((initialized, cells.as_slice(), compatibility))
+    }
+
+    pub(crate) fn live_resident_custody(
+        &self,
+        resident: arena::Handle<ResidentStorageSlot>,
+    ) -> Result<
+        (
+            &TerminalAccessLifecyclePlan,
+            &StagedOwnedValue,
+            &InitializationResourceCompatibility,
+        ),
+        TerminalInterpretError,
+    > {
+        let (initialized, cells, compatibility) = self.live_run_custody(resident)?;
+        let [custody] = cells else {
+            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                "single-cell resident operation requires a run of length 1",
+            ));
+        };
+        Ok((initialized, custody, compatibility))
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct ProviderByteAllocation {
+    extent: Extent,
+    bytes: ProviderBytes,
+}
+
+impl ProviderByteAllocation {
+    pub(crate) fn extent(&self) -> &Extent {
+        &self.extent
+    }
+}

@@ -2,7 +2,7 @@
 
 Placement writes the prologue, instruction rows and return epilogues into each
 function, then patches branches and joins the functions into one text section.
-The driver passes the resolved layout to [placement](src/lib.rs). The public contracts are
+The driver passes the resolved layout to [placement](src/place_function_text.rs). The public contracts are
 [optimization validation](../../../../../../wiki/spec/build/optimizations.md),
 [machine-state evidence](../../../../../../wiki/spec/build/machine_state_evidence.md),
 and [stack provisioning](../../../../../../wiki/spec/resources/storage.md).
@@ -51,7 +51,7 @@ callee-save requirements, target preservation-storage groups, exact frame geomet
 stored geometry and protocol plans live in `machine-code`; these modules
 compute and independently replay them.
 
-[Frame layout](../09_post-allocation-machine-to-framed-machine/src/frame_layout.rs) takes the selected machine,
+[Frame layout](../09_post-allocation-machine-to-framed-machine/src/frame_layout/frame_layout.rs) takes the selected machine,
 requirements, storage, target, register environment, ABI and policy. It
 places outgoing ABI storage before preservation storage and accounts for
 call alignment and the target's return-address location. Geometry today
@@ -81,16 +81,16 @@ target's full storage view may cover more preserved units than those
 modified. Neither calculation alone fixes SP/FP offsets, actual
 loads and stores, unwind, probing, faults or execution authority.
 
-[Frame planning](../09_post-allocation-machine-to-framed-machine/src/frame_protocol.rs)
+[Frame planning](../09_post-allocation-machine-to-framed-machine/src/frame_protocol/frame_protocol.rs)
 selects the protocol. [Frame encoding](../11_bound-framed-machine-to-selected-form-encoding/src/body/frame_protocol.rs)
 uses target encoders and produces protocol bytes over one packed byte buffer with a span per function. It leaves out
 the selected return instruction.
 
-[Fragment emission](src/fragment_emission.rs) writes each block, instruction
+[Fragment emission](src/fragment_emission/fragment_emission.rs) writes each block, instruction
 and fixup at its framed offset. A return gets an epilogue immediately before
-its instruction bytes. Once every block has an offset, [branch patching](src/frame_application.rs)
+its instruction bytes. Once every block has an offset, [branch patching](src/frame_application/frame_application.rs)
 widens branches that exceed their encoding's reach and writes the final
-displacements. [Text placement](src/text_placement.rs) resolves internal calls
+displacements. [Text placement](src/text_placement/text_placement.rs) resolves internal calls
 and records external relocations in section coordinates.
 
 On an explicit audit request, placement also projects the unframed instruction
@@ -99,12 +99,12 @@ widths and frame insertions, and verifies the bytes and relocations in the
 placed section. Ordinary placement releases the pre-layout encoding before
 object construction.
 
-[Private callback materialization](../../driver/image/callback_thunks.rs)
+[Private callback materialization](../../driver/image/callback_thunks/callback_thunks.rs)
 uses this stage to place the callable body. The driver then asks object and
 image construction to bind the callback entry to that placed body.
 
 An x86 interrupt handler needs to return with the interrupted program's registers
-and flags intact. The [native entry adapter](../09_post-allocation-machine-to-framed-machine/entry-planning/src/native_entry_bridge.rs) saves
+and flags intact. The [native entry adapter](../09_post-allocation-machine-to-framed-machine/entry-planning/src/bridges/native_entry_bridge/native_entry_bridge.rs) saves
 all fifteen ordinary integer registers, clears the direction flag before calling
 the compiled body, restores those registers, and returns with `iretq`. The CPU's
 five-word return frame restores the original flags, instruction pointer and stack
@@ -132,7 +132,7 @@ prove full coverage; leaving one out requires validated removal of that
 exact occurrence. Neither frame geometry nor optimization supplies a
 missing firmware adapter or executable-region proof.
 
-The [image reporting projection](../15_objects-to-image/image-emission/src/function_fragments.rs)
+The [image reporting projection](../15_objects-to-image/image-emission/src/function_fragments/function_fragments.rs)
 uses replayed fragment and frame data. Instruction counts mean selected spans,
 including zero-byte spans, not ISA instruction counts: one materialization may
 encode several instructions. Inserted prologue/epilogue bytes are counted

@@ -356,7 +356,9 @@ fn summarize_callable_machine(
                         if let Some(dst) = res_place {
                             for field in fields {
                                 match &field.value {
-                                    RecordFieldValue::Scalar { value, .. } => {
+                                    RecordFieldValue::Uninitialized => {}
+                                    RecordFieldValue::Scalar { value, .. }
+                                    | RecordFieldValue::PendingScalar { value } => {
                                         if let Some(src) = value_origins.get(value.get()).cloned() {
                                             changed |= insert_set(
                                                 place_origins.entry_or_default(dst.get()),
@@ -727,7 +729,9 @@ fn operation_used_scalars_and_places(op: &Operation) -> (Vec<ValueId>, Vec<Place
         | OperationKind::EstablishStructuralCase { fields, .. } => {
             for field in fields {
                 match &field.value {
-                    RecordFieldValue::Scalar { value, .. } => vals.push(*value),
+                    RecordFieldValue::Uninitialized => {}
+                    RecordFieldValue::Scalar { value, .. }
+                    | RecordFieldValue::PendingScalar { value } => vals.push(*value),
                     RecordFieldValue::Structural(arg) => places.push(arg.place),
                 }
             }
@@ -950,7 +954,9 @@ impl<'a> super::super::Storage<'a> {
                             if let Some(dst) = res_place {
                                 for field in fields {
                                     match &field.value {
-                                        RecordFieldValue::Scalar { value, .. } => {
+                                        RecordFieldValue::Uninitialized => {}
+                                        RecordFieldValue::Scalar { value, .. }
+                                        | RecordFieldValue::PendingScalar { value } => {
                                             if let Some(src) =
                                                 value_origins.get(value.get()).cloned()
                                             {

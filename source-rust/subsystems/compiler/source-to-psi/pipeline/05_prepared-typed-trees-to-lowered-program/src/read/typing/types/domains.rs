@@ -501,9 +501,30 @@ impl Program<'_> {
             ValueType::Record(subject_record, _, _),
             ValueType::Record(plain_record, _, plain_regions),
         ) = (subject, plain)
-            && subject_record == plain_record
         {
-            crate::read::places::with_regions(subject, plain_regions)
+            if subject_record == plain_record {
+                crate::read::places::with_regions(subject, plain_regions)
+            } else if let (
+                crate::StorageShape::ElementView {
+                    element: s_el,
+                    qualification: s_q,
+                    access: None,
+                },
+                crate::StorageShape::ElementView {
+                    element: p_el,
+                    qualification: p_q,
+                    access: Some(_),
+                },
+            ) = (
+                &self.data_type(id, subject_record)?.shape,
+                &self.data_type(id, plain_record)?.shape,
+            ) && s_el == p_el
+                && s_q == p_q
+            {
+                plain
+            } else {
+                subject
+            }
         } else {
             subject
         };

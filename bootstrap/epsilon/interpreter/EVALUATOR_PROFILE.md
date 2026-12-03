@@ -23,10 +23,10 @@ bound, or restores an Epsilon Alpha backend.
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Gamma evaluator tape `gamma_evaluator_bytecode.tape` | 8,447 | `b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a` |
-| packed Epsilon evaluator closure | 615,649 | `9db254181ea02c7428d18dc89e6feaf4be99f2384429851ab900165abb416f86` |
+| packed Epsilon evaluator closure | 620,203 | `22361da56e31d6169df6af5136c81d7dae2dd8cd9d7e78aa4a3400bc5350e2b4` |
 | execution driver `execution_driver.delta` | 2,150 | `ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa` |
 | Delta support section | 4,301 | `439fef90e10007baec81920e84b89f50ad815a27af80499e4240e1dcd55f9243` |
-| reconstructed evaluator receipt | 692,938 | `cc781abb4ea5bfd276afd316223215bf4b0054ee4ed7b825a85c6fc213b1fb90` |
+| reconstructed evaluator receipt | 699,009 | `abf23cd691c61ee49872c21a51696799a4a37bbe5af3a0e23dc6f0b954e968ee` |
 
 Compilation of the packed evaluator plus driver plus the bound support
 section through the bound Delta compiler (`DCREQ`, profile 1) reconstructs
@@ -45,7 +45,7 @@ declared result buffer.
 The edge consumes one Gamma evaluator request:
 
 ```text
-0..4    little-endian u32 receipt length = 692,938
+0..4    little-endian u32 receipt length = 699,009
 4..     exact receipt bytes
 ...     sealed input = the private driver frame:
 
@@ -101,8 +101,8 @@ counter names its owner, limit, refusal observation, and witness.
 Two bounds therefore dominate this composition by construction:
 
 - The adapter's 4,194,304-byte sealed-input bound binds before the request
-  extent can: the largest admitted request is `4 + 692,938 + 4,194,304 =
-  4,887,246` bytes, far below 137,363,456. The request extent refuses only
+  extent can: the largest admitted request is `4 + 699,009 + 4,194,304 =
+  4,893,317` bytes, far below 137,363,456. The request extent refuses only
   requests the adapter would already refuse, so it is a dominated outer
   bound - still pinned by the executed adjacent witness.
 - The adapter's 4,194,304-byte output bound binds before the evaluator's
@@ -132,8 +132,9 @@ allocation:
   partitions, pushing one descent frame per level, then rebuilds exactly the
   visited path and shares every untouched sibling. One indexed update
   therefore allocates `O(log E)` new nodes - a bounded path count
-  independent of `E` - plus the value and place-path wrappers. Record fields
-  behave the same way over their sparse child list.
+  independent of `E` - plus the value and place-path wrappers.
+- Record field updates rebuild a path in an AVL tree ordered by checked
+  field identity. Each update copies O(log F) nodes for F stored fields.
 
 The workload measurements below used the earlier 721,484-byte diagnostic receipt on macOS arm64.
 

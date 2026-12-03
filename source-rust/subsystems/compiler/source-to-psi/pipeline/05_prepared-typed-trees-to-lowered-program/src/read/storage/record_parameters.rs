@@ -226,21 +226,35 @@ impl Program<'_> {
         let owner = self
             .record_parameter(receiver)
             .map(|binding| binding.account.owner);
-        let enclosing_const_count = owner.map_or(0, |view_owner| {
-            let mut seen = Vec::new();
-            for binding in &self.const_scope {
-                if self.typed.symbols.get(binding.symbol).parent == view_owner
-                    && !seen.contains(&binding.symbol)
-                {
-                    seen.push(binding.symbol);
+        let id = self.read_row(signature.symbol, |program, id| {
+            let mut enclosing_binders = Vec::new();
+            if let Some(view_owner) = owner {
+                for parameter in program.typed.declaration_type_parameters(view_owner) {
+                    let (crate::source_state::data::TypeParameterKind::Const { type_reference }
+                    | crate::source_state::data::TypeParameterKind::Value { type_reference }) =
+                        parameter.kind
+                    else {
+                        continue;
+                    };
+                    if program.record_parameter(parameter.symbol).is_some() {
+                        continue;
+                    }
+                    let value_type = program.value_type(id, type_reference)?;
+                    enclosing_binders.push(crate::read::machine::ValueBinder {
+                        symbol: parameter.symbol,
+                        name: parameter.name.as_str().to_owned(),
+                        value_type,
+                    });
                 }
             }
-            seen.len()
-        });
-        let id = self.read_row(signature.symbol, |program, id| {
             let outer_view = std::mem::replace(&mut program.signature_view_owner, owner);
             let outer = program.clause_supplier.replace(receiver);
-            let lowered = program.declared_requirement_signature(id, signature, arguments);
+            let lowered = program.declared_record_requirement_signature(
+                id,
+                signature,
+                arguments,
+                &enclosing_binders,
+            );
             program.clause_supplier = outer;
             program.signature_view_owner = outer_view;
             let (lowered, names) = lowered?;
@@ -249,7 +263,7 @@ impl Program<'_> {
                 signature: lowered,
                 context: crate::read::machine::MachineContext {
                     names,
-                    value_parameters: enclosing_const_count,
+                    value_parameters: enclosing_binders.len(),
                     value_arguments: arguments.to_vec(),
                     scope: Vec::new(),
                     source_scope: program.source_scope.clone(),

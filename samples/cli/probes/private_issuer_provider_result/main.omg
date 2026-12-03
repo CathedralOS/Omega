@@ -33,13 +33,13 @@ machine exercise(context: @mutable Main) reaches Source invokes Source crashes? 
         Acquisition::Ok { resource } -> received(resource),
         _ -> wrong()
     }
-    machine received(resource: Resource in Open) {
+    machine received(resource: Resource in Open) crashes? Trap {
         let identity: u64 = observe(@resource);
         close(resource);
         transition identity == 73 { true -> done(), false -> wrong() }
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

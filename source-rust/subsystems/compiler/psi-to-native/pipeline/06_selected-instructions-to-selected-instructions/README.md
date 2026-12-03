@@ -11,7 +11,7 @@ The stage returns that representation and optional `SelectedOptimizationReplay`
 evidence separately. Only the native driver and requested verification use the
 evidence. Neither this stage nor allocation links its preceding stage implementation.
 
-Start at [`src/selected_rewrites/selected_optimization.rs`](src/selected_rewrites/selected_optimization.rs).
+Start at [`optimize_selected_instructions.rs`](optimize_selected_instructions.rs).
 The shared [`selected-instructions/analyses`](../../representations/selected-instructions/analyses)
 crate computes liveness, ranges and legality for rewrites and register-pressure
 recovery without stage 07 linking stage 06. Its private staged views are analysis

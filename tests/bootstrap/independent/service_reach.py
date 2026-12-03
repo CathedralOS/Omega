@@ -15,7 +15,7 @@ from independent.byte_input_cases import byte_input_cases
 
 
 def cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
     app_import = b'use {dep}/read.omg;\n'
     core_import = b'use {omega}/language/core/process_authority.omg;\n'
@@ -32,6 +32,15 @@ def cases():
         unit, token = expected
         coordinate = units[unit][1] + rows[unit][1].rindex(token)
         return name, packet, b'\0' + struct.pack('<II', 1, coordinate)
+
+    # An imported parent denotes the exact declaration in the dependency.
+    parent_source = b'public boundary trait Device {}'
+    child_app = app_import + b'boundary trait LocalDevice: |read|::Device {}\n' + (
+        b'machine read()->u8 reaches |read|::Device {42}\n'
+        b'machine main()->u8 reaches LocalDevice {read()}')
+    yield trial('exported-boundary-parent', child_app, helper_source=parent_source)
+    yield trial('private-boundary-parent', app_import + b'boundary trait LocalDevice: |read|::Device {} machine main()->u8 {42}',
+                (0, b'|read|::Device'), helper_source=parent_source.replace(b'public ', b''))
 
     relay = b'machine relay()->u8 {|read|::read_value()}\n'
     main = b'machine main()->u8 reaches |process_authority|::StandardOutput + |process_authority|::StandardOutput {relay()}'
@@ -72,7 +81,7 @@ def cases():
 
 
 def terminal_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
     terminal = (core / 'process_exit.omg').read_bytes()
     bottom = (core / 'never.omg').read_bytes()
@@ -117,17 +126,17 @@ def terminal_cases():
                 (2, 1, b'boundary trait ProcessExit'), service=terminal.replace(b'return_code: i32', b'return_code: u32'))
     yield trial('missing-requirement-reach', import_exit + marker, (2, 1, b'boundary trait ProcessExit'),
                 service=terminal.replace(b'reaches\n        ProcessExit', b'reaches none'))
-    stop = b'machine stop()->|never|::Never crashes Trap {crash Trap;}\n'
-    relay = b'machine relay()->|never|::Never crashes Trap {stop();}\n'
-    dispatch = (b'machine choose(stop_now:bool)->u8 crashes Trap {'
+    stop = b'machine stop()->|never|::Never crashes? Trap {crash Trap;}\n'
+    relay = b'machine relay()->|never|::Never crashes? Trap {stop();}\n'
+    dispatch = (b'machine choose(stop_now:bool)->u8 crashes? Trap {'
                 b'transition stop_now {true -> stopped(), _ -> ordinary()} '
-                b'machine stopped()->u8 crashes Trap {relay();} machine ordinary()->u8{42}}\n')
+                b'machine stopped()->u8 crashes? Trap {relay();} machine ordinary()->u8{42}}\n')
     body = import_never + stop + relay + dispatch
-    yield trial('uninhabited-untaken', body + b'machine main()->u8 crashes Trap {choose(false)}', None)
-    yield trial('uninhabited-taken', body + b'machine main()->u8 crashes Trap {choose(true)}', 'trap')
-    yield trial('uninhabited-value-context', import_never + stop + b'machine main()->u8 crashes Trap {stop()}', 'trap')
-    yield trial('uninhabited-unrelated-name', b'data Void requires false {}\nmachine fail()->Void crashes Trap '
-                b'{crash Trap;} machine main()->u8 crashes Trap {fail();}', 'trap')
+    yield trial('uninhabited-untaken', body + b'machine main()->u8 crashes? Trap {choose(false)}', None)
+    yield trial('uninhabited-taken', body + b'machine main()->u8 crashes? Trap {choose(true)}', 'trap')
+    yield trial('uninhabited-value-context', import_never + stop + b'machine main()->u8 crashes? Trap {stop()}', 'trap')
+    yield trial('uninhabited-unrelated-name', b'data Void requires false {}\nmachine fail()->Void crashes? Trap '
+                b'{crash Trap;} machine main()->u8 crashes? Trap {fail();}', 'trap')
     yield trial('zero-uninhabited', import_never + b'machine main()->u8 {let mutable value:|never|::Never;42}', (1, 0, b'let'))
     yield trial('construct-uninhabited', import_never + b'machine wrong()->|never|::Never {|never|::Never {}} machine main()->u8{42}',
                 (1, 0, b'|never|::Never {}'))
@@ -145,7 +154,7 @@ def terminal_cases():
 
     yield trial('pure-unit-entry', b'machine main(){}', 0, standalone=True)
     yield trial('unit-entry-calls-helper', b'machine helper(){} machine main(){helper();}', 0)
-    yield trial('unit-entry-trap', b'machine main() crashes Trap {crash Trap;}', 'trap')
+    yield trial('unit-entry-trap', b'machine main() crashes? Trap {crash Trap;}', 'trap')
     yield trial('unit-entry-uninstalled', import_exit + b'machine main() reaches |process_exit|::ProcessExit {|process_exit|::ProcessExit::exit_process(16);}',
                 (2, 1, b'boundary trait ProcessExit'))
     yield trial('entry-requires-parameter', b'machine main(value:u8){}', (2, 0, b'machine main'))
@@ -153,7 +162,7 @@ def terminal_cases():
 
 
 def provider_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
     service = (core / 'process_exit.omg').read_bytes()
     bottom = (core / 'never.omg').read_bytes()
@@ -172,6 +181,37 @@ def provider_cases():
             outcome = b'\0' + struct.pack('<II', code, coordinate)
         return name, packet, outcome
 
+    # A selection binds the already-checked declaration. The app still needs
+    # the terminal authority to call it through either the map or its trait.
+    header = provider[:provider.index(b'\n    machine exit_process(')]
+    slot = b'|process_exit|::ProcessExit::exit_process'
+    target = b'|exit_primitive|::ProcessExitPrimitive'
+    binding = slot + b' = ' + target + b';'
+    selected_map = header + b'\n' + binding + b'\n}'
+    yield trial('named-provider', wrapper=selected_map)
+    yield trial('named-provider-caller', app=b'use {stdlib}/process_exit.omg; machine main()->u8 {'
+                b'|process_exit|::NativeProcessExit::exit_process(253);}',
+                wrapper=selected_map, outcome=(2, 4, b'NativeProcessExit satisfies'))
+    yield trial('named-wrong-slot', wrapper=selected_map.replace(b'::exit_process =', b'::other ='),
+                outcome=(1, 4, b'other ='))
+    yield trial('named-wrong-owner', wrapper=selected_map.replace(binding, binding.replace(
+                b'|process_exit|::ProcessExit::', b'|exit_primitive|::ProcessExit::')),
+                outcome=(1, 4, b'|exit_primitive|::ProcessExit::'))
+    yield trial('named-unknown-target', wrapper=selected_map.replace(target, b'absent'),
+                outcome=(1, 4, b'absent'))
+    yield trial('named-lookalike-target', wrapper=b'machine lookalike(x:u8)->u8{x}\n' +
+                selected_map.replace(target, b'lookalike'), outcome=(1, 4, b'lookalike;'))
+    forwarding = provider[provider.index(b'    machine exit_process'):provider.rindex(b'}')]
+    free_forwarder = forwarding.replace(b'machine exit_process', b'machine terminate')
+    yield trial('named-forwarding-target', wrapper=selected_map.replace(target, b'terminate') + free_forwarder,
+                outcome=(2, 3, b'public boundary machine'))
+    yield trial('named-invalid-forwarding', wrapper=selected_map.replace(target, b'terminate') +
+                free_forwarder.replace(b'Primitive(return_code)', b'Primitive(17)'),
+                outcome=(2, 4, b'terminate;'))
+    yield trial('named-duplicate-binding', wrapper=selected_map.replace(binding, binding + binding),
+                outcome=(1, 4, b'NativeProcessExit satisfies'))
+    yield trial('mixed-duplicate-binding', wrapper=provider.replace(b'    machine exit_process',
+                binding + b'\n    machine exit_process'), outcome=(1, 4, b'NativeProcessExit satisfies'))
     yield trial('unselected-provider')
     yield trial('forwarded-name', wrapper=provider.replace(b'return_code', b'status'))
     body = b'{|process_exit|::ProcessExit::exit_process(253);}'
@@ -225,7 +265,7 @@ def provider_cases():
 
 
 def byte_output_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = (ROOT / 'source/library/core/numeric_conversion.omg').read_bytes()
     signature = b'public machine narrow_i32_to_u8_wrapping('
     start = core.index(signature)
@@ -253,8 +293,8 @@ def byte_output_cases():
     yield trial('full-positive-mask', b'machine f(x:i32)->i32{x & 0x7FFF_FFFF} '
                 b'machine main()->u8 {transition f(-1)==2147483647i32 && f(-2147483648)==0 '
                 b'{true -> yes(), _ -> no()} machine yes()->u8{42} machine no()->u8{9}}', 42)
-    yield trial('zero-mask-still-evaluates', b'machine fail()->i32 crashes Trap {crash Trap;} '
-                b'machine main()->u8 crashes Trap {(0i32 & fail()) as u8}', 'trap')
+    yield trial('zero-mask-still-evaluates', b'machine fail()->i32 crashes? Trap {crash Trap;} '
+                b'machine main()->u8 crashes? Trap {(0i32 & fail()) as u8}', 'trap')
     yield trial('unproved-byte-cast', b'machine f(x:i32)->u8{x as u8} machine main()->u8{f(7)}', (2, b'x as'))
     yield trial('nine-bit-mask', b'machine f(x:i32)->u8{(x & 0x1FF) as u8} machine main()->u8{f(7)}', (2, b'(x &'))
     yield trial('noncontiguous-mask', b'machine f(x:i32)->u8{(x & 0xAA) as u8} machine main()->u8{f(7)}', (2, b'&'))
@@ -263,7 +303,7 @@ def byte_output_cases():
     yield trial('hex-carrier', b'machine main()->u8{0x2Au32}', (1, b'0x2A'))
 
 def build_scope_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     packages = [('application', 0), ('library', 0), ('toolchain', 1)]
     product = [(0, b'machine main()->u8{42}'), (1, b'public machine value()->u8{9}')]
     paths = ['main.omg', 'nested/value.omg']
@@ -311,7 +351,7 @@ def build_scope_cases():
 
 
 def rooted_application_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
     service = (core / 'process_exit.omg').read_bytes()
     wrapper = (ROOT / 'source/library/system/process_exit.omg').read_bytes()

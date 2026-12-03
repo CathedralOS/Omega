@@ -188,6 +188,8 @@ wire_enum! {
     RecordFieldValueRow: RecordFieldValue, "RecordFieldValue" {
         1 => Scalar { value: Id, range_obligation: OptionalId },
         2 => Structural(argument: Argument),
+        3 => Uninitialized,
+        4 => PendingScalar { value: Id },
     }
 }
 

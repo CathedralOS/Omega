@@ -5,9 +5,7 @@
 use crate::read::unavailable;
 
 use crate::source_state::{PlanLaidLayout, PlanLaidRealizations, PlanLaidTargetLayout};
-use semantic_vocabulary::{
-    AuthoredFieldStorage, AuthoredRecordStorage, MachineId, StructuralFieldId,
-};
+use semantic_vocabulary::{AuthoredRecordStorage, MachineId, StructuralFieldId};
 use symbols::SymbolHandle;
 use terminal_check_tables::{Checked, Construct};
 use terminal_psi::{
@@ -412,14 +410,8 @@ fn realization(
         .plan_laid_retired_field_identities
         .span(schema.retired_field_identities)
         .ok_or_else(|| malformed(machine, "layout retired identities are unavailable"))?;
-    let offsets = member
-        .geometry
-        .validated_layout
-        .offsets
-        .as_ref()
-        .ok_or_else(|| unavailable(machine, "layout has no complete fixed field placements"))?;
+    let layout = &member.geometry.validated_layout;
     if source.len() != fields.len()
-        || offsets.len() != source.len()
         || plan.field_symbols.len() != source.len()
         || plan.schema_field_symbols.len() != source.len()
     {
@@ -430,9 +422,8 @@ fn realization(
     }
     let mut arguments = Vec::with_capacity(source.len());
     let mut placements = Vec::with_capacity(source.len());
-    for ((source, offset), (record_symbol, schema_symbol)) in source
+    for (source, (record_symbol, schema_symbol)) in source
         .iter()
-        .zip(offsets)
         .zip(plan.field_symbols.iter().zip(&plan.schema_field_symbols))
     {
         if source.schema_field != *schema_symbol {
@@ -471,9 +462,9 @@ fn realization(
         });
         placements.push(TargetLayoutFieldStorage {
             field: record_field,
-            storage: AuthoredFieldStorage::Direct {
-                byte_offset: *offset,
-            },
+            storage: source
+                .record_storage(layout, typed.symbols.name(*schema_symbol))
+                .map_err(|reason| malformed(machine, reason))?,
         });
     }
     placements.sort_unstable_by_key(|placement| placement.field);

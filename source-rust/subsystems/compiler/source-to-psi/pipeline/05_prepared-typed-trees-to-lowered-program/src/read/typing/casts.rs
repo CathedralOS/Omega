@@ -39,6 +39,21 @@ pub(in crate::read) struct DomainCast {
     added: DomainSet,
     tests: Vec<(Expression, DomainInstance)>,
     pub(in crate::read) removed: Vec<(DomainInstance, SourceOrigin)>,
+    slice_element: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SliceElementCarrier {
+    Scalar(ScalarType),
+    Record(semantic_vocabulary::StructuralTypeId),
+}
+
+#[derive(Clone, Copy)]
+struct SliceViewParts {
+    element_carrier: SliceElementCarrier,
+    element_qualification: Qualification,
+    slice_qualification: Qualification,
+    access: Option<terminal_psi::StructuralAccess>,
 }
 
 impl Program<'_> {
@@ -157,6 +172,7 @@ impl Program<'_> {
                     arguments: vec![operand],
                 },
                 None => ExpressionKind::Record {
+                    mutable_omission: None,
                     package_witnesses: Vec::new(),
                     fields: vec![(0, operand)],
                     erased: Vec::new(),
@@ -540,6 +556,7 @@ impl Program<'_> {
             added,
             tests,
             removed,
+            slice_element,
         } = run?;
         let landing =
             if self.reference_referent(id, result)?.is_some() || self.is_borrowed_view(result) {
@@ -565,7 +582,18 @@ impl Program<'_> {
         let actual = operand
             .result
             .ok_or_else(|| unavailable("domain cast of a Unit value"))?;
-        if actual.erased() != input.erased() {
+        let slice_formal_match = slice_element
+            && self
+                .slice_view_parts(id, actual)?
+                .zip(self.slice_view_parts(id, input)?)
+                .is_some_and(|(actual_parts, input_parts)| {
+                    actual_parts.access.is_none()
+                        && input_parts.access == Some(terminal_psi::StructuralAccess::MutableBorrow)
+                        && actual_parts.element_carrier == input_parts.element_carrier
+                        && actual_parts.element_qualification == input_parts.element_qualification
+                        && actual_parts.slice_qualification == input_parts.slice_qualification
+                });
+        if actual.erased() != input.erased() && !slice_formal_match {
             return Err(unavailable(
                 "domain cast does not account for the operand's qualifications",
             ));
@@ -579,6 +607,40 @@ impl Program<'_> {
         }
         let structural_replacement =
             matches!(actual, ValueType::Record(..)) && !removed.is_empty() && !added.is_empty();
+        if slice_element {
+            let mut retained_elem = self
+                .slice_view_parts(id, actual)?
+                .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?
+                .element_qualification;
+            for (domain, origin) in removed.into_iter().rev() {
+                self.domain_removal(id, domain, actual, origin)?;
+                retained_elem.domains = retained_elem
+                    .domains
+                    .without(domain)
+                    .ok_or_else(|| unavailable("domain cast removes an absent membership"))?;
+            }
+            if actual == result && added.is_empty() {
+                return Ok(operand);
+            }
+            let operand = if structural_replacement {
+                let intermediate =
+                    self.slice_view_with_element_qualification(id, result, retained_elem)?;
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Requalify(Box::new(operand)),
+                    result: Some(intermediate),
+                    source,
+                }
+            } else {
+                operand
+            };
+            return Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Requalify(Box::new(operand)),
+                result: Some(result),
+                source,
+            });
+        }
         let mut retained = actual.qualification();
         for (domain, origin) in removed.into_iter().rev() {
             self.domain_removal(id, domain, actual, origin)?;
@@ -625,6 +687,7 @@ impl Program<'_> {
             CastContext::Body(_) => self.value_type(id, site.result_type)?,
             CastContext::Clause => self.qualified_scalar_type(id, site.result_type)?,
         };
+        let slice_element = entry.slice_element;
         let mut after = result;
         let mut removed = Vec::new();
         let mut added = DomainSet::EMPTY;
@@ -633,8 +696,25 @@ impl Program<'_> {
             let named = self.entry_domains(id, &site)?;
             let before = self.entry_input(id, &site, entry, after, named)?;
             self.domain_entry_change(id, before, after, &site, entry, named)?;
-            let input = before.qualification().domains;
-            let output = after.qualification().domains;
+            let (input, output, after_policy) = if slice_element {
+                let before_parts = self
+                    .slice_view_parts(id, before)?
+                    .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?;
+                let after_parts = self
+                    .slice_view_parts(id, after)?
+                    .ok_or_else(|| unavailable("slice element cast of a non-slice value"))?;
+                (
+                    before_parts.element_qualification.domains,
+                    after_parts.element_qualification.domains,
+                    after_parts.element_qualification.policy,
+                )
+            } else {
+                (
+                    before.qualification().domains,
+                    after.qualification().domains,
+                    after.qualification().policy,
+                )
+            };
             match entry.kind {
                 CastEntryKind::Add => {
                     // A clause cannot assume its own assertion to establish a
@@ -644,8 +724,7 @@ impl Program<'_> {
                     if matches!(context, CastContext::Clause)
                         && (output.members().any(|domain| {
                             !input.contains(domain) && !self.is_core_policy_marker(domain)
-                        }) || after.qualification().policy
-                            == Some(crate::body::Policy::Trapping))
+                        }) || after_policy == Some(crate::body::Policy::Trapping))
                     {
                         return Err(refuse_at(
                             id,
@@ -672,6 +751,7 @@ impl Program<'_> {
                     added,
                     tests,
                     removed,
+                    slice_element,
                 });
             }
             // Typing allocates nested operands before their consumers.
@@ -748,6 +828,124 @@ impl Program<'_> {
         Ok(named)
     }
 
+    fn slice_view_parts(&self, id: MachineId, value: ValueType) -> Checked<Option<SliceViewParts>> {
+        let ValueType::Record(record, slice_qualification, _) = value else {
+            return Ok(None);
+        };
+        match self.data_type(id, record)?.shape {
+            crate::StorageShape::ElementView {
+                element,
+                qualification,
+                access,
+            } => {
+                let (element_carrier, element_qualification) =
+                    match self.data_type(id, element)?.shape {
+                        crate::StorageShape::PrimitiveScalar {
+                            scalar_type,
+                            qualification: stored,
+                        } => (
+                            SliceElementCarrier::Scalar(scalar_type),
+                            if stored.is_none() {
+                                qualification
+                            } else {
+                                stored
+                            },
+                        ),
+                        _ => (SliceElementCarrier::Record(element), qualification),
+                    };
+                Ok(Some(SliceViewParts {
+                    element_carrier,
+                    element_qualification,
+                    slice_qualification,
+                    access,
+                }))
+            }
+            crate::StorageShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { access },
+            ) => {
+                let byte = ScalarType::Integer(
+                    semantic_vocabulary::IntegerType::new(
+                        semantic_vocabulary::IntegerSign::Unsigned,
+                        8,
+                    )
+                    .expect("u8 is valid"),
+                );
+                Ok(Some(SliceViewParts {
+                    element_carrier: SliceElementCarrier::Scalar(byte),
+                    element_qualification: Qualification::NONE,
+                    slice_qualification,
+                    access,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn slice_view_with_element_qualification(
+        &mut self,
+        id: MachineId,
+        base: ValueType,
+        element_qualification: Qualification,
+    ) -> Checked<ValueType> {
+        let ValueType::Record(record, slice_qualification, regions) = base else {
+            return Err(refuse_at(
+                id,
+                Unserved::Typing("slice element cast on a non-slice type"),
+            ));
+        };
+        let Some(parts) = self.slice_view_parts(id, base)? else {
+            return Err(refuse_at(
+                id,
+                Unserved::Typing("slice element cast on a non-slice type"),
+            ));
+        };
+        if parts.element_qualification == element_qualification {
+            return Ok(base);
+        }
+        let (element_storage, stored_qualification) = match parts.element_carrier {
+            SliceElementCarrier::Scalar(scalar) if element_qualification.policy.is_none() => (
+                self.plain_scalar_storage(id, scalar)?,
+                element_qualification,
+            ),
+            SliceElementCarrier::Scalar(scalar) => {
+                let plain_ref = self.plain_scalar_reference(id, scalar)?;
+                (
+                    self.storage_type(
+                        id,
+                        plain_ref,
+                        ValueType::Scalar(scalar, element_qualification),
+                    )?,
+                    Qualification::NONE,
+                )
+            }
+            SliceElementCarrier::Record(element) => (element, element_qualification),
+        };
+        if let Some(&(_, _, _, existing)) =
+            self.element_view_records
+                .iter()
+                .find(|&&(known_el, known_q, known_acc, _)| {
+                    known_el == element_storage
+                        && known_q == stored_qualification
+                        && known_acc == parts.access
+                })
+        {
+            return Ok(ValueType::Record(existing, slice_qualification, regions));
+        }
+        let base_record = self.data_type(id, record)?.clone();
+        let base_source = self.record_source(id, record)?.clone();
+        let shape = crate::StorageShape::ElementView {
+            element: element_storage,
+            qualification: stored_qualification,
+            access: parts.access,
+        };
+        let new_record = crate::body::RecordType {
+            shape,
+            ..base_record
+        };
+        let new_id = self.push_record_row(new_record, base_source);
+        Ok(ValueType::Record(new_id, slice_qualification, regions))
+    }
+
     /// Recover the input of this signed entry from its retained output.
     fn entry_input(
         &mut self,
@@ -764,6 +962,40 @@ impl Program<'_> {
                 Unserved::Typing("domain cast result does not account for its input domains"),
             )
         };
+        if entry.slice_element {
+            let after_parts = self.slice_view_parts(id, result)?.ok_or_else(unavailable)?;
+            if entry.kind == CastEntryKind::Add {
+                let written = self.cast_coordinate_type(id, cast.target_type)?;
+                let before_parts = self
+                    .slice_view_parts(id, written)?
+                    .ok_or_else(unavailable)?;
+                if before_parts.element_carrier != after_parts.element_carrier
+                    || before_parts.access != after_parts.access
+                    || before_parts.slice_qualification != after_parts.slice_qualification
+                {
+                    return Err(unavailable());
+                }
+                return Ok(match (written, result) {
+                    (ValueType::Record(row, qual, _), ValueType::Record(_, _, regions)) => {
+                        ValueType::Record(row, qual, regions)
+                    }
+                    _ => return Err(unavailable()),
+                });
+            }
+            let mut before = after_parts.element_qualification;
+            if let Some(policy) = Policy::of_domain(cast.domain) {
+                before.policy = match (entry.kind, before.policy) {
+                    (CastEntryKind::Remove, None) => Some(policy),
+                    (CastEntryKind::Keep, Some(after)) if after == policy => Some(after),
+                    _ => return Err(unavailable()),
+                };
+            } else if entry.kind == CastEntryKind::Remove {
+                for domain in named.members() {
+                    before.domains = before.domains.with(domain).ok_or_else(unavailable)?;
+                }
+            }
+            return self.slice_view_with_element_qualification(id, result, before);
+        }
         if entry.kind == CastEntryKind::Add {
             let written = self.cast_coordinate_type(id, cast.target_type)?;
             if written.erased().qualified(Qualification::NONE)
@@ -862,12 +1094,31 @@ impl Program<'_> {
     ) -> Checked<()> {
         use language_core::cast_form::CastEntryKind;
         let mistyped = |what| refuse_at(id, Unserved::Typing(what));
-        if operand.qualified(Qualification::NONE) != result.qualified(Qualification::NONE)
-            || operand.qualified(Qualification::NONE).is_none()
-        {
-            return Err(mistyped("domain cast entry that changes the carrier"));
-        }
-        let (before, after) = (operand.qualification(), result.qualification());
+        let (before, after) = if entry.slice_element {
+            let operand_parts = self
+                .slice_view_parts(id, operand)?
+                .ok_or_else(|| mistyped("slice element cast entry on a non-slice type"))?;
+            let result_parts = self
+                .slice_view_parts(id, result)?
+                .ok_or_else(|| mistyped("slice element cast entry to a non-slice type"))?;
+            if operand_parts.element_carrier != result_parts.element_carrier
+                || operand_parts.access != result_parts.access
+                || operand_parts.slice_qualification != result_parts.slice_qualification
+            {
+                return Err(mistyped("domain cast entry that changes the carrier"));
+            }
+            (
+                operand_parts.element_qualification,
+                result_parts.element_qualification,
+            )
+        } else {
+            if operand.qualified(Qualification::NONE) != result.qualified(Qualification::NONE)
+                || operand.qualified(Qualification::NONE).is_none()
+            {
+                return Err(mistyped("domain cast entry that changes the carrier"));
+            }
+            (operand.qualification(), result.qualification())
+        };
         if entry.kind == CastEntryKind::Keep {
             if before != after {
                 return Err(mistyped("kept domain that changes the type"));
@@ -966,7 +1217,7 @@ impl Program<'_> {
                     access: Some(
                         terminal_psi::StructuralAccess::MutableBorrow
                             | terminal_psi::StructuralAccess::WriteOnlyBorrow
-                    ),
+                    ) | None,
                     ..
                 }
             )
@@ -974,6 +1225,86 @@ impl Program<'_> {
             self.issue(id, domain, source)?;
         }
         Ok(())
+    }
+
+    pub(in crate::read) fn is_issuance_route(
+        &self,
+        id: MachineId,
+        routes: &[source_declarations::DomainEstablishmentRoute],
+    ) -> Checked<bool> {
+        use source_declarations::DomainEstablishmentRoute;
+        let machine = *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
+        // authority.md, "Requirement and exact-machine routes":
+        //
+        // | Trait requirement | An exact invocation through that
+        //   requirement and a valid selected conformance. This
+        //   includes a call by name to a machine that declares that
+        //   edge ... |
+        // | Plain machine declaration | That exact machine's direct
+        //   invocation. |
+        //
+        // A machine that declares the edge (`machine issue(..)
+        // satisfies Issues::issue`, or an inline member of a
+        // `satisfies` block) "has no separately callable direct
+        // entry" (conformances.md, "A conformer's name is its routed
+        // entry"), so every invocation of its body is through the
+        // requirement and the cast in it is authorized. A plain
+        // machine bound by a selection row or binding expression
+        // declares no edge and gets none: "its body was checked
+        // without that authority, and a machine that relies on it
+        // rejects at its own declaration".
+        let template = self
+            .typed
+            .executable_application_template(machine)
+            .ok()
+            .flatten()
+            .unwrap_or(machine);
+        let edges = match self.typed.machine_by_symbol(template) {
+            Some(declared) => self.typed.machine_trait_conformances(declared),
+            None => arena::RootRows::from_slice(&[]),
+        };
+        Ok(routes.iter().any(|route| match route {
+            DomainEstablishmentRoute::ExactMachine { machine: origin } => {
+                *origin == machine || *origin == template
+            }
+            DomainEstablishmentRoute::CheckedRequirement {
+                trait_definition,
+                requirement,
+            } => {
+                edges.iter().any(|edge| {
+                    edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
+                }) || self
+                    .typed
+                    .owned_conformance_realization(template)
+                    .is_some_and(|(_, row)| {
+                        row.declaring_trait == *trait_definition && row.requirement == *requirement
+                    })
+            }
+            DomainEstablishmentRoute::BoundaryRequirement {
+                boundary_trait: trait_definition,
+                requirement,
+            } => {
+                edges.iter().any(|edge| {
+                    edge.symbol == *trait_definition && edge.requirement_symbol == *requirement
+                }) || self.supplied.iter().any(|row| {
+                    row.machine == id
+                        && self
+                            .typed
+                            .closed_requirement_application(row.requirement)
+                            .map_or(row.requirement, |closed| closed.template)
+                            == *requirement
+                }) || self.witness_boundary_requirement.is_some_and(
+                    |(witness_machine, witness_req)| {
+                        witness_machine == id
+                            && self
+                                .typed
+                                .closed_requirement_application(witness_req)
+                                .map_or(witness_req, |closed| closed.template)
+                                == *requirement
+                    },
+                )
+            }
+        }))
     }
 
     /// Fresh values and mutable borrow restoration need the author's permission
@@ -992,82 +1323,7 @@ impl Program<'_> {
         match definition.issuance() {
             DomainIssuance::Unrestricted => {}
             DomainIssuance::Only(routes) => {
-                let machine =
-                    *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
-                // authority.md, "Requirement and exact-machine routes":
-                //
-                // | Trait requirement | An exact invocation through that
-                //   requirement and a valid selected conformance. This
-                //   includes a call by name to a machine that declares that
-                //   edge ... |
-                // | Plain machine declaration | That exact machine's direct
-                //   invocation. |
-                //
-                // A machine that declares the edge (`machine issue(..)
-                // satisfies Issues::issue`, or an inline member of a
-                // `satisfies` block) "has no separately callable direct
-                // entry" (conformances.md, "A conformer's name is its routed
-                // entry"), so every invocation of its body is through the
-                // requirement and the cast in it is authorized. A plain
-                // machine bound by a selection row or binding expression
-                // declares no edge and gets none: "its body was checked
-                // without that authority, and a machine that relies on it
-                // rejects at its own declaration".
-                let template = self
-                    .typed
-                    .executable_application_template(machine)
-                    .ok()
-                    .flatten()
-                    .unwrap_or(machine);
-                let edges = match self.typed.machine_by_symbol(template) {
-                    Some(declared) => self.typed.machine_trait_conformances(declared),
-                    None => arena::RootRows::from_slice(&[]),
-                };
-                let routed = routes.iter().any(|route| match route {
-                    DomainEstablishmentRoute::ExactMachine { machine: origin } => {
-                        *origin == machine || *origin == template
-                    }
-                    DomainEstablishmentRoute::CheckedRequirement {
-                        trait_definition,
-                        requirement,
-                    } => {
-                        edges.iter().any(|edge| {
-                            edge.symbol == *trait_definition
-                                && edge.requirement_symbol == *requirement
-                        }) || self
-                            .typed
-                            .owned_conformance_realization(template)
-                            .is_some_and(|(_, row)| {
-                                row.declaring_trait == *trait_definition
-                                    && row.requirement == *requirement
-                            })
-                    }
-                    DomainEstablishmentRoute::BoundaryRequirement {
-                        boundary_trait: trait_definition,
-                        requirement,
-                    } => {
-                        edges.iter().any(|edge| {
-                            edge.symbol == *trait_definition
-                                && edge.requirement_symbol == *requirement
-                        }) || self.supplied.iter().any(|row| {
-                            row.machine == id
-                                && self
-                                    .typed
-                                    .closed_requirement_application(row.requirement)
-                                    .map_or(row.requirement, |closed| closed.template)
-                                    == *requirement
-                        }) || self.witness_boundary_requirement.is_some_and(
-                            |(witness_machine, witness_req)| {
-                                witness_machine == id
-                                    && self
-                                        .typed
-                                        .closed_requirement_application(witness_req)
-                                        .map_or(witness_req, |closed| closed.template)
-                                        == *requirement
-                            },
-                        )
-                    }
-                });
+                let routed = self.is_issuance_route(id, routes)?;
                 // "Naming a machine is neither trait sealing nor an implicit
                 // grant to other machines in its package." So when no route
                 // is a boundary requirement and none admits this machine,

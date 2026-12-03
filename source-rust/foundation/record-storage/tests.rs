@@ -1,0 +1,402 @@
+use crate::{Record, RecordLimits, decode, encode};
+use std::sync::Arc;
+
+#[test]
+fn an_external_value_is_supplied_by_the_reader_and_never_copied() {
+    #[derive(Debug, PartialEq, Eq, Record)]
+    struct Holder {
+        ambient: Arc<String>,
+        again: Arc<String>,
+        own: u64,
+    }
+    let limits = RecordLimits::default();
+    let ambient = Arc::new("first compile".to_owned());
+    let holder = Holder {
+        ambient: Arc::clone(&ambient),
+        again: Arc::clone(&ambient),
+        own: 7,
+    };
+    let bytes = crate::encode_beside(&holder, &ambient, limits).unwrap();
+    let other = Arc::new("second compile".to_owned());
+    let other_bytes = crate::encode_beside(
+        &Holder {
+            ambient: Arc::clone(&other),
+            again: Arc::clone(&other),
+            own: 7,
+        },
+        &other,
+        limits,
+    )
+    .unwrap();
+    assert_eq!(bytes, other_bytes);
+    let restored: Holder = crate::decode_beside(&bytes, Arc::clone(&other), limits).unwrap();
+    assert!(Arc::ptr_eq(&restored.ambient, &other) && Arc::ptr_eq(&restored.again, &other));
+
+    let stray = Holder {
+        ambient: Arc::clone(&ambient),
+        again: Arc::new("first compile".to_owned()),
+        own: 7,
+    };
+    assert!(crate::encode_beside(&stray, &ambient, limits).is_err());
+}
+
+#[test]
+fn equal_hashed_collections_write_equal_bytes() {
+    let ascending: std::collections::HashMap<u64, String> =
+        (0..64).map(|key| (key, key.to_string())).collect();
+    let descending: std::collections::HashMap<u64, String> =
+        (0..64).rev().map(|key| (key, key.to_string())).collect();
+    let limits = RecordLimits::default();
+    let bytes = encode(&ascending, limits).unwrap();
+    assert_eq!(bytes, encode(&descending, limits).unwrap());
+    let restored: std::collections::HashMap<u64, String> = decode(&bytes, limits).unwrap();
+    assert_eq!(restored, ascending);
+
+    let left: std::collections::HashSet<String> = (0..64).map(|value| value.to_string()).collect();
+    let right: std::collections::HashSet<String> =
+        (0..64).rev().map(|value| value.to_string()).collect();
+    assert_eq!(
+        encode(&left, limits).unwrap(),
+        encode(&right, limits).unwrap()
+    );
+}
+
+#[derive(Debug, PartialEq, Eq, Record)]
+enum Payload {
+    Empty,
+    Count(u64),
+    Named { name: Arc<str>, data: Vec<u16> },
+}
+
+#[derive(Debug, Record)]
+struct Shared {
+    first: Arc<Payload>,
+    second: Arc<Payload>,
+    #[record(skip)]
+    derived: Vec<usize>,
+}
+
+#[test]
+fn shares_one_graph_object_and_rebuilds_derived_state() {
+    let value = Arc::new(Payload::Named {
+        name: Arc::from("declaration"),
+        data: vec![1, 2, 65535],
+    });
+    let original = Shared {
+        first: Arc::clone(&value),
+        second: value,
+        derived: vec![3, 9],
+    };
+    let bytes = encode(&original, RecordLimits::default()).unwrap();
+    let restored: Shared = decode(&bytes, RecordLimits::default()).unwrap();
+    assert_eq!(restored.first, original.first);
+    assert!(Arc::ptr_eq(&restored.first, &restored.second));
+    assert!(restored.derived.is_empty());
+}
+
+#[test]
+fn rejects_every_truncation_trailing_data_and_foreign_variants() {
+    let value = Payload::Named {
+        name: Arc::from("source"),
+        data: vec![4, 7],
+    };
+    let bytes = encode(&value, RecordLimits::default()).unwrap();
+    for length in 0..bytes.len() {
+        assert!(decode::<Payload>(&bytes[..length], RecordLimits::default()).is_err());
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(decode::<Payload>(&trailing, RecordLimits::default()).is_err());
+    let mut foreign = bytes;
+    foreign[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(decode::<Payload>(&foreign, RecordLimits::default()).is_err());
+}
+
+#[test]
+fn rejects_allocation_abuse_and_unpublished_shared_references() {
+    let bytes = u64::MAX.to_le_bytes();
+    assert!(decode::<Vec<u64>>(&bytes, RecordLimits::default()).is_err());
+    let mut reference = 1u64.to_le_bytes().to_vec();
+    reference.push(0);
+    assert!(decode::<Arc<u64>>(&reference, RecordLimits::default()).is_err());
+    let mut definition = 2u64.to_le_bytes().to_vec();
+    definition.push(1);
+    definition.extend_from_slice(&4u64.to_le_bytes());
+    assert!(decode::<Arc<u64>>(&definition, RecordLimits::default()).is_err());
+}
+
+#[test]
+fn shared_allocation_budgets_include_alignment_and_zero_sized_values() {
+    #[derive(Debug, PartialEq, Eq, Record)]
+    struct Empty;
+    #[repr(align(4096))]
+    #[derive(Debug, PartialEq, Eq, Record)]
+    struct Aligned(u8);
+    #[repr(align(4096))]
+    #[derive(Debug, Clone, PartialEq, Eq, Record)]
+    struct AlignedEmpty;
+
+    fn check<Value: Record + std::fmt::Debug + PartialEq + 'static>(value: Value) {
+        check_arc(Arc::new(value), std::alloc::Layout::new::<Value>(), 0);
+    }
+    fn check_arc<Value: std::fmt::Debug + PartialEq + ?Sized + 'static>(
+        value: Arc<Value>,
+        layout: std::alloc::Layout,
+        value_allocation: usize,
+    ) where
+        Arc<Value>: Record,
+    {
+        let bytes = encode(&value, RecordLimits::default()).unwrap();
+        let allocation = std::mem::size_of::<Option<Box<dyn std::any::Any>>>()
+            + crate::shared_allocation_bytes(layout).unwrap()
+            + std::mem::size_of::<Arc<Value>>()
+            + value_allocation;
+        let limits = RecordLimits {
+            allocation,
+            ..RecordLimits::default()
+        };
+        assert_eq!(*decode::<Arc<Value>>(&bytes, limits).unwrap(), *value);
+        assert!(
+            decode::<Arc<Value>>(
+                &bytes,
+                RecordLimits {
+                    allocation: allocation - 1,
+                    ..limits
+                }
+            )
+            .is_err()
+        );
+    }
+    check(7u32);
+    check(Empty);
+    check(Aligned(7));
+    check(AlignedEmpty);
+    check_arc(
+        Arc::<str>::from("abc"),
+        std::alloc::Layout::array::<u8>(3).unwrap(),
+        3,
+    );
+    check_arc(
+        Arc::<[u16]>::from([1, 2]),
+        std::alloc::Layout::array::<u16>(2).unwrap(),
+        4,
+    );
+    check_arc(
+        Arc::<[AlignedEmpty]>::from(vec![AlignedEmpty; 3]),
+        std::alloc::Layout::array::<AlignedEmpty>(3).unwrap(),
+        0,
+    );
+}
+
+#[test]
+fn insufficient_shared_layout_budget_refuses_before_reading_the_value() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    #[repr(align(4096))]
+    struct AlignedEmpty;
+    impl Record for AlignedEmpty {
+        fn write(&self, _: &mut crate::RecordWriter) -> Result<(), crate::RecordError> {
+            Ok(())
+        }
+        fn read<Context>(
+            _: &mut crate::RecordReader<'_, Context>,
+        ) -> Result<Self, crate::RecordError> {
+            READS.fetch_add(1, Ordering::Relaxed);
+            Ok(Self)
+        }
+    }
+    let value = Arc::new(AlignedEmpty);
+    let bytes = encode(&value, RecordLimits::default()).unwrap();
+    let allocation = std::mem::size_of::<Option<Box<dyn std::any::Any>>>()
+        + crate::shared_allocation_bytes(std::alloc::Layout::new::<AlignedEmpty>()).unwrap()
+        - 1;
+    assert!(
+        decode::<Arc<AlignedEmpty>>(
+            &bytes,
+            RecordLimits {
+                allocation,
+                ..RecordLimits::default()
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(READS.load(Ordering::Relaxed), 0);
+}
+
+#[derive(Debug, Record)]
+struct Link(Option<Box<Link>>);
+
+#[test]
+fn bounds_both_encoding_and_decoding_depth() {
+    let value = Link(Some(Box::new(Link(Some(Box::new(Link(None)))))));
+    let limits = RecordLimits {
+        depth: 3,
+        ..RecordLimits::default()
+    };
+    assert!(encode(&value, limits).is_err());
+    let bytes = encode(&value, RecordLimits::default()).unwrap();
+    assert!(decode::<Link>(&bytes, limits).is_err());
+}
+
+#[test]
+fn fixed_width_sequences_keep_little_endian_bits_and_shared_array_identity() {
+    let values = [0_u32, 1, u32::MAX, 0x10203040];
+    let mut bytes = 4_u64.to_le_bytes().to_vec();
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    assert_eq!(
+        decode::<Vec<u32>>(&bytes, RecordLimits::default()).unwrap(),
+        values
+    );
+    assert_eq!(
+        decode::<[u32; 4]>(&bytes, RecordLimits::default()).unwrap(),
+        values
+    );
+    assert_eq!(encode(&values, RecordLimits::default()).unwrap(), bytes);
+    let shared = Arc::new([0_u8, 7, 128, 255]);
+    let original = (shared.clone(), shared);
+    let restored: (Arc<[u8; 4]>, Arc<[u8; 4]>) = decode(
+        &encode(&original, RecordLimits::default()).unwrap(),
+        RecordLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(*restored.0, [0, 7, 128, 255]);
+    assert!(Arc::ptr_eq(&restored.0, &restored.1));
+    let bits = [
+        0x7ff8000000000001_u64,
+        0x8000000000000000,
+        0xfff0000000000000,
+    ];
+    let floats = bits.map(f64::from_bits);
+    let restored: [f64; 3] = decode(
+        &encode(&floats, RecordLimits::default()).unwrap(),
+        RecordLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(restored.map(f64::to_bits), bits);
+    let signed = [i16::MIN, -1, 0, i16::MAX];
+    assert_eq!(
+        decode::<[i16; 4]>(
+            &encode(&signed, RecordLimits::default()).unwrap(),
+            RecordLimits::default()
+        )
+        .unwrap(),
+        signed
+    );
+}
+
+#[test]
+fn fixed_width_sequences_keep_size_budget_and_value_refusals() {
+    let bytes = encode(&[1_u32, 2, 3], RecordLimits::default()).unwrap();
+    for length in 0..bytes.len() {
+        assert!(decode::<[u32; 3]>(&bytes[..length], RecordLimits::default()).is_err());
+        assert!(decode::<Vec<u32>>(&bytes[..length], RecordLimits::default()).is_err());
+    }
+    assert!(decode::<[u32; 2]>(&bytes, RecordLimits::default()).is_err());
+    for limits in [
+        RecordLimits {
+            allocation: 11,
+            ..RecordLimits::default()
+        },
+        RecordLimits {
+            elements: 2,
+            ..RecordLimits::default()
+        },
+    ] {
+        assert!(decode::<[u32; 3]>(&bytes, limits).is_err());
+        assert!(decode::<Vec<u32>>(&bytes, limits).is_err());
+    }
+    let mut invalid_bool = 2_u64.to_le_bytes().to_vec();
+    invalid_bool.extend_from_slice(&[0, 2]);
+    assert!(decode::<Vec<bool>>(&invalid_bool, RecordLimits::default()).is_err());
+    assert!(decode::<[bool; 2]>(&invalid_bool, RecordLimits::default()).is_err());
+    assert_eq!(
+        decode::<[u32; 0]>(&0_u64.to_le_bytes(), RecordLimits::default()).unwrap(),
+        []
+    );
+}
+
+#[test]
+fn generation_domains_preserve_semantic_handles_and_separate_equal_old_tags() {
+    struct Text;
+    struct OtherText;
+    struct Semantic;
+    let mut input = crate::RecordReader::<()>::new(&[], RecordLimits::default()).unwrap();
+    input.remap_generations::<Text>();
+    assert_eq!(input.generation::<Semantic>(3).unwrap(), 3);
+    assert!(input.generation::<Text>(3).is_err());
+    assert_eq!(
+        input
+            .define_generation::<Text, _>(3, &"source", || Ok(11))
+            .unwrap(),
+        11
+    );
+    assert_eq!(
+        input
+            .define_generation::<OtherText, _>(3, &"other", || Ok(22))
+            .unwrap(),
+        22
+    );
+    input.remap_generations::<Text>();
+    assert_eq!(
+        input
+            .define_generation::<Text, _>(3, &"source", || panic!(
+                "must reuse the existing correspondence"
+            ))
+            .unwrap(),
+        11
+    );
+    assert!(
+        input
+            .define_generation::<Text, _>(3, &"changed", || Ok(33))
+            .is_err()
+    );
+    assert!(
+        input
+            .define_generation::<Text, _>(3, &17_u32, || Ok(33))
+            .is_err()
+    );
+    assert_eq!(input.generation::<Text>(3).unwrap(), 11);
+    assert_eq!(input.generation::<OtherText>(3).unwrap(), 22);
+    assert_eq!(input.generation::<Semantic>(3).unwrap(), 3);
+}
+
+#[test]
+fn failed_generation_publication_does_not_register_or_publish_a_domain() {
+    struct Text;
+    for limits in [
+        RecordLimits {
+            allocation: 0,
+            ..RecordLimits::default()
+        },
+        RecordLimits {
+            elements: 0,
+            ..RecordLimits::default()
+        },
+    ] {
+        let mut input = crate::RecordReader::<()>::new(&[], limits).unwrap();
+        assert!(
+            input
+                .define_generation::<Text, _>(3, &"source", || panic!(
+                    "budget must refuse before allocating a generation"
+                ))
+                .is_err()
+        );
+        assert_eq!(input.generation::<Text>(3).unwrap(), 3);
+    }
+    let mut input = crate::RecordReader::<()>::new(&[], RecordLimits::default()).unwrap();
+    assert!(
+        input
+            .define_generation::<Text, _>(3, &"source", || Err("generation exhausted"))
+            .is_err()
+    );
+    assert_eq!(input.generation::<Text>(3).unwrap(), 3);
+    input.remap_generations::<Text>();
+    assert!(
+        input
+            .define_generation::<Text, _>(3, &"source", || Err("generation exhausted"))
+            .is_err()
+    );
+    assert!(input.generation::<Text>(3).is_err());
+}

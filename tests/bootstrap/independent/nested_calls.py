@@ -5,20 +5,45 @@ The constructor consumes a closed-source-set packet and returns an Epsilon
 observation. Successful tapes run on the audited Alpha seed. No host compiler
 supplies Omega meaning in this test.
 """
-import argparse
-from pathlib import Path
-import runpy
-import struct
-import subprocess
-import sys
+from compiler_cases import run_cases
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tests/bootstrap"))
-from compiled import execute, stamp
 
-encode = runpy.run_path(str(ROOT / "source/application/construction/construct.py"))["encode"]
+# The CLI selects its command with nested matches whose subjects call predicates.
+def command_selection(first, second, third):
+    return f"""machine same(a:u8, b:u8)->bool {{a == b}}
+        machine main()->u8 {{
+            let command:u8 = match same({first}, 1) || same({first}, 2) {{
+                true -> 41,
+                _ -> match same({second}, 3) {{
+                    true -> 42,
+                    _ -> match same({third}, 4) {{ true -> 43, _ -> 44, }},
+                }},
+            }};
+            command
+        }}"""
+
 
 CASES = (
+    ("first-match-arm", command_selection(2, 3, 4), 41),
+    ("nested-match-arm", command_selection(0, 3, 4), 42),
+    ("deep-match-arm", command_selection(0, 0, 4), 43),
+    ("nested-match-fallback", command_selection(0, 0, 0), 44),
+    ("nested-match-subject", """machine yes()->bool{true}
+        machine main()->u8{
+            match match yes() {true -> false, _ -> true} {
+                true -> 40, _ -> 42
+            }
+        }""", 42),
+    ("match-in-boolean-operand", """machine yes()->bool{true}
+        machine main()->u8{
+            let result:bool = false && (match yes() {true -> true, _ -> false});
+            match result {true -> 40, _ -> 42}
+        }""", 42),
+    ("match-as-call-argument", """machine pick(a:u8, b:u8)->u8{b}
+        machine main()->u8{pick(7, match true {true -> 42, _ -> 40})}""", 42),
+    ("match-as-transition-subject", """machine main()->u8 {
+        transition match false {true -> true, _ -> false} {true -> 40, _ -> 42}
+    }""", 42),
     ("constant", """machine main() -> u8 { helper() machine helper() -> u8 { 42 } }""", 42),
     ("explicit-argument", """machine main() -> u8 {
         let value: u8 = 41;
@@ -38,8 +63,8 @@ CASES = (
         machine outer() -> u8 { inner() machine inner() -> u8 { 42 } }
     }""", 42),
     ("helper-in-later-unit", (
-        "machine main() -> u8 { later() }",
-        "machine later() -> u8 { helper(42) machine helper(value: u8) -> u8 { value } }",
+        "use part1.omg; machine main() -> u8 { |part1|::later() }",
+        "public machine later() -> u8 { helper(42) machine helper(value: u8) -> u8 { value } }",
     ), 42),
     ("nested-predicate-effect", """data Counter { changed: bool; }
         machine main() -> u8 {
@@ -95,6 +120,9 @@ CASES = (
 )
 
 REFUSALS = (
+    ("wrong-nested-match-arm", command_selection(2, 3, 4).replace("_ -> 44,", "_ -> true,")),
+    ("too-many-nested-matches", "machine main()->u8{" + "match true {true -> 1,_ -> " * 129
+        + "42" + "}" * 129 + "}"),
     ("argument-type", "machine main() -> u8 { helper(true) machine helper(value: u8) -> u8 { value } }"),
     ("argument-count", "machine main() -> u8 { helper() machine helper(value: u8) -> u8 { value } }"),
     ("scalar-shadow", "machine main() -> u8 { let helper: u8 = 42; helper() machine helper() -> u8 { 41 } }"),
@@ -131,11 +159,13 @@ REFUSALS = (
         }
         machine main() -> u8 { 0 }
     """),
-    ("forbidden-trap", "machine main() -> u8 crashes none { helper() machine helper() -> u8 crashes Trap { crash Trap; } }"),
+    ("forbidden-trap", "machine main() -> u8 { helper() machine helper() -> u8 crashes? Trap { crash Trap; } }"),
 )
 
 
 REFUSAL_CODES = {
+    "wrong-nested-match-arm": 1,
+    "too-many-nested-matches": 3,
     "argument-type": 1,
     "argument-count": 1,
     "scalar-shadow": 1,
@@ -153,39 +183,5 @@ REFUSAL_CODES = {
 }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("constructor", type=Path)
-    parser.add_argument("output", type=Path, help="new directory for exact packets, observations and tapes")
-    parser.add_argument("--seconds", type=int, help="optional limit per invocation")
-    args = parser.parse_args()
-    directory = args.output.resolve()
-    directory.mkdir(parents=True, exist_ok=False)
-    producer = args.constructor.resolve(strict=True)
-    for name, text, expected in (*CASES, *((name, source, None) for name, source in REFUSALS)):
-        texts = text if isinstance(text, tuple) else (text,)
-        units = [(0, part.encode("ascii")) for part in texts]
-        paths = ["main.omg", *(f"part{index}.omg" for index in range(1, len(units)))]
-        packet = encode([("app", 0)], [], units, 0, b"main", paths=paths)[0]
-        (directory / (name + ".bin")).write_bytes(packet)
-        result = subprocess.run([producer], input=packet, capture_output=True, timeout=args.seconds)
-        observation = result.stdout
-        (directory / (name + ".eeout")).write_bytes(observation)
-        assert result.returncode == 0 and result.stderr == b"", (name, result.returncode, result.stderr)
-        assert len(observation) >= 5 and observation[0] == 0, (name, observation[:40])
-        status = struct.unpack_from("<i", observation, 1)[0]
-        if expected is None:
-            assert status == REFUSAL_CODES[name] and len(observation) == 9, (name, observation[:40])
-        else:
-            assert status == 0 and len(observation) > 5, (name, observation[:40])
-            tape = directory / (name + ".tape")
-            tape.write_bytes(observation[5:])
-            image = directory / name
-            stamp(tape, image)
-            assert execute(image, timeout=args.seconds) == (expected, b""), name
-        print(f"{name}: passed", flush=True)
-    print(f"nested calls: {len(CASES)} executed products and {len(REFUSALS)} refusals")
-
-
 if __name__ == "__main__":
-    main()
+    run_cases(__doc__, CASES, ((name, source, REFUSAL_CODES[name]) for name, source in REFUSALS))

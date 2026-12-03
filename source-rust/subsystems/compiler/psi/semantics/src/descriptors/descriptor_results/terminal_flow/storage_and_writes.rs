@@ -122,21 +122,28 @@ impl FlowAdapter<'_> {
     ) -> Option<()> {
         if self.scalar_premises {
             let expressions = self.scalar_expressions();
+            let value_types = self.scalar_value_types();
             if let Some(postconditions) = super::super::scalar_contracts::terminal_postconditions(
                 self.module,
                 self.machine,
                 operation,
                 expressions,
+                value_types,
+                self.machine_slots,
                 self.generic_calls.nominal,
             ) {
-                self.graph
-                    .payload_scalar_postconditions
-                    .insert(position, postconditions.scalar);
-                self.graph
-                    .scalar_payload_writes
-                    .entry(position)
-                    .or_default()
-                    .extend(postconditions.stored);
+                if !postconditions.scalar.is_empty() {
+                    self.graph
+                        .payload_scalar_postconditions
+                        .insert(position, postconditions.scalar);
+                }
+                if !postconditions.stored.is_empty() {
+                    self.graph
+                        .scalar_payload_writes
+                        .entry(position)
+                        .or_default()
+                        .extend(postconditions.stored);
+                }
             }
         }
         if let Some(result) = operation.result.scalar_ref() {
@@ -353,8 +360,8 @@ impl FlowAdapter<'_> {
         path: &[StructuralPathSegment],
         field: Option<StructuralFieldId>,
     ) -> Option<DescriptorContentsQuery> {
-        descriptor_contents_query(
-            &self.module.types.structural_types,
+        super::super::contents::descriptor_contents_query_indexed(
+            self.zeroed_cases.types(),
             root,
             *self.graph.place_types.get(&root)?,
             path,
@@ -374,7 +381,7 @@ impl FlowAdapter<'_> {
             .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
         {
             let collection = crate::runtime_structural_path_tip(
-                self.module.types.structural_types.iter(),
+                self.zeroed_cases.types(),
                 *self.graph.place_types.get(&root)?,
                 &path[..index],
             )?;
@@ -394,8 +401,8 @@ impl FlowAdapter<'_> {
                 // Any element may be written. Keep the array
                 // region rather than enumerating its extent;
                 // the complete destination was checked above.
-                return descriptor_contents_query(
-                    &self.module.types.structural_types,
+                return super::super::contents::descriptor_contents_query_indexed(
+                    self.zeroed_cases.types(),
                     root,
                     *self.graph.place_types.get(&root)?,
                     &path[..index],
@@ -405,7 +412,7 @@ impl FlowAdapter<'_> {
         }
         if field.is_none() {
             let selected = crate::runtime_structural_path_tip(
-                self.module.types.structural_types.iter(),
+                self.zeroed_cases.types(),
                 *self.graph.place_types.get(&root)?,
                 path,
             )?;
@@ -532,20 +539,15 @@ impl FlowAdapter<'_> {
                 payload_writes.push(self.payload_query(destination.place, &selected, None));
             }
             terminal_psi::call_structural_argument_variants!(arguments) => {
+                let types = self.zeroed_cases.types();
                 for argument in arguments {
                     let selected = crate::runtime_structural_path_tip(
-                        self.module.types.structural_types.iter(),
+                        types,
                         *self.graph.place_types.get(&argument.place)?,
                         &argument.path,
                     );
                     let mutation = selected
-                        .map(|selected| {
-                            crate::shared_mutation(
-                                self.module.types.structural_types.iter(),
-                                selected.id,
-                                &[],
-                            )
-                        })
+                        .map(|selected| crate::shared_mutation_indexed(types, selected.id, &[]))
                         .unwrap_or(crate::SharedMutation::Unbounded);
                     if mutation == crate::SharedMutation::Unbounded {
                         payload_writes.push(None);

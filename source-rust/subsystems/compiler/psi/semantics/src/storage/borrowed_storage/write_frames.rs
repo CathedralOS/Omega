@@ -435,6 +435,7 @@ fn write_frame_rows(
             selectors,
             Default::default(),
             &zeroed,
+            None,
         )
     };
     let mut rows: Vec<_> = if worker_budget::current_workers() > 1 && roster.len() >= 2 {

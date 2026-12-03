@@ -747,7 +747,7 @@ impl Program<'_> {
             StatementNode::Call(call) => {
                 pending.extend_from_slice(
                     self.typed
-                        .expression_table
+                        .statement_table
                         .expression_handles(call.arguments),
                 );
             }

@@ -35,9 +35,12 @@ host's filesystem at all.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[path = "bounded_process/bounded_process.rs"]
 mod bounded_process;
 mod preparation;
+#[path = "private_root/private_root.rs"]
 mod private_root;
+#[path = "process_child/process_child.rs"]
 mod process_child;
 
 pub use bounded_process::{

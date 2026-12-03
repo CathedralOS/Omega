@@ -1622,7 +1622,7 @@ fn an_erased_array_argument_still_requires_an_integer_extent() {
 /// requests semantic evaluation." The handoffs this program crosses are
 /// tested one stage at a time in
 /// `pipeline/04_typed-trees-to-prepared-typed-trees/tests/computed_array_extents.rs`
-/// and `pipeline/05_prepared-typed-trees-to-lowered-program/tests/prepared_array_extents.rs`.
+/// and `pipeline/05_prepared-typed-trees-to-lowered-program/tests/preparation/prepared_array_extents.rs`.
 #[test]
 fn a_computed_array_extent_is_refused_where_another_length_is_required() {
     let main = r"use east/value.omg as east;
@@ -3103,4 +3103,162 @@ fn migrated_issued_by_probes_compile_cleanly() {
             );
         }
     }
+}
+
+#[test]
+fn core_for_each_publishes_selected_application_service_and_enforces_closed_ceilings() {
+    let package = PackageKeyIdentity::from_digest([0x7c; 32]).unwrap();
+    let source = concat!(
+        include_str!("../../../../../source/library/core/iteration.omg"),
+        r#"
+        data Cell { value: u32; }
+        boundary trait MotorControl { machine set_speed(speed: u32) reaches MotorControl; }
+        boundary trait Console { machine log(value: u32) reaches Console; }
+        machine drive(item: @mutable Cell) satisfies ElementStep<Cell>::apply {
+            MotorControl::set_speed(item.value);
+        }
+        machine print_item(item: @mutable Cell) satisfies ElementStep<Cell>::apply {
+            Console::log(item.value);
+        }
+        machine zero_item(item: @mutable Cell) satisfies ElementStep<Cell>::apply {
+            item.value = 0u32;
+        }
+        public machine run_motor() reaches MotorControl {
+            let mutable speeds: [Cell; 2] = [Cell { value: 10u32 }, Cell { value: 20u32 }];
+            for_each::<Cell, drive>(@mutable speeds[..]);
+        }
+        public machine run_console() reaches Console {
+            let mutable items: [Cell; 2] = [Cell { value: 1u32 }, Cell { value: 2u32 }];
+            for_each::<Cell, print_item>(@mutable items[..]);
+        }
+        public machine run_pure() reaches none {
+            let mutable items: [Cell; 2] = [Cell { value: 1u32 }, Cell { value: 2u32 }];
+            for_each::<Cell, zero_item>(@mutable items[..]);
+        }"#,
+    );
+    let (files, root) = captured(package, source);
+    let artifact = compile(product(files, root, package, &[]).unwrap(), None)
+        .expect("for_each must accept MotorControl, Console, and service-free selections");
+    let bytes = artifact.to_bytes();
+    assert_eq!(
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+            .unwrap()
+            .to_bytes(),
+        bytes,
+    );
+
+    // Negative twin 1: MotorControl selection under `reaches none` rejects.
+    let under_none = source.replace(
+        "public machine run_motor() reaches MotorControl",
+        "public machine run_motor() reaches none",
+    );
+    let (files, root) = captured(package, &under_none);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("MotorControl")),
+        "MotorControl selection under `reaches none` must reject: {errors:?}"
+    );
+
+    // Negative twin 2: MotorControl selection under incompatible `reaches Console` rejects.
+    let under_console = source.replace(
+        "public machine run_motor() reaches MotorControl",
+        "public machine run_motor() reaches Console",
+    );
+    let (files, root) = captured(package, &under_console);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("MotorControl")),
+        "MotorControl selection under `reaches Console` must reject: {errors:?}"
+    );
+}
+
+#[test]
+fn conformance_evidence_members_retain_distinct_deferred_reach_across_forwarding() {
+    let package = PackageKeyIdentity::from_digest([0x7d; 32]).unwrap();
+    let source = r#"
+        boundary trait MotorControl { machine set_speed(speed: u32) reaches MotorControl; }
+        boundary trait Console { machine log(value: u32) reaches Console; }
+        trait Dual<T> {
+            machine first(x: T);
+            machine second(x: T);
+        }
+        MotorAndPure satisfies Dual<u32> {
+            machine first(x: u32) { MotorControl::set_speed(x); }
+            machine second(x: u32) {}
+        }
+        machine call_first<T, const S: Dual<T>>(x: T) { S::first(x); }
+        machine call_second<T, const S: Dual<T>>(x: T) { S::second(x); }
+        machine wrap_second<T, const S: Dual<T>>(x: T) { call_second::<T, S>(x); }
+        public machine pure_caller() reaches none {
+            call_second::<u32, MotorAndPure>(1u32);
+            wrap_second::<u32, MotorAndPure>(2u32);
+        }
+        public machine motor_caller() reaches MotorControl {
+            call_first::<u32, MotorAndPure>(3u32);
+        }"#;
+    let (files, root) = captured(package, source);
+    compile(product(files, root, package, &[]).unwrap(), None)
+        .expect("two members of one conformance evidence binder must retain distinct reach rows across forwarding");
+
+    // Negative twin 1: calling the MotorControl member under `reaches none` rejects.
+    let effectful_under_none = source.replace(
+        "public machine motor_caller() reaches MotorControl",
+        "public machine motor_caller() reaches none",
+    );
+    let (files, root) = captured(package, &effectful_under_none);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("MotorControl")),
+        "calling MotorControl member under `reaches none` must reject: {errors:?}"
+    );
+
+    // Negative twin 2: unresolved open member projection under a finite generic ceiling rejects.
+    let finite_generic = source.replace(
+        "machine call_first<T, const S: Dual<T>>(x: T) {",
+        "machine call_first<T, const S: Dual<T>>(x: T) reaches none {",
+    );
+    let (files, root) = captured(package, &finite_generic);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("open abstract service reach")),
+        "open evidence member under finite generic ceiling must reject: {errors:?}"
+    );
+
+    // Negative twin 3: forwarding an open evidence member under a finite generic ceiling rejects.
+    let finite_wrapper = source.replace(
+        "machine wrap_second<T, const S: Dual<T>>(x: T) {",
+        "machine wrap_second<T, const S: Dual<T>>(x: T) reaches none {",
+    );
+    let (files, root) = captured(package, &finite_wrapper);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("open abstract service reach")),
+        "forwarded open evidence member under finite generic ceiling must reject: {errors:?}"
+    );
+
+    // Negative twin 4: omitting `reaches` on a boundary requirement rejects.
+    let open_boundary = source.replace(
+        "machine set_speed(speed: u32) reaches MotorControl;",
+        "machine set_speed(speed: u32);",
+    );
+    let (files, root) = captured(package, &open_boundary);
+    let Err(errors) = product(files, root, package, &[]) else {
+        panic!("boundary requirement with omitted `reaches` must reject");
+    };
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("must declare an explicit `reaches` ceiling")),
+        "boundary requirement with omitted `reaches` must reject: {errors:?}"
+    );
 }
