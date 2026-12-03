@@ -882,6 +882,44 @@ fn canonical_parent_keeps_authored_child_width_and_codec() {
 }
 
 #[test]
+fn explicit_fragments_tile_the_declared_integer_even_when_its_values_are_bounded() {
+    let bounded = StructuralFieldType::BoundedInteger(
+        semantic_vocabulary::BoundedIntegerType::new(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .expect("u8"),
+            semantic_vocabulary::IntegerValue::Unsigned(0),
+            semantic_vocabulary::IntegerValue::Unsigned(7),
+        )
+        .expect("0 through 7"),
+    );
+    let extent = |field_type, width| {
+        let storage =
+            AuthoredFieldStorage::Fragmented(semantic_vocabulary::AuthoredBitFragments::new([
+                semantic_vocabulary::AuthoredBitFragment {
+                    container_byte_offset: 0,
+                    container_width_bits: 8,
+                    destination_lsb: 0,
+                    source_lsb: 0,
+                    width,
+                },
+            ]));
+        authored_field_storage_extent(
+            std::iter::empty(),
+            &field(1, field_type, Some(storage.clone())),
+            &storage,
+            1,
+            |_| None,
+        )
+    };
+    assert_eq!(extent(StructuralFieldType::Scalar(scalar(3)), 3), Ok(None));
+    assert_eq!(
+        extent(bounded.clone(), 3),
+        Err("fragment source ranges do not tile the declaration representation")
+    );
+    assert_eq!(extent(bounded, 8), Ok(None));
+}
+
+#[test]
 fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() {
     let types = [StructuralTypeDeclaration {
         declaration_identity: Default::default(),
