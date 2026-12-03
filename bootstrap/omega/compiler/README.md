@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,691,561 bytes with SHA-256
-`5266db8008571d355b6ae7b80fe99f603a375fba55ae31e1ce939cb579426009`.
+The manifest materializes 1,692,285 bytes with SHA-256
+`23401e19ae7fbda8b8564c10d7e15791f70df711b9f781a8c98023c724543a56`.
 The manifest itself is 3,249 bytes, SHA-256
-`3caf02edcbfc23d2908441984e9bb9437c8fbb06a64dd0eb2ff12be238c484ea`;
+`a145c5740b5c931e42791407fb90ce5e6cea2260edda9a4747a53ea13519e8ba`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -410,6 +410,12 @@ as a fixed-array index. If `nm <= 4` and `nc <= 8`, the upper bound of
 `nm + nc` is 12. The checker combines inclusive bounds only for exact sums
 and products over immutable inputs. It also accepts a matching compound
 entry requirement when individual parameter bounds are too loose.
+Within a selected branch, an unsigned comparison with a bounded immutable
+argument can also prove an arithmetic operand fits. For example, the right
+side of `m < count && (position + m) < limit` can use the ceiling on `count`
+and the independent ceiling on `position`.
+[Guarded argument bounds](../../../tests/bootstrap/independent/guarded_argument_bounds.py)
+
 [Scalar argument and array index cases](../../../tests/bootstrap/independent/argument_ceilings.py)
 
 A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
