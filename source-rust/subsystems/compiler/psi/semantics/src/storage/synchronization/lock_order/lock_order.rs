@@ -43,9 +43,9 @@ use language_core::sealed_intrinsics::ActivationOperation;
 use semantic_vocabulary::{BlockId, BoundaryMachineId, MachineId, OperationId, PlaceId, ValueId};
 use terminal_psi::{
     AtomicAccessEvent, CheckedBoundaryExecution, ClosedReachArgument, Operation, OperationKind,
-    RegisterAccessEvent, StructuralAccess, StructuralArgument, StructuralPathSegment,
-    TargetMachineCallable, TerminalActivationOrigin, TerminalAffineCleanupAction, TerminalMachine,
-    TerminalModule, Terminator,
+    RegisterAccessEvent, StructuralArgument, StructuralPathSegment, TargetMachineCallable,
+    TerminalActivationOrigin, TerminalAffineCleanupAction, TerminalMachine, TerminalModule,
+    Terminator,
 };
 
 /// Check `entry` and any concurrently prepared activations (`OwnedActivation::Prepare`)
@@ -63,6 +63,12 @@ pub fn check_lock_order(
 ) -> Option<PrivateWaitFailure> {
     let mut analyzer = Analyzer::new(module, &boundary);
     let body = analyzer.summarize_machine(entry, MaskState::MayUnmasked)?;
+
+    if (check_entry_self_loops || !body.prepared_workers.is_empty())
+        && let Some(failure) = body.summary.unresolved_binding
+    {
+        return Some(failure);
+    }
 
     // 1. Definite self-reacquisition (`A < A`) when path-exact analysis did not cover entry.
     if check_entry_self_loops
@@ -104,6 +110,9 @@ pub fn check_lock_order(
             else {
                 return Some(unresolved_preparation);
             };
+            if let Some(failure) = worker.summary.unresolved_binding {
+                return Some(failure);
+            }
             if let Some(self_loop) = worker.all_constraints.iter().find(|e| e.before == e.after) {
                 return Some(PrivateWaitFailure {
                     machine: self_loop.machine,
@@ -280,6 +289,13 @@ pub fn check_interrupt_preemption(
     work: &LockOrderSummary,
     handlers: &[&LockOrderSummary],
 ) -> Option<PrivateWaitFailure> {
+    if let Some(failure) = work.unresolved_binding.or_else(|| {
+        handlers
+            .iter()
+            .find_map(|handler| handler.unresolved_binding)
+    }) {
+        return Some(failure);
+    }
     let mut combined: Vec<LockOrderEdge<LockSubject>> = Vec::new();
     for edge in &work.constraints {
         insert_edge(&mut combined, edge.clone());
@@ -328,6 +344,9 @@ pub fn check_concurrent_lock_order(
 ) -> Option<PrivateWaitFailure> {
     let mut combined: Vec<LockOrderEdge<LockResource>> = Vec::new();
     for (summary, actuals) in participants {
+        if let Some(failure) = summary.unresolved_binding {
+            return Some(failure);
+        }
         if let Err(failure) = bind_constraints(&mut combined, &summary.constraints, |subject| {
             substitute_resource(subject, actuals)
         }) {
