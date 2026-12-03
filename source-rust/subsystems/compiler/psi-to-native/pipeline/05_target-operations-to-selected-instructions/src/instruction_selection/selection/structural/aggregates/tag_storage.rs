@@ -5,6 +5,7 @@ use super::super::{
     SelectedInstructionProvenance, VirtualRegisterId, displaced_memory_pointer, invalid,
     runtime_address, transport_register,
 };
+use crate::instruction_selection::selection::construction::scalar_graph::structural_case::register;
 use legalized_operations::LegalizedRuntimeIndexOperand;
 use selected_instructions::SelectedMemoryAccessOrigin;
 
@@ -55,9 +56,12 @@ impl TagRead<'_> {
                 width,
                 self.provenance.clone(),
             )?;
-            let part = crate::instruction_selection::selection::construction::scalar_graph::structural_case::register(
-                builder, self.place, at, if observed { (width * 8) as u16 } else { 64 }, observed,
-            )?;
+            let bits = if observed && width == self.width {
+                (width * 8) as u16
+            } else {
+                64
+            };
+            let part = register(builder, self.place, at, bits, observed)?;
             runtime_address::footprint_at_origin(
                 builder,
                 self.origin,

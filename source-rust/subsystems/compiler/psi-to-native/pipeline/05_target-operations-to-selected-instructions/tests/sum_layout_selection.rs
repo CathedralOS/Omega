@@ -247,6 +247,37 @@ fn borrowed_storage_maps_each_case_to_its_own_payload_at_the_shared_offset() {
     assert!(geometry.borrowed_storage(ty(1)).is_none());
 }
 
+#[test]
+fn placing_an_entire_u32_payload_preserves_its_native_shape() {
+    let (mut names, mut reading) = authored_tag(1, 0, [42, 7]);
+    let mut field = scalar_field(1, names.intern("number"), u32_type());
+    field.storage = Some(semantic_vocabulary::AuthoredFieldStorage::Direct { byte_offset: 4 });
+    let StructuralTypeShape::TargetSum {
+        cases,
+        storage: terminal_psi::StructuralSumStorage::Resolved(geometry),
+        ..
+    } = &mut reading.shape
+    else {
+        unreachable!()
+    };
+    geometry.storage = layout_plans::StorageGeometry {
+        byte_size: 8,
+        byte_alignment: 4,
+    };
+    geometry.payload_byte_offset = 4;
+    geometry.case_field_offsets[0].push(4);
+    cases[0].fields.push(field);
+    let selected = establish(names, reading);
+    assert!(
+        selected.contains("MaterializeI64 Unsigned(37)"),
+        "{selected}"
+    );
+    assert!(
+        selected.contains("Store { byte_offset: 4, byte_size: 4 }"),
+        "{selected}"
+    );
+}
+
 fn tag_only() -> String {
     let mut names = TerminalIdentityTableBuilder::default();
     let sum = sum_type(1, names.intern("TagOnly"), &mut names, &[]);
@@ -388,42 +419,60 @@ fn establish_case() -> String {
 
 fn establish(names: TerminalIdentityTableBuilder, sum: StructuralTypeDeclaration) -> String {
     let result = structural_result(place(1), ty(1));
+    let mut operations = Vec::new();
+    let mut lowered = Vec::new();
+    let mut fields = Vec::new();
+    for (index, field) in sum.shape.cases()[0].fields.iter().enumerate() {
+        let ScalarType::Integer(integer) = field.field_type.scalar_type().unwrap() else {
+            unreachable!()
+        };
+        let ordinal = index as u64 + 1;
+        let value = IntegerValue::Unsigned(37);
+        operations.push(AbstractOperation::IntegerConstant {
+            observed: None,
+            psi_operation: op(ordinal),
+            result: val(ordinal),
+            scalar_type: ScalarType::Integer(integer),
+            value,
+        });
+        lowered.push(TargetUnitOperation::IntegerConstant {
+            psi_operation: op(ordinal),
+            result: val(ordinal),
+            scalar_type: integer,
+            value,
+        });
+        fields.push(terminal_psi::RecordFieldInitializer {
+            field: field.id,
+            value: terminal_psi::RecordFieldValue::Scalar {
+                value: val(ordinal),
+                range_obligation: None,
+            },
+        });
+    }
+    let operation = op(fields.len() as u64 + 1);
+    operations.push(AbstractOperation::EstablishCase {
+        psi_operation: operation,
+        result: result.clone(),
+        result_case: case_id(1),
+        fields: fields.clone(),
+    });
+    operations.push(AbstractOperation::ReturnUnit {
+        psi_edge: edge(1),
+        cleanup_actions: Vec::new(),
+    });
     let plan = plan(
         names,
         vec![sum],
-        function_with_body(
-            Vec::new(),
-            vec![entry(
-                1,
-                vec![
-                    AbstractOperation::EstablishCase {
-                        psi_operation: op(1),
-                        result: result.clone(),
-                        result_case: case_id(1),
-                        fields: Vec::new(),
-                    },
-                    AbstractOperation::ReturnUnit {
-                        psi_edge: edge(1),
-                        cleanup_actions: Vec::new(),
-                    },
-                ],
-            )],
-        ),
+        function_with_body(Vec::new(), vec![entry(1, operations)]),
     );
     let layout = sum_layout(&plan, ty(1));
-    let target = target_plan(
-        &plan,
-        vec![block(
-            1,
-            vec![TargetUnitOperation::EstablishCase {
-                psi_operation: op(1),
-                result_home: home(op(1), &result, TargetStructuralHomeLayout::Sum(layout)),
-                result_case: case_id(1),
-                fields: Vec::new(),
-            }],
-            return_unit(1),
-        )],
-    );
+    lowered.push(TargetUnitOperation::EstablishCase {
+        psi_operation: operation,
+        result_home: home(operation, &result, TargetStructuralHomeLayout::Sum(layout)),
+        result_case: case_id(1),
+        fields,
+    });
+    let target = target_plan(&plan, vec![block(1, lowered, return_unit(1))]);
     select("establish-case", &plan, target)
 }
 
