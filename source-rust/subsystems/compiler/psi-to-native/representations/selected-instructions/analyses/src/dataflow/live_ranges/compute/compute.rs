@@ -29,7 +29,7 @@ use fragments::{
 };
 pub(crate) use from_flow::compute_function_from_flow;
 pub(crate) use function::compute_function;
-use interference::interference;
+use interference::interference_with_domains;
 
 pub(crate) fn compute_terminal_live_ranges(
     selected: &impl crate::SelectedProgramView,

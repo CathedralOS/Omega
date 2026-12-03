@@ -16,6 +16,7 @@ enum CellCandidates {
     #[default]
     Unknown,
     AllBaseViews,
+    SingleBlock(SelectedBlockId, Arc<[RegisterViewId]>),
     PerBlock(Vec<(SelectedBlockId, Arc<[RegisterViewId]>)>),
 }
 
@@ -210,58 +211,86 @@ impl<'a> CandidateViews<'a> {
             if !any_active_at_point {
                 self.cells_by_class[class_idx][cell] = CellCandidates::AllBaseViews;
             } else {
-                self.cells_by_class[class_idx][cell] = CellCandidates::PerBlock(Vec::new());
+                let computed =
+                    self.compute_cell_candidates(class_idx, class, available, block, point);
+                self.cells_by_class[class_idx][cell] = CellCandidates::SingleBlock(block, computed);
             }
         }
-        match &mut self.cells_by_class[class_idx][cell] {
+        match &self.cells_by_class[class_idx][cell] {
             CellCandidates::AllBaseViews => Ok(&self.base_views_by_class[class_idx]),
-            CellCandidates::PerBlock(bucket) => {
-                let pos = if let Some(pos) = bucket.iter().position(|(b, _)| *b == block) {
-                    pos
-                } else {
-                    let computed: Arc<[RegisterViewId]> =
-                        if let Some(masks) = &self.base_view_masks_by_class[class_idx] {
-                            let mut active_mask = 0u64;
-                            for (bit, &unit_idx) in
-                                self.arch_units_by_class[class_idx].iter().enumerate()
-                            {
-                                if unit_active_in_block_at_point(
-                                    &self.function.architectural_units[unit_idx],
-                                    block,
-                                    point,
-                                ) {
-                                    active_mask |= 1u64 << bit;
-                                }
-                            }
-                            if active_mask == 0 {
-                                Arc::clone(&self.base_views_by_class[class_idx])
-                            } else {
-                                masks
-                                    .iter()
-                                    .filter_map(|&(view_id, mask)| {
-                                        ((mask & active_mask) == 0).then_some(view_id)
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .into()
-                            }
-                        } else {
-                            unconstrained(
-                                class,
-                                available,
-                                block,
-                                point,
-                                self.function,
-                                self.physical,
-                                self.reservations,
-                            )
-                            .into()
-                        };
-                    bucket.push((block, computed));
-                    bucket.len() - 1
+            CellCandidates::SingleBlock(cached_block, cached) if *cached_block == block => {
+                Ok(cached)
+            }
+            CellCandidates::SingleBlock(_, _) => {
+                let computed =
+                    self.compute_cell_candidates(class_idx, class, available, block, point);
+                let prev = std::mem::take(&mut self.cells_by_class[class_idx][cell]);
+                let CellCandidates::SingleBlock(prev_block, prev_arc) = prev else {
+                    unreachable!()
                 };
-                Ok(&bucket[pos].1)
+                self.cells_by_class[class_idx][cell] =
+                    CellCandidates::PerBlock(vec![(prev_block, prev_arc), (block, computed)]);
+                let CellCandidates::PerBlock(bucket) = &self.cells_by_class[class_idx][cell] else {
+                    unreachable!()
+                };
+                Ok(&bucket[1].1)
+            }
+            CellCandidates::PerBlock(bucket) => {
+                if let Some(pos) = bucket.iter().position(|(b, _)| *b == block) {
+                    return Ok(&bucket[pos].1);
+                }
+                let computed =
+                    self.compute_cell_candidates(class_idx, class, available, block, point);
+                let CellCandidates::PerBlock(bucket) = &mut self.cells_by_class[class_idx][cell]
+                else {
+                    unreachable!()
+                };
+                bucket.push((block, computed));
+                Ok(&bucket.last().expect("inserted cell candidate").1)
             }
             CellCandidates::Unknown => unreachable!(),
+        }
+    }
+
+    fn compute_cell_candidates(
+        &self,
+        class_idx: usize,
+        class: &RegisterClass,
+        available: &[RegisterViewId],
+        block: SelectedBlockId,
+        point: LiveRangePoint,
+    ) -> Arc<[RegisterViewId]> {
+        if let Some(masks) = &self.base_view_masks_by_class[class_idx] {
+            let mut active_mask = 0u64;
+            for (bit, &unit_idx) in self.arch_units_by_class[class_idx].iter().enumerate() {
+                if unit_active_in_block_at_point(
+                    &self.function.architectural_units[unit_idx],
+                    block,
+                    point,
+                ) {
+                    active_mask |= 1u64 << bit;
+                }
+            }
+            if active_mask == 0 {
+                Arc::clone(&self.base_views_by_class[class_idx])
+            } else {
+                masks
+                    .iter()
+                    .filter_map(|&(view_id, mask)| ((mask & active_mask) == 0).then_some(view_id))
+                    .collect::<Vec<_>>()
+                    .into()
+            }
+        } else {
+            unconstrained(
+                class,
+                available,
+                block,
+                point,
+                self.function,
+                self.physical,
+                self.reservations,
+            )
+            .into()
         }
     }
 }
