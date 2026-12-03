@@ -18,17 +18,28 @@ use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLeas
 use terminal_psi::TerminalAccessLifecyclePlan;
 
 pub(crate) mod backing;
+#[path = "runs/empty_run.rs"]
 pub(crate) mod empty_run;
+#[path = "entry/entry.rs"]
 pub(crate) mod entry;
+#[path = "resident/extraction.rs"]
 pub(crate) mod extraction;
+#[path = "resident/field_access.rs"]
 pub(crate) mod field_access;
+#[path = "entry/initialization.rs"]
 pub(crate) mod initialization;
 pub(crate) mod lifecycle;
+#[path = "profiles/profile_values.rs"]
 pub(crate) mod profile_values;
+#[path = "profiles/profiles.rs"]
 pub(crate) mod profiles;
+#[path = "runs/relocation.rs"]
 pub(crate) mod relocation;
+#[path = "resident/resident_fields.rs"]
 pub(crate) mod resident_fields;
+#[path = "resident/structural_custody.rs"]
 pub(crate) mod structural_custody;
+#[path = "entry/supply.rs"]
 pub(crate) mod supply;
 #[path = "value_image/value_image.rs"]
 pub(crate) mod value_image;

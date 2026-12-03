@@ -4,22 +4,31 @@
 
 #[path = "certificate/certificate.rs"]
 mod certificate;
+#[path = "certificate/abstraction.rs"]
 mod certificate_abstraction;
+#[path = "certificate/strict.rs"]
 mod certificate_strict;
 mod conversion;
+#[path = "inductive/indexed_data.rs"]
 mod indexed_data;
+#[path = "inductive/inductive.rs"]
 mod inductive;
+#[path = "inductive/plain_data.rs"]
 mod plain_data;
+#[path = "quotient/quotient.rs"]
 mod quotient;
 pub mod scheme_dsl;
 mod signature;
+#[path = "term/substitution.rs"]
 mod substitution;
+#[path = "term/term.rs"]
 mod term;
 mod theorems;
 #[path = "typing/typing.rs"]
 mod typing;
 
 #[cfg(test)]
+#[path = "unit_tests/unit_tests.rs"]
 mod unit_tests;
 
 pub use certificate::{

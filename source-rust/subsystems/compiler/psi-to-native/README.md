@@ -118,7 +118,7 @@ Call inlining and vector promotion run only when a build selects them, as the
 `SelectedPackedVectorPromotion`. Stage 05 used to run both on every build,
 which the contract forbids. Stage 06 now runs them before the pair-rule
 literal folds, without starting those folds when no pair rule is selected
-([`structural_rewrites.rs`](pipeline/06_selected-instructions-to-selected-instructions/src/selected_rewrites/structural_rewrites.rs)).
+([`structural_rewrites.rs`](pipeline/06_selected-instructions-to-selected-instructions/src/selected_rewrites/structural_rewrites/structural_rewrites.rs)).
 Their replay validator, `SelectedInstructionRewriteReplay`, re-executes each
 step and checks each rewrite's postconditions. No part of either rewrite is
 legalization. Every hosted target compiled the test fixtures and the

@@ -1622,7 +1622,7 @@ fn an_erased_array_argument_still_requires_an_integer_extent() {
 /// requests semantic evaluation." The handoffs this program crosses are
 /// tested one stage at a time in
 /// `pipeline/04_typed-trees-to-prepared-typed-trees/tests/computed_array_extents.rs`
-/// and `pipeline/05_prepared-typed-trees-to-lowered-program/tests/prepared_array_extents.rs`.
+/// and `pipeline/05_prepared-typed-trees-to-lowered-program/tests/preparation/prepared_array_extents.rs`.
 #[test]
 fn a_computed_array_extent_is_refused_where_another_length_is_required() {
     let main = r"use east/value.omg as east;

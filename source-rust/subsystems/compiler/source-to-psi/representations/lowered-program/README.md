@@ -136,10 +136,10 @@ closure in `PreparedCompilation::mathematics`:
   missing from its form's table is refused, and so is every Identity goal of
   a form whose table the kernel refuses.
 
-Stage 05 writes the table ([`read/typing/signature.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/signature.rs);
-Identity tables in [`identity_tables.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/identity_tables.rs)).
+Stage 05 writes the table ([`signature.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/signature.rs);
+Identity tables in [`identity_tables.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/compilation/identity_tables.rs)).
 Stage 06 checks every declaration once with the kernel and judges each law
-([`laws.rs`](../../pipeline/06_lowered-program-to-checked-program/src/laws.rs)).
+([`laws.rs`](../../pipeline/06_lowered-program-to-checked-program/src/proofs/laws/laws.rs)).
 Once the compilation is accepted, stage 06 writes each data declaration,
 quotients included, into
 the root module's Psi mathematical carrier table, under the type identity text

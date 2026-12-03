@@ -6,7 +6,7 @@
   paired with cross-block and loop `VECTOR128` `BlockParameter` promotion,
   local-slot scalar replacement, external 16-byte store coalescing,
   cross-block dead local-store elimination, and pure `CopyI64`/DCE cleanup.
-  It runs only when the build selects it (`../structural_rewrites.rs`): every target
+  It runs only when the build selects it (`../structural_rewrites/structural_rewrites.rs`): every target
   encodes the memory-based `Packed*` forms selection emits, so a program lowers
   without it.
 

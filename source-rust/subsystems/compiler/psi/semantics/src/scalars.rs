@@ -8,7 +8,9 @@ pub(crate) mod proof_bearing_scalar;
 pub(crate) mod scalar_array;
 
 pub(crate) mod scalar_field_requirements;
+#[path = "scalars/leaf_operations/schema.rs"]
 pub(crate) mod scalar_leaf_schema;
+#[path = "scalars/leaf_operations/semantics.rs"]
 pub(crate) mod scalar_leaf_semantics;
 pub(crate) mod scalar_observations;
 #[path = "scalars/scalar_ordering/scalar_ordering.rs"]
@@ -19,6 +21,7 @@ pub(crate) mod unchanged_scalar;
 mod symbolic_integer_widths;
 
 #[cfg(test)]
+#[path = "scalars/leaf_operations/trapping_integer_tests.rs"]
 mod trapping_integer_tests;
 
 pub(crate) mod bytes;

@@ -9,6 +9,7 @@ use crate::proposition::{
 };
 use crate::{ByteSequencePredicate, PlaceId, StructuralCaseId, StructuralFieldId, ValueId};
 
+#[path = "validation/validation.rs"]
 mod validation;
 mod value_queries;
 

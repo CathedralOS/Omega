@@ -135,7 +135,7 @@ reference keeps its referent, with no invented result home; an aggregate keeps
 its exact storage. Only Unit has no result. The
 independent audit rebuilds the result from custody before the call; production
 keeps the resulting origins for later storage joins.
-One [direct-call lowering](control_flow/cf_calls/calls.rs) produces every such row:
+One [direct-call lowering](control_flow/calls/calls.rs) produces every such row:
 it resolves the callee contract and each operand's storage, then commits moves
 and publishes the result. The result kind does not decide argument passing.
 Published scalar operations also keep their standalone ABI contract. The audit
@@ -202,7 +202,7 @@ Parallel transfers must handle duplicate sources and cycles before overwriting
 destinations. Allocation owns the actual snapshots and frame locations.
 
 A shared byte-view argument may read storage of a bounded owner without taking
-over its capacity or predicates. [Byte arguments](control_flow/cf_calls/byte_arguments.rs)
+over its capacity or predicates. [Byte arguments](control_flow/calls/byte_arguments.rs)
 resolve the exact entry placement, state arrival or operation home and keep its
 backing identity. Whole owners and inline owner fields both store the live
 length word followed by the bytes; the descriptor built for the call holds the
@@ -283,7 +283,7 @@ whole-parameter returns share that storage across calls. The complete call plan
 selects input and result placement separately; a stack-passed value may return
 through hidden result storage.
 Whole owned record and primitive-array arguments share
-[owned argument lowering](control_flow/cf_calls/owned_arguments.rs). It keeps the current
+[owned argument lowering](control_flow/calls/owned_arguments.rs). It keeps the current
 source storage and exact callee placement, including indirect copies;
 pointer-slot and payload-copy offsets stay distinct.
 Source-produced integer getter controls cover direct and call-produced locals,

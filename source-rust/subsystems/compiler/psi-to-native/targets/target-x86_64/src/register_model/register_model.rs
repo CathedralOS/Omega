@@ -53,17 +53,24 @@ use register_model::{
     RegisterOperandAccess, RegisterOperandConstraint, RegisterUnitId, RegisterView, sorted_units,
 };
 
+#[path = "calling/call_keys.rs"]
 mod call_keys;
 mod constraint_catalog;
+#[path = "calling/float_scalar_calls/float_scalar_calls.rs"]
 mod float_scalar_calls;
 #[cfg(test)]
+#[path = "calling/float_transport_tests.rs"]
 mod float_transport_tests;
+#[path = "calling/indirect_results.rs"]
 mod indirect_results;
+#[path = "calling/mixed_aggregate_calls/mixed_aggregate_calls.rs"]
 mod mixed_aggregate_calls;
+#[path = "calling/mixed_calls.rs"]
 mod mixed_calls;
 mod operation_keys;
 mod packed_memory;
 mod physical_model;
+#[path = "calling/system_calls/system_calls.rs"]
 mod system_calls;
 pub use system_calls::x86_64_linux_system_call_keys;
 #[cfg(test)]

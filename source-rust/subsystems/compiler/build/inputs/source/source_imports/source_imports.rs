@@ -9,19 +9,27 @@
 //! which file each import selected for name resolution.
 
 mod bindings;
+#[path = "build_library/build_prelude.rs"]
 mod build_prelude;
+#[path = "package_selection/entry_contract_seed.rs"]
 mod entry_contract_seed;
+#[path = "files/files.rs"]
 mod files;
 pub(crate) use files::product_file_sources;
+#[path = "package_selection/source_targets.rs"]
 mod source_targets;
 pub use source_targets::source_targets;
 mod frontier;
 mod generated;
 mod import_queue;
 mod logical;
+#[path = "package_selection/package_selection.rs"]
 mod package_selection;
+#[path = "build_library/paths.rs"]
 mod paths;
+#[path = "product_queries/product_queries.rs"]
 mod product_queries;
+#[path = "build_library/supplied_library.rs"]
 mod supplied_library;
 pub use product_queries::{ProductQueryDependency, ProductQueryInputs};
 pub use supplied_library::SuppliedBuildLibrary;

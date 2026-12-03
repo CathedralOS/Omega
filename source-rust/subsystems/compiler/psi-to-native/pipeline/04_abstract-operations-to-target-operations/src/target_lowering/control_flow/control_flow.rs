@@ -33,12 +33,15 @@ use target_operations::{
     TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
 };
 use terminal_psi::{StructuralAccess, StructuralPathSegment, TerminalAffineCleanupAction};
+#[path = "operations/mod.rs"]
 mod cf_operations;
 pub(crate) use cf_operations::{operations, scalar_sources};
+#[path = "calls/mod.rs"]
 mod cf_calls;
 pub(crate) use cf_calls::{
     borrowed_calls, call_signature, calls, owned_arguments, selected_boundary_calls,
 };
+#[path = "storage/mod.rs"]
 mod cf_storage;
 pub(crate) use cf_storage::{
     access_lifecycles, aggregate_borrows, aggregate_results, atomic_access, borrowed_windows,
@@ -72,22 +75,30 @@ fn binding_indices(
         .collect()
 }
 
+#[path = "blocks/dominance/dominance.rs"]
 mod dominance;
 
+#[path = "operations/system/interrupt_installation.rs"]
 mod interrupt_installation;
 
+#[path = "operations/system/program_image.rs"]
 mod program_image;
 
 mod row;
 
+#[path = "operations/system/run_custody.rs"]
 mod run_custody;
 
+#[path = "operations/system/static_interrupts.rs"]
 mod static_interrupts;
 
+#[path = "blocks/structural_case.rs"]
 mod structural_case;
 
+#[path = "blocks/terminator/terminator.rs"]
 mod terminator;
 
+#[path = "blocks/transfers.rs"]
 mod transfers;
 use operations::lower_operation;
 use row::RowSite;
