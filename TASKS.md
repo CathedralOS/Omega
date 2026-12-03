@@ -11,7 +11,9 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Verify actual keyboard input on a Windows x86-64 desktop changes the [Hollow](samples/gui/dungeon_crawler/README.md) framebuffer. The [Windows run](https://github.com/CathedralOS/Omega/pull/6499) confirmed the native window, representative pixels, close event, and native/Psi campaign output. Capture the player's position or pixels before and after a movement key while the window has focus.
 
 - **STATIC-MACHINE-MIGRATION.** (covers **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**, **TRAIT-IMPLEMENTATION-SOURCE-MIGRATION**) Finish static machines, implementations and `dropped by`.
-  - Qualify `positional_implementation_binder`/`open_const_implementation`/`open_record_const_implementation`/`named_conformance_dispatch`/`generic_calling_policy`/`domain_selected_cleanup` on each matching host. Run the six families on `windows_arm64` and `linux_arm64`. Record native/Psi agreement for the positives and the specified diagnostic for each negative twin.
+  - On `linux_arm64` and `windows_arm64`, run all six families under `samples/cli/facts/core/`: `positional_implementation_binder`, `open_const_implementation`, `open_record_const_implementation`, `named_conformance_dispatch`, `generic_calling_policy`, and `domain_selected_cleanup`. Use `mbx xtask sample-gate --filter <family-path>` on each matching host. Record native/Psi agreement for each positive and the specified diagnostic for each negative.
+  - Finish `generic_calling_policy` on Windows x86-64 and macOS x86-64. On macOS x86-64, [the previous run](https://github.com/CathedralOS/Omega/pull/7893) left 21 of 33 cases outstanding.
+  - Run `domain_selected_cleanup` on macOS ARM64. For the Windows x86-64 open-const and cleanup families and the macOS ARM64 named-dispatch family, match the older run records to the current target-body pair and negative diagnostics. Run the cases those records do not cover.
 
 ## Lowering, checker, and data-flow
 

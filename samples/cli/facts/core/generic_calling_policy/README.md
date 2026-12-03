@@ -39,10 +39,11 @@ Every positive below, including the root, declares `Expected exit: 0` and binds
 | Another machine | [main](other_machine/main.omg) | [invalid](invalid_other_machine/main.omg) |
 | Another target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) |
 
-Run the family on its matching host with
-`mbx xtask sample-gate --filter samples/cli/facts/core/generic_calling_policy`.
-The width-4 twins must reject with
+Run each positive with `mbx xtask sample-gate --filter samples/cli/facts/generic_calling_policy/<place>`; check each twin with
+`omega --check <place>/invalid/main.omg`. The twin's intended diagnostic is
 `calling policy accepted an invalid plan: value 0 placement does not cover every source byte`.
+The six entry bindings select the application entry on each target. Run the
+native executable on its matching host to verify its result.
 
 ## Governing contracts
 
