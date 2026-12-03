@@ -1,0 +1,6 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": [
+    "requires `Choice` with `T = u64`, but this value carries `bool`"
+  ]
+}

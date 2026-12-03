@@ -491,6 +491,7 @@ fn assign_expression_symbols_in_role(
                     ))
                 && crate::names::expressions::normalize_qualified_case_value(
                     symbols,
+                    None,
                     expressions,
                     &path,
                     expression,
@@ -545,7 +546,7 @@ fn assign_expression_symbols_in_role(
             for field in fields {
                 recurse!(field.value);
             }
-            assign_struct_literal_symbols(symbols, expressions, expression);
+            assign_struct_literal_symbols(symbols, None, expressions, expression);
         }
         ExpressionNode::RequirementBinding(binding) => {
             recurse!(binding.machine);
