@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,397,108 bytes with SHA-256
-`5dfd9268fb38a6af052b5a51f0dda57b280256c9fc9b39cda37ab6678a073c4b`.
+The manifest materializes 1,408,188 bytes with SHA-256
+`dde2b04ebe8c57b91d71d50e571a1a3cb67f66cfc8bba31eecca1a416e7f8ef4`.
 The manifest itself is 3,249 bytes, SHA-256
-`5a9bfd6c07ac2a8d86d9e8a777c2c6bed9438edfb814e81b172fb3a666ef15fc`;
+`af1812b5e90a2d2bf6c0a1d57b2c5489a38841c862ff55c193cf2d49c0a2f031`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -297,6 +297,16 @@ an enclosing value through an explicit argument. The parser admits up to
 
 A terminal transfer naming a visible global is `Incomplete` in this same-owner
 subset; only an absent target is reported as missing.
+
+For an Exact `u32` or `u64` addition with a literal addend, the compiler
+can use the authored entry bound or an immutable snapshot to prove the other
+operand fits. The upper limit is the carrier maximum minus the addend. Entry
+predicates and branch guards retain both words of a wide endpoint, including
+the borrow across a low zero word in a strict comparison.
+[Entry contracts](checking/entry_bounds.epsilon) ·
+[Word bounds](checking/word_bounds.epsilon) ·
+[Level constructors](../../../tests/bootstrap/independent/level_constructors.py) ·
+[Level successor and refusal tests](../../../tests/bootstrap/independent/word_bounds.py)
 
 Anonymous constant arithmetic retains its mathematical meaning. The bounded
 folder supports integral `+`, `-`, `*`, and `/` when every intermediate lies in
