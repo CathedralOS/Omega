@@ -107,6 +107,28 @@ fn storage_is_closed(typed: &TypedTrees, storage: LayoutStorageArguments) -> boo
         && crate::source_state::domain::index_argument_is_closed(typed, storage.policy)
 }
 
+pub(super) fn has_missing_closed_storage(
+    typed: &TypedTrees,
+    scopes: &[FixedLayoutTargetScope],
+) -> bool {
+    !scopes.is_empty()
+        && typed
+            .type_reference_table
+            .type_reference_rows()
+            .any(|(reference, _)| {
+                let Some(storage) = typed.layout_storage_arguments(reference) else {
+                    return false;
+                };
+                storage_is_closed(typed, storage) && {
+                    let plan = typed.plan_laid_layout_for_type(storage.application);
+                    scopes.iter().any(|scope| {
+                        plan.and_then(|plan| plan.geometry_for_target(typed, Some(&scope.target)))
+                            .is_none()
+                    })
+                }
+            })
+}
+
 impl<'scope> Layouts<'scope> {
     /// `dependencies` must be built from `typed` as it is now; one inventory
     /// serves each scope's declaration closure.
@@ -124,6 +146,19 @@ impl<'scope> Layouts<'scope> {
                 .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
             ]);
         }
+        let layouts = Self::inventory(typed, scopes, checked, dependencies)?;
+        if layouts.demands.is_empty() {
+            super::frontier::refresh_evaluated_requests(typed)?;
+        }
+        Ok(layouts)
+    }
+
+    pub(super) fn inventory(
+        typed: &TypedTrees,
+        scopes: &'scope [FixedLayoutTargetScope],
+        checked: &DeclarationSelection,
+        dependencies: &ComputationDependencyRows,
+    ) -> Result<Self, Vec<Diagnostic>> {
         // A containing schema may consume another application's layout. The
         // profile must therefore name the same immutable facts across every
         // scope, before any policy runs or nested geometry is consulted.
@@ -165,7 +200,6 @@ impl<'scope> Layouts<'scope> {
                 && scope.entry_declarations.is_empty()
                 && scope.provider_declarations.is_empty()
         }) {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         // Open library templates remain requests of their declarations.
@@ -191,7 +225,6 @@ impl<'scope> Layouts<'scope> {
                 )
             });
         if !has_any_storage_or_recast {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         let (occurrences, recasts) = collect_layout_type_occurrences(typed);
@@ -202,7 +235,6 @@ impl<'scope> Layouts<'scope> {
             })
             .collect::<Vec<_>>();
         if written_storage.is_empty() && recasts.is_empty() {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         let selections = scopes
@@ -245,7 +277,6 @@ impl<'scope> Layouts<'scope> {
         requests.sort_by_key(|(scope, identity, _, _)| (*scope, *identity));
         requests.dedup_by_key(|(scope, identity, _, _)| (*scope, *identity));
         if requests.is_empty() {
-            super::frontier::refresh_evaluated_requests(typed)?;
             return Ok(demanded);
         }
         // Every declaration that writes a requested application holds its
@@ -279,6 +310,16 @@ impl<'scope> Layouts<'scope> {
             })
             .collect();
         Ok(demanded)
+    }
+
+    pub(super) fn retain_missing_targets(&mut self, typed: &TypedTrees) {
+        self.demands.retain(|demand| {
+            let target = &self.scopes[demand.scope].target;
+            typed
+                .plan_laid_layout_for_type(demand.storage.application)
+                .and_then(|plan| plan.geometry_for_target(typed, Some(target)))
+                .is_none()
+        });
     }
 
     fn data_name(&self, typed: &TypedTrees, value: usize) -> Option<String> {

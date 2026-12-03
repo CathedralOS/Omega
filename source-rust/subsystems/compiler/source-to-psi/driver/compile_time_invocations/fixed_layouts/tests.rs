@@ -378,6 +378,79 @@ fn a_closed_record_in_a_generic_consumer_demands_only_its_closed_policy() {
 }
 
 #[test]
+fn a_layout_first_closed_by_a_reached_machine_application_receives_its_plan() {
+    let policy = AUTHORED
+        .split("machine make()")
+        .next()
+        .unwrap()
+        .replace(
+            "PairLayout satisfies",
+            "PairLayout<const Marker: u64> satisfies",
+        )
+        .replace(
+            "size_fixed: 16",
+            "size_fixed: match Marker == 11u64 { true -> 24u64, _ -> 16u64 }",
+        );
+    let authored = format!(
+        r#"{policy}
+machine inspect<const Marker: u64>() -> u64 {{
+    let mutable value: |layout|::LayoutStorage<Pair, PairLayout<Marker>>;
+    value.lo = 42u64 as +Delivered;
+    value.hi = 9u64;
+    value.hi
+}}
+machine main() -> u64 {{ inspect::<7u64>() }}
+machine unused() -> u64 {{ inspect::<11u64>() }}
+"#
+    );
+    let source = with_reflection(&authored).unwrap();
+    let entry = query_machine(&source, "main");
+    let scopes = [FixedLayoutTargetScope {
+        checks_subject: false,
+        target: "linux_x86_64".into(),
+        facts: Some(layout_plans::LayoutTargetFacts {
+            profile: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+        }),
+        entry_declarations: vec![entry],
+        provider_declarations: vec![],
+    }];
+    let frozen = crate::driver::prepare_typed_source::SourcePreparationRequest {
+        program: source,
+        admission: crate::driver::prepare_typed_source::SourceAdmission {
+            layout_scopes: &scopes,
+            ..Default::default()
+        },
+        compilation: lowered_source_publication::Compilation {
+            entries: &[entry],
+            selected: &[],
+            declaration_metadata: &[],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            calling: None,
+            providers: None,
+            bindings: &[],
+            supplies: &[],
+        },
+        accounting: Default::default(),
+    }
+    .prepare()
+    .unwrap_or_else(|failure| panic!("{}", diagnostics::join_messages(&failure.diagnostics)));
+    let prepared = frozen.program.trees();
+    let [plan] = prepared.plan_laid_layouts.as_slice() else {
+        panic!("only the policy instantiated from the selected entry is owed");
+    };
+    let [target] = plan.target_layouts(prepared).as_array().unwrap();
+    assert_eq!(target.target_facts.profile, "linux_x86_64");
+    assert_eq!(target.geometry.validated_layout.size, Some(16));
+    assert_eq!(frozen.accounting.receipts().len(), 1);
+}
+
+#[test]
 fn authored_policy_observes_only_its_invocations_issued_target() {
     // The two targets use the same carriers. Only the profile bytes issued to
     // this invocation distinguish their two legitimate placement sizes.

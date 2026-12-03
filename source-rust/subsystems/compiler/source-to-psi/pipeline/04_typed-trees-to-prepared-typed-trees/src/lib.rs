@@ -57,6 +57,30 @@ pub enum SelectedDeclaration {
     MachineApplication(prepared_source::EntryApplication),
 }
 
+type SpecializedLayouts<'a> = dyn FnMut(
+        &TypedTrees,
+        &[(prepared_source::EntryApplication, symbols::SymbolHandle)],
+    )
+        -> Result<Option<source_state::layout_storage::EvaluatedLayoutTables>, Vec<Diagnostic>>
+    + 'a;
+
+/// Value inputs for this preparation. A Product can also supply evaluated
+/// layouts first demanded by a newly specialized body. Materialized calls and
+/// other callers with no new deployment requests pass their value slice.
+pub struct PreparationValues<'a> {
+    pub materialized: &'a [prepared_source::ValueInputs],
+    pub specialized_layouts: Option<&'a mut SpecializedLayouts<'a>>,
+}
+
+impl<'a, T: AsRef<[prepared_source::ValueInputs]> + ?Sized> From<&'a T> for PreparationValues<'a> {
+    fn from(values: &'a T) -> Self {
+        Self {
+            materialized: values.as_ref(),
+            specialized_layouts: None,
+        }
+    }
+}
+
 /// Prepare the typed program that stage 05 will lower.
 ///
 /// Cloning the result retains the same source owner for later judgments.
@@ -67,11 +91,15 @@ pub enum SelectedDeclaration {
 /// let prepared = prepare_typed_trees(TypedTrees::default(), &[], &[]).unwrap();
 /// assert!(std::sync::Arc::ptr_eq(prepared.trees(), prepared.clone().trees()));
 /// ```
-pub fn prepare_typed_trees(
+pub fn prepare_typed_trees<'a>(
     mut program: TypedTrees,
-    values: &[prepared_source::ValueInputs],
+    values: impl Into<PreparationValues<'a>>,
     selected: &[SelectedDeclaration],
 ) -> Result<prepared_source::PreparedTypedTrees, Vec<Diagnostic>> {
+    let PreparationValues {
+        materialized: values,
+        specialized_layouts,
+    } = values.into();
     passes::integer_families::prepare(&mut program).map_err(|reason| {
         vec![
             Diagnostic::error(reason)
@@ -142,6 +170,16 @@ pub fn prepare_typed_trees(
             ]
         },
     )?;
+    if let Some(complete) = specialized_layouts
+        && let Some(layouts) = complete(&program, &entries)?
+    {
+        layouts.install(&mut program).map_err(|error| {
+            vec![
+                Diagnostic::error(error)
+                    .with_refusal_kind(PreparationRefusalKind::DataApplicationPreparationFailed),
+            ]
+        })?;
+    }
     prepared_source::PreparedTypedTrees::new(PREPARATION, program, values, entries, domain_schemas)
 }
 

@@ -16,6 +16,7 @@ pub(crate) use demanded_values::EvaluatedValues;
 pub(crate) use demanded_values::evaluate_demanded_values;
 pub(crate) use demanded_values::{
     ConstantProviderInputs, ValueDemand, evaluate_demanded_values_with_timings,
+    evaluate_specialized_layouts,
 };
 mod domain_access_plans;
 mod fixed_layouts;
