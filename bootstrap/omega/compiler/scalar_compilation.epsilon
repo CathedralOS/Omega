@@ -952,33 +952,6 @@ machine OmegaScalarCompiler::scalar_name(@mutable self, source: @[u8], start: i3
     }
 }
 
-// Type names and integer suffixes share these executable carrier identities.
-// A retained suffix outside this subset cannot become an anonymous integer.
-machine OmegaScalarCompiler::integer_carrier(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
-    transition self.span_equals(source, start, end, "u8") {
-        1 -> return 8
-        _ -> word()
-    }
-    machine word() {
-        transition self.span_equals(source, start, end, "u32") {
-            1 -> return 32
-            _ -> signed_word()
-        }
-    }
-    machine signed_word() {
-        transition self.span_equals(source, start, end, "i32") {
-            1 -> return 33
-            _ -> wide()
-        }
-    }
-    machine wide() {
-        transition self.span_equals(source, start, end, "u64") {
-            1 -> return 64
-            _ -> return 0
-        }
-    }
-}
-
 machine OmegaScalarCompiler::literal_carrier(@mutable self, source: @[u8], row: OmegaExpressionSyntax) -> i32 {
     transition row.payload2 == 0 {
         true -> return 0
@@ -1192,7 +1165,7 @@ machine OmegaScalarCompiler::scan_scalar_literal(
     machine low_word(midlow: i32, low: i32) {
         transition (expected == 32) || (expected == 64) ||
             ((expected == 33) && (midlow < 32768)) ||
-            ((expected == 8) && (midlow == 0) && (low < 256)) {
+            ((self.literal_value >= 0) && (self.literal_value <= omega_subword_ceiling(omega_unsigned_width(expected)))) {
             true -> narrow()
             _ -> out_of_range()
         }
@@ -1966,7 +1939,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine integer(row: OmegaExpressionSyntax) {
-        transition (expected == 8) || (expected == 32) || (expected == 33) || (expected == 64) {
+        transition (omega_unsigned_width(expected) > 0) || (expected == 33) {
             true -> integer_scan(row)
             _ -> rejected(row.payload0)
         }
@@ -2563,8 +2536,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine anonymous_left(row: OmegaBinaryExpressionSyntax, right: i32) {
-        transition (right == 8) || (right == 32) || (right == 33) || (right == 64) || (self.is_policy_word(right) == 1) {
-            true -> operands_types(row, right % 256, right)
+        transition (omega_unsigned_width(right) > 0) || (right == 33) || (self.is_policy_word(right) == 1) {
+            true -> operands_types(row, omega_integer_policy_carrier(right), right)
             _ -> rejected(row.operator_start)
         }
     }
@@ -2575,8 +2548,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine anonymous_right(row: OmegaBinaryExpressionSyntax, left: i32) {
-        transition (left == 8) || (left == 32) || (left == 33) || (left == 64) || (self.is_policy_word(left) == 1) {
-            true -> operands_types(row, left, left % 256)
+        transition (omega_unsigned_width(left) > 0) || (left == 33) || (self.is_policy_word(left) == 1) {
+            true -> operands_types(row, left, omega_integer_policy_carrier(left))
             _ -> rejected(row.operator_start)
         }
     }
@@ -2593,8 +2566,9 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine signed_peer(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
-        // u8 and u32 fit Alpha's signed comparison after zero extension.
-        transition (left == 8) || (left == 32) || (right == 8) || (right == 32) {
+        // Unsigned values through 32 bits fit Alpha's signed comparison after zero extension.
+        transition ((omega_unsigned_width(left) > 0) && (omega_unsigned_width(left) <= 32)) ||
+            ((omega_unsigned_width(right) > 0) && (omega_unsigned_width(right) <= 32)) {
             true -> operands_types(row, left, right)
             _ -> unsupported(row.operator_start)
         }
@@ -2602,7 +2576,7 @@ machine OmegaScalarCompiler::check_value(
     machine comparison_policy(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
         // Plain computational integers compare by value without a common
         // carrier. Both supported unsigned carriers are zero-extended.
-        transition ((left == 8) || (left == 32) || (left == 64)) && ((right == 8) || (right == 32) || (right == 64)) {
+        transition (omega_unsigned_width(left) > 0) && (omega_unsigned_width(right) > 0) {
             true -> operands_types(row, left, right)
             _ -> comparison_policy_pair(row, left, right)
         }
@@ -2728,7 +2702,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine carrier_cast(row: OmegaCastExpressionSyntax, target: i32) {
-        transition (target == 8) || (target == 32) || (target == 33) || (target == 64) {
+        transition (omega_unsigned_width(target) > 0) || (target == 33) {
             true -> carrier_result(row, target)
             _ -> unsupported(row.start)
         }
@@ -2747,37 +2721,34 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine carrier_widen(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
-        // Every u8 fits i32, u32 and u64. Only u64 contains every u32.
-        transition ((kind == 8) && ((target == 32) || (target == 33) || (target == 64))) ||
-            ((kind == 32) && (target == 64)) {
+        let from_bits: i32 = omega_unsigned_width(kind);
+        let to_bits: i32 = omega_unsigned_width(target);
+        transition (from_bits > 0) && ((from_bits <= to_bits) || ((target == 33) && (from_bits < 32))) {
             true -> cast_value(row.value, kind)
-            _ -> byte_bound(row, target, kind)
+            _ -> carrier_narrow(row, target, kind, from_bits, to_bits)
         }
     }
-    machine byte_bound(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
-        transition (target == 8) && (kind == 33) {
-            true -> byte_operand(row)
-            _ -> narrow_u64_to_u8(row, target, kind)
+    machine carrier_narrow(row: OmegaCastExpressionSyntax, target: i32, kind: i32, from_bits: i32, to_bits: i32) {
+        transition (from_bits > 0) && (to_bits > 0) && (to_bits < 32) {
+            true -> checked_unsigned(row, kind, to_bits)
+            _ -> signed_source(row, target, kind)
         }
     }
-    machine narrow_u64_to_u8(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
-        transition (target == 8) && (kind == 64) {
-            true -> u64_byte_operand(row)
-            _ -> carrier_source_domain(row, kind)
-        }
-    }
-    machine u64_byte_operand(row: OmegaCastExpressionSyntax) {
-        transition self.check_value(source, owner, state_index, before, row.value, 64) {
-            1 -> exact_byte(row)
+    machine checked_unsigned(row: OmegaCastExpressionSyntax, kind: i32, bits: i32) {
+        transition self.check_value(source, owner, state_index, before, row.value, kind) {
+            1 -> exact_fit(row, bits)
             _ -> return 0
         }
     }
-    machine exact_byte(row: OmegaCastExpressionSyntax) {
-        transition (self.wide_bits(row.value) <= 8) ||
-            (self.prove_ceiling(source, state_index, before, row.value, 255) == 1) {
+    machine exact_fit(row: OmegaCastExpressionSyntax, bits: i32) {
+        transition (self.wide_bits(row.value) <= bits) ||
+            (self.prove_ceiling(source, state_index, before, row.value, omega_subword_ceiling(bits)) == 1) {
             true -> retain(OmegaCheckedValueKind::RepresentationCast, row.value)
             _ -> unsupported(row.start)
         }
+    }
+    machine signed_source(row: OmegaCastExpressionSyntax, target: i32, kind: i32) {
+        transition (target == 8) && (kind == 33) { true -> byte_operand(row) _ -> carrier_source_domain(row, kind) }
     }
     machine byte_operand(row: OmegaCastExpressionSyntax) {
         transition self.check_value(source, owner, state_index, before, row.value, 33) {
@@ -2833,7 +2804,8 @@ machine OmegaScalarCompiler::check_value(
     }
     machine constant_class() {
         transition ((self.fold_class == 1) && (expected == 1)) ||
-            ((self.fold_class == 0) && ((expected == 8) || (expected == 32) || (expected == 64))) {
+            ((self.fold_class == 0) && (omega_unsigned_width(expected) > 0) &&
+            (omega_unsigned_word_bits(self.fold_value) <= omega_unsigned_width(expected))) {
             true -> retain(OmegaCheckedValueKind::Literal, self.fold_value)
             _ -> rejected(self.diagnostic_offset)
         }
@@ -6444,16 +6416,8 @@ machine OmegaScalarCompiler::field_type_size(@mutable self, source: @[u8], kind:
 }
 
 machine OmegaScalarCompiler::type_size_inner(@mutable self, source: @[u8], kind: i32) -> i32 {
-    transition kind {
-        1 -> return 8
-        2 -> return 8
-        8 -> return 8
-        32 -> return 8
-        33 -> return 8
-        64 -> return 8
-        288 -> return 8
-        320 -> return 8
-        576 -> return 8
+    transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) || (self.is_policy_word(kind) == 1) {
+        true -> return 8
         _ -> compound()
     }
     machine compound() {
@@ -6522,20 +6486,12 @@ machine OmegaScalarCompiler::uninhabited_type(@mutable self, kind: i32) -> i32 {
 
 // These scalar representations establish their ordinary zero without evidence.
 machine omega_plain_zero_scalar(kind: i32) -> i32 {
-    return (kind == 1) || (kind == 8) || (kind == 32) || (kind == 33) || (kind == 64);
+    return (kind == 1) || (omega_unsigned_width(kind) > 0) || (kind == 33);
 }
 
 machine OmegaScalarCompiler::type_copy(@mutable self, source: @[u8], kind: i32) -> i32 {
-    transition kind {
-        1 -> return 1
-        2 -> return 1
-        8 -> return 1
-        32 -> return 1
-        33 -> return 1
-        64 -> return 1
-        288 -> return 1
-        320 -> return 1
-        576 -> return 1
+    transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) || (self.is_policy_word(kind) == 1) {
+        true -> return 1
         _ -> compound()
     }
     machine compound() {
@@ -8490,8 +8446,8 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine carrier(row: OmegaBinaryExpressionSyntax, kind: i32) {
-        transition (kind == 8) || (kind == 32) || (kind == 33) || (kind == 64) || (self.is_policy_word(kind) == 1) {
-            true -> literal(row, kind % 256, self.parser.expressions[row.right])
+        transition (omega_unsigned_width(kind) > 0) || (kind == 33) || (self.is_policy_word(kind) == 1) {
+            true -> literal(row, omega_integer_policy_carrier(kind), self.parser.expressions[row.right])
             _ -> unsupported()
         }
     }
@@ -8728,7 +8684,8 @@ machine OmegaScalarCompiler::prove_place_bound(
                 -1, maximum, guard, truth) == 1);
     }
     machine carrier() {
-        transition (kind != 33) && (minimum == 0) && ((maximum < 0) || ((kind == 8) && (maximum >= 255))) {
+        transition (kind != 33) && (minimum == 0) && ((maximum < 0) || ((omega_unsigned_width(kind) > 0) && (omega_unsigned_width(kind) <= 31) &&
+            (maximum >= omega_subword_ceiling(omega_unsigned_width(kind))))) {
             true -> return 1
             _ -> declared()
         }
@@ -9811,8 +9768,8 @@ machine OmegaScalarCompiler::eval_const_decl(
         self.const_states[index] = 1;
         let row: OmegaConstSyntax = self.parser.consts[index];
         let kind: i32 = self.primitive_type(source, row.type_reference);
-        transition (kind == 1) || (kind == 8) || (kind == 32) || (kind == 33) || (kind == 64) {
-            true -> eval_value(prev_unit, row, kind)
+        transition omega_plain_zero_scalar(kind) {
+            1 -> eval_value(prev_unit, row, kind)
             _ -> non_scalar_type(row)
         }
     }
@@ -10134,7 +10091,7 @@ machine OmegaScalarCompiler::eval_const_expr(
         }
     }
     machine unsigned_fit(bin: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (expected == 8) && (value >= 256) {
+        transition omega_unsigned_word_bits(value) > omega_unsigned_width(expected) {
             true -> rejected(12, bin.operator_start)
             _ -> done(value, 0)
         }
