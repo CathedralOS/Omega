@@ -3276,8 +3276,9 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         }
     }
     machine addition(row: OmegaBinaryExpressionSyntax) {
+        let addend: i32 = self.literal_source(row.right);
         transition (self.emit_value(row.left) == 1) &&
-            (self.tape.emit_imm(1, self.value_payloads[row.right], self.literal_upper_word(row.right)) == 1) &&
+            (self.tape.emit_imm(1, self.value_payloads[addend], self.literal_upper_word(addend)) == 1) &&
             (self.tape.emit_rr(3, 0, 1) == 1) {
             true -> return 1
             _ -> return 0
@@ -8302,11 +8303,33 @@ machine OmegaScalarCompiler::check_forward_reference(
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
+// Only whole immutable local copies preserve the initializer's literal value.
+machine OmegaScalarCompiler::literal_source(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
+        _ -> return expression
+    }
+    machine place(root: i32) {
+        transition (root >= 16384) && (root < 32768) && (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) {
+            true -> local(self.parser.local_data_statements[root - 16384])
+            _ -> return expression
+        }
+    }
+    machine local(row: OmegaLocalDataStatementSyntax) {
+        transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
+            true -> return self.literal_source(row.initial_value)
+            _ -> return expression
+        }
+    }
+}
+
 // WideLiteral stores its high word separately. The low word alone cannot
 // establish a constant endpoint for the i32 interval proof.
 machine OmegaScalarCompiler::interval_literal(@mutable self, expression: i32) -> i32 {
-    transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::Literal -> return self.value_payloads[expression]
+    let value: i32 = self.literal_source(expression);
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::Literal -> return self.value_payloads[value]
         _ -> return -1
     }
 }
@@ -8338,6 +8361,7 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::Literal -> literal(self.value_payloads[expression])
             OmegaCheckedValueKind::NegativeI32Literal -> negative(self.value_payloads[expression])
             OmegaCheckedValueKind::RepresentationCast -> return self.prove_bound(source, state_index, before, self.value_payloads[expression], minimum, maximum, guard, truth)
+            OmegaCheckedValueKind::IndexedRead -> indexed()
             OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::WidthBoundArithmetic -> width_bound(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::ExactAddition -> exact_sum(self.parser.binary_expressions[self.value_payloads[expression]])
@@ -8345,6 +8369,10 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::TrappingArithmetic -> trapping(self.parser.binary_expressions[self.value_payloads[expression]])
             _ -> return 0
         }
+    }
+    machine indexed() {
+        return (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(self.cell_types[49152 + expression]) > 0) &&
+            (self.guard_implies(OmegaGuardGoal::IndexedCeiling(expression, maximum), guard, truth) == 1);
     }
     machine literal(value: i32) {
         return (value >= 0) && (value >= minimum) && ((maximum < 0) || (value <= maximum));
@@ -8404,10 +8432,7 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine addition(row: OmegaBinaryExpressionSyntax) {
-        transition self.value_kinds[row.right] {
-            OmegaCheckedValueKind::Literal -> added(row, self.value_payloads[row.right])
-            _ -> return 0
-        }
+        transition true { true -> added(row, self.interval_literal(row.right)) }
     }
     machine added(row: OmegaBinaryExpressionSyntax, amount: i32) {
         transition (minimum == 0) && (amount >= 0) && (amount <= maximum) {
