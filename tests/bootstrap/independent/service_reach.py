@@ -367,10 +367,14 @@ def rooted_application_cases():
     pure = b'public machine entry_start()->u8 {42}'
     effect = b'public machine entry_start() reaches |process_exit|::ProcessExit {|process_exit|::ProcessExit::exit_process(-257i32);}'
 
-    def trial(name, build=config, entry=pure, outcome='root', *, fallback=default, extra=(), entry_unit=0):
-        product = [(0, wrapper + b'\n' + entry), *product_core]
+    def trial(name, build=config, entry=pure, outcome='root', *, fallback=default, extra=(), entry_unit=0, application_files=(), entry_prefix=wrapper):
+        product = [(0, entry_prefix + b'\n' + entry), *product_core]
+        product_paths = list(paths)
+        for path, source in application_files:
+            product.append((0, source))
+            product_paths.append(path)
         builds = [(0, 'build.omg', build), (1, 'defaults/build.omg', fallback), *extra]
-        wire, _, _, units = encode(packages, [], product, entry_unit, b'entry_start', paths=paths,
+        wire, _, _, units = encode(packages, [], product, entry_unit, b'entry_start', paths=product_paths,
                                   build_sources=builds, build_entries=[(0, 0), (1, 1)])
         if outcome == 42:
             return name, wire, 42
@@ -384,6 +388,11 @@ def rooted_application_cases():
     yield trial('build-bound-entry', outcome=42)
     yield trial('build-entry-without-selection', config.replace(selection, b''), outcome=42)
     yield trial('build-selection-grants-no-domain', entry=effect, outcome='service')
+    input_driver = (ROOT / 'tests/fixtures/bootstrap/construction_input/pass/last_row/main.omg').read_bytes()
+    packet_storage = (ROOT / 'source/application/construction/input.omg').read_bytes()
+    input_build = b'use native_exit.omg;' + config.replace(b'|main_file|::NativeProcessExit', b'|native_exit|::NativeProcessExit')
+    yield trial('construction-input-reader', input_build, input_driver, 'service', entry_prefix=b'',
+                application_files=[('input.omg', packet_storage), ('native_exit.omg', wrapper)])
     yield trial('build-missing-provider-no-domain', config.replace(selection, b''), effect, 'service')
     yield trial('build-unknown-provider', config.replace(b'NativeProcessExit>', b'NoSuchProvider>'))
     yield trial('build-handle-shadows-file-alias', config.replace(b'builder', b'main_file'))
