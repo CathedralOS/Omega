@@ -238,6 +238,17 @@ impl<'m> Frame<'m> {
                     .places
                     .insert(op.result.structural()?.place, memory.allocate(value));
             }
+            OperationKind::EstablishByteSequenceLiteral {
+                destination, bytes, ..
+            } => {
+                let backing = memory.allocate(Stored::LiteralBytes(Rc::from(bytes.as_slice())));
+                let view = memory.allocate(Stored::View {
+                    backing,
+                    start: 0,
+                    end: u64::try_from(bytes.len()).ok()?,
+                });
+                bindings.places.insert(*destination, view);
+            }
             terminal_psi::element_view_establish_pair_pattern!(
                 source, region: terminal_psi::ElementViewRegion::WholeCollection, ..
             ) => {

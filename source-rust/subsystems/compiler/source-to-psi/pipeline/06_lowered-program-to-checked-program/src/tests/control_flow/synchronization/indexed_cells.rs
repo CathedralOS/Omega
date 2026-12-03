@@ -149,3 +149,29 @@ fn a_private_wait_after_a_literal_observation_still_requires_a_publisher() {
             ))
     );
 }
+
+#[test]
+fn a_private_wait_can_be_released_by_a_known_literal_byte() {
+    let source = format!(
+        r#"{AWAIT_CHANGE}
+        machine release(text: @[u8], signal: @Signal) {{
+            match text.length > 1u64 {{
+                true -> {{
+                    match text[1u64] == 98u8 {{
+                        true -> {{ signal.word.store(0, Publish); }},
+                        false -> {{}},
+                    }};
+                }},
+                false -> {{}},
+            }};
+        }}
+        machine build_entry() terminates? {{
+            let mutable signal: Signal;
+            signal.word.store(1, Publish);
+            release("ab", @signal);
+            await_change(@signal);
+        }}"#
+    );
+    super::execute_unit(&source);
+    reject_deadlock(&source.replace(r#""ab""#, r#""ac""#));
+}

@@ -1,5 +1,6 @@
 //! Resolve a bounded runtime array selection against sparsely stored elements.
-use super::{Aggregate, Segment, Stored};
+use super::{Aggregate, Scalar, ScalarFact, Segment, Stored};
+use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 
 // In the sparse field table a range starting at an index holds the default for
 // unwritten elements until the next range starts. Exact elements take priority.
@@ -58,7 +59,47 @@ impl Stored {
         keys
     }
 
+    fn literal_byte(byte: u8) -> Self {
+        Self::Scalar(ScalarFact::Literal(Scalar::Integer {
+            scalar_type: IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid"),
+            value: IntegerValue::Unsigned(byte.into()),
+        }))
+    }
+
     pub(in super::super) fn read(&self, path: &[Segment]) -> Self {
+        if let Self::LiteralBytes(bytes) = self {
+            return match path {
+                [] => self.clone(),
+                [Segment::FixedIndex(index)] => usize::try_from(*index)
+                    .ok()
+                    .and_then(|i| bytes.get(i))
+                    .copied()
+                    .map_or(Self::Unknown, Self::literal_byte),
+                [Segment::FixedRange { start, end }] => {
+                    let window = usize::try_from(*start)
+                        .ok()
+                        .zip(usize::try_from(*end).ok())
+                        .and_then(|(start, end)| bytes.get(start..end));
+                    let Some(window) = window else {
+                        return Self::Unknown;
+                    };
+                    // Each possible octet contributes once, regardless of the literal's length.
+                    let mut present = [false; 256];
+                    for byte in window {
+                        present[usize::from(*byte)] = true;
+                    }
+                    (u8::MIN..=u8::MAX)
+                        .filter(|&byte| present[usize::from(byte)])
+                        .map(Self::literal_byte)
+                        .reduce(|mut a, b| {
+                            a.join(&b);
+                            a
+                        })
+                        .unwrap_or_default()
+                }
+                _ => Self::Unknown,
+            };
+        }
         let Some(position) = path
             .iter()
             .position(|part| matches!(part, Segment::FixedRange { .. }))
