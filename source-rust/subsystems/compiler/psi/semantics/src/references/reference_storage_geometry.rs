@@ -671,6 +671,13 @@ where
         };
         let layout = self.sum_layout(owner).ok()?;
         let size_of = |field: &StructuralFieldDeclaration| {
+            // Ordinary shared reads cannot observe an atomic cell through its bytes.
+            if matches!(
+                field.field_type,
+                StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_)
+            ) {
+                return None;
+            }
             if let Some(scalar) = field.field_type.scalar_type() {
                 return crate::reference_storage_byte_width(scalar).map(u64::from);
             }

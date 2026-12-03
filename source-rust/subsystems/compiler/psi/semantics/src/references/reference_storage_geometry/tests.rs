@@ -1102,6 +1102,12 @@ fn a_byte_view_of_a_sum_requires_initialized_bytes_in_every_case() {
         .sum_bytes_are_initialized(ty)
     };
     assert_eq!(covers(&types), Some(true));
+    let mut atomic_case = types.clone();
+    let StructuralTypeShape::TargetSum { cases, .. } = &mut atomic_case[0].shape else {
+        unreachable!()
+    };
+    cases[1].fields[0].field_type = StructuralFieldType::Atomic(scalar(8));
+    assert_eq!(covers(&atomic_case), None);
     let StructuralTypeShape::TargetSum {
         cases,
         storage: StructuralSumStorage::Resolved(layout),
