@@ -12,6 +12,7 @@ mod effects;
 pub use effects::NormalEffects;
 pub(super) use effects::{guard_locks, normal_effects};
 mod opaque_calls;
+mod operands;
 mod owned_steps;
 mod readiness;
 pub use readiness::{PausedCall, ProgressStart};

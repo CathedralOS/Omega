@@ -7,6 +7,7 @@ use super::super::spin::{
     CellUpdate, Observation, Operand, SpinCondition, SpinWait, Trip, WaitRule,
 };
 use super::activation::Bindings;
+use super::operands;
 use super::storage::{Storage, Stored};
 use semantic_vocabulary::{Proposition, ValueId};
 use terminal_psi::{StructuralArgument, StructuralPathSegment};
@@ -24,20 +25,19 @@ pub(super) fn apply(
         || wait
             .single_cell()
             .is_some_and(|cell| cell.update == CellUpdate::Observe);
-    arguments::check(bindings, memory, argument, read_only, |memory, resolve| {
+    operands::apply(bindings, memory, read_only, |memory, lookup| {
+        let resolve = |operand| operands::actual(operand, &argument, lookup);
         apply_resolved(
             wait,
             bindings,
             memory,
             arguments,
-            resolve,
+            &resolve,
             requirements,
             scope,
         )
     })
 }
-
-mod arguments;
 
 fn apply_resolved(
     wait: &SpinWait,

@@ -458,15 +458,14 @@ impl<'m> Frame<'m> {
                 } = event
                 {
                     let result = op.result.structural()?;
-                    let declared = module.structural_type(result.structural_type)?;
                     let home = super::atomic_attempt::evaluate(
+                        bindings,
                         memory,
                         location,
-                        declared,
                         result,
                         *custody,
-                        bindings.fact(expected).copied(),
-                        bindings.fact(replacement).copied(),
+                        *expected,
+                        *replacement,
                     )?;
                     bindings.places.insert(result.place, home);
                     return Some(());
@@ -476,17 +475,19 @@ impl<'m> Frame<'m> {
                     return Some(());
                 }
                 let result = op.result.scalar()?;
-                let prior = memory.get(&location);
+                let update = AtomicWordUpdate::from_observation(event, Some)?;
+                let prior = super::operands::update_word(
+                    bindings,
+                    memory,
+                    &location,
+                    result.scalar_type,
+                    update,
+                    |id, lookup| lookup(id, result.scalar_type),
+                );
                 if !location.includes_shared()
                     && let Some(value) = prior.scalar_snapshot(result.scalar_type)
                 {
                     bindings.values.insert(result.id, value);
-                }
-                let update = AtomicWordUpdate::from_observation(event, Some)?;
-                if let Some(next) = prior
-                    .after_observation(result.scalar_type, update, |id| bindings.fact(&id).copied())
-                {
-                    memory.set(&location, next);
                 }
             }
             _ => {

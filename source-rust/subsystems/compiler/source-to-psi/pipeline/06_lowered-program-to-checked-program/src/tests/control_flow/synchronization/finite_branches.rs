@@ -250,3 +250,50 @@ fn wait_checks_each_possible_comparison_argument() {
     let blocked = source.replace("false -> 2u32", "false -> 1u32");
     expect_unproved_progress_at(&blocked, "wait");
 }
+
+#[test]
+fn a_private_atomic_update_reads_the_word_supplied_on_its_branch() {
+    let safe = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            let enabled: bool = input == 0;
+            let prior: u32 = match enabled {{ true -> 0u32, false -> 1u32 }};
+            let operand: u32 = match enabled {{ true -> 0u32, false -> 3u32 }};
+            cell.word.store(prior, Publish);
+            let _: u32 = cell.word.fetch_xor(operand, ReceivePublish);
+            await_clear(@cell);
+        }}"
+    );
+    super::execute_with_input(&safe, 0);
+    super::execute_with_input(&safe, 1);
+    let blocked = safe.replace("false -> 3u32", "false -> 0u32");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}
+
+#[test]
+fn a_single_exchange_joins_the_possible_residents_of_each_outcome() {
+    let safe = format!(
+        "use {{omega}}/language/core/layout.omg;
+        {CELL} {AWAIT_CLEAR}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            let enabled: bool = input == 0;
+            let initial: u32 = match enabled {{ true -> 3u32, false -> 5u32 }};
+            let proposal: u32 = match enabled {{ true -> 2u32, false -> 1u32 }};
+            cell.word.store(initial, Publish);
+            let _: |layout|::AtomicTryExchangeOnceOutcome<u32> =
+                cell.word.try_exchange_once(3u32, proposal, ReceivePublish, Receive);
+            await_clear(@cell);
+        }}"
+    );
+    for input in [0, 1] {
+        super::execute_published_with_input(super::judge_with_atomic_layout(&safe), input);
+    }
+    let blocked = safe.replace("true -> 2u32", "true -> 1u32");
+    super::assert_unproved_progress_at(
+        super::judge_with_atomic_layout(&blocked),
+        &blocked,
+        "await_clear",
+    );
+}
