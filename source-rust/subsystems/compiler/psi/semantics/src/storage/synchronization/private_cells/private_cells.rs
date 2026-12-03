@@ -81,11 +81,6 @@ pub fn private_wait_failure<'a>(
             });
         }
     };
-    let has_steps = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .any(owned_steps::is_step);
     let mut paths = Frontier::default();
     if let Some((callers, parked, boundary)) = paused {
         match readiness::continuation(module, entry, callers, parked, boundary) {
@@ -227,7 +222,7 @@ pub fn private_wait_failure<'a>(
                     bailed_out = true;
                     record_unmodeled_spin(&path.stack, &mut bailed_spin_site);
                 }
-                if !opaque_return && !imported_obligations && !has_steps && paused.is_none() {
+                if path.stack.is_empty() {
                     continue;
                 }
                 if let Some(failure) = continuation::unproved(
@@ -236,7 +231,6 @@ pub fn private_wait_failure<'a>(
                     &boundary,
                     &computed,
                     &mut summaries,
-                    opaque_return || has_steps || paused.is_some(),
                     imported_obligations,
                     paused.is_some(),
                 ) {

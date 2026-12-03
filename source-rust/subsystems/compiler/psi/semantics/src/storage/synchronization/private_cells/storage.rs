@@ -171,35 +171,61 @@ impl Storage {
         Some(location)
     }
 
-    /// The runtime bounds judgment admits exactly one element. An unresolved
-    /// selector can choose any in-bounds element, even in a very large array.
+    pub(super) fn view_element(
+        &self,
+        view: &Location,
+        index: Option<super::super::progress::ScalarFact>,
+        path: &[Segment],
+    ) -> Option<Location> {
+        let Stored::View {
+            backing,
+            start,
+            end,
+        } = self.get(view)
+        else {
+            return None;
+        };
+        self.project(Self::index_in(backing, index, start..end)?, path)
+    }
+
     pub(super) fn index(
-        mut location: Location,
+        location: Location,
         operand: Option<super::super::progress::ScalarFact>,
         extent: u64,
     ) -> Option<Location> {
-        if extent == 0 {
+        Self::index_in(location, operand, 0..extent)
+    }
+
+    /// The index is relative to the checked window. Translate it back to the
+    /// backing allocation so overlapping views read and write the same element.
+    fn index_in(
+        mut location: Location,
+        operand: Option<super::super::progress::ScalarFact>,
+        window: std::ops::Range<u64>,
+    ) -> Option<Location> {
+        if window.is_empty() {
             return None;
         }
-        let segment = match operand.and_then(|value| value.literal()) {
+        let index = match operand.and_then(|value| value.literal()) {
             Some(value) => {
-                let index = super::super::progress::ScalarFact::Literal(value).index()?;
-                if index >= extent {
+                let offset = super::super::progress::ScalarFact::Literal(value).index()?;
+                let index = window.start.checked_add(offset)?;
+                if index >= window.end {
                     return None;
                 }
-                Segment::FixedIndex(index)
+                index
             }
-            None if extent == 1 => Segment::FixedIndex(0),
+            None if window.end - window.start == 1 => window.start,
             None => {
                 let id = operand.and_then(|value| match value {
                     super::super::progress::ScalarFact::EntryInput(input) => Some(input.id),
                     _ => None,
                 });
-                location.select(extent, id);
+                location.select(window, id);
                 return Some(location);
             }
         };
-        location.path.push(segment);
+        location.path.push(Segment::FixedIndex(index));
         Some(location)
     }
 

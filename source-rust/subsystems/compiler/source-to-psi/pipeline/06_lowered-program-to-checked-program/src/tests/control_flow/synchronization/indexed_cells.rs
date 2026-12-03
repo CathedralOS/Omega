@@ -104,3 +104,14 @@ fn two_observations_of_one_index_cannot_disagree() {
     execute_with_input(&source, 0);
     execute_with_input(&source, 1);
 }
+
+#[test]
+fn only_the_backing_element_written_through_the_slice_can_release_the_wait() {
+    let bytes = include_str!(
+        "../../../../tests/fixtures/synchronization/positive/overlapping_views/build.omg"
+    );
+    for source in [bytes.to_owned(), bytes.replace("u8", "u32")] {
+        super::execute_unit(&source);
+        reject_deadlock(&source.replace("notify(@bytes[2u64", "notify(@bytes[3u64"));
+    }
+}
