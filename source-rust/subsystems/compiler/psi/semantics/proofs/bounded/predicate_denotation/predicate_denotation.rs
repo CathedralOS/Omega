@@ -180,6 +180,48 @@ impl<'input> CheckedValueEquations<'input> {
     }
 }
 
+/// Owned counterpart of [`CheckedValueEquations`] for callers that cache a
+/// fixed roster of checked value equations across many queries without
+/// re-validating, re-budgeting, or re-indexing those equations on every query.
+pub struct OwnedCheckedValueEquations {
+    equalities: value_equalities::OwnedValueEqualities,
+    cost: Budget,
+}
+
+impl OwnedCheckedValueEquations {
+    pub fn check(
+        context: &PropositionContext,
+        equations: Vec<Proposition>,
+    ) -> Result<Self, PredicateDenotationError> {
+        if equations.is_empty() {
+            return Err(PredicateDenotationError::InvalidValueEquality);
+        }
+        let mut cost = Budget::default();
+        for equation in &equations {
+            cost.proposition(equation, 0)?;
+            context
+                .validate(equation)
+                .map_err(PredicateDenotationError::Malformed)?;
+            if !matches!(equation, Proposition::Equal(subject, _) if value_equalities::is_definition_subject(subject))
+            {
+                return Err(PredicateDenotationError::InvalidValueEquality);
+            }
+        }
+        let equalities = value_equalities::OwnedValueEqualities::from_checked_equations(equations);
+        Ok(Self { equalities, cost })
+    }
+
+    pub fn denotation(
+        &self,
+        context: &PropositionContext,
+        goal: &Proposition,
+    ) -> Result<Proposition, PredicateDenotationError> {
+        let mut budget = checked_goal(context, goal)?;
+        budget.include(&self.cost)?;
+        transport_denotation(context, goal, &self.equalities, &mut budget)
+    }
+}
+
 /// Substitute exact scalar definitions without normalizing Boolean structure.
 /// A join may retain that structure as a reusable predicate; its arrivals
 /// still require proofs. This query supplies no evidence for its equations.
@@ -196,10 +238,11 @@ pub fn check_value_equality_substitution<'input>(
 fn substitute_value_equalities(
     context: &PropositionContext,
     goal: &Proposition,
-    equalities: &value_equalities::ValueEqualities<'_>,
+    equalities: &impl value_equalities::EqualityLookup,
     budget: &mut Budget,
 ) -> Result<Proposition, PredicateDenotationError> {
-    let (substituted, changed) = equalities.proposition_with_changed(goal, budget, 0)?;
+    let (substituted, changed) =
+        value_equalities::proposition_with_changed(equalities, goal, budget, 0)?;
     if changed {
         context
             .validate(&substituted)
@@ -259,10 +302,11 @@ fn checked_value_equalities<'input>(
 fn transport_denotation(
     context: &PropositionContext,
     proposition: &Proposition,
-    equalities: &value_equalities::ValueEqualities<'_>,
+    equalities: &impl value_equalities::EqualityLookup,
     budget: &mut Budget,
 ) -> Result<Proposition, PredicateDenotationError> {
-    let (transported, changed) = equalities.proposition_with_changed(proposition, budget, 0)?;
+    let (transported, changed) =
+        value_equalities::proposition_with_changed(equalities, proposition, budget, 0)?;
     if changed {
         context
             .validate(&transported)

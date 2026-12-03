@@ -199,9 +199,9 @@ impl<'a> Replay<'a> {
                 return None;
             }
             let mut slots = Vec::new();
-            for relative in self
-                .slot_kind
-                .owned_slots(self.types, element.root, element_type)?
+            for relative in
+                self.slot_kind
+                    .owned_slots_indexed(&self.type_index, element.root, element_type)?
             {
                 let mut source = element.clone();
                 source.path.extend_from_slice(&relative.path);
@@ -858,8 +858,8 @@ impl<'a> Replay<'a> {
                 continue;
             };
             let slots = if self.slot_kind.tracks_references() {
-                let inventory = self.slot_kind.writable_inventory(
-                    self.types,
+                let inventory = self.slot_kind.writable_inventory_indexed(
+                    &self.type_index,
                     row.place,
                     structural_type,
                     access,

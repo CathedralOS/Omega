@@ -91,11 +91,8 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
         }
     }
     machine carrier() {
-        transition self.cell_types[49152 + expression] {
-            8 -> return 8
-            32 -> return 32
-            _ -> return 64
-        }
+        let bits: i32 = omega_unsigned_width(self.cell_types[49152 + expression]);
+        transition bits > 0 { true -> return bits _ -> return 64 }
     }
 }
 

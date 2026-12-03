@@ -1346,6 +1346,81 @@ impl DescriptorSlotKind {
         }
     }
 
+    pub(crate) fn owned_slots_indexed(
+        self,
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        root: PlaceId,
+        structural_type: StructuralTypeId,
+    ) -> Option<Vec<DescriptorLocation>> {
+        let inventory = self.owned_inventory_indexed(types, root, structural_type)?;
+        inventory
+            .unknown_contents
+            .is_empty()
+            .then_some(inventory.slots)
+    }
+
+    pub(crate) fn overwritten_slots_indexed(
+        self,
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        root: PlaceId,
+        structural_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+        field: Option<semantic_vocabulary::StructuralFieldId>,
+        transfers: &[DescriptorContentsTransfer],
+    ) -> Option<Vec<DescriptorLocation>> {
+        let mut destination = path.to_vec();
+        if let Some(field) = field {
+            let declaration =
+                crate::projected_field_declaration(types, structural_type, path, field)?;
+            destination.push(StructuralPathSegment::Field(declaration.identity));
+        } else {
+            runtime_structural_path_tip(types, structural_type, path)?;
+        }
+        let mut overwritten = Vec::new();
+        let inventory = self.owned_inventory_indexed(types, root, structural_type)?;
+        if inventory
+            .unknown_contents
+            .iter()
+            .any(|packet| packet.kind != UnknownContentsKind::Value)
+        {
+            return None;
+        }
+        for slot in inventory.into_observations() {
+            let carrier = slot
+                .path
+                .strip_suffix(&[DescriptorPathSegment::UnknownContents])
+                .unwrap_or(&slot.path);
+            let resident = types.descriptor_path(structural_type, carrier)?;
+            let mut overlaps = true;
+            for (position, selected) in destination.iter().enumerate() {
+                if matches!(selected, StructuralPathSegment::RepresentationView { .. }) {
+                    break;
+                }
+                if !resident.get(position).is_some_and(|stored| {
+                    stored == selected
+                        || matches!(
+                            (selected, stored),
+                            (
+                                StructuralPathSegment::RuntimeIndex { .. },
+                                StructuralPathSegment::FixedIndex(_)
+                            )
+                        )
+                }) {
+                    overlaps = false;
+                    break;
+                }
+            }
+            if overlaps
+                && !transfers
+                    .iter()
+                    .any(|transfer| transfer.destination.selects_inline_slot(&slot))
+            {
+                overwritten.push(slot);
+            }
+        }
+        Some(overwritten)
+    }
+
     pub(crate) fn may_write_indirect_contents_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
@@ -1355,21 +1430,17 @@ impl DescriptorSlotKind {
         if argument.access == StructuralAccess::SharedBorrow {
             return false;
         }
-        let Some(selected) =
-            runtime_structural_path_tip(types.types().iter(), root_type, &argument.path)
-        else {
+        let Some(selected) = runtime_structural_path_tip(types, root_type, &argument.path) else {
             return true;
         };
         let behind_view = argument.path.iter().enumerate().any(|(position, segment)| {
             matches!(
                 segment,
                 StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
-            ) && runtime_structural_path_tip(
-                types.types().iter(),
-                root_type,
-                &argument.path[..position],
-            )
-            .is_none_or(|prefix| matches!(prefix.shape, StructuralTypeShape::ElementView { .. }))
+            ) && runtime_structural_path_tip(types, root_type, &argument.path[..position])
+                .is_none_or(|prefix| {
+                    matches!(prefix.shape, StructuralTypeShape::ElementView { .. })
+                })
         });
         indirect_contents_contain_slot_indexed(
             self,
@@ -1387,8 +1458,22 @@ impl DescriptorSlotKind {
         structural_type: StructuralTypeId,
         access: StructuralAccess,
     ) -> Option<Vec<DescriptorLocation>> {
+        let inventory = self.writable_inventory_indexed(types, root, structural_type, access)?;
+        inventory
+            .unknown_contents
+            .is_empty()
+            .then_some(inventory.slots)
+    }
+
+    pub(crate) fn writable_inventory_indexed(
+        self,
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        root: PlaceId,
+        structural_type: StructuralTypeId,
+        access: StructuralAccess,
+    ) -> Option<DescriptorSlotInventory> {
         if access == StructuralAccess::SharedBorrow {
-            return Some(Vec::new());
+            return Some(DescriptorSlotInventory::default());
         }
         if self.tracks_views()
             && matches!(
@@ -1399,7 +1484,7 @@ impl DescriptorSlotKind {
                 ) | StructuralTypeShape::ElementView { access: None, .. }
             )
         {
-            return Some(Vec::new());
+            return Some(DescriptorSlotInventory::default());
         }
         let inventory = self.inventory_indexed(types, root, structural_type)?;
         let writable = |path: &[DescriptorPathSegment]| -> Option<bool> {
@@ -1424,17 +1509,17 @@ impl DescriptorSlotKind {
             }
             Some(external && matches!(permission, terminal_psi::exclusive_borrow_pair_pattern!()))
         };
-        for opaque in &inventory.unknown_contents {
+        let mut result = DescriptorSlotInventory::default();
+        for opaque in inventory.unknown_contents {
             if writable(&opaque.location.path)? {
-                return None;
+                result.unknown_contents.push(opaque);
             }
         }
-        let mut slots = Vec::with_capacity(inventory.slots.len());
         for slot in inventory.slots {
             if writable(&slot.path)? {
-                slots.push(slot);
+                result.slots.push(slot);
             }
         }
-        Some(slots)
+        Some(result)
     }
 }
