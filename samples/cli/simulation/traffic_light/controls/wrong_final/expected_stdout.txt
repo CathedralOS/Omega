@@ -1,0 +1,3 @@
+traffic_light: cycles Red -> Green -> Yellow through 4 advances
+FAIL: the final phase was not Green (exit 72)
+[press Enter to close]
