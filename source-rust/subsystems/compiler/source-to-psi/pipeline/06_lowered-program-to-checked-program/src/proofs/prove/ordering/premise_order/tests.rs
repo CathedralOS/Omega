@@ -232,3 +232,70 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
         "halves must not receive a false counterexample"
     );
 }
+
+#[test]
+fn cancel_addend_proves_in_default_mode_and_refuses_under_floor_only() {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let scalar_ty = ScalarType::Integer(u64_ty);
+    let values = IdTable::from_rows((1..=4).map(|position| {
+        (
+            ValueId::new(position).unwrap(),
+            ValueRow {
+                scalar_type: scalar_ty,
+                origin: ValueOrigin::MachineParameter {
+                    position: (position - 1) as u32,
+                },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let var = |position: u64| {
+        semantic_vocabulary::ScalarTerm::value(ValueId::new(position).unwrap(), scalar_ty)
+    };
+    let lit = |value: u128| {
+        semantic_vocabulary::ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(value)).unwrap()
+    };
+    let sum = semantic_vocabulary::ScalarTerm::exact_integer_add(u64_ty, var(1), var(2)).unwrap();
+    let diff =
+        semantic_vocabulary::ScalarTerm::exact_integer_subtract(u64_ty, var(3), var(2)).unwrap();
+    let assumptions = [
+        Proposition::LessOrEqual(var(1), lit(1000)),
+        Proposition::LessOrEqual(var(2), lit(1000)),
+    ];
+    let axioms = [
+        Proposition::Equal(var(3), sum),
+        Proposition::Equal(var(4), diff),
+    ];
+    let goal = Proposition::Equal(var(4), var(1));
+
+    let mut default_activity = ProofSearchActivity::default();
+    let mut default_prover = Prover::new(
+        &context,
+        &assumptions,
+        &axioms,
+        &values,
+        &mut default_activity,
+    );
+    let proof = default_prover
+        .prove(&goal)
+        .expect("default mode proves (a + b) - b == a");
+    proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof).unwrap();
+
+    let mut floor_activity =
+        ProofSearchActivity::with_mode(crate::AutomaticDischargeMode::FloorOnly);
+    let mut floor_prover = Prover::new(
+        &context,
+        &assumptions,
+        &axioms,
+        &values,
+        &mut floor_activity,
+    );
+    assert!(
+        floor_prover.prove(&goal).is_err(),
+        "general linear cancellation (a + b) - b == a is beyond the required automatic floor"
+    );
+}

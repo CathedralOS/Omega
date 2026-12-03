@@ -402,7 +402,7 @@ impl<'a> Prover<'a> {
                 self.case_exhaustion(goal).ok_or(last)
             }
             Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
-                if let Some(proof) = self.closed(goal.clone()) {
+                if let Some(proof) = self.closed_goal(goal.clone()) {
                     return Ok(proof);
                 }
                 // Carrier endpoints need no search through unrelated facts.
@@ -442,7 +442,7 @@ impl<'a> Prover<'a> {
                 {
                     return Ok(flipped);
                 }
-                if let Some(proof) = self.closed(goal.clone()) {
+                if let Some(proof) = self.closed_goal(goal.clone()) {
                     return Ok(proof);
                 }
                 if left.scalar_type() != right.scalar_type()
@@ -469,7 +469,7 @@ impl<'a> Prover<'a> {
                 )
             }
             Proposition::IntegerMathLessOrEqual(left, right) => {
-                if let Some(proof) = self.closed(goal.clone()) {
+                if let Some(proof) = self.closed_goal(goal.clone()) {
                     return Ok(proof);
                 }
                 let binders = self.width_binders();
@@ -516,7 +516,7 @@ impl<'a> Prover<'a> {
                 // build the two-sided order certificate.
                 if let Some(proof) = self
                     .reflexive(goal.clone())
-                    .or_else(|| self.closed(goal.clone()))
+                    .or_else(|| self.closed_goal(goal.clone()))
                     .or_else(|| self.by_transport(goal))
                     .or_else(|| self.lifted_scalar_math_relation(goal))
                     .or_else(|| {
@@ -539,7 +539,7 @@ impl<'a> Prover<'a> {
                 )
             }
             Proposition::IntegerMathLessThan(left, right) => self
-                .closed(goal.clone())
+                .closed_goal(goal.clone())
                 .or_else(|| self.by_transport(goal))
                 .or_else(|| self.lifted_scalar_math_relation(goal))
                 .or_else(|| self.quotient_or_remainder_order(goal))

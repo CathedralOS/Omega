@@ -826,14 +826,19 @@ fn enter_generated(
             "a copied callable template is outside its selected lexical owner",
         ));
     }
+    let binding_application = row.binding_application;
     let source_parameters = program.machine_callable_parameters(source);
     let operands = bound_arguments(
         program,
         &parameters,
         &source_parameters,
-        row.binding_application,
+        binding_application,
         arguments,
     )?;
+    if applied.application == binding_application {
+        site.enter(program, applied.target);
+        return Ok(());
+    }
     let runtime_subjects = operands
         .iter()
         .filter_map(|operand| match operand.value {
