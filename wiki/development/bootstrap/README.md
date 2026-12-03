@@ -626,6 +626,19 @@ The seed-built Linux Omega constructor also compiled the complete, unchanged
 the staged byte to `true` gave a nine-byte rejection at byte 143.
 [Complete request customer](https://github.com/CathedralOS/Omega/pull/4656)
 
+The construction entry also compiled the production kernel typechecker,
+normalizer, substitution, term and universe-level modules together with their
+test entry. The 352,123-byte request produced a 976,682-byte Alpha tape
+(SHA-256 `94a06db7bea83b88d01abe1f0410afc48853ffadf96fc4d664ff19c58d81d5f7`).
+The entry accepted a well-typed term, rejected an unbound variable, and exited
+42 on both native and independent Alpha. With the Omega source from #8344,
+lowering consecutive Epsilon fields as one path reproduced that tape in
+788 CPU seconds on Linux. The previous field lowering exhausted the
+immutable-pair budget on the same request.
+[Typechecker input](../../../tests/bootstrap/independent/kernel_typing.py) ·
+[First successful build](https://github.com/CathedralOS/Omega/pull/8298) ·
+[Field lowering comparison](https://github.com/CathedralOS/Omega/pull/8360)
+
 ### Earlier whole-compiler builds
 
 On the 852,096-byte compiler and construction entry, the Alpha-hosted and
