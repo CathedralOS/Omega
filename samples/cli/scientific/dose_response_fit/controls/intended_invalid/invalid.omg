@@ -1,6 +1,11 @@
 // Intended invalid: observation storage has exactly 32 elements.
 // Expected diagnostic contains: bounds
-machine main() -> f64 {
+machine read_past_end() -> f64 {
     let observations: [f64; 32];
     observations[32]
+}
+
+// The program entry has no result, so it calls the invalid read.
+machine main() {
+    let value: f64 = read_past_end();
 }
