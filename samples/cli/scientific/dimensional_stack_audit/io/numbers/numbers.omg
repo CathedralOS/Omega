@@ -10,7 +10,7 @@ blocks?
 crashes? Trap
 terminates?
 {
-    input.value = 0;
+    input.value = 0 as + |numeric_policy|::Saturating;
     input.valid = false;
     transition { _ -> blocks? scan(input, 0, false, false) }
     machine scan(input: @mutable Input, digits: u32, negative: bool, started: bool) blocks? terminates? {
@@ -71,7 +71,7 @@ invokes |console|::Console
         transition { _ -> positive(0 - value) }
     }
     machine positive(value: i32 in |numeric_policy|::Saturating) {
-        transition { _ -> digit(value, 1000000000, false) }
+        transition { _ -> digit(value, 1000000000 as + |numeric_policy|::Saturating, false) }
     }
     machine digit(value: i32 in |numeric_policy|::Saturating, divisor: i32 in |numeric_policy|::Saturating, started: bool)
     requires divisor > 0 {

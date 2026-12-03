@@ -44,7 +44,7 @@ invokes |console|::Console
         let denominator: u64 in |numeric_policy|::Wrapping = |model|::choose(community.total, depth);
         field("depth=", depth);
         field("denominator=", denominator);
-        transition { _ -> bin(community, index, depth, denominator, 0 as + |numeric_policy|::Wrapping, 0, 0) }
+        transition { _ -> bin(community, index, depth, denominator, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0) }
     }
     machine bin(community: @|model|::Community,
                index: u64 in |numeric_policy|::Wrapping, depth: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping,

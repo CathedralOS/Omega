@@ -17,10 +17,10 @@ machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_
  machine choice(main:@mutable Main,value:i32) blocks? terminates? {
   transition value >= 48 && value <= 57 {true -> newline(main,value), _ -> invalid(main)}
  }
- machine newline(main:@mutable Main,value:i32) requires value >= 48 && value <= 57 blocks? terminates? {
-  main.choice=value-48;
+ machine newline(main:@mutable Main,digit:i32) requires digit >= 48 && digit <= 57 blocks? terminates? {
+  main.choice=digit-48;
   let terminator_read:|console|::ByteRead=blocks? |console|::Console::read_byte();
-  transition terminator_read {|console|::ByteRead::Byte{value: terminator} -> ending(main,terminator), _ -> invalid(main)}
+  transition terminator_read {|console|::ByteRead::Byte{value} -> ending(main,value), _ -> invalid(main)}
  }
  machine ending(main:@mutable Main,value:i32) {
   transition value == 10 {true -> initialize(main), _ -> invalid(main)}

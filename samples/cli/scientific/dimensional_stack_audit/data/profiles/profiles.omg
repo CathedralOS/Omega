@@ -12,7 +12,7 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         _ -> profile_1(assembly)
     }
     machine profile_1(assembly: @mutable |audit|::Assembly) {
-        assembly.contributors[0].nominal = 100;
+        assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
         assembly.contributors[0].tolerance = 0;
         assembly.contributors[0].thermal = 3;
         assembly.contributors[0].gauge_a = 1;
@@ -35,7 +35,7 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.fit_high = 1;
     }
     machine profile_2(assembly: @mutable |audit|::Assembly) {
-        assembly.contributors[0].nominal = 100;
+        assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
         assembly.contributors[0].tolerance = 1;
         assembly.contributors[0].thermal = 1;
         assembly.contributors[0].gauge_a = 1;
@@ -58,7 +58,7 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.fit_high = 32;
     }
     machine profile_3(assembly: @mutable |audit|::Assembly) {
-        assembly.contributors[0].nominal = 100;
+        assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
         assembly.contributors[0].tolerance = 1;
         assembly.contributors[0].thermal = 2;
         assembly.contributors[0].gauge_a = 1;
@@ -81,7 +81,7 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.fit_high = 40;
     }
     machine profile_4(assembly: @mutable |audit|::Assembly) {
-        assembly.contributors[0].nominal = 100;
+        assembly.contributors[0].nominal = 100 as + |numeric_policy|::Saturating;
         assembly.contributors[0].tolerance = 1;
         assembly.contributors[0].thermal = 0;
         assembly.contributors[0].gauge_a = 0;
@@ -104,7 +104,7 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.fit_high = 40;
     }
     machine profile_5(assembly: @mutable |audit|::Assembly) {
-        assembly.contributors[0].nominal = 30;
+        assembly.contributors[0].nominal = 30 as + |numeric_policy|::Saturating;
         assembly.contributors[0].tolerance = 1;
         assembly.contributors[0].thermal = -1;
         assembly.contributors[0].gauge_a = 2;
@@ -127,7 +127,7 @@ public machine load(assembly: @mutable |audit|::Assembly, profile: i32 in |numer
         assembly.fit_high = 47;
     }
     machine profile_6(assembly: @mutable |audit|::Assembly) {
-        assembly.contributors[0].nominal = 90;
+        assembly.contributors[0].nominal = 90 as + |numeric_policy|::Saturating;
         assembly.contributors[0].tolerance = 3;
         assembly.contributors[0].thermal = 4;
         assembly.contributors[0].gauge_a = 2;

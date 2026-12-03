@@ -25,7 +25,7 @@ crashes? Trap
 terminates?
 {
     protocol.position = 0 as + |numeric_policy|::Wrapping;
-    protocol.length = 0;
+    protocol.length = 0 as + |numeric_policy|::Wrapping;
     protocol.accumulator = 0;
     protocol.negative = false;
     protocol.digits = false;

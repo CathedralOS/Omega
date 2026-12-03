@@ -16,12 +16,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.line[..]);
     transition result {
         |console|::LineReadResult::LineComplete { count } -> blocks? eof(main, count),
-        |console|::LineReadResult::EndOfInput { count } -> parse(main, count, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0, 0),
+        |console|::LineReadResult::EndOfInput { count } -> parse(main, count, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0),
         _ -> invalid(main)
     }
     machine eof(main: @mutable Main, count: u64) blocks? terminates? {
         let result: |console|::ByteRead = blocks? |console|::Console::read_byte();
-        transition result { |console|::ByteRead::Eof -> parse(main, count, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0, 0), _ -> invalid(main) }
+        transition result { |console|::ByteRead::Eof -> parse(main, count, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0), _ -> invalid(main) }
     }
     machine parse(main: @mutable Main, count: u64, position: u64 in |numeric_policy|::Wrapping,
                 token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping) {
@@ -68,7 +68,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
                       token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping)
     requires token < 30 {
         main.tokens[token as - |numeric_policy|::Wrapping] = value;
-        transition { _ -> parse(main, count, position+1, token+1, 0 as + |numeric_policy|::Wrapping, 0) }
+        transition { _ -> parse(main, count, position+1, token+1, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine finish(main: @mutable Main, token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping) {
         transition digits > 0 { true -> final_token(main, token, value), false -> header(main, token) }

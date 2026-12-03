@@ -97,7 +97,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 machine symbol(byte: u8) -> i32 in |numeric_policy|::Wrapping {
     transition { byte >= 48 && byte <= 52 -> ((|numeric_conversion|::widen_u8_to_i32(byte) as i32 + |numeric_policy|::Wrapping) - 48),
-        byte == 95 -> 5 as + |numeric_policy|::Wrapping, _ -> 6 }
+        byte == 95 -> 5 as + |numeric_policy|::Wrapping, _ -> 6 as + |numeric_policy|::Wrapping }
 }
 machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping);

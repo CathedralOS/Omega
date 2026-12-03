@@ -12,7 +12,7 @@ public data Community {
     next: [[u64 in |numeric_policy|::Wrapping; 13]; 33];
 }
 public machine choose(total: u64 in |numeric_policy|::Wrapping, depth: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition depth <= total { true -> accumulate(total, depth, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping), false -> 0 }
+    transition depth <= total { true -> accumulate(total, depth, 1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping), false -> 0 as + |numeric_policy|::Wrapping }
     machine accumulate(total: u64 in |numeric_policy|::Wrapping, depth: u64 in |numeric_policy|::Wrapping,
                      position: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition position <= depth && position > 0 {
@@ -52,7 +52,7 @@ public machine analyze(community: @mutable Community) {
     machine clear_cell(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
                      depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping)
     requires depth < 33 && richness < 13 {
-        community.next[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping] = 0;
+        community.next[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping] = 0 as + |numeric_policy|::Wrapping;
         transition richness < 12 {
             true -> clear(community, species_index, depth, richness+1),
             false -> clear(community, species_index, depth+1, 0)
@@ -70,7 +70,7 @@ public machine analyze(community: @mutable Community) {
     requires depth < 33 && richness < 13 && species_index < 12 {
         let weight: u64 in |numeric_policy|::Wrapping = community.weights[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping];
         transition weight > 0 {
-            true -> contribution(community, species_index, depth, richness, 0, weight),
+            true -> contribution(community, species_index, depth, richness, 0 as + |numeric_policy|::Wrapping, weight),
             false -> advance(community, species_index, depth, richness)
         }
     }
@@ -127,7 +127,7 @@ public machine analyze(community: @mutable Community) {
     machine copy_cell(community: @mutable Community, species_index: u64 in |numeric_policy|::Wrapping,
                     depth: u64 in |numeric_policy|::Wrapping, richness: u64 in |numeric_policy|::Wrapping)
     requires depth < 33 && richness < 13 {
-        community.weights[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping] = community.next[depth][richness];
+        community.weights[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping] = community.next[depth as - |numeric_policy|::Wrapping][richness];
         transition richness < 12 {
             true -> copy(community, species_index, depth, richness+1),
             false -> copy(community, species_index, depth+1, 0)

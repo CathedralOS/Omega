@@ -5,7 +5,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Distance three makes an admitted candidate unique; count remains a tripwire.
 public data Recovery { matches: i32 in |numeric_policy|::Wrapping; intercept: i32 in |numeric_policy|::Wrapping; slope: i32 in |numeric_policy|::Wrapping; }
 public machine recover(frame: @|field|::Frame) -> Recovery {
-    transition { _ -> search(frame, 0 as + |numeric_policy|::Wrapping, 0, 0, 0) }
+    transition { _ -> search(frame, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0, 0) }
     machine search(frame: @|field|::Frame, candidate: i32 in |numeric_policy|::Wrapping, matches: i32 in |numeric_policy|::Wrapping,
         intercept: i32 in |numeric_policy|::Wrapping, slope: i32 in |numeric_policy|::Wrapping) -> Recovery {
         transition candidate < 25 {
