@@ -1,0 +1,132 @@
+// A payload binding names a field of the captured subject. Linking just the
+// active names preserves outer scopes while nested match arms come and go.
+data OmegaBoundCaseField {
+    slot: i32;
+    subject: i32;
+    previous: i32;
+}
+
+machine OmegaScalarCompiler::pattern_binding(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
+    transition true { true -> next(self.pattern_scope) }
+    machine next(head: i32) {
+        transition head > 0 { true -> field(head - 1) _ -> return -1 }
+    }
+    machine field(index: i32) {
+        transition self.parser.sources.equal_name(source, name, self.parser.transition_pattern_fields[index].binding) {
+            1 -> return index
+            _ -> next(self.pattern_fields[index].previous)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_named_case(@mutable self, source: @[u8], state: i32, before: i32,
+    subject: i32, declaration: i32, pattern: OmegaPatternSyntax) -> i32 {
+    transition pattern.path_member_count == 2 {
+        true -> carrier(self.parser.members[pattern.first_path_member])
+        _ -> unsupported()
+    }
+    machine carrier(name: OmegaRelativeSpan) {
+        transition self.resolve_data(source, name.start, name.end) == declaration {
+            true -> member(self.parser.members[pattern.first_path_member + 1])
+            _ -> reject(name.start)
+        }
+    }
+    machine member(name: OmegaRelativeSpan) {
+        let slot: i32 = self.resolve_case(source, declaration, name.start, name.end);
+        transition slot >= 0 { true -> shape(slot) _ -> reject(name.start) }
+    }
+    machine shape(slot: i32) {
+        transition pattern.kind {
+            OmegaTransitionGuardKind::Path -> return slot
+            OmegaTransitionGuardKind::Destructure -> fields(slot)
+            _ -> unsupported()
+        }
+    }
+    machine fields(slot: i32) {
+        transition self.check_case_fields(source, state, before, subject, pattern, slot) {
+            1 -> return slot
+            _ -> return -1
+        }
+    }
+    machine reject(coordinate: i32) { self.record_reject(-1, 4, coordinate); return -1; }
+    machine unsupported() { self.record_incomplete(4, pattern.start); return -1; }
+}
+
+// A case arm that only binds or waives fields covers the whole selected case.
+// Payload equality tests require a conditional guard and stay unsupported.
+machine OmegaScalarCompiler::check_case_fields(
+    @mutable self, source: @[u8], state: i32, before: i32, subject: i32, pattern: OmegaPatternSyntax, case_slot: i32
+) -> i32 {
+    transition true { true -> field(0) }
+    machine field(offset: i32) {
+        transition offset < pattern.pattern_field_count {
+            true -> resolve(offset, self.parser.transition_pattern_fields[pattern.first_pattern_field + offset])
+            _ -> complete()
+        }
+    }
+    machine resolve(offset: i32, item: OmegaTransitionPatternFieldSyntax) {
+        let name: OmegaRelativeSpan = self.parser.members[item.member];
+        let slot: i32 = self.resolve_payload_field(source, case_slot, name.start, name.end);
+        transition slot >= 0 {
+            true -> action(offset, item, slot)
+            _ -> rejected(name.start)
+        }
+    }
+    machine action(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32) {
+        transition item.kind {
+            OmegaTransitionPatternFieldKind::Bind -> available(offset, item, slot)
+            OmegaTransitionPatternFieldKind::Waive -> unique(offset, item, slot, 0)
+            _ -> unsupported(item.start)
+        }
+    }
+    machine available(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32) {
+        transition (self.value_cell(source, state, before, item.binding.start, item.binding.end) >= 0) ||
+            (self.pattern_binding(source, item.binding) >= 0) {
+            true -> duplicate(item.binding.start)
+            _ -> unique(offset, item, slot, 0)
+        }
+    }
+    machine unique(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32, previous: i32) {
+        transition previous < offset {
+            true -> compare(offset, item, slot, previous, pattern.first_pattern_field + previous)
+            _ -> retain(offset, slot)
+        }
+    }
+    machine compare(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32, previous: i32, prior: i32) {
+        transition self.pattern_fields[prior].slot == slot {
+            true -> rejected(item.start)
+            _ -> binding(offset, item, slot, previous, self.parser.transition_pattern_fields[prior].binding)
+        }
+    }
+    machine binding(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32, previous: i32, prior: OmegaRelativeSpan) {
+        transition (item.binding.end > item.binding.start) && (prior.end > prior.start) &&
+            (self.parser.sources.equal_name(source, item.binding, prior) == 1) {
+            true -> duplicate(item.binding.start)
+            _ -> unique(offset, item, slot, previous + 1)
+        }
+    }
+    machine retain(offset: i32, slot: i32) {
+        let id: i32 = pattern.first_pattern_field + offset;
+        self.pattern_fields[id].slot = slot;
+        self.pattern_fields[id].subject = subject;
+        transition self.parser.transition_pattern_fields[id].kind {
+            OmegaTransitionPatternFieldKind::Bind -> install(offset, id)
+            _ -> field(offset + 1)
+        }
+    }
+    machine install(offset: i32, id: i32) {
+        self.pattern_fields[id].previous = self.pattern_scope;
+        self.pattern_scope = id + 1;
+        transition true { true -> field(offset + 1) }
+    }
+    machine complete() {
+        transition (pattern.has_rest == 1) ||
+            (pattern.pattern_field_count == self.parser.data_cases[case_slot].payload_field_count) {
+            true -> return 1
+            _ -> rejected(pattern.start)
+        }
+    }
+    machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
+    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
+}

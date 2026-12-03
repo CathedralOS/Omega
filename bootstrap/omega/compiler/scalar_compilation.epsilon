@@ -38,6 +38,7 @@ data OmegaCheckedValueKind {
     case ExactSubtraction;
     case NullarySumComparison;
     case MatchExpr;
+    case CaseMatch;
     case IoIntrinsic;
     case WordOperation;
 }
@@ -266,7 +267,9 @@ data OmegaScalarCompiler {
     case_coverage: [i32; 16384];
     // Each pattern field retains its case-owned slot. Only the current
     // arm's target can resolve its binding names (zero means no arm).
-    pattern_field_slots: [i32; 16384];
+    pattern_fields: [OmegaBoundCaseField; 16384];
+    match_arm_cases: [i32; 16384];
+    match_case_marks: [i32; 16384];
     pattern_scope: i32;
     // Set only while checking one target of a checked Boolean transition.
     // One signed edge per flattened statement: +(test+1) is its true arm,
@@ -1810,7 +1813,7 @@ machine OmegaScalarCompiler::check_value(
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
         OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
         OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
-        OmegaExpressionKind::CaseMatch -> unsupported(row.payload3)
+        OmegaExpressionKind::CaseMatch -> return self.check_case_match(source, owner, state_index, before, expression, expected, row)
         OmegaExpressionKind::Match -> match_expr(row)
         _ -> constant()
     }
@@ -3342,6 +3345,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::ExactAddition -> addition(self.parser.binary_expressions[self.value_payloads[expression]])
         OmegaCheckedValueKind::TrappingArithmetic -> return self.emit_trapping_arithmetic(expression,
             self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::CaseMatch -> return self.emit_case_match(expression)
         OmegaCheckedValueKind::MatchExpr -> return self.emit_match_expr(expression)
         OmegaCheckedValueKind::IoIntrinsic -> return self.emit_io_intrinsic(self.value_payloads[expression])
         OmegaCheckedValueKind::WordOperation -> return self.emit_word_operation(expression)
@@ -3584,68 +3588,6 @@ machine OmegaScalarCompiler::emit_transition_target(@mutable self, row_index: i3
     }
 }
 
-// A case arm that only binds or waives fields covers the whole selected case.
-// Payload equality tests require a conditional guard and stay unsupported.
-machine OmegaScalarCompiler::check_case_fields(
-    @mutable self, source: @[u8], row: OmegaTransitionStatementSyntax, case_slot: i32
-) -> i32 {
-    transition true { true -> field(0) }
-    machine field(offset: i32) {
-        transition offset < row.guard.pattern_field_count {
-            true -> resolve(offset, self.parser.transition_pattern_fields[row.guard.first_pattern_field + offset])
-            _ -> complete()
-        }
-    }
-    machine resolve(offset: i32, item: OmegaTransitionPatternFieldSyntax) {
-        let name: OmegaRelativeSpan = self.parser.members[item.member];
-        let slot: i32 = self.resolve_payload_field(source, case_slot, name.start, name.end);
-        transition slot >= 0 {
-            true -> action(offset, item, slot)
-            _ -> rejected(name.start)
-        }
-    }
-    machine action(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32) {
-        transition item.kind {
-            OmegaTransitionPatternFieldKind::Bind -> unique(offset, item, slot, 0)
-            OmegaTransitionPatternFieldKind::Waive -> unique(offset, item, slot, 0)
-            _ -> unsupported(item.start)
-        }
-    }
-    machine unique(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32, previous: i32) {
-        transition previous < offset {
-            true -> compare(offset, item, slot, previous, row.guard.first_pattern_field + previous)
-            _ -> retain(offset, slot)
-        }
-    }
-    machine compare(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32, previous: i32, prior: i32) {
-        transition self.pattern_field_slots[prior] == slot {
-            true -> rejected(item.start)
-            _ -> binding(offset, item, slot, previous, self.parser.transition_pattern_fields[prior].binding)
-        }
-    }
-    machine binding(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32, previous: i32, prior: OmegaRelativeSpan) {
-        transition (item.binding.end > item.binding.start) && (prior.end > prior.start) &&
-            (self.parser.sources.equal_name(source, item.binding, prior) == 1) {
-            true -> duplicate(item.binding.start)
-            _ -> unique(offset, item, slot, previous + 1)
-        }
-    }
-    machine retain(offset: i32, slot: i32) {
-        self.pattern_field_slots[row.guard.first_pattern_field + offset] = slot;
-        transition true { true -> field(offset + 1) }
-    }
-    machine complete() {
-        transition (row.guard.has_rest == 1) ||
-            (row.guard.pattern_field_count == self.parser.data_cases[case_slot].payload_field_count) {
-            true -> return 1
-            _ -> rejected(row.guard.start)
-        }
-    }
-    machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
-    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
-    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
-}
-
 // Sum patterns retain exact declaration identity. Coverage is checked
 // for every case, while source order determines the first selected arm. Even
 // arms following a wildcard still have their patterns and targets checked.
@@ -3686,43 +3628,8 @@ machine OmegaScalarCompiler::check_case_transition(
         }
     }
     machine path(cursor: i32, wildcard: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
-        transition row.guard.path_member_count == 2 {
-            true -> carrier(cursor, wildcard, row_index, row,
-                self.parser.members[row.guard.first_path_member])
-            _ -> unsupported(row.guard.start)
-        }
-    }
-    machine carrier(cursor: i32, wildcard: i32, row_index: i32, row: OmegaTransitionStatementSyntax,
-        name: OmegaRelativeSpan) {
-        transition self.resolve_data(source, name.start, name.end) == declaration {
-            true -> member(cursor, wildcard, row_index,
-                self.parser.members[row.guard.first_path_member + 1])
-            _ -> rejected(name.start)
-        }
-    }
-    machine member(cursor: i32, wildcard: i32, row_index: i32, name: OmegaRelativeSpan) {
-        let slot: i32 = self.resolve_case(source, declaration, name.start, name.end);
-        transition slot >= 0 {
-            true -> pattern(cursor, wildcard, row_index, slot)
-            _ -> rejected(name.start)
-        }
-    }
-    machine pattern(cursor: i32, wildcard: i32, row_index: i32, slot: i32) {
-        let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
-        transition row.guard.kind {
-            OmegaTransitionGuardKind::Destructure -> fields(cursor, wildcard, row_index, slot, row)
-            _ -> retain(cursor, wildcard, row_index, slot)
-        }
-    }
-    machine fields(cursor: i32, wildcard: i32, row_index: i32, slot: i32, row: OmegaTransitionStatementSyntax) {
-        transition self.check_case_fields(source, row, slot) {
-            1 -> scope(cursor, wildcard, row_index, slot)
-            _ -> return 0
-        }
-    }
-    machine scope(cursor: i32, wildcard: i32, row_index: i32, slot: i32) {
-        self.pattern_scope = row_index + 1;
-        transition true { true -> retain(cursor, wildcard, row_index, slot) }
+        let slot: i32 = self.check_named_case(source, state_index, first, row.subject, declaration, row.guard);
+        transition slot >= 0 { true -> retain(cursor, wildcard, row_index, slot) _ -> return 0 }
     }
     machine retain(cursor: i32, wildcard: i32, row_index: i32, slot: i32) {
         self.case_guard_ordinals[row_index] = slot - self.parser.data_items[declaration].first_case;
@@ -7196,34 +7103,6 @@ machine OmegaScalarCompiler::require_cell(
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
-// An arm-local name selects a field of the saved subject. Waivers have an
-// empty binding span, so only Bind entries participate in name resolution.
-machine OmegaScalarCompiler::pattern_binding(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
-    transition self.pattern_scope > 0 {
-        true -> field(self.parser.transition_statements[self.pattern_scope - 1], 0)
-        _ -> return -1
-    }
-    machine field(row: OmegaTransitionStatementSyntax, offset: i32) {
-        transition offset < row.guard.pattern_field_count {
-            true -> action(row, offset, row.guard.first_pattern_field + offset)
-            _ -> return -1
-        }
-    }
-    machine action(row: OmegaTransitionStatementSyntax, offset: i32, index: i32) {
-        let item: OmegaTransitionPatternFieldSyntax = self.parser.transition_pattern_fields[index];
-        transition item.kind {
-            OmegaTransitionPatternFieldKind::Bind -> compare(row, offset, index, item.binding)
-            _ -> field(row, offset + 1)
-        }
-    }
-    machine compare(row: OmegaTransitionStatementSyntax, offset: i32, index: i32, binding: OmegaRelativeSpan) {
-        transition self.parser.sources.equal_name(source, name, binding) {
-            1 -> return self.pattern_field_slots[index]
-            _ -> field(row, offset + 1)
-        }
-    }
-}
-
 // Resolve a structural place without reading it. The root identifies one
 // binding; each projection retains its declared field and offset. This never
 // manufactures an address from source integers or erases a field qualification.
@@ -7270,14 +7149,13 @@ machine OmegaScalarCompiler::check_place(
         }
     }
     machine root(row: OmegaExpressionSyntax, name: OmegaRelativeSpan) {
-        let field: i32 = self.pattern_binding(source, name);
-        transition field >= 0 {
-            true -> payload(row, field)
+        let binding: i32 = self.pattern_binding(source, name);
+        transition binding >= 0 {
+            true -> payload(row, self.pattern_fields[binding].slot, self.pattern_fields[binding].subject)
             _ -> ordinary(row, name)
         }
     }
-    machine payload(row: OmegaExpressionSyntax, field: i32) {
-        let subject: i32 = self.parser.transition_statements[self.pattern_scope - 1].subject;
+    machine payload(row: OmegaExpressionSyntax, field: i32, subject: i32) {
         self.place_roots[expression] = 49152 + subject;
         self.place_offsets[expression] = self.field_offsets[field];
         self.place_fields[expression] = field;

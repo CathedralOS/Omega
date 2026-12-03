@@ -3,10 +3,10 @@ data Selection [copy] {
     case Machine(slot: u8, handle: u8);
 }
 
-machine selected(value: Selection, callee: u8) -> u8 {
+machine selected(value: Selection, fallback: u8) -> u8 {
     transition value {
         Selection::Machine { handle as callee, slot as _ } -> finish(callee),
-        Selection::Missing -> finish(callee)
+        Selection::Missing -> finish(fallback)
     }
     machine finish(id: u8) -> u8 { id }
 }

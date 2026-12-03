@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,698,303 bytes with SHA-256
-`8584f6222b0b600f6ef290a961422d39b3455469ba90bfa55d5fefff953d25f0`.
+The manifest materializes 1,704,352 bytes with SHA-256
+`4ba06e78eb7bd482955712f0fd507f7401c9f2309dbb5a8cd5e62e2ca52832a4`.
 The manifest itself is 9,874 bytes, SHA-256
-`43765e51d1555215e5ef002cd786a0a3a500e506e8e38b3ed0be5bf9a9a37356`;
+`aa508b86dc58307e49a09b21e1cd4517d2465e8ceb77b8867b056f97afa4788b`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -396,7 +396,11 @@ Named case patterns in a value match use the same syntax record as transition
 guards. Each arm owns its qualified case name, payload bindings, waivers and
 source range. A nested match preserves the enclosing pattern. The parser can
 read the complete Vec push and grow postconditions in the system library.
-Checking and emitting value matches on sums is a separate step.
+The producer executes named patterns on copyable sums with copyable results.
+It evaluates the subject once, selects the first matching case, and exposes
+payload bindings only inside that arm. A match needs all cases or a fallback.
+A match requiring ownership transfer still reports Incomplete.
+[Executed cases and refusals](../../../tests/bootstrap/independent/case_matches.py) ·
 [Parser checks](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
 A selected Boolean match or transition arm can use its predicate for exact
