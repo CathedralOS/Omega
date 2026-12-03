@@ -60,17 +60,12 @@ fn same_carrier(left: &ScalarTerm, right: &ScalarTerm) -> Result<(), ProofError>
 }
 
 fn adjacent(literal: &ScalarTerm, increasing: bool) -> Option<ScalarTerm> {
-    let (integer_type, value) = literal.integer_value()?;
+    let (integer_type, value) = literal.integer_big()?;
     if !integer_type.is_computational() {
         return None;
     }
-    let adjacent = match (value, increasing) {
-        (IntegerValue::Signed(value), true) => IntegerValue::Signed(value.checked_add(1)?),
-        (IntegerValue::Signed(value), false) => IntegerValue::Signed(value.checked_sub(1)?),
-        (IntegerValue::Unsigned(value), true) => IntegerValue::Unsigned(value.checked_add(1)?),
-        (IntegerValue::Unsigned(value), false) => IntegerValue::Unsigned(value.checked_sub(1)?),
-    };
-    ScalarTerm::integer(integer_type, adjacent).ok()
+    let step = bignum::BigInt::from_i128(if increasing { 1 } else { -1 });
+    ScalarTerm::integer_literal(integer_type, value.add(&step)).ok()
 }
 
 #[cfg(test)]
