@@ -313,7 +313,6 @@ fn failed_operation_assertion_traps_without_a_source_edge_or_continuation() {
                 ScalarImageCodec::Bytes {
                     byte_offset: 0,
                     width: 8,
-                    signed: false,
                 }
                 .write(
                     builder,
@@ -429,7 +428,6 @@ fn operation_owned_nested_loops_execute_without_semantic_edges() {
                 let codec = |byte_offset| ScalarImageCodec::Bytes {
                     byte_offset,
                     width: 8,
-                    signed: false,
                 };
                 let decrement = |builder: &mut Builder<'_>, byte_offset| {
                     let current = codec(byte_offset).read(builder, row, home)?;

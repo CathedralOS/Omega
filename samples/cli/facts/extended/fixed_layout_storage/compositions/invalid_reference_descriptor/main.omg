@@ -21,7 +21,7 @@ EnvelopeLayout<'view, T> satisfies |layout|::FixedLayout<Envelope<'view, T> > {
     }
 }
 machine update<'source, const Marker: u64>(pointer: @'source |layout|::LayoutStorage<Payload, PayloadLayout<Marker> >) -> u64 {
-    let mutable record: |layout|::LayoutStorage<Envelope<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > >, EnvelopeLayout<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > > >;
+    let mutable record: |layout|::LayoutStorage<Envelope<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > >, EnvelopeLayout<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > > > = Envelope { .. };
     record.pointer = pointer;
     record.value = 256u64 as u8;
     record.value as u64

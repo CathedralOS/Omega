@@ -12,12 +12,7 @@ pub(crate) fn write_word(
     width: u32,
     value: VirtualRegisterId,
 ) -> Result<(), SelectedInstructionError> {
-    super::ScalarImageCodec::Bytes {
-        byte_offset,
-        width,
-        signed: false,
-    }
-    .write(builder, row, home, value)
+    super::ScalarImageCodec::Bytes { byte_offset, width }.write(builder, row, home, value)
 }
 
 pub(crate) struct PlacementDecision {
