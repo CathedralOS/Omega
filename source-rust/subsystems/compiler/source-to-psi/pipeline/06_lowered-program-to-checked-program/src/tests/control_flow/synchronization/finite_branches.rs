@@ -189,3 +189,22 @@ fn complementary_branches_release_the_same_private_wait() {
     );
     expect_unproved_progress_at(&independent, "await_clear");
 }
+
+#[test]
+fn atomic_updates_keep_the_condition_that_supplied_each_word() {
+    let source = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            let first: bool = input == 0;
+            match first {{ true -> {{ cell.word.store(1, Publish); }}, false -> {{}}, }};
+            let _: u32 = cell.word.fetch_xor(1u32, ReceivePublish);
+            match first {{ true -> {{}}, false -> {{ cell.word.store(0, Publish); }}, }};
+            await_clear(@cell);
+        }}"
+    );
+    super::execute_with_input(&source, 0);
+    super::execute_with_input(&source, 1);
+    let blocked = source.replace("fetch_xor(1u32", "fetch_xor(0u32");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}
