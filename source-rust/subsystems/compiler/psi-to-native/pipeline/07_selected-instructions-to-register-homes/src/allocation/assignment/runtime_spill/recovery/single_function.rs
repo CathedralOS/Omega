@@ -84,8 +84,10 @@ fn recover_single_function_pass(
         std::collections::BTreeMap::new();
     // Spill, split, and rematerialization rewrites only change instructions
     // inside existing blocks, never blocks or CFG edges, so block dominance
-    // stays invariant across every iteration of this function's recovery loop.
+    // and loop block depths stay invariant across every iteration of this
+    // function's recovery loop.
     let mut dominance = None;
+    let mut cached_loop_depths: Option<Vec<u32>> = None;
     let mut round_had_single_failure = pending_pressure.is_empty();
     let finish = |rewrite: RuntimeSpillStepRewrite,
                   unsealed: UnsealedRecoveryFacts,
@@ -137,7 +139,13 @@ fn recover_single_function_pass(
             && let Some(func_ranges) = current_facts.range_functions().get(f)
         {
             let func_body = selected.plan().functions.get(f);
-            batch_indices.insert(f, BatchFunctionIndex::with_function(func_ranges, func_body));
+            let depths = cached_loop_depths.get_or_insert_with(|| {
+                candidates::compute_loop_block_depths(func_ranges, func_body)
+            });
+            batch_indices.insert(
+                f,
+                BatchFunctionIndex::with_function_and_depths(func_ranges, func_body, Some(depths)),
+            );
         }
         let domain =
             FailedDomain::of_indexed(&failure, current_facts.range_functions(), &batch_indices);

@@ -192,7 +192,14 @@ pub(crate) struct Replay<'a> {
     /// Completed summaries (with write frames attached) from earlier
     /// bottom-up DAG nodes in `derive_write_frames`, indexed by `MachineId::get()`.
     pub(crate) precomputed: Option<&'a [std::sync::OnceLock<Option<Arc<Summary>>>]>,
+    /// Shared validated graph postorders across parallel `derive_write_frames`
+    /// workers, indexed by `MachineId::get()`.
+    pub(crate) precomputed_graphs:
+        Option<&'a [std::sync::OnceLock<Option<Arc<[DescriptorPosition]>>>]>,
     pub(crate) snapshots: BTreeMap<MachineId, PreparedStateCache>,
+    /// Local validated graph postorder cache when neither `shared` nor
+    /// `precomputed_graphs` is attached, indexed by `MachineId::get()`.
+    validated_graphs: std::sync::Mutex<Vec<Option<Option<Arc<[DescriptorPosition]>>>>>,
     /// Completed summaries this module's other analyses may already hold.
     pub(crate) shared: Option<&'a super::module_summaries::ModuleSummaries<'a>>,
     /// While sharing, one frame per state replay in progress, holding the
@@ -338,7 +345,9 @@ impl<'a> Replay<'a> {
             machines,
             summaries: BTreeMap::new(),
             precomputed: None,
+            precomputed_graphs: None,
             snapshots: BTreeMap::new(),
+            validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
             requested: Vec::new(),
         }
@@ -361,7 +370,9 @@ impl<'a> Replay<'a> {
             machines,
             summaries: BTreeMap::new(),
             precomputed: None,
+            precomputed_graphs: None,
             snapshots: BTreeMap::new(),
+            validated_graphs: std::sync::Mutex::new(Vec::new()),
             shared: None,
             requested: Vec::new(),
         }
@@ -374,6 +385,46 @@ impl<'a> Replay<'a> {
             Some(rows) => rows.unique(identity),
             None => self.machines.unique(identity),
         }
+    }
+
+    pub(crate) fn validate_graph_cached(
+        &self,
+        machine: &DescriptorMachine,
+    ) -> Option<Arc<[DescriptorPosition]>> {
+        if let Some(shared) = self.shared {
+            return shared.validated_graph_or_init(machine.id, || {
+                super::case_flow::validate_graph(self, machine)
+            });
+        }
+        if let Some(slot) = self
+            .precomputed_graphs
+            .and_then(|table| table.get(machine.id.get() as usize))
+        {
+            return slot
+                .get_or_init(|| super::case_flow::validate_graph(self, machine).map(Arc::from))
+                .clone();
+        }
+        let slot = usize::try_from(machine.id.get())
+            .ok()
+            .filter(|&idx| idx < 1_048_576);
+        if let Some(idx) = slot
+            && let Some(Some(cached)) = self
+                .validated_graphs
+                .lock()
+                .expect("validated graphs")
+                .get(idx)
+        {
+            return cached.clone();
+        }
+        let order = super::case_flow::validate_graph(self, machine).map(Arc::from);
+        if let Some(idx) = slot {
+            let mut cache = self.validated_graphs.lock().expect("validated graphs");
+            if idx >= cache.len() {
+                cache.resize(idx + 1, None);
+            }
+            cache[idx] = Some(order.clone());
+        }
+        order
     }
     pub(crate) fn parameter(
         &self,

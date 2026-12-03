@@ -12,11 +12,14 @@ use semantic_vocabulary::{
 use terminal_check_tables::edges::Destination;
 use terminal_check_tables::program::Branch;
 use terminal_check_tables::values::Justification;
-use terminal_check_tables::{KnowledgeId, MachineTables, ProgramPoint};
+use terminal_check_tables::{Construct, KnowledgeId, MachineTables, ProgramPoint};
 use terminal_psi::TerminalMachine;
 
 use crate::graph::Graph;
-use crate::{ImpossibleArm, ProofSearchActivity, hypotheses, prove};
+use crate::{
+    Hypotheses, ImpossibleArm, KnowledgeIndex, KnowledgeIndexPool, ProofSearchActivity, hypotheses,
+    prove,
+};
 
 /// Keep this machine's prepared proof inputs until accepted diagnostics need them.
 /// Repeated requests reuse the warning results and release the prepared inputs.
@@ -78,6 +81,9 @@ struct PointRefutation {
     point: ProgramPoint,
     // Outer None means unqueried; inner None means no accepted refutation.
     rows: Option<Option<Vec<KnowledgeId>>>,
+    // True once `rows` was computed from the full dominating hypothesis set
+    // (rather than narrowed to the new facts introduced at a block entry).
+    full_checked: bool,
 }
 
 /// All queries share one immutable machine/context. Reuse is local to this
@@ -133,28 +139,68 @@ impl<'machine> Analysis<'machine> {
             .ok()
     }
 
-    fn refuted(
+    fn refuted_entry(
         &mut self,
         index: usize,
+        block: BlockId,
+        knowledge: Option<&mut KnowledgeIndex<'_>>,
         activity: &mut ProofSearchActivity,
     ) -> Option<&[KnowledgeId]> {
         let PointRefutation {
             point,
             rows: cached,
+            full_checked,
         } = &mut self.points[index];
         if cached.is_none() {
             #[cfg(test)]
             {
                 self.searches += 1;
             }
-            *cached = Some(refutation(
+            let (rows, is_full) = refutation_entry(
+                self.context,
+                self.graph,
+                self.tables,
+                self.machine,
+                block,
+                *point,
+                knowledge,
+                activity,
+            );
+            *cached = Some(rows);
+            *full_checked = is_full;
+        }
+        cached.as_ref()?.as_deref()
+    }
+
+    fn refuted_before(
+        &mut self,
+        index: usize,
+        knowledge: Option<&mut KnowledgeIndex<'_>>,
+        activity: &mut ProofSearchActivity,
+    ) -> Option<&[KnowledgeId]> {
+        let PointRefutation {
+            point,
+            rows: cached,
+            full_checked,
+        } = &mut self.points[index];
+        if matches!(cached, Some(Some(_))) {
+            return cached.as_ref()?.as_deref();
+        }
+        if cached.is_none() || !*full_checked {
+            #[cfg(test)]
+            {
+                self.searches += 1;
+            }
+            *cached = Some(refutation_full(
                 self.context,
                 self.graph,
                 self.tables,
                 self.machine,
                 *point,
+                knowledge,
                 activity,
             ));
+            *full_checked = true;
         }
         cached.as_ref()?.as_deref()
     }
@@ -167,6 +213,9 @@ impl<'machine> Analysis<'machine> {
         branches: &[Branch],
         activity: &mut ProofSearchActivity,
     ) -> Vec<ImpossibleArm> {
+        if branches.is_empty() {
+            return Vec::new();
+        }
         // A machine can contain many blocks but only a few authored arms.
         // Prepare only their exact query points, not a table spanning all its
         // blocks or operations. Empty branch lists allocate nothing.
@@ -179,45 +228,56 @@ impl<'machine> Analysis<'machine> {
                 ]
             })
             .flatten()
-            .map(|point| PointRefutation { point, rows: None })
+            .map(|point| PointRefutation {
+                point,
+                rows: None,
+                full_checked: false,
+            })
             .collect();
         self.points.sort_unstable_by_key(|query| query.point);
         self.points.dedup_by_key(|query| query.point);
+        let pool = KnowledgeIndexPool::new(self.graph, self.tables).ok();
         if worker_budget::current_workers() > 1 && branches.len() >= 2 {
-            let mut entry_indices: Vec<usize> = branches
+            let mut entry_queries: Vec<(usize, BlockId)> = branches
                 .iter()
-                .filter_map(|branch| self.query(branch.block, false))
+                .filter_map(|branch| Some((self.query(branch.block, false)?, branch.block)))
                 .collect();
-            entry_indices.sort_unstable();
-            entry_indices.dedup();
-            if entry_indices.len() >= 2 {
+            entry_queries.sort_unstable_by_key(|(idx, _)| *idx);
+            entry_queries.dedup_by_key(|(idx, _)| *idx);
+            if entry_queries.len() >= 2 {
                 use rayon::prelude::*;
                 let context = self.context;
                 let graph = self.graph;
                 let tables = self.tables;
                 let machine = self.machine;
                 let points = &self.points;
-                let results: Vec<(usize, Option<Vec<KnowledgeId>>)> = entry_indices
+                let pool_ref = pool.as_ref();
+                let results: Vec<(usize, Option<Vec<KnowledgeId>>, bool)> = entry_queries
                     .into_par_iter()
                     .with_max_len(1)
-                    .map(|idx| {
+                    .map(|(idx, block)| {
                         let mut local_activity = ProofSearchActivity::default();
-                        let res = refutation(
+                        let mut guard = pool_ref.map(KnowledgeIndexPool::checkout);
+                        let (res, is_full) = refutation_entry(
                             context,
                             graph,
                             tables,
                             machine,
+                            block,
                             points[idx].point,
+                            guard.as_deref_mut(),
                             &mut local_activity,
                         );
-                        (idx, res)
+                        (idx, res, is_full)
                     })
                     .collect();
-                for (idx, res) in results {
+                for (idx, res, is_full) in results {
                     self.points[idx].rows = Some(res);
+                    self.points[idx].full_checked = is_full;
                 }
             }
         }
+        let mut local_index = pool.as_ref().map(KnowledgeIndexPool::checkout);
         let mut impossible = Vec::new();
         let tables = self.tables;
         for branch in branches {
@@ -232,7 +292,9 @@ impl<'machine> Analysis<'machine> {
             let Some(entry) = self.query(branch.block, false) else {
                 continue;
             };
-            let Some(rows) = self.refuted(entry, activity) else {
+            let Some(rows) =
+                self.refuted_entry(entry, branch.block, local_index.as_deref_mut(), activity)
+            else {
                 continue;
             };
             let premises = rows
@@ -247,7 +309,10 @@ impl<'machine> Analysis<'machine> {
                     _ => true,
                 })
                 .collect();
-            if self.refuted(before, activity).is_none() {
+            if self
+                .refuted_before(before, local_index.as_deref_mut(), activity)
+                .is_none()
+            {
                 impossible.push(ImpossibleArm {
                     block: branch.block,
                     premises,
@@ -263,19 +328,81 @@ impl<'machine> Analysis<'machine> {
     }
 }
 
-/// One search and kernel decision. The accepted certificate already records
-/// its ambient assumptions, including scopes discharged inside the proof; do
-/// not recover those dependencies by walking syntax or retrying subsets.
-fn refutation(
+/// Refutation search at a branch arm entry. Narrowing to the connected
+/// components of the knowledge rows newly introduced at `block` avoids
+/// searching unrelated dominating facts that were already present before the
+/// branch: if an unrelated component were already contradictory, `refuted_before`
+/// would suppress the warning anyway.
+#[allow(clippy::too_many_arguments)]
+fn refutation_entry(
+    context: &PropositionContext,
+    graph: &Graph,
+    tables: &MachineTables,
+    machine: MachineId,
+    block: BlockId,
+    point: ProgramPoint,
+    knowledge: Option<&mut KnowledgeIndex<'_>>,
+    activity: &mut ProofSearchActivity,
+) -> (Option<Vec<KnowledgeId>>, bool) {
+    let Some(probe) = ObligationId::new(1) else {
+        return (None, false);
+    };
+    if let Some(index) = knowledge {
+        match index.narrowed_for_block_entry(
+            graph,
+            tables,
+            machine,
+            Construct::Obligation(probe),
+            block,
+        ) {
+            Ok(Some(known)) => (
+                refutation_from_hypotheses(context, tables, probe, known, activity),
+                false,
+            ),
+            Ok(None) => (None, false),
+            Err(_) => (None, false),
+        }
+    } else {
+        let Some(known) = hypotheses(graph, tables, machine, probe, point).ok() else {
+            return (None, true);
+        };
+        (
+            refutation_from_hypotheses(context, tables, probe, known, activity),
+            true,
+        )
+    }
+}
+
+fn refutation_full(
     context: &PropositionContext,
     graph: &Graph,
     tables: &MachineTables,
     machine: MachineId,
     point: ProgramPoint,
+    knowledge: Option<&mut KnowledgeIndex<'_>>,
     activity: &mut ProofSearchActivity,
 ) -> Option<Vec<KnowledgeId>> {
     let probe = ObligationId::new(1)?;
-    let known = hypotheses(graph, tables, machine, probe, point).ok()?;
+    let known = if let Some(index) = knowledge {
+        index
+            .full(graph, tables, machine, Construct::Obligation(probe), point)
+            .ok()?
+    } else {
+        hypotheses(graph, tables, machine, probe, point).ok()?
+    };
+    refutation_from_hypotheses(context, tables, probe, known, activity)
+}
+
+/// One search and kernel decision. The accepted certificate already records
+/// its ambient assumptions, including scopes discharged inside the proof; do
+/// not recover those dependencies by walking syntax or retrying subsets.
+fn refutation_from_hypotheses(
+    context: &PropositionContext,
+    tables: &MachineTables,
+    probe: ObligationId,
+    known: Hypotheses,
+    activity: &mut ProofSearchActivity,
+) -> Option<Vec<KnowledgeId>> {
     let mut prover = prove::Prover::new(
         context,
         &known.assumptions,
