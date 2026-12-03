@@ -282,13 +282,37 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
         for owner in declarations {
             if let Some(argument) = open_extent {
                 // Each application supplies the values of this declaration's
-                // const parameters. Other free inputs still need evaluation.
-                let parameters: Vec<_> = typed
-                    .declaration_type_parameters(owner)
-                    .iter()
-                    .filter(|parameter| matches!(parameter.kind, TypeParameterKind::Const { .. }))
-                    .map(|parameter| parameter.symbol)
-                    .collect();
+                // const parameters (and any enclosing conformance or trait
+                // const parameters). Other free inputs still need evaluation.
+                let mut parameters = Vec::new();
+                let mut current = owner;
+                while current.is_valid() {
+                    parameters.extend(
+                        typed
+                            .declaration_type_parameters(current)
+                            .iter()
+                            .filter(|parameter| {
+                                matches!(parameter.kind, TypeParameterKind::Const { .. })
+                            })
+                            .map(|parameter| parameter.symbol),
+                    );
+                    if let Some(conformance) = typed.enclosing_source_conformance(current) {
+                        parameters.extend(
+                            typed
+                                .conformance_type_parameters(conformance)
+                                .iter()
+                                .filter(|parameter| {
+                                    matches!(parameter.kind, TypeParameterKind::Const { .. })
+                                })
+                                .map(|parameter| parameter.symbol),
+                        );
+                    }
+                    let parent = typed.symbols.get(current).parent;
+                    if parent == current {
+                        break;
+                    }
+                    current = parent;
+                }
                 if index_argument_is_in_scope(typed, argument, &[], &[], &parameters) {
                     continue;
                 }
