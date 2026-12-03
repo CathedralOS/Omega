@@ -10,6 +10,7 @@ machine OmegaScalarCompiler::emit_word_operation(@mutable self, expression: i32)
         transition kind {
             OmegaBinaryOperatorKind::BitwiseAnd -> helper(0)
             OmegaBinaryOperatorKind::BitwiseOr -> helper(1)
+            OmegaBinaryOperatorKind::BitwiseXor -> helper(4)
             OmegaBinaryOperatorKind::ShiftLeft -> helper(2)
             OmegaBinaryOperatorKind::ShiftRight -> helper(3)
             _ -> return 0
@@ -31,7 +32,7 @@ machine OmegaScalarCompiler::emit_word_operation(@mutable self, expression: i32)
 machine OmegaScalarCompiler::emit_word_helpers(@mutable self) -> i32 {
     transition true { true -> next(0) }
     machine next(slot: i32) {
-        transition slot < 4 { true -> label(slot, self.word_helper_labels[slot]) _ -> return 1 }
+        transition slot < 5 { true -> label(slot, self.word_helper_labels[slot]) _ -> return 1 }
     }
     machine label(slot: i32, entry: i32) {
         transition entry >= 0 { true -> emit(slot, entry) _ -> next(slot + 1) }
@@ -48,7 +49,7 @@ machine OmegaScalarCompiler::emit_word_helpers(@mutable self) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, is_or: i32) -> i32 {
+machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, operation: i32) -> i32 {
     let lp: i32 = self.tape.new_label();
     let setb: i32 = self.tape.new_label();
     let skip: i32 = self.tape.new_label();
@@ -76,7 +77,8 @@ machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, is_or: i32
         _ -> return 0
     }
     machine check_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
-        transition is_or {
+        transition operation {
+            4 -> xor_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
             1 -> or_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
             _ -> and_bits(lp, setb, skip, aneg, adn, bneg, bdn, dn)
         }
@@ -99,6 +101,22 @@ machine OmegaScalarCompiler::emit_rt_bitop(@mutable self, entry: i32, is_or: i32
             (self.tape.emit_rr(7, 217, 215) == 1) &&
             (self.tape.emit_rx_label(14, 217, setb) == 1) &&
             (self.tape.emit_rr(2, 217, 211) == 1) &&
+            (self.tape.emit_rr(7, 217, 215) == 1) &&
+            (self.tape.emit_rx_label(13, 217, skip) == 1) &&
+            (self.tape.define_label(setb) == 1) &&
+            (self.tape.emit_rr(3, 212, 213) == 1) {
+            true -> shift_operands(lp, skip, aneg, adn, bneg, bdn, dn)
+            _ -> return 0
+        }
+    }
+    machine xor_bits(lp: i32, setb: i32, skip: i32, aneg: i32, adn: i32, bneg: i32, bdn: i32, dn: i32) {
+        // Signed remainders may be -1 or 1 for odd operands. Their sum
+        // is odd exactly when one operand has its low bit set.
+        transition (self.tape.emit_rr(2, 217, 210) == 1) &&
+            (self.tape.emit_rr(7, 217, 215) == 1) &&
+            (self.tape.emit_rr(2, 221, 211) == 1) &&
+            (self.tape.emit_rr(7, 221, 215) == 1) &&
+            (self.tape.emit_rr(3, 217, 221) == 1) &&
             (self.tape.emit_rr(7, 217, 215) == 1) &&
             (self.tape.emit_rx_label(13, 217, skip) == 1) &&
             (self.tape.define_label(setb) == 1) &&
