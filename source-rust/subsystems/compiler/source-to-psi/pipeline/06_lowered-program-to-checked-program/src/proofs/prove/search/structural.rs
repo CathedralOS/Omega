@@ -417,12 +417,12 @@ impl<'a> Prover<'a> {
                 }
                 let strict = matches!(goal, Proposition::LessThan(..));
                 self.compare(left, right, strict).or_else(|detail| {
-                    self.lowered_math_scalar_relation(goal)
-                        .or_else(|| {
-                            (!self.floor_only())
-                                .then(|| self.linear_order(goal))
-                                .flatten()
+                    (!self.floor_only())
+                        .then(|| {
+                            self.lowered_math_scalar_relation(goal)
+                                .or_else(|| self.linear_order(goal))
                         })
+                        .flatten()
                         .ok_or(detail)
                 })
             }
