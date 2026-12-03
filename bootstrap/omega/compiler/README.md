@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,695,058 bytes with SHA-256
-`897423e6b5d60d8a94ce7fee1be03b09feea5692ae2e96e0a6ae3db0bbb60a00`.
+The manifest materializes 1,696,524 bytes with SHA-256
+`da2a2f4d75b04d308072a6a3121f8875a9ae1d6249143ef90d7ff59c9ea45425`.
 The manifest itself is 9,874 bytes, SHA-256
-`0bbf3d25b68158836eeba736cfe67ba82eed52facdd3695ca055ea69c908c448`;
+`b9e81221b6cfafe02e0d7101704c0ecea11bf067a8ce3f69540fe6294bd6fe2d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -422,6 +422,13 @@ argument can also prove an arithmetic operand fits. For example, the right
 side of `m < count && (position + m) < limit` can use the ceiling on `count`
 and the independent ceiling on `position`.
 [Guarded argument bounds](../../../tests/bootstrap/independent/guarded_argument_bounds.py)
+
+An ordinary call inside a match arm can use the comparison that selected it.
+The inductive validator saves two bounds in a Boolean local before calling
+the constructor checker. The bounds survive because both inputs are
+immutable. A saved comparison against mutable storage cannot establish its
+current value at the call.
+[Guarded call contracts](../../../tests/bootstrap/independent/guarded_call_contracts.py)
 
 [Scalar argument and array index cases](../../../tests/bootstrap/independent/argument_ceilings.py)
 
