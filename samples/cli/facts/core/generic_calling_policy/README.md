@@ -28,7 +28,7 @@ Every positive below, including the root, declares `Expected exit: 0` and binds
 
 | Place | Positive | Width-4 reject twin |
 | --- | --- | --- |
-| Root | [main](main.omg) | Existing [inline const control](invalid_inline_const_exit/main.omg) |
+| Root | [main](main.omg) | Width-4 coverage shared with the [local twin](invalid_local/main.omg) |
 | Local | [main](local/main.omg) | [invalid](invalid_local/main.omg) |
 | Field | [main](field/main.omg) | [invalid](invalid_field/main.omg) |
 | Parameter | [main](parameter/main.omg) | [invalid](invalid_parameter/main.omg) |
@@ -39,8 +39,11 @@ Every positive below, including the root, declares `Expected exit: 0` and binds
 | Another machine | [main](other_machine/main.omg) | [invalid](invalid_other_machine/main.omg) |
 | Another target body | [main](target_body/main.omg) | [invalid](invalid_target_body/main.omg) |
 
-Run each positive with `mbx xtask sample-gate --filter samples/cli/facts/generic_calling_policy/<place>`; check each twin with
-`omega --check <place>/invalid/main.omg`. The twin's intended diagnostic is
+Run the maintained family, including the helper controls, with
+`mbx xtask sample-gate --filter samples/cli/facts/core/generic_calling_policy`.
+The gate compares native and Psi observations for positive programs and
+checks each negative against its authored diagnostic.
+The twin's intended diagnostic is
 `calling policy accepted an invalid plan: value 0 placement does not cover every source byte`.
 Four entry bindings establish authored target coverage, not native execution on
 unavailable hosts. Target compile observations and matching-host execution are
