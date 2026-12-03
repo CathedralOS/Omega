@@ -5052,6 +5052,14 @@ public data StreamPassStats {
     file_pass_cnt: [u16; 256];
 }
 
+data BatchRetryState {
+    pending: [u8; 512];
+    err_kind: [u8; 512];
+    err_pos: [u64; 512];
+    pending_count: u64;
+    round_passed: u64;
+}
+
 public machine reset_stream_pass_stats(stats: @mutable StreamPassStats) terminates? {
     stats.pass2_files = 0;
     stats.pass2_machines = 0;
@@ -5821,12 +5829,101 @@ reaches |fsauth|::FilesystemContentRead
         prog.err_kind = 0;
         prog.err_pos = 0;
         |mono|::reset_mono(mt);
-        let walked: bool = walk_decls(pool, src, sidx, fidx, pkg_id, fhash, orig_decls, 1, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target);
+        let mutable retry: BatchRetryState;
+        clear_retry_state(@mutable retry, 0);
+        let walked: bool = run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, orig_decls, 0, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, @mutable retry, code_bytes, fix_kind, fix_pos, fix_target);
         let fl_ok: bool = match walked && link.enabled {
             true -> flush_batch_to_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
             _ -> true
         };
         walked && fl_ok
+    }
+
+    machine clear_retry_state(retry: @mutable BatchRetryState, i: u64) terminates? {
+        transition i < 512 {
+            true -> step_cr(retry, i),
+            _ -> {
+                retry.pending_count = 0;
+                retry.round_passed = 0;
+            }
+        }
+        machine step_cr(retry: @mutable BatchRetryState, i: u64)
+        requires i < 512 terminates? {
+            retry.pending[i] = 0;
+            retry.err_kind[i] = 0;
+            retry.err_pos[i] = 0;
+            transition { _ -> clear_retry_state(retry, i + 1) }
+        }
+    }
+
+    machine run_retry_rounds(
+        pool: @ProjectPool,
+        src: @[u8],
+        sidx: @|arena|::StreamDeclIndex,
+        fidx: u64,
+        pkg_id: u16,
+        fhash: u32,
+        lim: u64,
+        round: u64,
+        mode: u8,
+        target: u8,
+        disable_opt: bool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena,
+        mt: @mutable |mono|::MonoTable,
+        ir: @mutable |fir|::FlatIR,
+        cs: @mutable |chk|::CheckState,
+        out: @mutable |emit|::OutputBuffer,
+        stats: @mutable StreamPassStats,
+        link: @mutable StreamLinkView,
+        retry: @mutable BatchRetryState,
+        code_bytes: @mutable [u8],
+        fix_kind: @mutable [u8],
+        fix_pos: @mutable [u32],
+        fix_target: @mutable [u32]
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES, round <= 4 terminates? {
+        retry.round_passed = 0;
+        let ok_r: bool = walk_decls(pool, src, sidx, fidx, pkg_id, fhash, lim, 1, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target);
+        transition {
+            !ok_r && mode != STREAM_MODE_SCAN -> false,
+            retry.pending_count > 0 && retry.round_passed > 0 && round < 4 -> run_retry_rounds(pool, src, sidx, fidx, pkg_id, fhash, lim, round + 1, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target),
+            retry.pending_count > 0 -> {
+                let fl: bool = flush_pending_check_fails(stats, fidx, lim, 1, retry, mode);
+                fl && ok_r
+            },
+            _ -> ok_r
+        }
+    }
+
+    machine flush_pending_check_fails(
+        stats: @mutable StreamPassStats,
+        fidx: u64,
+        lim: u64,
+        did: u64,
+        retry: @mutable BatchRetryState,
+        mode: u8
+    ) -> bool
+    requires fidx < MAX_LOADED_FILES terminates? {
+        transition did <= lim && did < 512 {
+            true -> step_fp(stats, fidx, lim, did, retry, mode),
+            _ -> (mode == STREAM_MODE_SCAN)
+        }
+        machine step_fp(
+            stats: @mutable StreamPassStats,
+            fidx: u64,
+            lim: u64,
+            did: u64,
+            retry: @mutable BatchRetryState,
+            mode: u8
+        ) -> bool
+        requires fidx < MAX_LOADED_FILES, did < 512 terminates? {
+            let _f: bool = match retry.pending[did] != 0 {
+                true -> fail_p2(stats, fidx, STREAM_FAIL_CHECK, retry.err_kind[did], retry.err_pos[did]),
+                _ -> true
+            };
+            transition { _ -> flush_pending_check_fails(stats, fidx, lim, did + 1, retry, mode) }
+        }
     }
 
     machine is_gen_tpl(prog: @|arena|::ProgramArena, did: u64) -> bool
@@ -5847,6 +5944,7 @@ reaches |fsauth|::FilesystemContentRead
         fhash: u32,
         lim: u64,
         did: u64,
+        round: u64,
         mode: u8,
         target: u8,
         disable_opt: bool,
@@ -5858,6 +5956,7 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
+        retry: @mutable BatchRetryState,
         code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
@@ -5865,7 +5964,7 @@ reaches |fsauth|::FilesystemContentRead
     ) -> bool
     requires fidx < MAX_LOADED_FILES terminates? {
         transition did <= lim && did < 512 {
-            true -> step_decl(pool, src, sidx, fidx, pkg_id, fhash, lim, did, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> step_decl(pool, src, sidx, fidx, pkg_id, fhash, lim, did, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target),
             _ -> true
         }
     }
@@ -5879,6 +5978,7 @@ reaches |fsauth|::FilesystemContentRead
         fhash: u32,
         lim: u64,
         did: u64,
+        round: u64,
         mode: u8,
         target: u8,
         disable_opt: bool,
@@ -5890,6 +5990,7 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
+        retry: @mutable BatchRetryState,
         code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
@@ -5900,13 +6001,14 @@ reaches |fsauth|::FilesystemContentRead
         let is_m: bool = d.kind == |arena|::DECL_MACHINE
             && (d.flags & |arena|::FLAG_HAS_BODY) != 0
             && !is_gen_tpl(prog, did)
-            && pkg_id != |arena|::PKG_OMEGA;
+            && pkg_id != |arena|::PKG_OMEGA
+            && (round == 0 || retry.pending[did] != 0);
         let ok: bool = match is_m {
-            true -> run_one_machine(pool, src, sidx, fidx, pkg_id, fhash, did, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> run_one_machine(pool, src, sidx, fidx, pkg_id, fhash, did, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target),
             _ -> true
         };
         transition ok || mode == STREAM_MODE_SCAN {
-            true -> walk_decls(pool, src, sidx, fidx, pkg_id, fhash, lim, did + 1, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target),
+            true -> walk_decls(pool, src, sidx, fidx, pkg_id, fhash, lim, did + 1, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target),
             _ -> false
         }
     }
@@ -5919,6 +6021,7 @@ reaches |fsauth|::FilesystemContentRead
         pkg_id: u16,
         fhash: u32,
         did: u64,
+        round: u64,
         mode: u8,
         target: u8,
         disable_opt: bool,
@@ -5930,6 +6033,7 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
+        retry: @mutable BatchRetryState,
         code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
@@ -5942,14 +6046,23 @@ reaches |fsauth|::FilesystemContentRead
         let is_ent: bool = fidx == pool.entry_pool_fidx && prog.decls[did].parent_decl == 0 && is_entry_decl_link(pool, src, prog.decls[did]);
         let lowered: bool = |lower|::lower_machine_mono(src, prog, mt, did, @sub, 0, ts, ir);
         transition !lowered {
-            true -> fail_p2(stats, fidx, STREAM_FAIL_LOWER, ir.err_kind, ir.err_pos),
+            true -> {
+                match retry.pending[did] != 0 {
+                    true -> {
+                        retry.pending[did] = 0;
+                        match retry.pending_count > 0 { true -> { retry.pending_count = retry.pending_count - 1; }, _ -> {} };
+                    },
+                    _ -> {}
+                };
+                fail_p2(stats, fidx, STREAM_FAIL_LOWER, ir.err_kind, ir.err_pos)
+            },
             _ -> {
-                match stats.pass2_machines < 1000000000 {
+                match round == 0 && stats.pass2_machines < 1000000000 {
                     true -> { stats.pass2_machines = stats.pass2_machines + 1; },
                     _ -> {}
                 };
                 match is_ent { true -> { stats.main_did = did; }, _ -> {} };
-                run_pass3_and_4(pool, src, sidx, fidx, pkg_id, fhash, did, mode, target, disable_opt, prog, ir, cs, out, stats, link, code_bytes, fix_kind, fix_pos, fix_target)
+                run_pass3_and_4(pool, src, sidx, fidx, pkg_id, fhash, did, mode, target, disable_opt, prog, ir, cs, out, stats, link, retry, code_bytes, fix_kind, fix_pos, fix_target)
             }
         }
     }
@@ -5971,6 +6084,7 @@ reaches |fsauth|::FilesystemContentRead
         out: @mutable |emit|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
+        retry: @mutable BatchRetryState,
         code_bytes: @mutable [u8],
         fix_kind: @mutable [u8],
         fix_pos: @mutable [u32],
@@ -5983,8 +6097,30 @@ reaches |fsauth|::FilesystemContentRead
             _ -> |chk|::check_machine(prog, ir, cs)
         };
         transition !chk_ok {
-            true -> fail_p2(stats, fidx, STREAM_FAIL_CHECK, cs.err_kind, cs.err_pos),
+            true -> {
+                retry.err_kind[did] = cs.err_kind;
+                retry.err_pos[did] = cs.err_pos;
+                match retry.pending[did] == 0 {
+                    true -> {
+                        retry.pending[did] = 1;
+                        match retry.pending_count < 512 { true -> { retry.pending_count = retry.pending_count + 1; }, _ -> {} };
+                    },
+                    _ -> {}
+                };
+                true
+            },
             _ -> {
+                match retry.pending[did] != 0 {
+                    true -> {
+                        retry.pending[did] = 0;
+                        match retry.pending_count > 0 { true -> { retry.pending_count = retry.pending_count - 1; }, _ -> {} };
+                    },
+                    _ -> {}
+                };
+                match retry.round_passed < 512 {
+                    true -> { retry.round_passed = retry.round_passed + 1; },
+                    _ -> {}
+                };
                 match stats.pass3_machines < 1000000000 {
                     true -> { stats.pass3_machines = stats.pass3_machines + 1; },
                     _ -> {}
