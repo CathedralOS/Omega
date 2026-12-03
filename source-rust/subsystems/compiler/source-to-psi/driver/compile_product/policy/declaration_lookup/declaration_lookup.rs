@@ -11,6 +11,9 @@ pub use root_grants::collect_product_root_grants;
 use crate::declaration_selection::DescribedProductEntry;
 use crate::declaration_selection::DescribedProductProvider;
 use crate::declaration_selection::DescribedProductSchema;
+use crate::declaration_selection::product_operands::{
+    ProductStaticEnvironment, ProductStaticOperandGraph,
+};
 use crate::source_state::TypedTrees;
 use semantic_vocabulary::ProgramEntrySourceCatalog;
 use source_text::SourceSpan;
@@ -20,9 +23,26 @@ use symbols::SymbolHandle;
 #[derive(Clone)]
 pub struct ProductDeclarations {
     pub(in crate::driver) typed: std::sync::Arc<TypedTrees>,
+    member_owners: std::collections::HashMap<(SymbolHandle, SourceSpan), Vec<PreparedMemberOwner>>,
+}
+
+/// A repeated query at the same authored site reuses its exact prepared
+/// occurrence. A different argument graph or source author gets its own view.
+#[derive(Clone)]
+struct PreparedMemberOwner {
+    graph: ProductStaticOperandGraph,
+    environment: Option<ProductStaticEnvironment>,
+    owner: crate::source_state::types::TypeReferenceHandle,
 }
 
 impl ProductDeclarations {
+    pub(in crate::driver) fn new(typed: std::sync::Arc<TypedTrees>) -> Self {
+        Self {
+            typed,
+            member_owners: Default::default(),
+        }
+    }
+
     /// Rejoin a Build query's authored locations to this admitted declaration
     /// frontier. Source correspondence is resolved by the owner of both states.
     pub fn rejoin_product_query_origin(
@@ -327,8 +347,77 @@ impl ProductDeclarations {
         )
     }
 
+    fn prepare_member_owner(
+        &mut self,
+        authored: &crate::source_inputs::SourceMap,
+        graph: Option<&ProductStaticOperandGraph>,
+        environment: Option<&ProductStaticEnvironment>,
+        path: &[u8],
+        author: SymbolHandle,
+        occurrence: SourceSpan,
+    ) -> Result<Option<crate::source_state::types::TypeReferenceHandle>, String> {
+        let Some(graph) = graph else {
+            return Ok(None);
+        };
+        if crate::source_state::product_operand::formation::selected_member_path(graph)?.as_bytes()
+            != path
+        {
+            return Err("Product member path differs from its original static application".into());
+        }
+        let mut graph = graph.clone();
+        let mut environment = environment.cloned();
+        let receiving = self
+            .typed
+            .symbols
+            .source_map()
+            .ok_or("Product member query lost its source inventory")?;
+        let mut missing = false;
+        let mut rejoin = |span: SourceSpan| match authored
+            .file_at(span)
+            .and_then(|original| receiving.rejoined_source_id(original))
+        {
+            Some(selected) => SourceSpan::new(selected, span.span),
+            None => {
+                missing = true;
+                span
+            }
+        };
+        graph.remap_source_spans(&mut rejoin);
+        if let Some(environment) = &mut environment {
+            environment.remap_source_spans(rejoin);
+        }
+        if missing {
+            return Err(
+                "an applied Product member lost the source correspondence of an argument".into(),
+            );
+        }
+        let owners_at_occurrence = self.member_owners.entry((author, occurrence)).or_default();
+        if let Some(prepared) = owners_at_occurrence
+            .iter()
+            .find(|prepared| prepared.graph == graph && prepared.environment == environment)
+        {
+            return Ok(Some(prepared.owner));
+        }
+        let owner = crate::source_state::product_operand::formation::prepare_member_owner(
+            std::sync::Arc::make_mut(&mut self.typed),
+            &graph,
+            environment.as_ref(),
+            author,
+            occurrence,
+        )?;
+        owners_at_occurrence.push(PreparedMemberOwner {
+            graph,
+            environment,
+            owner,
+        });
+        Ok(Some(owner))
+    }
+
     pub fn describe_field(
-        &self,
+        &mut self,
+        authored: &crate::source_inputs::SourceMap,
+        graph: Option<&ProductStaticOperandGraph>,
+        environment: Option<&ProductStaticEnvironment>,
         occurrence: SourceSpan,
         selecting: SourceSpan,
         path: &[u8],
@@ -349,9 +438,12 @@ impl ProductDeclarations {
         )?;
         let author = crate::source_state::product_operand::ProductRequestAuthors::new(program)
             .resolve(selecting)?;
+        let owner =
+            self.prepare_member_owner(authored, graph, environment, path, author, occurrence)?;
         crate::source_state::reflection::construction::product_field_description_identity(
-            program,
+            self.typed.as_ref(),
             selected,
+            owner,
             author,
             occurrence,
             path_text(path, "field")?,
@@ -359,7 +451,10 @@ impl ProductDeclarations {
     }
 
     pub fn describe_case(
-        &self,
+        &mut self,
+        authored: &crate::source_inputs::SourceMap,
+        graph: Option<&ProductStaticOperandGraph>,
+        environment: Option<&ProductStaticEnvironment>,
         occurrence: SourceSpan,
         selecting: SourceSpan,
         path: &[u8],
@@ -380,9 +475,12 @@ impl ProductDeclarations {
         )?;
         let author = crate::source_state::product_operand::ProductRequestAuthors::new(program)
             .resolve(selecting)?;
+        let owner =
+            self.prepare_member_owner(authored, graph, environment, path, author, occurrence)?;
         crate::source_state::reflection::construction::product_case_description_identity(
-            program,
+            self.typed.as_ref(),
             selected,
+            owner,
             author,
             occurrence,
             path_text(path, "case")?,

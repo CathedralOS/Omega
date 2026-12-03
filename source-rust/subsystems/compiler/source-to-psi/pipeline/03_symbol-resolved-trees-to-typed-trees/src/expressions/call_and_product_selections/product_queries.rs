@@ -7,21 +7,115 @@ use crate::source_symbols::is_build_protocol;
 use diagnostics::Diagnostic;
 use symbols::SymbolHandle;
 
-/// An unresolved declaration path in a Build query belongs to Product,
-/// not to the Build's runtime values. Keep its original source coordinate
-/// until the existing Product query owner can select it with that author.
+/// A declaration that resolves within Build keeps ordinary reflection. For a
+/// Product member, retain the complete authored static operand and the ledger
+/// inputs that belong to that expression until its Product sources are mounted.
 pub(crate) fn description_request(
+    source: &SymbolResolvedTrees,
+    typed: &mut crate::source_state::TypedTrees,
+    table: &crate::source_resolved::expression::ExpressionTable,
+    target: SymbolHandle,
+    qualifier: Option<SymbolHandle>,
+    operand: Option<crate::source_resolved::expression::ExpressionHandle>,
+    span: source_text::SourceSpan,
+) -> Result<Option<crate::expressions::product_selections::Request>, Diagnostic> {
+    use crate::declaration_selection::{
+        BuildOperation, BuildSelectionRequest, ProductDeclarationOperand, ProductDeclarationRequest,
+    };
+    use crate::source_symbols::JoinedPath;
+    let Some(operation) = description_operation(source, target, qualifier, span) else {
+        return Ok(None);
+    };
+    let Some(operand) = operand else {
+        return Ok(None);
+    };
+    let crate::source_resolved::expression::ExpressionNode::Name(path) = table.expression(operand)
+    else {
+        return Ok(None);
+    };
+    let members = table.name_path_members(path.members);
+    if members.is_empty()
+        || path.symbol.is_valid()
+        || path.head_symbol.is_valid()
+        || path.reserved_result_of.is_valid()
+    {
+        return Ok(None);
+    }
+    let mut inputs = Vec::new();
+    let mut member_path = members.joined_path();
+    let application = if path.static_application.is_valid() {
+        let selected = table
+            .static_member(path.static_application)
+            .ok_or_else(|| {
+                Diagnostic::error("a declaration query lost its applied owner")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                    .with_source_span(span)
+            })?;
+        if selected.symbol.is_valid()
+            || !matches!(
+                operation,
+                BuildOperation::CaseDescription | BuildOperation::FieldDescription
+            )
+        {
+            return Ok(None);
+        }
+        let occurrences = table
+            .authored_selection_occurrences(operand)
+            .collect::<Vec<_>>();
+        let capture = crate::expressions::capture_product_operands::capture(
+            source,
+            typed,
+            table.authored_expression_exposure(operand),
+            &occurrences,
+            selected,
+            crate::expressions::capture_product_operands::Operand::ReflectedMember,
+        )?;
+        member_path =
+            crate::source_state::product_operand::formation::selected_member_path(&capture.graph)
+                .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+                    .with_source_span(span)
+            })?;
+        inputs = capture.inputs;
+        Some(std::sync::Arc::new(capture.graph))
+    } else {
+        None
+    };
+    let leading = source_text::SourceSpan::new(
+        members[0].source_span().source_id,
+        source_text::Span::new(
+            members[0].source_span().span.start,
+            members[members.len() - 1].source_span().span.end,
+        ),
+    );
+    let source_span = application
+        .as_ref()
+        .map_or(leading, |graph| graph.authored_operand_span(leading));
+    Ok(Some(crate::expressions::product_selections::Request {
+        request: BuildSelectionRequest::Declaration(std::sync::Arc::new(
+            ProductDeclarationRequest {
+                source_span: span,
+                operation,
+                operands: vec![ProductDeclarationOperand {
+                    path: member_path,
+                    source_span,
+                    application,
+                }]
+                .into_boxed_slice(),
+            },
+        )),
+        inputs,
+    }))
+}
+
+fn description_operation(
     source: &SymbolResolvedTrees,
     target: SymbolHandle,
     qualifier: Option<SymbolHandle>,
-    operand: Option<&crate::source_resolved::expression::ExpressionNode>,
-    members: &[crate::source_resolved::name::DiagnosticName],
     span: source_text::SourceSpan,
-) -> Option<crate::source_state::expression::BuildSelectionRequest> {
+) -> Option<crate::declaration_selection::BuildOperation> {
     use crate::declaration_selection::BuildOperation;
-    use crate::declaration_selection::BuildSelectionRequest;
-    use crate::declaration_selection::ProductDeclarationOperand;
-    use crate::declaration_selection::ProductDeclarationRequest;
     use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
     if source.symbols.source_file(span)?.dependency_scope
         != source_provenance::DependencyScope::Build
@@ -36,51 +130,18 @@ pub(crate) fn description_request(
     if qualifier.is_some_and(|qualifier| qualifier != source.symbols.symbol_module(declaration)) {
         return None;
     }
-    let operation = match source.symbols.core_vocabulary(declaration)? {
+    match source.symbols.core_vocabulary(declaration)? {
         CoreVocabulary::Reflection(ReflectionDeclaration::Parameter) => {
-            BuildOperation::ParameterDescription
+            Some(BuildOperation::ParameterDescription)
         }
         CoreVocabulary::Reflection(ReflectionDeclaration::Field) => {
-            BuildOperation::FieldDescription
+            Some(BuildOperation::FieldDescription)
         }
         CoreVocabulary::Reflection(ReflectionDeclaration::CaseOf) => {
-            BuildOperation::CaseDescription
+            Some(BuildOperation::CaseDescription)
         }
-        _ => return None,
-    };
-    let crate::source_resolved::expression::ExpressionNode::Name(path) = operand? else {
-        return None;
-    };
-    // A resolved Build declaration keeps ordinary reflection. Neither a
-    // value expression nor an applied operand is reinterpreted as a path.
-    if path.symbol.is_valid()
-        || path.head_symbol.is_valid()
-        || path.static_application.is_valid()
-        || path.reserved_result_of.is_valid()
-        || members.is_empty()
-    {
-        return None;
+        _ => None,
     }
-    use crate::source_symbols::JoinedPath;
-    let source_span = source_text::SourceSpan::new(
-        members.first()?.source_span().source_id,
-        source_text::Span::new(
-            members.first()?.source_span().span.start,
-            members.last()?.source_span().span.end,
-        ),
-    );
-    Some(BuildSelectionRequest::Declaration(std::sync::Arc::new(
-        ProductDeclarationRequest {
-            source_span: span,
-            operation,
-            operands: vec![ProductDeclarationOperand {
-                path: members.joined_path(),
-                source_span,
-                application: None,
-            }]
-            .into_boxed_slice(),
-        },
-    )))
 }
 
 pub(crate) struct ProductQueryOperation {

@@ -354,6 +354,20 @@ impl ProductStaticOperandGraph {
             .for_each_mut(|_, arm| arm.source_span = remap(arm.source_span));
     }
 
+    /// A file-qualified argument requests a lookup in the scope that wrote it.
+    /// Keep the first occurrence of each file alias in each authored source.
+    pub fn file_qualifiers(&self) -> impl Iterator<Item = (SourceSpan, &str)> {
+        let mut seen = std::collections::HashSet::new();
+        self.names.iter().filter_map(move |(_, name)| {
+            let (alias, suffix) = name.text.strip_prefix('|')?.split_once('|')?;
+            if alias.is_empty() || !(suffix.is_empty() || suffix.starts_with("::")) {
+                return None;
+            }
+            seen.insert((name.source_span.source_id, alias))
+                .then_some((name.source_span, alias))
+        })
+    }
+
     pub fn authored_operand_span(&self, leading: SourceSpan) -> SourceSpan {
         let mut end = leading.span.end;
         let mut include = |span: SourceSpan| {

@@ -21,34 +21,27 @@ pub(crate) fn lower_call_statement(
     }
     let table = resolved_statements(lowerer.source_trees);
     let arguments = table.expression_handles(call.arguments);
-    let operand = if arguments.len() == 1 {
-        Some(crate::tables::resolved_expressions(lowerer.source_trees).expression(arguments[0]))
-    } else {
-        None
-    };
-    let members = match operand {
-        Some(resolved::expression::ExpressionNode::Name(path)) => {
-            crate::tables::resolved_expressions(lowerer.source_trees)
-                .name_path_members(path.members)
-        }
-        _ => &[],
+    let operand = match arguments {
+        [operand] => Some(*operand),
+        _ => None,
     };
     if call.machine_arguments.is_empty()
         && call.evidence_arguments.is_empty()
         && let Some(request) = crate::expressions::product_queries::description_request(
             lowerer.source_trees,
+            &mut lowerer.typed_trees,
+            crate::tables::resolved_expressions(lowerer.source_trees),
             call.target_symbol,
             (!call.receiver.is_empty()).then_some(call.receiver_symbol),
             operand,
-            members,
             call.target.source_span(),
-        )
+        )?
     {
         let expression = crate::expressions::build_selections::lower(
             lowerer.source_trees,
             &mut lowerer.typed_trees,
-            request,
-            Vec::new(),
+            request.request,
+            request.inputs,
             lowerer.source_owner,
             Vec::new(),
             call.operational_acknowledgement,

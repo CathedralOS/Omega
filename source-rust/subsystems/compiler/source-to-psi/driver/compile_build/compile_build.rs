@@ -126,7 +126,7 @@ impl ProductDeclarationSource {
             None,
             &mut CompileTimings::default(),
         )?;
-        Ok(crate::compile_product::ProductDeclarations { typed })
+        Ok(crate::compile_product::ProductDeclarations::new(typed))
     }
 }
 

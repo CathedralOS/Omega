@@ -182,6 +182,24 @@ impl DescriptionAuthor<'_> {
         }
     }
 
+    fn closed_member_owner(
+        &self,
+        typed: &TypedTrees,
+        reference: Option<TypeReferenceHandle>,
+    ) -> Result<Option<(TypeReferenceHandle, SchemaQuery)>, String> {
+        reference
+            .map(|reference| {
+                let data = typed
+                    .data_application_definition(reference)
+                    .ok_or("a Product member query lost its prepared owner application")?;
+                Ok((
+                    reference,
+                    SchemaQuery::Closed(self.authority(typed, data.symbol)?),
+                ))
+            })
+            .transpose()
+    }
+
     fn authority(
         &self,
         typed: &TypedTrees,
@@ -212,21 +230,17 @@ impl DescriptionAuthor<'_> {
 pub fn product_field_description_identity(
     typed: &TypedTrees,
     field: SymbolHandle,
+    owner: Option<TypeReferenceHandle>,
     author: SymbolHandle,
     occurrence: source_text::SourceSpan,
     path: &str,
 ) -> Result<semantic_vocabulary::FieldInfoDescription, String> {
-    field_description_in_scope(
-        typed,
-        &crate::source_state::expression::StaticMachineArgument {
-            symbol: field,
-            ..Default::default()
-        },
-        DescriptionAuthor {
-            machine: author,
-            product: Some((occurrence, path)),
-        },
-    )
+    let scope = DescriptionAuthor {
+        machine: author,
+        product: Some((occurrence, path)),
+    };
+    let supplier = scope.closed_member_owner(typed, owner)?;
+    selected_field_description(typed, field, supplier, scope)
 }
 
 pub fn product_parameter_description_identity(
@@ -292,6 +306,7 @@ pub fn case_description_identity(
 pub fn product_case_description_identity(
     typed: &TypedTrees,
     case: SymbolHandle,
+    owner: Option<TypeReferenceHandle>,
     author: SymbolHandle,
     occurrence: source_text::SourceSpan,
     path: &str,
@@ -301,15 +316,12 @@ pub fn product_case_description_identity(
     {
         return Err("a case query requires its exact resolved case declaration".into());
     }
-    selected_case_description(
-        typed,
-        case,
-        None,
-        DescriptionAuthor {
-            machine: author,
-            product: Some((occurrence, path)),
-        },
-    )
+    let scope = DescriptionAuthor {
+        machine: author,
+        product: Some((occurrence, path)),
+    };
+    let supplier = scope.closed_member_owner(typed, owner)?;
+    selected_case_description(typed, case, supplier, scope)
 }
 
 fn selected_member_application(

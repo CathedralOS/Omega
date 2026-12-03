@@ -1061,34 +1061,28 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                         symbols::SymbolHandle::invalid()
                     };
                     let query_arguments = self.source.expression_handles(call.arguments);
-                    let query_operand = if query_arguments.len() == 1 {
-                        Some(self.source.expression(query_arguments[0]))
-                    } else {
-                        None
-                    };
-                    let query_members = match query_operand {
-                        Some(resolved::expression::ExpressionNode::Name(path)) => {
-                            self.source.name_path_members(path.members)
-                        }
-                        _ => &[],
+                    let query_operand = match query_arguments {
+                        [operand] => Some(*operand),
+                        _ => None,
                     };
                     if call.machine_arguments.is_empty()
                         && call.evidence_arguments.is_empty()
                         && let Some(request) =
                             crate::expressions::product_queries::description_request(
                                 program,
+                                self.target_trees,
+                                self.source,
                                 call.target_symbol,
                                 call.receiver.is_valid().then_some(namespace),
                                 query_operand,
-                                query_members,
                                 self.source.source_span(expression),
-                            )
+                            )?
                     {
                         let query = crate::expressions::build_selections::lower(
                             program,
                             self.target_trees,
-                            request,
-                            Vec::new(),
+                            request.request,
+                            request.inputs,
                             self.source_owner,
                             Vec::new(),
                             call.operational_acknowledgement,

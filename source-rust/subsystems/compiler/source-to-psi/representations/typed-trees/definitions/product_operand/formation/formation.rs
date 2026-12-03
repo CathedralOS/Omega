@@ -21,6 +21,7 @@ use symbols::SymbolHandle;
 
 #[path = "applications/applications.rs"]
 mod applications;
+pub use applications::members::{prepare_member_owner, selected_member_path};
 
 const INCOMPLETE_REQUIREMENT: &str = "Product requirement has no complete prepared application";
 
