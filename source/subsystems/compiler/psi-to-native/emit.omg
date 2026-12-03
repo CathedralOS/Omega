@@ -646,7 +646,8 @@ machine val_base(ir: @|fir|::FlatIR) -> u64 terminates? {
 }
 
 machine val_off(vb: u64, vid: u64) -> u64
-requires vb <= 4194304, vid <= 1024 terminates? {
+requires vb <= 4194304, vid <= 1024
+ensures result <= 4202496 terminates? {
     vb + vid * 8
 }
 
