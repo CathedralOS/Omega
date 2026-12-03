@@ -844,13 +844,22 @@ data OmegaExpressionConsumer {
     case TransitionResult;
 }
 
+// A nested match can allocate arms while its parent is still being parsed.
+data OmegaValueMatchArm {
+    condition: i32;
+    value: i32;
+    next_arm: i32;
+}
+
 // Each unfinished match owns its subject and arms until its closing brace.
 data OmegaMatchExpressionFrame {
     consumer: OmegaExpressionConsumer;
     enclosing_has_subject: i32;
     start: i32;
     subject: i32;
-    true_arm: i32;
+    guarded: i32;
+    first_arm: i32;
+    last_arm: i32;
     reading_false_arm: i32;
     at_statement_start: i32;
     block_test: i32;
@@ -1226,6 +1235,8 @@ data OmegaParser {
     transition_pattern_fields: [OmegaTransitionPatternFieldSyntax; 16384];
     static_machine_arguments: [OmegaStaticMachineArgumentSyntax; 16384];
     expressions: [OmegaExpressionSyntax; 16384];
+    match_arms: [OmegaValueMatchArm; 16384];
+    match_arm_count: i32;
     binary_expressions: [OmegaBinaryExpressionSyntax; 16384];
     unary_expressions: [OmegaUnaryExpressionSyntax; 16384];
     indexed_expressions: [OmegaIndexedExpressionSyntax; 16384];
