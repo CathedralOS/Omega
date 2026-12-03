@@ -157,15 +157,15 @@ fn carrier_bounds_refute_only_paths_outside_the_type() {
     }
 }
 
-#[test]
-fn sixty_four_step_chain_replays_under_floor_only() {
-    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let count = 65u64;
+fn integer_parameters(
+    count: u64,
+    ty: IntegerType,
+) -> (IdTable<ValueId, ValueRow>, PropositionContext) {
     let values = IdTable::from_rows((1..=count).map(|position| {
         (
             ValueId::new(position).unwrap(),
             ValueRow {
-                scalar_type: ScalarType::Integer(u64_ty),
+                scalar_type: ScalarType::Integer(ty),
                 origin: ValueOrigin::MachineParameter {
                     position: (position - 1) as u32,
                 },
@@ -177,6 +177,39 @@ fn sixty_four_step_chain_replays_under_floor_only() {
     let context =
         PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
             .unwrap();
+    (values, context)
+}
+
+#[test]
+fn a_long_nondecreasing_chain_has_an_all_equal_counterexample_to_strict_order() {
+    let count = 514;
+    let ty = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+    let (values, context) = integer_parameters(count, ty);
+    let var = |id| {
+        semantic_vocabulary::ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty))
+    };
+    let mut facts = Vec::new();
+    for left in 1..count {
+        for right in left + 1..=(left + 8).min(count) {
+            facts.push(Proposition::LessOrEqual(var(left), var(right)));
+        }
+    }
+    let mut activity = ProofSearchActivity::with_mode(crate::AutomaticDischargeMode::FloorOnly);
+    let prover = Prover::new(&context, &facts, &[], &values, &mut activity);
+    let goal = Proposition::LessThan(var(1), var(count));
+    let example = prover
+        .order_counterexample(&goal)
+        .expect("equal values satisfy every premise");
+    assert_eq!(example.assignments.len(), count as usize);
+    let first = &example.assignments[0].1;
+    assert!(example.assignments.iter().all(|(_, value)| value == first));
+}
+
+#[test]
+fn sixty_four_step_chain_replays_under_floor_only() {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let count = 65u64;
+    let (values, context) = integer_parameters(count, u64_ty);
     let var = |position: u64| {
         semantic_vocabulary::ScalarTerm::value(
             ValueId::new(position).unwrap(),
@@ -199,22 +232,7 @@ fn sixty_four_step_chain_replays_under_floor_only() {
 fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
     use bignum::BigInt;
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let values = IdTable::from_rows((1..=4).map(|position| {
-        (
-            ValueId::new(position).unwrap(),
-            ValueRow {
-                scalar_type: ScalarType::Integer(u64_ty),
-                origin: ValueOrigin::MachineParameter {
-                    position: (position - 1) as u32,
-                },
-                rigid: None,
-            },
-        )
-    }))
-    .unwrap();
-    let context =
-        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
-            .unwrap();
+    let (values, context) = integer_parameters(4, u64_ty);
     let v = |id: u64| {
         semantic_vocabulary::ScalarTerm::value(
             ValueId::new(id).unwrap(),
