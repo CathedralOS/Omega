@@ -2110,7 +2110,7 @@ mod tests {
             ),
             (format!("{image}/lib.rs"), "mod retained_working_program;\n"),
             (
-                format!("{image}/function_fragments.rs"),
+                format!("{image}/function_fragments/function_fragments.rs"),
                 "pub(super) mod retained_source_validation;\n\
                  fn produce() { crate::retained_working_program::target_operations(input); }\n",
             ),
@@ -2135,7 +2135,7 @@ mod tests {
                 "use crate::retained_working_program as retained;\n",
             ),
             (
-                format!("{image}/function_fragments/validation.rs"),
+                format!("{image}/function_fragments/validation/validation.rs"),
                 "source::retained_source_validation::admit(input)?;\n",
             ),
             (
