@@ -22,7 +22,7 @@ data Main {
     hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine exercise(main: @mutable Main) {
+machine exercise(main: @mutable Main) crashes? Trap {
     main.value = 0.0f64 / 0.0f64;
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let converted: i32 in |numeric_policy|::Trapping = |float_operations|::I32::from_f64(main.value);
@@ -36,7 +36,7 @@ machine exercise(main: @mutable Main) {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

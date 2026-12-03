@@ -1,56 +1,79 @@
-// Wire field tags and the generated codec pair: `#N name: T` on a data
-// declaration synthesizes `T::encode(@value, @mutable buffer, @mutable written)`
-// and `T::decode(@mutable value, @buffer, @mutable read, @mutable verdict)` —
-// no imports beyond the depend-free core set.
+// Wire field tags through the core compact-binary library: `#N name: T`
+// numbers the fields, and the owner selects the library's ordinary encode
+// and decode machines. Data does not own machine declarations, so there is
+// no compiler-synthesized `Frame::encode` (codecs.md).
 //
 //   * `data Frame { #0 code: u32; #1 level: i32; }` — numbered fields
-//     are the wire order; `FrameValue` is the un-tagged mirror data.
-//   * `data WireVerdict { case Invalid; case Sound; }` — decode verdict
-//     enum; `Invalid` is the ZII zero case so an untouched verdict
-//     reads as failure.
-//   * Roundtrip: encode -> decode -> verdict == Sound and the decoded
-//     fields read back; `written`/`read` count codec bytes.
+//     are the wire order.
+//   * `frame_fields` visits the runtime fields with the library's
+//     `scalar_field` writer; `frame_plan` plans the same fields for decode,
+//     and `frame_construct` establishes the Frame from the checked slots.
+//   * Roundtrip: encode -> decode -> `Sound` and the decoded fields read
+//     back; `written`/`read` count codec bytes.
 //   * `hits` counts each reached arm.
-//
-// Compile-checked only: no standard-library dependency, no ProcessExit
-// provider.
 
+use {omega}/language/core/CompactBinary/compact_binary.omg;
+use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/wire.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
 data Frame {
     #0 code: u32;
     #1 level: i32;
-}
-
-data FrameValue {
-    code: u32;
-    level: i32;
-}
-
-data WireVerdict {
-    case Invalid;
-    case Sound;
 }
 
 data Main {
     buffer: [u8; 64];
     written: u64;
     read: u64;
-    verdict: WireVerdict;
     hits: i32 in |numeric_policy|::Wrapping;
+}
+
+machine frame_fields(value: @Frame, context: @mutable |wire|::EncodeContext) {
+    |reflect|::visit_runtime_fields::<Frame, |compact_binary|::scalar_field>(value, context);
+}
+machine frame_plan(context: @mutable |wire|::ScalarPlanContext) {
+    |reflect|::inspect_record_fields::<Frame, |compact_binary|::plan_scalar>(context);
+}
+machine frame_construct(bytes: @[u8], fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<Frame> {
+    transition fields.length == 2u64 {
+        true -> establish(fields),
+        false -> |wire|::DecodeResult::Invalid
+    }
+    machine establish(fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<Frame>
+    requires fields.length == 2u64
+    {
+        let code: u64 = fields[0u64].unsigned;
+        let level: i64 = fields[1u64].signed;
+        transition code <= 4294967295u64 && level >= -2147483648i64 && level <= 2147483647i64 {
+            true -> |wire|::DecodeResult::Sound { value: Frame { code: code as u32, level: level as i32 } },
+            false -> |wire|::DecodeResult::Invalid
+        }
+    }
 }
 
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    let value: FrameValue = FrameValue { code: 42, level: -7 };
-    Frame::encode(@value, @mutable main.buffer, @mutable main.written);
-
-    let mutable decoded: FrameValue = FrameValue { code: 0, level: 0 };
-    Frame::decode(@mutable decoded, @main.buffer, @mutable main.read, @mutable main.verdict);
-
-    transition main.verdict == WireVerdict::Sound
-        && decoded.code == 42 && decoded.level == -7 {
-        true -> pass(main),
+    let value: Frame = Frame { code: 42, level: -7 };
+    let mutable scratch: [u8; 64];
+    let mutable encoded: [|wire|::EncodedField; 2];
+    transition |compact_binary|::encode::<Frame, frame_fields>(@value, @mutable main.buffer[..], @mutable scratch[..], @mutable encoded[..], 10000u64) {
+        |wire|::EncodeResult::Encoded { next } -> decode(main, next),
         _ -> fail(main)
+    }
+    machine decode(main: @mutable Main, next: u64) {
+        main.written = next;
+        let mutable slots: [|wire|::ScalarSlot; 2];
+        transition |compact_binary|::decode_record::<Frame, frame_plan, frame_construct>(@main.buffer[..], @mutable slots[..], @mutable main.read, 10000u64) {
+            |wire|::DecodeResult::Sound { value as decoded } -> check(main, decoded),
+            _ -> fail(main)
+        }
+    }
+    machine check(main: @mutable Main, decoded: Frame) {
+        transition decoded.code == 42 && decoded.level == -7 && main.read == main.written {
+            true -> pass(main),
+            _ -> fail(main)
+        }
     }
     machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
     machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
