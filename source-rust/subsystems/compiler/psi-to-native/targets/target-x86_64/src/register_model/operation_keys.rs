@@ -263,7 +263,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 199] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 201] = [
     X86_64_PACKED_ADD_I16X8,
     X86_64_PACKED_SUB_I16X8,
     X86_64_PACKED_SHUFFLE_I16X8,
