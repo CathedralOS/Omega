@@ -8,6 +8,38 @@ pub struct LockSubject {
 }
 
 impl LockSubject {
+    /// Resolve an actual returned borrow against the formal whose storage it
+    /// designates. A lifetime region alone cannot identify a lock.
+    pub(in crate::storage::synchronization) fn from_returned_source(
+        module: &TerminalModule,
+        machine: &TerminalMachine,
+        source: &terminal_psi::ReferenceOriginSource,
+    ) -> Option<Self> {
+        if source.extent != semantic_vocabulary::ReferenceOriginExtent::Projected {
+            return None;
+        }
+        let (parameter, formal) = machine
+            .structural_parameters
+            .iter()
+            .enumerate()
+            .find(|(_, formal)| formal.place == source.place)?;
+        let mut path = source
+            .path
+            .iter()
+            .map(|projection| match projection {
+                terminal_psi::ReferenceOriginProjection::Exact(segment) => Some(segment.clone()),
+                terminal_psi::ReferenceOriginProjection::Element => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let storage = crate::reference_source_storage_path(
+            module.types.structural_types.iter(),
+            formal.structural_type,
+            &path,
+        );
+        path.truncate(storage.len());
+        Some(Self { parameter, path })
+    }
+
     pub(in crate::storage::synchronization) fn from_spin_subject(
         subject: &super::super::spin::Subject,
     ) -> Option<Self> {
@@ -370,14 +402,13 @@ impl<R> ProtocolEvent<R> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::storage::synchronization) struct ReturnedGuardLock {
     pub(in crate::storage::synchronization) cleanup: MachineId,
-    pub(in crate::storage::synchronization) references: Vec<ReturnedGuardReference>,
     pub(in crate::storage::synchronization) cleanup_stores: Vec<(LockSubject, Scalar)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReturnedGuardReference {
-    pub field: Vec<StructuralPathSegment>,
-    pub source: LockSubject,
+pub(in crate::storage::synchronization) struct ReturnedLockReference {
+    pub(in crate::storage::synchronization) field: Vec<StructuralPathSegment>,
+    pub(in crate::storage::synchronization) sources: Vec<LockSubject>,
 }
 
 /// Compact, normalized lock-order summary for one machine body.
@@ -399,6 +430,9 @@ pub struct LockOrderSummary {
     pub enables_interrupts: bool,
     /// Whether this machine definitely leaves maskable interrupts disabled on normal return.
     pub masks_on_return: bool,
+    /// Actual parameter origins of each returned reference. An empty source
+    /// list means that this field has no complete fixed-path correspondence.
+    pub(in crate::storage::synchronization) returned_references: Vec<ReturnedLockReference>,
     /// If this machine returns an owned guard, the locks its cleanup releases.
     pub(in crate::storage::synchronization) returned_guard: Option<ReturnedGuardLock>,
     /// Ordered read-only signal waits and literal atomic signal publications.

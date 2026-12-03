@@ -12,10 +12,10 @@ mod tests;
 mod transfer;
 mod types;
 
-pub use types::{
-    LockOrderEdge, LockOrderSummary, LockResource, LockSubject, ReturnedGuardReference,
+pub use types::{LockOrderEdge, LockOrderSummary, LockResource, LockSubject};
+pub(in crate::storage::synchronization) use types::{
+    ProtocolEvent, ReturnedGuardLock, ReturnedLockReference,
 };
-pub(in crate::storage::synchronization) use types::{ProtocolEvent, ReturnedGuardLock};
 
 use analyzer::{Analyzer, GuardBinding, LockBinding, MaskState};
 use checks::{
@@ -24,7 +24,7 @@ use checks::{
     signal_wait, substitute_resource,
 };
 use transfer::{
-    JoinEdge, apply_callee_summary, apply_store_to_targets, bind_returned_guard,
+    JoinEdge, apply_callee_summary, apply_store_to_targets, bind_returned_value,
     capture_argument_binding, declared_callee_may_crash, intersect_stores, match_record_field,
     must_execute_without_crash, propagate_edge, resolve_callback_targets, resolve_resource,
     rpo_reachable_blocks, substitute_binding, substitute_in_bindings, union_held,
