@@ -98,6 +98,16 @@ machine Main::incomplete(@mutable self) {
 // Literal payload bytes can spell arbitrary opcodes. A branch may land only
 // on code, and a literal span must have an unconditional jump around it.
 machine Main::check_literal_partition(@mutable self) {
+    self.compiler.tape.initialize();
+    let redirected: i32 = self.compiler.tape.new_label();
+    assert self.compiler.tape.emit_jump(12, 11) == 1;
+    assert self.compiler.tape.record_fixup(redirected, 0, 1) == 1;
+    self.literal_bytes();
+    assert self.compiler.tape.define_label(redirected) == 1;
+    assert self.compiler.tape.emit_ret() == 1;
+    assert self.compiler.tape.finalize() == 0;
+    assert self.compiler.tape.failure_offset == 9;
+
     self.literal_partition();
     assert self.compiler.tape.finalize() == 1;
 
@@ -115,6 +125,10 @@ machine Main::check_literal_partition(@mutable self) {
 machine Main::literal_partition(@mutable self) {
     self.compiler.tape.initialize();
     assert self.compiler.tape.emit_jump(12, 11) == 1;
+    self.literal_bytes();
+}
+
+machine Main::literal_bytes(@mutable self) {
     self.compiler.tape.literal_span_count = 1;
     self.compiler.tape.literal_starts[0] = 9;
     self.compiler.tape.literal_ends[0] = 11;

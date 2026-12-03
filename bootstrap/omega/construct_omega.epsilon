@@ -303,7 +303,7 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
     }
     machine result() {
         transition self.compiler.status {
-            OmegaScalarCompilationStatus::Complete -> publish(0)
+            OmegaScalarCompilationStatus::Complete -> publish(self.compiler.tape.bytes[0..self.compiler.tape.payload_length()], 0)
             OmegaScalarCompilationStatus::Reject -> refusal(1, self.compiler.outcome_coordinate, 0)
             OmegaScalarCompilationStatus::Incomplete -> refusal(2, self.compiler.outcome_coordinate, 0)
             OmegaScalarCompilationStatus::ResourceFailure -> refusal(3, self.compiler.outcome_coordinate, 0)
@@ -320,15 +320,15 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
         self.console.write_byte(coordinate & 255);
         transition true { true -> refusal(code, coordinate >> 8, index + 1) }
     }
-    machine publish(index: i32) {
-        transition index < self.compiler.tape.payload_length() {
-            true -> byte(index)
+    machine publish(bytes: @[u8], index: i32) {
+        transition index < bytes.len {
+            true -> byte(bytes, index)
             _ -> return
         }
     }
-    machine byte(index: i32) {
-        self.console.write_byte(self.compiler.tape.bytes[index]);
-        transition true { true -> publish(index + 1) }
+    machine byte(bytes: @[u8], index: i32) {
+        self.console.write_byte(bytes[index]);
+        transition true { true -> publish(bytes, index + 1) }
     }
 }
 
