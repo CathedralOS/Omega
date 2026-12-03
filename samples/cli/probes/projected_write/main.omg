@@ -24,11 +24,11 @@ machine forward(pair: @mutable Pair, value: i64) {
     transition { _ -> relay(@write pair.right, value) }
 
     machine relay(cell: @write Cell, value: i64) {
-        transition { _ -> store(@write cell, value) }
+        transition { _ -> store(cell, value) }
     }
 
     machine store(cell: @write Cell, value: i64) {
-        replace(@write cell, value);
+        replace(cell, value);
     }
 }
 
@@ -44,7 +44,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
     }
 
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

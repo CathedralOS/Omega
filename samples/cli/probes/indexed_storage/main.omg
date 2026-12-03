@@ -27,7 +27,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
     }
 
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
