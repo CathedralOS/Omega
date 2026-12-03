@@ -1715,6 +1715,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine begin_const_bounded(is_public: i32) {
         self.consts[self.const_count].is_public = is_public;
+        self.consts[self.const_count].owner.start = self.item_start;
+        self.consts[self.const_count].owner.end = self.item_start;
         self.consts[self.const_count].start = self.item_start;
         self.parsing_const = 1;
         self.cursor = self.scan.next_cursor;
@@ -1743,10 +1745,22 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine const_colon_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::Colon -> begin_const_type()
-            OmegaPunctuationKind::ColonColon -> incomplete_root()
+            OmegaPunctuationKind::ColonColon -> const_scope()
             _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedConstColon,
                 self.scan.token_start, self.scan.token_end)
         }
+    }
+    machine const_scope() {
+        let owner: OmegaRelativeSpan = self.consts[self.const_count].owner;
+        transition owner.start == owner.end {
+            true -> retain_const_owner()
+            _ -> incomplete_root()
+        }
+    }
+    machine retain_const_owner() {
+        self.consts[self.const_count].owner = self.consts[self.const_count].name;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(175) }
     }
     machine begin_const_type() {
         self.type_consumer = OmegaTypeConsumer::ConstValue;

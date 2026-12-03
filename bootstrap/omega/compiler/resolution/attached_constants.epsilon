@@ -1,0 +1,34 @@
+// File-local syntax is replaced as construction moves between units. The
+// directory keeps the carrier span alongside the terminal constant name.
+machine OmegaScalarCompiler::const_owner(@mutable self, index: i32) -> OmegaRelativeSpan {
+    transition self.construction.active {
+        1 -> return self.construction.consts[index].owner
+        _ -> return self.parser.consts[index].owner
+    }
+}
+
+machine OmegaScalarCompiler::resolve_attached_const(@mutable self, source: @[u8], row: OmegaExpressionSyntax) -> i32 {
+    transition (self.has_attached_constants == 1) && (row.payload1 == 2) && (row.payload2 == 0) && (row.payload3 == 2) {
+        true -> owner(self.parser.members[row.payload0], self.parser.members[row.payload0 + 1])
+        _ -> return -1
+    }
+    machine owner(scope: OmegaRelativeSpan, member: OmegaRelativeSpan) {
+        let carrier: i32 = self.resolve_data(source, scope.start, scope.end);
+        transition carrier >= 0 {
+            true -> find(scope, member, carrier, self.declaration_name(OmegaDeclarationKind::Data, carrier))
+            _ -> return -1
+        }
+    }
+    machine find(scope: OmegaRelativeSpan, member: OmegaRelativeSpan, carrier: i32, definition: OmegaRelativeSpan) {
+        return self.matching_declaration(source, self.parser.sources.unit_at(scope.start), self.parser.sources.unit_at(definition.start),
+            member.start, member.end, OmegaDeclarationKind::Const, -1, carrier);
+    }
+}
+
+machine OmegaScalarCompiler::package_level_name(@mutable self, kind: OmegaDeclarationKind, index: i32) -> i32 {
+    transition kind {
+        OmegaDeclarationKind::Const -> owner(self.const_owner(index))
+        _ -> return 1
+    }
+    machine owner(span: OmegaRelativeSpan) { return span.start == span.end; }
+}

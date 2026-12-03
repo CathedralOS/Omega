@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,677,976 bytes with SHA-256
-`a2ea638306d03ba4fd8beb8e5e4d6318e64e05672a5f535627e14a336bf2f801`.
+The manifest materializes 1,685,083 bytes with SHA-256
+`445c16d48d67aa864acf6fae9a177b72a1f1d04d0488392cfc624eef814896c8`.
 The manifest itself is 3,249 bytes, SHA-256
-`3d61a2fcd3202886f1a74f4c640765f208c99c4c6c2500876bdfe2074720b727`;
+`c8f79314a778a667bce905b594f4acdcceb4b214897d271be63c0d83bcb8c35b`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1702,8 +1702,12 @@ overflow/underflow rejection) and boolean operators (`!`, `&&`, `||`), and
 uses evaluated constants in expressions, fixed-array lengths (`[T; CAP]` and
 `[T; |alias|::CAP]`), data field bounds, machine `requires` bounds, and
 `transition` guards while respecting local/parameter shadowing, visibility,
-collision, and cycle checks. Unsupported non-scalar or type-scoped constants
-(`const T::X`) report `Incomplete` rather than a false rejection.
+collision, and cycle checks. A record or sum can own a scalar constant in
+its declaring file. `Size::VALUE` and `Cost::VALUE` have distinct declaration
+identities. `|sizes|::Size::VALUE` checks the visibility of both the carrier
+and the constant. A sum case and a constant cannot share a member name on
+the same carrier. Aggregate-valued initializers still report `Incomplete`.
+[Scoped constant coverage](../../../tests/bootstrap/independent/attached_constants.py)
 
 For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
 `resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,

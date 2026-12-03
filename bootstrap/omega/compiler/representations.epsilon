@@ -301,6 +301,7 @@ data OmegaRootSyntax {
 }
 
 data OmegaConstSyntax {
+    owner: OmegaRelativeSpan;
     name: OmegaRelativeSpan;
     type_reference: i32;
     value_expression: i32;

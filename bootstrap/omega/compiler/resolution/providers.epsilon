@@ -29,7 +29,7 @@ machine OmegaScalarCompiler::supplier_name_count(
     }
     machine candidate(unit: i32, index: i32, count: i32, other: OmegaRelativeSpan) {
         let matches: i32 = (self.parser.sources.equal_name(source, name, other) == 1) &&
-            (unit == self.parser.sources.unit_at(other.start));
+            (unit == self.parser.sources.unit_at(other.start)) && (self.package_level_name(kind, index) == 1);
         transition true { true -> scan(unit, index + 1, count + matches) }
     }
 }

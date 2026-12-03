@@ -18,7 +18,9 @@ def mixed_units():
     first = ("use part8.omg; data Result=|part8|::Byte; "
              "machine main()->Result { |part8|::answer() } public const Seed:u32=41;")
     last = ("use main.omg; public data Byte=u8; "
-            "public machine answer()->Byte {match |main|::Seed==41 {true->42,_->1}}")
+            "data Status [copy]{case Ready;case Done;} "
+            "const Status::SEED:u32=|main|::Seed; "
+            "public machine answer()->Byte {match Status::SEED==41 {true->42,_->1}}")
     middle = tuple(f"machine helper{i}()->u8{{{i}}}" for i in range(1, 8))
     return (first + constants(0), *middle, last + constants(250))
 

@@ -20,6 +20,13 @@ data OmegaConstructionDeclaration {
     is_public: i32;
 }
 
+data OmegaConstructionConst {
+    name: OmegaRelativeSpan;
+    owner: OmegaRelativeSpan;
+    unit: i32;
+    is_public: i32;
+}
+
 // Header arrays outlive the declaring file. Store a resolved element kind and
 // the logical count, indexed by the same field ID used by layout.
 data OmegaConstructionArray {
@@ -82,7 +89,7 @@ data OmegaConstructionDirectory {
     service_has_parents: [i32; 4096];
     service_kinds: [i32; 4096];
     service_starts: [i32; 4096];
-    consts: [OmegaConstructionDeclaration; 4096];
+    consts: [OmegaConstructionConst; 4096];
     aliases: [OmegaConstructionDeclaration; 4096];
     units: [OmegaConstructionUnit; 513];
     total: OmegaConstructionUnit;
@@ -265,6 +272,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
     }
     machine retain_const(unit: i32, index: i32, global: i32, row: OmegaConstSyntax) {
         self.construction.consts[global].name = row.name;
+        self.construction.consts[global].owner = row.owner;
         self.construction.consts[global].unit = unit;
         self.construction.consts[global].is_public = row.is_public;
         transition true { true -> const_item(unit, index + 1) }

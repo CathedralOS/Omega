@@ -397,6 +397,8 @@ data OmegaScalarCompiler {
     // Checked top-level scalar constants survive per-file syntax resets.
     // const_states: 0 unvisited, 1 evaluating (cycle detection), 2 evaluated.
     const_states: [i32; 4096];
+    const_carriers: [i32; 4096];
+    has_attached_constants: i32;
     const_types: [i32; 4096];
     const_lows: [i32; 4096];
     const_highs: [i32; 4096];
@@ -1559,9 +1561,12 @@ machine OmegaScalarCompiler::expression_type(
     }
     machine path(row: OmegaExpressionSyntax) {
         transition row.payload3 > 1 {
-            true -> return self.case_value_type(source, row)
+            true -> scoped(row, self.resolve_attached_const(source, row))
             _ -> single_or_place(row)
         }
+    }
+    machine scoped(row: OmegaExpressionSyntax, index: i32) {
+        transition index >= 0 { true -> return self.const_types[index] _ -> return self.case_value_type(source, row) }
     }
     machine single_or_place(row: OmegaExpressionSyntax) {
         transition row.path_kind {
@@ -1860,8 +1865,15 @@ machine OmegaScalarCompiler::check_value(
     }
     machine path() {
         transition self.parser.expressions[expression].payload3 > 1 {
-            true -> return self.check_case_value(source, expression, expected)
+            true -> scoped(self.parser.expressions[expression])
             _ -> path_or_const(self.parser.expressions[expression])
+        }
+    }
+    machine scoped(row: OmegaExpressionSyntax) {
+        let index: i32 = self.resolve_attached_const(source, row);
+        transition index >= 0 {
+            true -> check_const_type(self.parser.members[row.payload0 + 1], index)
+            _ -> return self.check_case_value(source, expression, expected)
         }
     }
     machine path_or_const(row: OmegaExpressionSyntax) {
@@ -4713,7 +4725,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_duplicate(index: i32, name: OmegaRelativeSpan) {
         let unit: i32 = self.parser.sources.unit_at(name.start);
         let previous: i32 = self.matching_declaration(source, unit, unit, name.start,
-            name.end, OmegaDeclarationKind::Machine, index);
+            name.end, OmegaDeclarationKind::Machine, index, -1);
         transition previous >= 0 {
             true -> duplicate_arity(index, previous, name.start)
             _ -> check_declarations(index + 1)
@@ -9367,6 +9379,7 @@ machine OmegaScalarCompiler::resolve_const_path(
 // Validate top-level scalar const uniqueness and evaluate every const before
 // data layout so fixed-array lengths and entry bounds see evaluated values.
 machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
+    self.has_attached_constants = 0;
     transition true { true -> reset(0) }
     machine reset(index: i32) {
         transition index < self.parser.const_count {
@@ -9379,14 +9392,50 @@ machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
         self.const_types[index] = 0;
         self.const_lows[index] = 0;
         self.const_highs[index] = 0;
+        self.const_carriers[index] = -1;
+        transition true { true -> carrier(index, self.const_owner(index)) }
+    }
+    machine carrier(index: i32, scope: OmegaRelativeSpan) {
+        transition scope.start == scope.end {
+            true -> reset(index + 1)
+            _ -> resolve_carrier(index, scope)
+        }
+    }
+    machine resolve_carrier(index: i32, scope: OmegaRelativeSpan) {
+        self.has_attached_constants = 1;
+        self.const_carriers[index] = self.resolve_data(source, scope.start, scope.end);
         transition true { true -> reset(index + 1) }
     }
     machine names(index: i32) {
         transition index < self.parser.const_count {
-            true -> check_name(index, self.declaration_name(OmegaDeclarationKind::Const, index))
+            true -> owner(index, self.declaration_name(OmegaDeclarationKind::Const, index), self.const_owner(index))
             _ -> evaluate(0, self.parser.unit_index)
         }
     }
+    machine owner(index: i32, name: OmegaRelativeSpan, scope: OmegaRelativeSpan) {
+        transition scope.start == scope.end {
+            true -> check_name(index, name)
+            _ -> attached(index, name, scope, self.const_carriers[index])
+        }
+    }
+    machine attached(index: i32, name: OmegaRelativeSpan, scope: OmegaRelativeSpan, carrier: i32) {
+        transition carrier >= 0 { true -> unique_member(index, name, carrier) _ -> rejected(-1, scope.start) }
+    }
+    machine unique_member(index: i32, name: OmegaRelativeSpan, carrier: i32) {
+        let unit: i32 = self.parser.sources.unit_at(name.start);
+        transition self.matching_declaration(source, unit, unit, name.start, name.end, OmegaDeclarationKind::Const, -1, carrier) == index {
+            true -> member_namespace(index, name, carrier)
+            _ -> rejected(10, name.start)
+        }
+    }
+    machine member_namespace(index: i32, name: OmegaRelativeSpan, carrier: i32) {
+        let definition: OmegaRelativeSpan = self.declaration_name(OmegaDeclarationKind::Data, carrier);
+        transition self.parser.sources.unit_at(name.start) == self.parser.sources.unit_at(definition.start) {
+            true -> names(index + 1)
+            _ -> unsupported_member(name.start)
+        }
+    }
+    machine unsupported_member(start: i32) { self.record_incomplete(4, start); return 0; }
     machine check_name(index: i32, name: OmegaRelativeSpan) {
         transition self.parser.reserved_namespace(source, name.start, name.end) {
             1 -> rejected(-1, name.start)
@@ -9453,6 +9502,28 @@ machine OmegaScalarCompiler::eval_const_decl(
     machine start(prev_unit: i32) {
         self.const_states[index] = 1;
         let row: OmegaConstSyntax = self.parser.consts[index];
+        transition self.const_carriers[index] >= 0 {
+            true -> member(prev_unit, row, self.parser.data_items[self.const_carriers[index]])
+            _ -> typed(prev_unit, row)
+        }
+    }
+    // The declaring unit is loaded here, including its case table.
+    machine member(prev_unit: i32, row: OmegaConstSyntax, owner: OmegaDataSyntax) {
+        transition true { true -> cases(prev_unit, row, owner.first_case, owner.first_case + owner.case_count) }
+    }
+    machine cases(prev_unit: i32, row: OmegaConstSyntax, item: i32, end: i32) {
+        transition item < end {
+            true -> compare_case(prev_unit, row, item, end)
+            _ -> typed(prev_unit, row)
+        }
+    }
+    machine compare_case(prev_unit: i32, row: OmegaConstSyntax, item: i32, end: i32) {
+        transition self.parser.sources.equal_name(source, row.name, self.parser.data_cases[item].name) {
+            1 -> rejected(row.name.start)
+            _ -> cases(prev_unit, row, item + 1, end)
+        }
+    }
+    machine typed(prev_unit: i32, row: OmegaConstSyntax) {
         let kind: i32 = self.primitive_type(source, row.type_reference);
         transition omega_plain_zero_scalar(kind) {
             1 -> eval_value(prev_unit, row, kind)
@@ -9646,8 +9717,11 @@ machine OmegaScalarCompiler::eval_const_expr(
     machine path_single(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
             true -> path_lookup(self.parser.members[row.payload0])
-            _ -> unsupported(self.diagnostic_offset)
+            _ -> attached_path(row, self.resolve_attached_const(source, row))
         }
+    }
+    machine attached_path(row: OmegaExpressionSyntax, target: i32) {
+        transition target >= 0 { true -> path_eval(self.parser.members[row.payload0 + 1], target) _ -> unsupported(self.diagnostic_offset) }
     }
     machine path_lookup(name: OmegaRelativeSpan) {
         let target: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const);
