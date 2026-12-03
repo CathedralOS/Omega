@@ -1385,3 +1385,30 @@ fn a_scalar_cast_must_establish_each_required_membership_on_its_own_arrival() {
         RouteVerdict::Accepted(_)
     ));
 }
+
+#[test]
+fn literal_arms_over_a_policy_qualified_subject_compare_their_carrier_values() {
+    // A scalar value pattern tests `subject == literal`. Over `i32 in
+    // Wrapping` that test calls the generic `Wrapping::eq_plain_right<T>`,
+    // which preparation must apply as it applies the same comparison written
+    // in a guard. The arms then check like any transition: the result
+    // contract holds, and an arm value outside it fails.
+    let source = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine entry(value: i32 in |numeric_policy|::Wrapping) -> i32
+ensures result == 10i32 || result == 20i32
+{
+    transition value {
+        1 -> 10,
+        _ -> 20
+    }
+}
+"#;
+    let verdict = judged_invocation(source);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let verdict = judged_invocation(&source.replace("1 -> 10", "1 -> 11"));
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "an arm value outside the contract must fail it: {verdict:?}"
+    );
+}
