@@ -7,6 +7,10 @@ erased proof-only terms (`proof_terms`), and dense `ValueId` remapping
 
 mod expression_clone;
 mod expression_ops;
+#[path = "proposition/float_integer_conversions/float_integer_conversions.rs"]
+pub(crate) mod float_integer_conversions;
+#[path = "proposition/float_meaning_clauses/float_meaning_clauses.rs"]
+pub(crate) mod float_meaning_clauses;
 #[path = "proposition/integer_types/integer_types.rs"]
 mod integer_types;
 mod proof_terms;

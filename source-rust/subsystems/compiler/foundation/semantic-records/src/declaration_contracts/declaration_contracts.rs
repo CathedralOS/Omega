@@ -1,5 +1,8 @@
 //! Retained identities for external bindings, declaration table coordinates and service reach.
 
+pub(crate) mod callable;
+pub(crate) mod synchronous_invocation;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum ExternalBindingMechanism {
     Syscall,
