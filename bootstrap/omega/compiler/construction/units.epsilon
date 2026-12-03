@@ -33,6 +33,7 @@ data OmegaConstructionState {
     parameter_count: i32;
     block_bound: i32;
     crash_bound: i32;
+    may_diverge: i32;
     name_start: i32;
 }
 
@@ -353,6 +354,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.states[global].parameter_count = row.parameter_count;
         self.construction.states[global].block_bound = row.block_bound;
         self.construction.states[global].crash_bound = row.crash_bound;
+        self.construction.states[global].may_diverge = row.may_diverge;
         self.construction.states[global].name_start = row.name.start;
         transition row.lexical_parent < 0 {
             true -> root_parameters(unit, index, row.parameter_count)
@@ -391,13 +393,9 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
             OmegaMachineClauseKind::Blocks -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::BlocksFalse -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::Reaches -> clauses(unit, local, row, offset + 1)
-            OmegaMachineClauseKind::EventualTermination -> mark_eventual(unit, local, row, offset)
+            OmegaMachineClauseKind::EventualTermination -> clauses(unit, local, row, offset + 1)
             _ -> mark_ineligible(unit, self.parser.machine_clauses[row.first_clause + offset].start)
         }
-    }
-    machine mark_eventual(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32) {
-        self.allow_recursion = 1;
-        transition true { true -> clauses(unit, local, row, offset + 1) }
     }
     machine retain(unit: i32, local: i32, row: OmegaMachineSyntax, global: i32) {
         self.construction.machines[global].name = self.parser.members[row.first_path_member];
@@ -730,6 +728,13 @@ machine OmegaScalarCompiler::state_crash_bound(@mutable self, index: i32) -> i32
     transition self.construction.active {
         1 -> return self.construction.states[index].crash_bound
         _ -> return self.parser.machine_states[index].crash_bound
+    }
+}
+
+machine OmegaScalarCompiler::state_may_diverge(@mutable self, index: i32) -> i32 {
+    transition self.construction.active {
+        1 -> return self.construction.states[index].may_diverge
+        _ -> return self.parser.machine_states[index].may_diverge
     }
 }
 

@@ -10,7 +10,7 @@ data OmegaInvocationKind {
 }
 
 machine OmegaScalarCompiler::cell_address(@mutable self, cell: i32) -> i32 {
-    transition self.allow_recursion {
+    transition self.dynamic_frames {
         1 -> return self.frame_offsets[cell]
         _ -> return omega_storage_base() + self.cell_offsets[cell]
     }
@@ -26,7 +26,7 @@ machine OmegaScalarCompiler::emit_frame_address(@mutable self, reg: i32, address
         _ -> return 0
     }
     machine frame() {
-        transition self.allow_recursion { 1 -> return self.tape.emit_rr(3, reg, base) _ -> return 1 }
+        transition self.dynamic_frames { 1 -> return self.tape.emit_rr(3, reg, base) _ -> return 1 }
     }
 }
 
@@ -46,7 +46,7 @@ machine OmegaScalarCompiler::emit_arguments(
         }
     }
     machine destination() {
-        transition self.allow_recursion { 1 -> frame() _ -> transfer(0, 199) }
+        transition self.dynamic_frames { 1 -> frame() _ -> transfer(0, 199) }
     }
     machine frame() {
         transition kind { OmegaInvocationKind::Transfer -> terminal() _ -> next_frame() }
