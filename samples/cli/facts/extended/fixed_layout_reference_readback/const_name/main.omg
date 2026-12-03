@@ -24,7 +24,7 @@ EnvelopeLayout<'view, T> satisfies |layout|::FixedLayout<Envelope<'view, T> > {
     }
 }
 machine update<'source, 'storage, const Marker: u64>(pointer: @'source |layout|::LayoutStorage<Payload, PayloadLayout<Marker> >, storage: @'storage u64) -> Readback<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > > {
-    let mutable record: |layout|::LayoutStorage<Envelope<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > >, EnvelopeLayout<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > > >;
+    let mutable record: |layout|::LayoutStorage<Envelope<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > >, EnvelopeLayout<'source, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > > > = Envelope { .. };
     record.pointer = pointer;
     record.value = FIELD_VALUE as u8;
     let loaded: @'source |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > = record.pointer;

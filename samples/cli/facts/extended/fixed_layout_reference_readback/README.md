@@ -10,8 +10,8 @@ Parent: **library representation families**.
 
 **A reference loaded from fixed-layout storage retains its selected representation policy and live referent while the adjacent integer field keeps its value.**
 
-`update` writes the input pointer and scalar 7 into `EnvelopeLayout`, then returns
-them in `Readback`. The caller checks pointee 43 and scalar 7. A separate input
+`update` creates mutable `Envelope` storage with `{ .. }`, then writes the input
+pointer and scalar 7 before reading either field into `Readback`. The caller checks pointee 43 and scalar 7. A separate input
 with value 23 gives the rejection controls an independent lifetime to name.
 The integer occupies eight bits at offset 0; the reference starts at offset 8.
 The selected policy remains `PayloadLayout<7>` throughout the positive programs.
