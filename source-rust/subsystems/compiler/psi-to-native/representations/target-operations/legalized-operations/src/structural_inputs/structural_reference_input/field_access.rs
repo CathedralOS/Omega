@@ -372,9 +372,7 @@ pub fn case_field_read(
     }
     let root = shape(structural_type, declarations)?;
     let (sum, sum_offset) = project(structural_type, path, declarations)?;
-    let Some(cases) = find_structural_type(declarations, sum)?.shape.sum_cases() else {
-        return None;
-    };
+    let cases = find_structural_type(declarations, sum)?.shape.sum_cases()?;
     let case_position = structural_case_position(cases, case)?;
     let (field_position, declaration) = cases[case_position]
         .fields
