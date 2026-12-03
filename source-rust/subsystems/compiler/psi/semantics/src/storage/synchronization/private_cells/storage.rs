@@ -367,15 +367,16 @@ impl Storage {
             }
             !home.may_be_written_by(location)
         });
-        let weak = location.is_choice();
         if location.tracks_selection() && !contained && !shared {
             choices.push((location.clone(), new.clone()));
         }
-        location.each_home(|allocation, path| {
+        location.each_candidate(|allocation, path, alternatives| {
             if let Some(id) = allocation.local_id() {
-                self.contents
-                    .get_or_insert_with(id, Stored::default)
-                    .write(path, &new, weak);
+                self.contents.get_or_insert_with(id, Stored::default).write(
+                    path,
+                    &new,
+                    alternatives,
+                );
             }
         });
     }

@@ -363,3 +363,25 @@ fn a_comparison_selected_on_one_path_can_only_skip_an_optional_release() {
     );
     expect_unproved_progress_at(&blocked, "await_clear");
 }
+
+#[test]
+fn a_store_through_the_selected_reference_clears_the_matching_cell() {
+    let safe = format!(
+        "{CELL} {AWAIT_CLEAR}
+        machine build_entry(input:u32) terminates? {{
+            let mutable a:Cell;
+            let mutable b:Cell;
+            a.word.store(1,Publish);
+            b.word.store(1,Publish);
+            let first:bool=input==0;
+            let selected:@Cell=match first {{true -> @a, false -> @b}};
+            selected.word.store(0,Publish);
+            match first {{true -> {{ await_clear(@a); }}, false -> {{ await_clear(@b); }},}};
+        }}"
+    );
+    for input in [0, 1] {
+        super::execute_with_input(&safe, input);
+    }
+    let blocked = safe.replace("true -> @a, false -> @b", "true -> @b, false -> @a");
+    expect_unproved_progress_at(&blocked, "await_clear");
+}
