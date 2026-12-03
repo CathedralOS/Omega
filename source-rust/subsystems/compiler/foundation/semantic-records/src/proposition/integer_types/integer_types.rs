@@ -1649,6 +1649,19 @@ impl IntegerMathTerm {
         Self::IntegerLiteral(IntegerMathLiteral::from_integer_value(value))
     }
 
+    pub fn big_literal(value: &bignum::BigInt) -> Self {
+        if let Some(magnitude) = value.abs().to_u128() {
+            return Self::IntegerLiteral(
+                IntegerMathLiteral::new(value.is_negative(), magnitude).expect("canonical integer"),
+            );
+        }
+        // Mathematical bounds can exceed every fixed carrier in the program.
+        let literal =
+            ScalarTerm::integer_literal(IntegerType::unbounded(IntegerSign::Signed), value.clone())
+                .expect("the unbounded signed carrier admits every integer");
+        Self::Embed(Box::new(literal))
+    }
+
     /// The least value of `integer`, as a term. A closed width's is its
     /// literal. A parameter width's is `0` unsigned and `-2^(N-1)`
     /// signed, over the width binder's own `u64` value

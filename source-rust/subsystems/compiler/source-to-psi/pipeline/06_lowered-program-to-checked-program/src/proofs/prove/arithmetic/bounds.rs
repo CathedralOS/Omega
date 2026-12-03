@@ -223,10 +223,25 @@ impl<'a> Prover<'a> {
             semantic_vocabulary::scalar_integer_literal!() => {
                 Ok(primitive(Proposition::Truth, PrimitiveJudgment::Truth))
             }
-            ScalarTerm::Value { id, .. } => self
-                .bound(*id, direction)
-                .map(|bound| bound.proof)
-                .ok_or("operand has no bound"),
+            ScalarTerm::Value { id, scalar_type } => {
+                let bound = self.bound(*id, direction);
+                let ty = scalar_type
+                    .as_integer()
+                    .ok_or("operand is not an integer")?;
+                if (bound.is_none() || ty.maximum_value().is_none())
+                    && let Some((endpoint, proof)) = self.order_endpoint(term, direction)
+                    && bound.as_ref().is_none_or(|prior| {
+                        let prior = IntegerType::big_from_compact(prior.literal);
+                        match direction {
+                            Direction::Lower => endpoint > prior,
+                            Direction::Upper => endpoint < prior,
+                        }
+                    })
+                {
+                    return Ok(proof);
+                }
+                bound.map(|bound| bound.proof).ok_or("operand has no bound")
+            }
             _ => Err("operand outside the scalar subset"),
         }
     }
