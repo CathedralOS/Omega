@@ -476,3 +476,21 @@ machine main() { _ = half(2u257, 2u257); }";
         "{refusal:?}"
     );
 }
+
+#[test]
+fn wide_remainder_is_strictly_below_its_positive_divisor() {
+    let source = "machine remainder(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= 1361129467683753853853498429727072845824u257
+ensures result <= 680564733841876926926749214863536422912u257
+{ x % 680564733841876926926749214863536422913u257 }
+machine main() { _ = remainder(2u257, 2u257); }";
+    Program::of(source).judged_floor_only().accepted();
+    let loose = source.replace("536422913u257", "536422914u257");
+    let refusal = Program::of(&loose).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}

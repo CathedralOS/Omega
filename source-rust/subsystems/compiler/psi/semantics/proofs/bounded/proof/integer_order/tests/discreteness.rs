@@ -104,13 +104,15 @@ fn the_open_mathematical_form_reaches_the_core_and_rejects_a_wrong_endpoint() {
 
 #[test]
 fn adjacency_never_wraps_at_carrier_or_host_limits() {
-    for bits in [8, 128] {
+    for bits in [8, 128, 257] {
         for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
             let integer_type = IntegerType::new(sign, bits).unwrap();
             let minimum =
-                ScalarTerm::integer(integer_type, integer_type.minimum_value().unwrap()).unwrap();
+                ScalarTerm::integer_literal(integer_type, integer_type.minimum_big().unwrap())
+                    .unwrap();
             let maximum =
-                ScalarTerm::integer(integer_type, integer_type.maximum_value().unwrap()).unwrap();
+                ScalarTerm::integer_literal(integer_type, integer_type.maximum_big().unwrap())
+                    .unwrap();
             assert!(adjacent(&minimum, false).is_none());
             assert!(adjacent(&maximum, true).is_none());
             assert!(adjacent(&minimum, true).is_some());
@@ -121,4 +123,39 @@ fn adjacency_never_wraps_at_carrier_or_host_limits() {
         ScalarTerm::integer(IntegerType::address(64).unwrap(), IntegerValue::Unsigned(1)).unwrap();
     assert!(adjacent(&address, false).is_none());
     assert!(adjacent(&address, true).is_none());
+}
+
+#[test]
+fn wide_adjacent_bounds_recheck_in_both_directions() {
+    let integer = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let scalar = ScalarType::Integer(integer);
+    let id = ValueId::new(1).unwrap();
+    let x = ScalarTerm::value(id, scalar);
+    let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
+    let power = bignum::BigInt::from_u64(1).shl_bits(130);
+    for limit in [power.clone(), bignum::BigInt::zero().sub(&power)] {
+        let k = ScalarTerm::integer_literal(integer, limit.clone()).unwrap();
+        let next =
+            ScalarTerm::integer_literal(integer, limit.add(&bignum::BigInt::from_u64(1))).unwrap();
+        for (strict, weak) in [
+            (
+                Proposition::LessThan(x.clone(), next.clone()),
+                Proposition::LessOrEqual(x.clone(), k.clone()),
+            ),
+            (
+                Proposition::LessThan(k.clone(), x.clone()),
+                Proposition::LessOrEqual(next.clone(), x.clone()),
+            ),
+        ] {
+            for (premise, goal) in [(&strict, &weak), (&weak, &strict)] {
+                let proof = ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::IntegerOrderDiscreteness {
+                        relation: Box::new(semantic_axiom_proof(premise.clone(), 0)),
+                    },
+                };
+                accept_certificate(&context, goal, &[], from_ref(premise), &proof).unwrap();
+            }
+        }
+    }
 }

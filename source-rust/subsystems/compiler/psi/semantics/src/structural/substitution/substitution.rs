@@ -613,7 +613,9 @@ fn substitute_content_term_places<'input>(
 pub(crate) const SCALAR_EXPRESSION_DEPTH: usize = 64;
 pub(crate) const SCALAR_EXPRESSION_NODES: usize = 4096;
 
-pub(crate) fn substitute_bound_scalar_term(
+/// Substitutes arguments sorted by value ID. Each referenced value needs a
+/// matching type, and the expanded expression must fit the scalar term limits.
+pub fn substitute_bound_scalar_term(
     term: &ScalarTerm,
     arguments: &[(ValueId, ScalarTerm)],
 ) -> Option<ScalarTerm> {
