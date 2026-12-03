@@ -11,6 +11,20 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_bound_operator("public machine + Wrapping::add<T>(left:T,right:T)->T {left} machine plain()->u8{42}", "+", "Wrapping");
+    self.check_bound_operator("machine [..] slice(a:u8,b:u8)->u8{a} machine plain()->u8{42}", "[..]", "slice");
+    self.check_bound_operator("machine [] index(a:u8,b:u8)->u8{b} machine plain()->u8{42}", "[]", "index");
+    self.check_bound_operator("machine >> shift(a:u8,b:u8)->u8{a} machine plain()->u8{42}", ">>", "shift");
+    self.check_bound_operator("machine | bit_or(a:u8,b:u8)->u8{a} machine plain()->u8{42}", "|", "bit_or");
+    self.parser.parse_view("machine +% add(a:u8,b:u8)->u8{a}");
+    self.check_syntax_refused(9, 10);
+    self.parser.parse_view("machine [ .. ] slice(a:u8)->u8{a}");
+    self.check_syntax_refused(8, 9);
+    self.parser.parse_view("machine && op(a:u8)->u8{a}");
+    self.check_syntax_refused(8, 10);
+    self.check_attached_name("machine + |units|::Distance::add(a:u8,b:u8)->u8{a}", "+", "units", "Distance");
+    self.check_attached_name("machine |units|::Distance::get(a:u8)->u8{a}", "", "units", "Distance");
+    self.check_attached_name("machine | |flags|::or(a:u8,b:u8)->u8{a}", "|", "flags", "or");
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
     self.check_declared_domains("domain u8::Raw; public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]); domain u8::Checked requires true,;");
@@ -1977,4 +1991,23 @@ machine Main::check_type_binder(@mutable self, source: @[u8], slot: i32, name: @
         OmegaStaticParameterKind::Type -> return
         _ -> self.console.exit_process(1)
     }
+}
+
+machine Main::check_bound_operator(@mutable self, source: @[u8], symbol: @[u8], name: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.machine_count == 2;
+    let bound: OmegaMachineSyntax = self.parser.machine_items[0];
+    self.check_span(source, bound.bound_operator, symbol);
+    self.check_span(source, self.parser.members[bound.first_path_member], name);
+    assert self.parser.machine_items[1].bound_operator.end == 0;
+}
+
+machine Main::check_attached_name(@mutable self, source: @[u8], symbol: @[u8], file: @[u8], name: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    let row: OmegaMachineSyntax = self.parser.machine_items[0];
+    self.check_span(source, row.bound_operator, symbol);
+    self.check_span(source, row.file_qualifier, file);
+    self.check_span(source, self.parser.members[row.first_path_member], name);
 }

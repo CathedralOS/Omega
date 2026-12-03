@@ -128,10 +128,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,551,877 bytes with SHA-256
-`93dccf624ba6f152dce0079fd7c2ab5e0564e834bea7a56a52cad85345f77ce5`.
+The manifest materializes 1,559,397 bytes with SHA-256
+`d40151bed894453e43ceef6f6f78eec2615a84e71affce32c5e7b35c91c828cb`.
 The manifest itself is 3,249 bytes, SHA-256
-`039da30a58d5c840502559bd95600b18cb796949b1c1ab4e88094527938ab8ca`;
+`8c6040451613169fb109beb373007bad67646c016801f272e496df02dbb2f63c`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -883,6 +883,15 @@ parentheses containing a comma-separated state-parameter list, and a body from
 the retained statement slice. An optional leading target selector is
 retained as an exact span on the same machine row; selection and activation
 remain later phases.
+
+A free machine may bind one of the fixed operator spellings before its name.
+The [parser gate](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
+checks the operator span, optional file alias and ordinary declaration path
+independently. In `machine + |units|::Distance::add` the name ends in `add`.
+In `machine |units|::Distance::get` the first pipe opens the file alias.
+Construction of an operator declaration or an externally attached machine
+requires checked operand selection and attachment. This compiler reports
+incomplete for those declarations and for operator-bearing trait rows.
 
 A data declaration can bind lifetimes and forward them through a named field
 type. In `source/library/system/calling.omg`, the `Rejected` case of
