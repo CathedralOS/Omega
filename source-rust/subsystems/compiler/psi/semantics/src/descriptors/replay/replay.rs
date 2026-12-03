@@ -1274,7 +1274,7 @@ impl DescriptorSlotKind {
         }
     }
 
-    pub(crate) fn owned_inventory_indexed(
+    pub fn owned_inventory_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         root: PlaceId,
