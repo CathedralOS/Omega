@@ -89,7 +89,7 @@ impl ClauseBindings for Scope<'_, '_> {
     ) -> Result<ScalarTerm, BindingError> {
         let (index, root) = self.root(place)?;
         let path = self.subject_path(path);
-        if version == Version::Entry && !root.parameter_position.is_some() {
+        if version == Version::Entry && root.parameter_position.is_none() {
             return Err("contract result or data subject has no entry observation".into());
         }
         // A nominal view element does not prove that the element exists.
@@ -353,7 +353,7 @@ impl ClauseBindings for Scope<'_, '_> {
             return Err("contract case observation names an undeclared sum case".into());
         }
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
-        let version = if root.has_entry && (!self.completion || !live) {
+        let version = if root.parameter_position.is_some() && (!self.completion || !live) {
             Version::Entry
         } else {
             Version::Current
