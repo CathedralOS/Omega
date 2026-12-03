@@ -104,6 +104,14 @@ fn concurrent_composition_detects_cross_participant_inversion_and_aliasing() {
         None
     );
 
+    // Interpreting this order needs both lock identities, in either position.
+    for actuals in [[None, Some(lock(1))], [Some(lock(0)), None]] {
+        let failure = check_concurrent_lock_order(&[(&worker_ab, &actuals)])
+            .expect("a missing lock identity leaves its ordering obligation unresolved");
+        assert_eq!(failure.cause, ProgressFailure::Unproved);
+        assert_eq!((failure.machine, failure.operation), (m1, o1));
+    }
+
     // Inverted order: worker_ab(A, B) + worker_ba(A, B) -> A < B and B < A -> LockOrderCycle.
     let inverted = check_concurrent_lock_order(&[
         (&worker_ab, &[Some(lock(0)), Some(lock(1))]),
@@ -219,6 +227,20 @@ fn mixed_lock_and_signal_wait_while_holding_lock_rejects_in_either_worker_order(
         },
         positive: true,
     };
+
+    // A wait needs both its signal and every lock retained until the signal arrives.
+    let (machine, operation) = id(1);
+    let symbolic_wait = ProtocolEvent::WaitSignal {
+        subject: 0usize,
+        while_value: eq_zero,
+        held_locks: vec![1usize],
+        machine,
+        operation,
+    };
+    for actuals in [[Some(lock(0)), None], [None, Some(lock(1))]] {
+        assert!(symbolic_wait.bind(|slot| actuals[*slot].clone()).is_none());
+    }
+    assert!(symbolic_wait.bind(|slot| Some(lock(*slot))).is_some());
 
     let lock_a = LockResource::local(1, Vec::new());
     let lock_b = LockResource::local(2, Vec::new());

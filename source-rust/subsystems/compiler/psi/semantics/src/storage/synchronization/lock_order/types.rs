@@ -135,6 +135,50 @@ pub(in crate::storage::synchronization) enum ProtocolEvent<R = LockSubject> {
     MayResetSignal { subject: R },
 }
 
+impl<R> ProtocolEvent<R> {
+    /// A worker's wait depends on its signal and on every lock held at that wait.
+    pub(super) fn bind<S>(&self, resolve: impl Fn(&R) -> Option<S>) -> Option<ProtocolEvent<S>> {
+        Some(match self {
+            Self::AcquireLock {
+                subject,
+                while_value,
+                machine,
+                operation,
+            } => ProtocolEvent::AcquireLock {
+                subject: resolve(subject)?,
+                while_value: *while_value,
+                machine: *machine,
+                operation: *operation,
+            },
+            Self::WaitSignal {
+                subject,
+                while_value,
+                held_locks,
+                machine,
+                operation,
+            } => ProtocolEvent::WaitSignal {
+                subject: resolve(subject)?,
+                while_value: *while_value,
+                held_locks: held_locks.iter().map(resolve).collect::<Option<Vec<_>>>()?,
+                machine: *machine,
+                operation: *operation,
+            },
+            Self::WriteSignal {
+                subject,
+                value,
+                guaranteed,
+            } => ProtocolEvent::WriteSignal {
+                subject: resolve(subject)?,
+                value: *value,
+                guaranteed: *guaranteed,
+            },
+            Self::MayResetSignal { subject } => ProtocolEvent::MayResetSignal {
+                subject: resolve(subject)?,
+            },
+        })
+    }
+}
+
 /// Returned owned guard whose cleanup releases one or more formal locks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::storage::synchronization) struct ReturnedGuardLock {
