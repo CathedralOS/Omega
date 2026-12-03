@@ -130,16 +130,16 @@ public machine level_const(la: @mutable LevelArena, val: u32) -> u16 terminates?
     }
     machine check_c(la: @mutable LevelArena, val: u32) -> u16
     requires val < 8 terminates? {
-        transition la.const_has[val] != 0 {
-            true -> la.const_cache[val],
+        transition la.const_has[val as u64] != 0 {
+            true -> la.const_cache[val as u64],
             _ -> alloc_and_cache(la, val)
         }
     }
     machine alloc_and_cache(la: @mutable LevelArena, val: u32) -> u16
     requires val < 8 terminates? {
         let h: u16 = alloc_c(la, val);
-        la.const_cache[val] = h;
-        la.const_has[val] = 1;
+        la.const_cache[val as u64] = h;
+        la.const_has[val as u64] = 1;
         h
     }
     machine alloc_c(la: @mutable LevelArena, val: u32) -> u16 terminates? {
@@ -151,10 +151,10 @@ public machine level_const(la: @mutable LevelArena, val: u32) -> u16 terminates?
     }
     machine insert(la: @mutable LevelArena, idx: u32, val: u32) -> u16
     requires idx < 512 terminates? {
-        la.tag[idx] = LVL_CONST;
-        la.val[idx] = val;
-        la.left[idx] = 0;
-        la.right[idx] = 0;
+        la.tag[idx as u64] = LVL_CONST;
+        la.val[idx as u64] = val;
+        la.left[idx as u64] = 0;
+        la.right[idx as u64] = 0;
         la.count = (idx + 1) as u16;
         la.dirty = true;
         idx as u16
@@ -168,16 +168,16 @@ public machine level_param(la: @mutable LevelArena, p: u32) -> u16 terminates? {
     }
     machine check_p(la: @mutable LevelArena, p: u32) -> u16
     requires p < 8 terminates? {
-        transition la.param_has[p] != 0 {
-            true -> la.param_cache[p],
+        transition la.param_has[p as u64] != 0 {
+            true -> la.param_cache[p as u64],
             _ -> alloc_and_cache(la, p)
         }
     }
     machine alloc_and_cache(la: @mutable LevelArena, p: u32) -> u16
     requires p < 8 terminates? {
         let h: u16 = alloc_p(la, p);
-        la.param_cache[p] = h;
-        la.param_has[p] = 1;
+        la.param_cache[p as u64] = h;
+        la.param_has[p as u64] = 1;
         h
     }
     machine alloc_p(la: @mutable LevelArena, p: u32) -> u16 terminates? {
@@ -189,10 +189,10 @@ public machine level_param(la: @mutable LevelArena, p: u32) -> u16 terminates? {
     }
     machine insert(la: @mutable LevelArena, idx: u32, p: u32) -> u16
     requires idx < 512 terminates? {
-        la.tag[idx] = LVL_PARAM;
-        la.val[idx] = p;
-        la.left[idx] = 0;
-        la.right[idx] = 0;
+        la.tag[idx as u64] = LVL_PARAM;
+        la.val[idx as u64] = p;
+        la.left[idx as u64] = 0;
+        la.right[idx as u64] = 0;
         la.count = (idx + 1) as u16;
         la.dirty = true;
         idx as u16
@@ -208,8 +208,8 @@ public machine level_succ(la: @mutable LevelArena, inner: u16) -> LevelRes termi
     }
     machine check_fold(la: @mutable LevelArena, inner: u16, ii: u32) -> LevelRes
     requires ii < 512 terminates? {
-        let av: u32 = la.val[ii];
-        transition la.tag[ii] == LVL_CONST {
+        let av: u32 = la.val[ii as u64];
+        transition la.tag[ii as u64] == LVL_CONST {
             true -> fold_const(la, av),
             _ -> push_succ(la, inner)
         }
@@ -249,8 +249,8 @@ public machine level_succ(la: @mutable LevelArena, inner: u16) -> LevelRes termi
             }
             machine chk_s(la: @LevelArena, inner: u16, i: u32, n: u32) -> u32
             requires i < 64 terminates? {
-                let ti: u8 = la.tag[i];
-                let li: u16 = la.left[i];
+                let ti: u8 = la.tag[i as u64];
+                let li: u16 = la.left[i as u64];
                 transition ti == LVL_SUCC && li == inner {
                     true -> i,
                     _ -> find_s(la, inner, i + 1, n)
@@ -260,10 +260,10 @@ public machine level_succ(la: @mutable LevelArena, inner: u16) -> LevelRes termi
     }
     machine write_s(la: @mutable LevelArena, idx: u32, inner: u16) -> LevelRes
     requires idx < 512 terminates? {
-        la.tag[idx] = LVL_SUCC;
-        la.val[idx] = 0;
-        la.left[idx] = inner;
-        la.right[idx] = 0;
+        la.tag[idx as u64] = LVL_SUCC;
+        la.val[idx as u64] = 0;
+        la.left[idx as u64] = inner;
+        la.right[idx as u64] = 0;
         la.count = (idx + 1) as u16;
         la.dirty = true;
         LevelRes { handle: idx as u16, err: ERR_OK }
