@@ -184,6 +184,9 @@ fn action(
         let layout = geometry
             .sum_layout(root)
             .map_err(|_| "activation result has no native sum layout")?;
+        if layout.discriminant != calling_conventions::SumDiscriminantEncoding::Tagged {
+            return Err("activation result requires a separate native tag");
+        }
         Ok::<_, &'static str>(FixedField {
             offset: layout.tag_byte_offset,
             bytes: layout.tag_shape.byte_size,
@@ -406,7 +409,9 @@ fn case<const N: usize>(
         *slot = field_at(geometry, root, field, packed.byte_offset)?;
     }
     Ok(FixedCase {
-        tag: u32::try_from(ordinal).map_err(|_| "case tag exceeds native width")?,
+        tag: native
+            .case_selector(ordinal)
+            .ok_or("activation result has no native tag for its selected case")?,
         fields: places,
     })
 }

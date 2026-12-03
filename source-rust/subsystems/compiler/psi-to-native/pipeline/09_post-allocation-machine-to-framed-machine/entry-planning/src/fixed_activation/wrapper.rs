@@ -608,14 +608,28 @@ impl Wrapper<'_> {
         tag: FixedField,
         case: FixedCase<N>,
     ) -> Result<()> {
-        let slot = sub(self.frame.result, tag, 4)?;
+        let slot = sub(self.frame.result, tag, tag.bytes)?;
         let scratch = self.encoding.scratch;
-        constant(code, scratch, u64::from(case.tag));
-        self.encoding
-            .memory(code, scratch, slot, 4, false)
-            .map_err(|_| TRANSPORT)
+        for (offset, width, bits) in tag_words(case.tag, tag.bytes)? {
+            constant(code, scratch, bits);
+            let at = slot.checked_add(offset).ok_or(TRANSPORT)?;
+            self.encoding
+                .memory(code, scratch, at, width, false)
+                .map_err(|_| TRANSPORT)?;
+        }
+        Ok(())
     }
 }
+fn tag_words(value: u64, width: u32) -> Result<impl Iterator<Item = (u32, u8, u64)>> {
+    if !(1..=8).contains(&width) || (width < 8 && value >> (width * 8) != 0) {
+        return Err("activation tag exceeds its checked field");
+    }
+    Ok(words(width).map(move |(start, chunk)| {
+        let mask = u64::MAX >> (64 - u32::from(chunk) * 8);
+        (start, chunk, (value >> (start * 8)) & mask)
+    }))
+}
+
 fn words(len: u32) -> impl Iterator<Item = (u32, u8)> {
     let mut offset = 0;
     std::iter::from_fn(move || {
@@ -626,4 +640,23 @@ fn words(len: u32) -> impl Iterator<Item = (u32, u8)> {
         offset += u32::from(width);
         Some((start, width))
     })
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::tag_words;
+
+    #[test]
+    fn native_activation_tags_use_every_declared_byte_and_stop_at_the_payload() {
+        assert_eq!(tag_words(42, 1).unwrap().collect::<Vec<_>>(), [(0, 1, 42)]);
+        assert_eq!(
+            tag_words(0x12_34_56, 3).unwrap().collect::<Vec<_>>(),
+            [(0, 2, 0x3456), (2, 1, 0x12)]
+        );
+        assert_eq!(
+            tag_words(u64::MAX, 8).unwrap().collect::<Vec<_>>(),
+            [(0, 8, u64::MAX)]
+        );
+        assert!(tag_words(256, 1).is_err());
+    }
 }
