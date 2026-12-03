@@ -390,9 +390,11 @@ fn declaration<'a>(
             let mut coordinates = Vec::with_capacity(family.coordinates().len());
             for coordinate in family.coordinates() {
                 if !typed.symbols.symbols().nodes().is_valid(coordinate.symbol)
-                    || !typed
-                        .operator_definition_by_symbol(coordinate.symbol)
-                        .is_some_and(|operator| operator.is_boundary)
+                    || !crate::source_state::operator::declaration_by_symbol(
+                        typed,
+                        coordinate.symbol,
+                    )
+                    .is_some_and(|operator| operator.is_boundary)
                 {
                     return Err(diagnostic(
                         DriverRefusalKind::ProviderSelectionInvalid,
