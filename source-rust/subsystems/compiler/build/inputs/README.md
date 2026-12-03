@@ -5,7 +5,7 @@ came from. Compilation, build evaluation, realization and the package commands
 share it; it does not install packages or run the compiler. Neither this package nor its sibling input
 packages depend on the `package-manager` application or the `compiler` crate.
 
-Start at [package.rs](package.rs): it builds the
+Start at [package/package.rs](package/package.rs): it builds the
 package graph, checks source roots and dependency bindings, and separates
 shared source from target-specific attachments.
 

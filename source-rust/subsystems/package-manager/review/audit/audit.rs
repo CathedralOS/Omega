@@ -13,11 +13,6 @@
     ceilings.
 */
 
-/*
-    Audit source-diff rendering belongs to the package review audit boundary
-    (`review/audit/mod.rs`).
-*/
-
 mod snapshot;
 
 use crate::Hex;

@@ -38,6 +38,7 @@ snapshot root.
 pub(crate) mod cache;
 #[path = "executable/executable.rs"]
 pub(crate) mod executable;
+#[path = "execution/execution.rs"]
 pub mod execution;
 #[path = "git_command/git_command.rs"]
 pub(crate) mod git_command;

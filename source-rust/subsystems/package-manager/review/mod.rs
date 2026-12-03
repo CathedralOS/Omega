@@ -9,6 +9,7 @@
     boundary (`review/mod.rs`).
 */
 
+#[path = "audit/audit.rs"]
 mod audit;
 #[path = "candidate/candidate.rs"]
 mod candidate;

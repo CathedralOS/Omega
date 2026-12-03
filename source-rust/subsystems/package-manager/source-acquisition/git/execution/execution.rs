@@ -1,3 +1,24 @@
+/*
+Process custody for compiler-owned package-source resolution.
+
+We freeze one absolute, lexically canonical resolver executable path outside
+all package-controlled roots before any package input can influence command
+construction, then prepare per-phase `BoundedProcessPrepared` invocations bound
+to one validated working directory.
+
+Why delegate child lifecycle and resource ceilings to `bounded-process`?
+Resolver execution needs the exact same process-group / Windows Job Object
+containment, descriptor hygiene, and CPU/memory/file ceilings as other bounded
+helper processes, while keeping executable custody and working-root separation
+specific to source-resolution phases (`TransportDiscovery`,
+`RepositoryInitialization`, `Fetch`, `RepositoryInspection`). Nothing in this
+module produces canonical package evidence; git command policy belongs to
+`git_command`.
+*/
+
+mod path_custody;
+pub use path_custody::canonicalize_exclusion_root;
+
 // Freezes the resolver executable path outside package-controlled roots, then
 // prepares each `ResolverExecutionPhase` at one exact absolute working root
 // with fixed `BoundedProcessLimits` (120s CPU, 8 GiB address space, 1 GiB file
@@ -8,12 +29,12 @@
 // against `package_controlled_roots` so a symlink in a host directory cannot
 // redirect execution into a package-controlled tree.
 
-use super::path_custody::{
+use bounded_process::BoundedProcessLimits;
+use bounded_process::BoundedProcessPrepared;
+use path_custody::{
     require_absolute, require_lexically_canonical_bounded_path, require_outside_roots,
     require_regular_file,
 };
-use bounded_process::BoundedProcessLimits;
-use bounded_process::BoundedProcessPrepared;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
