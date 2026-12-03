@@ -59,8 +59,6 @@ pub use publication_validation::AllocationPublicationValidationError;
 mod pressure_rematerialization_recovery;
 #[path = "reanalysis/reanalysis.rs"]
 mod reanalysis;
-#[path = "../../allocate_registers.rs"]
-mod register_allocation;
 mod rewrites;
 mod runtime_spill_and_split;
 mod selected_input;
@@ -85,7 +83,9 @@ pub use rewrites::{
 };
 pub use selected_input::ValidatedSelectedAnalysis;
 
-pub use register_allocation::{RegisterAllocationError, stage_register_allocation};
+pub(crate) use assignment::recovery::{
+    assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
+};
 
 pub(crate) use assignment::baseline::{
     OptimizedPostCopyRegisterHomeCustodyError, OptimizedRegisterHomeCustodyError,

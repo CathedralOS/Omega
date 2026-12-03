@@ -52,23 +52,17 @@ mod rewrites;
 mod address_and_load_rewrites;
 mod branch_and_compare_rewrites;
 mod call_inlining;
+#[cfg(test)]
+pub(crate) use call_inlining::tests::{CallerAndCallee, caller_and_callee};
 mod copy_and_extension_rewrites;
 mod literal_fold_rewrites;
-#[path = "../../optimize_selected_instructions.rs"]
-mod selected_optimization;
-mod structural_rewrites;
+pub(crate) mod structural_rewrites;
 #[path = "vector_promotion/vector_promotion.rs"]
 mod vector_promotion;
 
 pub use structural_rewrites::{StructuralRewriteError, StructuralRewriteValidationError};
 
-pub use selected_optimization::optimization_output::{
-    SelectedInstructionOptimizationError, SelectedInstructionOptimizationOutput,
-    SelectedOptimizationReplay,
-};
-
 pub use selected_instruction_analyses::SelectedOptimizationInput;
-pub use selected_optimization::optimize_selected_instructions;
 
 pub use analyses::{
     AllocationLegalityError, LiveRangeError, LivenessError, MachineEffectStageError,

@@ -8,13 +8,24 @@ and checks that the allocation history names this run; it does not independently
 establish the correctness of every rewrite.
 */
 
-#[path = "src/selected_rewrites/selected_optimization/optimization_output.rs"]
-pub(crate) mod optimization_output;
+#![forbid(unsafe_code)]
+
+#[macro_use]
+extern crate selected_instruction_analyses;
+
+mod optimization_output;
+#[path = "src/selected_rewrites/mod.rs"]
+mod selected_rewrites;
+
+pub use optimization_output::{
+    SelectedInstructionOptimizationError, SelectedInstructionOptimizationOutput,
+    SelectedOptimizationReplay,
+};
+pub use selected_rewrites::{StructuralRewriteError, StructuralRewriteValidationError};
 
 use crate::selected_rewrites::structural_rewrites::{is_structural, run_structural_rewrites};
 use crate::selected_rewrites::{
-    SELECTED_STAGE_RULE_CATALOG, SelectedInstructionOptimizationError,
-    SelectedInstructionOptimizationOutput, SelectedOptimizationInput, SelectedProgramView,
+    SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput, SelectedProgramView,
     SelectedStageRuleRows, run_pre_allocation_optimizations, run_selected_lowering_optimizations,
     stage_optimized_live_ranges, stage_optimized_liveness,
 };
@@ -226,14 +237,14 @@ fn unexecutable_catalog_composition(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::selected_rewrites::call_inlining::tests::{CallerAndCallee, caller_and_callee};
-    use crate::selected_rewrites::rewrites::selected_operands::selected_operand;
+    use crate::selected_rewrites::{CallerAndCallee, caller_and_callee};
     use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
     use optimization_core::{
         AcceptedObligationFactIdentity, Optimization, OptimizationSelectionIdentity,
         OptimizationWorkBudget,
     };
     use register_environment::baseline_target_register_environment;
+    use selected_instruction_analyses::rewriting::selected_operands::selected_operand;
     use selected_instructions::{
         SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
         SelectedInstructionProvenance, StagedOptimizedCustodyCore, VirtualRegister,

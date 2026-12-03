@@ -4,6 +4,9 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[lib]
+path = "plan_post_allocation_machine.rs"
+
 [dependencies]
 rayon = "1.11"
 worker-budget = { path = "../../../foundation/worker-budget" }

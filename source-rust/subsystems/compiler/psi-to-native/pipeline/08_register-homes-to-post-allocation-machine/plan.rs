@@ -788,11 +788,7 @@ mod tests {
         );
         assert_eq!(
             choose_alternative(9, &operands, &alternatives[1..], physical),
-            Err(
-                crate::machine::PostAllocationMachineError::NoApplicableAlternative {
-                    instruction: 9
-                }
-            )
+            Err(crate::PostAllocationMachineError::NoApplicableAlternative { instruction: 9 })
         );
     }
 }

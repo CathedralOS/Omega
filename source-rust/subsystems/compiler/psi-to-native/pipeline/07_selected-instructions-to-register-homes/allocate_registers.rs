@@ -14,13 +14,23 @@ instructions, analyses, constraints, recovery selection and work budgets.
 See wiki/spec/build/optimizations.md#phase-and-product-boundaries.
 */
 
-use crate::allocation::assignment::recovery::{
-    assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
-};
-use crate::allocation::{AllocationAdmissionError, RetainedAllocation};
+#![forbid(unsafe_code)]
+
+#[macro_use]
+extern crate selected_instruction_analyses;
+
+#[path = "src/allocation/mod.rs"]
+mod allocation;
+
+pub use allocation::{AllocationResult, RetainedAllocation};
+
 use crate::allocation::{
     OptimizedFixedPrecoloredSegmentHomeCustodyError, OptimizedFixedViewCopyCustodyError,
     OptimizedRegisterHomeCustodyError, OptimizedSelectedReanalysisError,
+};
+use allocation::AllocationAdmissionError;
+use allocation::{
+    assign_with_runtime_recovery, fixed_view_allocation, pressure_rematerialization_allocation,
 };
 use optimization_core::OptimizationExecutionPhase;
 use selected_instruction_analyses::{
@@ -38,7 +48,7 @@ use selected_instruction_analyses::{
 /// ```
 pub fn stage_register_allocation(
     input: selected_body::SelectedBody,
-) -> Result<crate::allocation::AllocationResult, RegisterAllocationError> {
+) -> Result<AllocationResult, RegisterAllocationError> {
     let (body, facts) = input.into_parts();
     let recovery = selected_allocation_recovery_entry(
         &facts

@@ -106,19 +106,15 @@ macro_rules! borrowed_accessors {
     };
 }
 
-#[path = "src/machine/optimization.rs"]
 mod optimization;
-#[path = "src/machine/plan.rs"]
 mod plan;
 
 use std::sync::Arc;
 
 use optimization::execute_post_allocation_machine_optimizations;
-pub use optimization::{
-    PostAllocationMachineOptimizationError, PostAllocationMachineOptimizationRun,
-};
+use optimization::{PostAllocationMachineOptimizationError, PostAllocationMachineOptimizationRun};
 use plan::{PlanSources, compute_post_allocation_machine_plan};
-pub use plan::{PostAllocationMachineError, ValidatedPostAllocationMachinePlan};
+use plan::{PostAllocationMachineError, ValidatedPostAllocationMachinePlan};
 
 /// Machine lowering takes the allocation issued by the register allocator.
 ///
