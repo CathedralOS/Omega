@@ -167,6 +167,15 @@ pub(crate) fn compute_function_flow(
     flow::FunctionFlow::compute(function_index, function)
 }
 
+pub(crate) fn compute_function_flow_compact(
+    function_index: usize,
+    function: &SelectedFunction,
+) -> Result<flow::FunctionFlow, LivenessError> {
+    reject_unsupported_constraints(function_index, function)?;
+    super::edge_values::validate_transports(function_index, function)?;
+    flow::FunctionFlow::compute_compact(function_index, function)
+}
+
 pub(crate) fn compute_function(
     function_index: usize,
     function: &SelectedFunction,
