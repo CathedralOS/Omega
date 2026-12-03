@@ -185,18 +185,18 @@ top of the bound member closure, never part of the manifested members.
 
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `main.epsilon` | 1,757 | `c0af3126f13c8c511d04f224e630f60f3316c0f9fa6e310e72f66779c7c3ce9e` |
-| `main_ocreq.epsilon` | 19,043 | `bff0a5aa5df1c4fa0f47ab267d05fa91c48238c81674be5a525435b73e0f668e` |
-| `controls.epsilon` | 3,539 | `16a4915fedac6e95a50cb2b9405c988d995935146d0552606b698d3f52be8740` |
-| `controls_b.epsilon` | 2,804 | `28701862d665951b2e432c58c77b7b1bcbc9d2b8ae53417f95bc76fa19908c6e` |
-| `controls_c.epsilon` | 2,834 | `1ec2b16b0d97631bc88f23c0d39c417e6184875c1178913fba4629b815fc3465` |
-| `controls_d.epsilon` | 2,852 | `b54adbcd30b9f192217b89b96efd3b548443a6e9426bb7891c98845fa89e8adb` |
-| `controls_e.epsilon` | 2,795 | `881feab7746fe17185dfa163629b13c788274891f43c9ab7d72d1f07a3272d72` |
-| `controls_f.epsilon` | 4,465 | `17c38612a596bd23ec8bee9f48a43e9bf6591595ba7ec819122acd9692033fc2` |
-| `controls_g.epsilon` | 3,175 | `c3fb524c98a52ad999832af0b7525e75f98900ec69b6f6ac965348a3a20da137` |
+| `main.epsilon` | 1,773 | `b00055a485ceea91c7a9da3d2f67300781cd2b26f0622d6f06b4605b74d58610` |
+| `main_ocreq.epsilon` | 19,153 | `60bf9cecc88d541ed7772c5d20dc4c8327192479aa05a3cd0c7b56957e226538` |
+| `controls.epsilon` | 3,565 | `4cfbf5e948782e914c31b30655cf78ca79bb9353024261b61402b1bb0f6c6fac` |
+| `controls_b.epsilon` | 2,830 | `92beaa488636420bc7596f7415384839c3701c30d4bdbcdbe033b8c9166a3f07` |
+| `controls_c.epsilon` | 2,860 | `4e23cb403427b9e96c395315e7a1f9d167214669c0fce07faf66f92478b84399` |
+| `controls_d.epsilon` | 2,878 | `a75723d53d4366d8eba8b86ee9ce6401b01c82418cadb5f5fae64c1e2353dd08` |
+| `controls_e.epsilon` | 2,821 | `9a4d7838d911e30847c8cc22af663b3a03cb2482088dc528faee25b9400fa690` |
+| `controls_f.epsilon` | 4,491 | `cf7dd51f28fcd56a3f0e18733bc01990e9a1acc439023fa48e15a651d59cffe7` |
+| `controls_g.epsilon` | 3,201 | `74a92e41fca2c8c7faf5b593752ed276fa25434058fcd4bfcf9f591bf637c97a` |
 | `controls_h.epsilon` | 6,474 | `5bf665a9c14a8f8cfb3925646fd9e19918302df98ea6920cc6713b91b864d178` |
-| `controls_i.epsilon` | 3,754 | `5b1181c8e56caf2e1ff5ca4d1a7f4b61f0f16ba4488a645418985a73b8b9c6f4` |
-| `controls_j.epsilon` | 5,585 | `d0fe765d9d0efa6aab8ab8b0444e87571b005b25d657572753b3e06bc915c4af` |
+| `controls_i.epsilon` | 3,780 | `8db11826d19b81e865a0be017c65ab986608152fa3c502ab0bb16147c1238f8a` |
+| `controls_j.epsilon` | 5,611 | `42f1efcdf9f86ac7432e7ee8da79410ae3cdfe04304c57a0f164c37354acc145` |
 
 `tools/bootstrap/omega/compiler_env.sh` checks every entry identity before
 each packing and `tests/bootstrap/interpreted/omega-identity.sh` covers the refusals. The
