@@ -280,10 +280,10 @@ public machine level_max(la: @mutable LevelArena, left: u16, right: u16) -> u16 
     }
     machine check_fold(la: @mutable LevelArena, left: u16, right: u16, li: u32, ri: u32) -> u16
     requires li < 512, ri < 512 terminates? {
-        let lv: u32 = la.val[li];
-        let rv: u32 = la.val[ri];
-        let lt: u8 = la.tag[li];
-        let rt: u8 = la.tag[ri];
+        let lv: u32 = la.val[li as u64];
+        let rv: u32 = la.val[ri as u64];
+        let lt: u8 = la.tag[li as u64];
+        let rt: u8 = la.tag[ri as u64];
         transition lt == LVL_CONST && rt == LVL_CONST {
             true -> fold_c(la, lv, rv),
             _ -> push_m(la, left, right)
@@ -319,9 +319,9 @@ public machine level_max(la: @mutable LevelArena, left: u16, right: u16) -> u16 
                 }
                 machine chk_m(la: @LevelArena, left: u16, right: u16, i: u32, n: u32) -> u32
                 requires i < 64 terminates? {
-                    let ti: u8 = la.tag[i];
-                    let l_i: u16 = la.left[i];
-                    let r_i: u16 = la.right[i];
+                    let ti: u8 = la.tag[i as u64];
+                    let l_i: u16 = la.left[i as u64];
+                    let r_i: u16 = la.right[i as u64];
                     transition ti == LVL_MAX && l_i == left && r_i == right {
                         true -> i,
                         _ -> find_m(la, left, right, i + 1, n)
@@ -332,10 +332,10 @@ public machine level_max(la: @mutable LevelArena, left: u16, right: u16) -> u16 
     }
     machine write_m(la: @mutable LevelArena, idx: u32, left: u16, right: u16) -> u16
     requires idx < 512 terminates? {
-        la.tag[idx] = LVL_MAX;
-        la.val[idx] = 0;
-        la.left[idx] = left;
-        la.right[idx] = right;
+        la.tag[idx as u64] = LVL_MAX;
+        la.val[idx as u64] = 0;
+        la.left[idx as u64] = left;
+        la.right[idx as u64] = right;
         la.count = (idx + 1) as u16;
         la.dirty = true;
         idx as u16
@@ -351,8 +351,8 @@ public machine level_param_arity(la: @LevelArena, root: u16) -> u32 terminates? 
     }
     machine fast_chk(la: @LevelArena, root: u16, r: u32) -> u32
     requires r < 512 terminates? {
-        let t: u8 = la.tag[r];
-        let v: u32 = la.val[r];
+        let t: u8 = la.tag[r as u64];
+        let v: u32 = la.val[r as u64];
         transition t == LVL_CONST {
             true -> 0,
             _ -> fast_p(la, root, t, v)
@@ -377,7 +377,7 @@ public machine level_param_arity(la: @LevelArena, root: u16) -> u32 terminates? 
     }
     machine pop(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32) -> u32
     requires nsp < 64 terminates? {
-        let h: u32 = stack[nsp] as u32;
+        let h: u32 = stack[nsp as u64] as u32;
         transition h < (la.count as u32) && h < 512 {
             true -> step(la, stack, nsp, arity, h),
             _ -> walk(la, stack, nsp, arity)
@@ -385,9 +385,9 @@ public machine level_param_arity(la: @LevelArena, root: u16) -> u32 terminates? 
     }
     machine step(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, h: u32) -> u32
     requires nsp < 64, h < 512 terminates? {
-        let t: u8 = la.tag[h];
+        let t: u8 = la.tag[h as u64];
         transition t == LVL_PARAM {
-            true -> do_param(la, stack, nsp, arity, la.val[h]),
+            true -> do_param(la, stack, nsp, arity, la.val[h as u64]),
             _ -> check_succ(la, stack, nsp, arity, h, t)
         }
     }
@@ -399,26 +399,26 @@ public machine level_param_arity(la: @LevelArena, root: u16) -> u32 terminates? 
     machine check_succ(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, h: u32, t: u8) -> u32
     requires nsp < 64, h < 512 terminates? {
         transition t == LVL_SUCC {
-            true -> push1(la, stack, nsp, arity, la.left[h]),
+            true -> push1(la, stack, nsp, arity, la.left[h as u64]),
             _ -> check_max(la, stack, nsp, arity, h, t)
         }
     }
     machine push1(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, c: u16) -> u32
     requires nsp < 64 terminates? {
-        stack[nsp] = c;
+        stack[nsp as u64] = c;
         walk(la, stack, nsp + 1, arity)
     }
     machine check_max(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, h: u32, t: u8) -> u32
     requires nsp < 64, h < 512 terminates? {
         transition t == LVL_MAX && nsp < 63 {
-            true -> push2(la, stack, nsp, arity, la.left[h], la.right[h]),
+            true -> push2(la, stack, nsp, arity, la.left[h as u64], la.right[h as u64]),
             _ -> walk(la, stack, nsp, arity)
         }
     }
     machine push2(la: @LevelArena, stack: @mutable [u16; 64], nsp: u32, arity: u32, l: u16, r: u16) -> u32
     requires nsp < 63 terminates? {
-        stack[nsp] = r;
-        stack[nsp + 1] = l;
+        stack[nsp as u64] = r;
+        stack[(nsp + 1) as u64] = l;
         walk(la, stack, nsp + 2, arity)
     }
 }

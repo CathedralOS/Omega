@@ -18,7 +18,7 @@ machine OmegaScalarCompiler::prove_literal_sum(
     }
     machine ceiling(low: i32, high: i32, maximum: i32, cap_high: i32) {
         transition ((low == 0) && (high == 0)) ||
-            (self.prove_word_ceiling(source, state_index, before, row.left, maximum, cap_high, -1, 0) == 1) {
+            (self.prove_word_ceiling(source, state_index, before, row.left, maximum, cap_high, self.value_guard.condition, self.value_guard.truth) == 1) {
             true -> return 1
             _ -> successor(low, high)
         }

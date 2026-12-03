@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,406,454 bytes with SHA-256
-`505c2a2969b662f3d9c784c97b6cf90d5cea4fa1b8ddc03266854c2a4f9d3a36`.
+The manifest materializes 1,408,466 bytes with SHA-256
+`79eac7222492c3d96b2fd7e1dfd94ee58abe97ba20d26f2edfd6b6e3540fc010`.
 The manifest itself is 3,249 bytes, SHA-256
-`4923f9b9f67b6ddcc82fab29dbd4a5e6e5f0cec871ff55926666b573615ded91`;
+`946e3b9bec879e77e4192d839f6ed5b33a68ba6b3145a70c4c7c3f243149f27f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -304,6 +304,14 @@ can use the authored entry bound or an immutable snapshot to prove the other
 operand fits. The upper limit is the carrier maximum minus the addend. Entry
 predicates and branch guards retain both words of a wide endpoint, including
 the borrow across a low zero word in a strict comparison.
+
+A selected Boolean match or transition arm can use its predicate for exact
+arithmetic and fixed-array indexing. The final match fallback can use the last
+failed predicate. The checker scopes this fact to evaluation of the arm and
+requires its predicate and operands to preserve the compared values.
+[Branch checking](checking/branch_facts.epsilon) ·
+[Production universe-level walk](../../../tests/bootstrap/independent/branch_facts.py)
+
 [Entry contracts](checking/entry_bounds.epsilon) ·
 [Word bounds](checking/word_bounds.epsilon) ·
 [Level constructors](../../../tests/bootstrap/independent/level_constructors.py) ·

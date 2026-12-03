@@ -239,7 +239,7 @@ data OmegaScalarCompiler {
     pattern_field_slots: [i32; 16384];
     pattern_scope: i32;
     // Set only while checking one target of a checked Boolean transition.
-    active_boolean_arm: i32;
+    value_guard: OmegaBranchFact;
     // Compound identities are canonical within this single-source adapter:
     // nominal records/sums 100000+declaration, arrays 200000+type-row, qualified arrays
     // 300000+type-row, shared/mutable record refs 400000/500000+declaration.
@@ -1754,23 +1754,23 @@ machine OmegaScalarCompiler::check_value(
     }
     }
     machine match_expr(row: OmegaExpressionSyntax) {
-        transition true { true -> match_arm(row.payload0, row.payload1) }
+        transition true { true -> match_arm(row.payload0, row.payload1, -1) }
     }
-    machine match_arm(index: i32, fallback: i32) {
+    machine match_arm(index: i32, fallback: i32, last_condition: i32) {
         transition index >= 0 {
             true -> check_match_arm(self.parser.match_arms[index], fallback)
-            _ -> check_match_fallback(fallback)
+            _ -> check_match_fallback(fallback, last_condition)
         }
     }
     machine check_match_arm(arm: OmegaValueMatchArm, fallback: i32) {
         transition (self.check_value(source, owner, state_index, before, arm.condition, 1) == 1) &&
-            (self.check_value(source, owner, state_index, before, arm.value, expected) == 1) {
-            true -> match_arm(arm.next_arm, fallback)
+            (self.check_match_value(source, owner, state_index, before, arm.value, expected, arm.condition, 1) == 1) {
+            true -> match_arm(arm.next_arm, fallback, arm.condition)
             _ -> return 0
         }
     }
-    machine check_match_fallback(fallback: i32) {
-        transition self.check_value(source, owner, state_index, before, fallback, expected) {
+    machine check_match_fallback(fallback: i32, last_condition: i32) {
+        transition self.check_match_value(source, owner, state_index, before, fallback, expected, last_condition, 0) {
             1 -> retain(OmegaCheckedValueKind::MatchExpr, expression)
             _ -> return 0
         }
@@ -2305,7 +2305,7 @@ machine OmegaScalarCompiler::check_value(
     // Keep the checked operation in the tape even when its route is discharged.
     machine subtract_literal(row: OmegaBinaryExpressionSyntax, amount: i32) {
         transition (amount >= 0) &&
-            (self.prove_bound(source, state_index, before, row.left, amount, -1, -1, 0) == 1) {
+            (self.prove_bound(source, state_index, before, row.left, amount, -1, self.value_guard.condition, self.value_guard.truth) == 1) {
             true -> checked_arithmetic()
             _ -> possible_trap()
         }
@@ -2335,7 +2335,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine subtract_bounds(row: OmegaBinaryExpressionSyntax) {
         transition (self.interval_literal(row.right) == 0) ||
-            (self.prove_actual_scalar_order(source, state_index, before, row.right, row.left, -1, 0, 0) == 1) {
+            (self.prove_actual_scalar_order(source, state_index, before, row.right, row.left, self.value_guard.condition, self.value_guard.truth, 0) == 1) {
             true -> retain(OmegaCheckedValueKind::ExactSubtraction, self.parser.expressions[expression].payload0)
             _ -> unsupported(row.operator_start)
         }
@@ -3880,7 +3880,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.diagnostic_offset = 0;
     self.literal_offset = 0;
     self.transition_anchor = 0;
-    self.active_boolean_arm = -1;
+    self.value_guard.condition = -1;
     self.pattern_scope = 0;
     self.selected_machine = -1;
     self.outcome_tag = 0;
@@ -4946,9 +4946,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine predicate_target(index: i32, state_index: i32, first: i32, last: i32,
         arm: i32, covered: i32, row_index: i32) {
-        self.active_boolean_arm = row_index;
-        let checked: i32 = self.check_transition_target(source, index, state_index, first, row_index);
-        self.active_boolean_arm = -1;
+        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, row_index);
         transition checked {
             1 -> predicate_arm(index, state_index, first, last, arm + 1, covered)
             _ -> return
@@ -5057,9 +5055,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine dynamic_target(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32) {
         let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm;
-        self.active_boolean_arm = self.parser.statements[statement].item_index;
-        let checked: i32 = self.check_transition_target(source, index, state_index, first, self.active_boolean_arm);
-        self.active_boolean_arm = -1;
+        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index);
         transition checked {
             1 -> dynamic_arm(index, state_index, first, last, arm + 1, covered)
             _ -> return
@@ -7842,26 +7838,10 @@ machine OmegaScalarCompiler::check_index_bound(
         }
     }
     machine branch(plan: OmegaFixedIndexPlan) {
-        transition self.active_boolean_arm >= 0 {
-            true -> guarded(plan, self.parser.transition_statements[self.active_boolean_arm],
-                self.u64_index_parameter(source, plan.owner_state, plan.before, plan.selector))
-            _ -> unsupported()
-        }
-    }
-    machine guarded(plan: OmegaFixedIndexPlan, row: OmegaTransitionStatementSyntax, index: i32) {
-        transition row.guard_kind {
-            OmegaTransitionGuardKind::Boolean -> target(plan, row, index, row.subject, row.guard_boolean)
-            OmegaTransitionGuardKind::Predicate -> target(plan, row, index, row.guard_expression, 1)
-            _ -> unsupported()
-        }
-    }
-    machine target(plan: OmegaFixedIndexPlan, row: OmegaTransitionStatementSyntax, index: i32,
-        guard: i32, truth: i32) {
-        transition (index >= 0) && (self.pure_value(guard) == 1) &&
-            (self.pure_transition_target(row) == 1) &&
-            (self.guard_bound(index, 0, 0, plan.extent - 1,
-                guard, truth) == 1) {
-            true -> retain(OmegaIndexBoundKind::BooleanArm, self.active_boolean_arm, plan.extent - 1)
+        transition (self.value_guard.condition >= 0) &&
+            (self.prove_bound(source, plan.owner_state, plan.before, selector, 0, plan.extent - 1,
+                self.value_guard.condition, self.value_guard.truth) == 1) {
+            true -> retain(OmegaIndexBoundKind::BooleanArm, self.value_guard.condition, plan.extent - 1)
             _ -> unsupported()
         }
     }
@@ -8125,8 +8105,14 @@ machine OmegaScalarCompiler::prove_bound(
     // Whenever unsigned subtraction returns, 0 <= left - right <= left.
     machine difference(row: OmegaBinaryExpressionSyntax) {
         transition minimum <= 0 {
-            true -> return self.prove_bound(source, state_index, before, row.left, 0, maximum, guard, truth)
+            true -> difference_upper(row, self.interval_literal(row.right))
             _ -> return 0
+        }
+    }
+    machine difference_upper(row: OmegaBinaryExpressionSyntax, amount: i32) {
+        transition (maximum >= 0) && (amount >= 0) && (amount <= 2147483647 - maximum) {
+            true -> return self.prove_bound(source, state_index, before, row.left, 0, maximum + amount, guard, truth)
+            _ -> return self.prove_bound(source, state_index, before, row.left, 0, maximum, guard, truth)
         }
     }
     machine addition(row: OmegaBinaryExpressionSyntax) {
@@ -8226,6 +8212,7 @@ machine OmegaScalarCompiler::pure_value(@mutable self, expression: i32) -> i32 {
         OmegaExpressionKind::String -> return 1
         OmegaExpressionKind::Integer -> return 1
         OmegaExpressionKind::Boolean -> return 1
+        OmegaExpressionKind::Projection -> return self.pure_value(self.parser.expressions[expression].payload0)
         OmegaExpressionKind::Borrow -> return self.pure_value(self.parser.expressions[expression].payload0)
         OmegaExpressionKind::Cast -> return self.pure_value(self.parser.cast_expressions[self.parser.expressions[expression].payload0].value)
         OmegaExpressionKind::Unary -> return self.pure_value(self.parser.unary_expressions[self.parser.expressions[expression].payload0].operand)
