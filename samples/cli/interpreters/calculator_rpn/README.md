@@ -37,12 +37,14 @@ static tracking was not refreshed).
 
 ## Expected exit code
 
-**70** — `result == 70` and `sp == 0` both verify correct.
+The program exits **70** when `result == 70` and `sp == 0`. The last operation reads 72 from slot 0 and 2 from slot 1. Reversing those operands produces −70 and takes the exit-71 failure branch.
 
-## Building
+## Linux native and Psi checks
 
+Run the sample and its four-slot bounds control from the checkout root.
+
+```sh
+mbx xtask sample-gate --target linux_x86_64 --filter samples/cli/interpreters/calculator_rpn </dev/null
 ```
-mbx run -p omega -- --build-dir samples/cli/interpreters/calculator_rpn/build --target windows_x86_64 samples/cli/interpreters/calculator_rpn/main.omg
-./samples/cli/interpreters/calculator_rpn/build/omega-program.exe
-echo $?   # 70
-```
+
+The gate checks the exit and both output streams on each engine. The separate `controls/past_top` source writes to slot 4 and must be refused at that index.
