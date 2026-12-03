@@ -69,30 +69,42 @@ impl PlanningSource {
             .and_then(|inputs| inputs.with_prepared_build_dependencies(libraries))
             .and_then(|inputs| inputs.with_named_source(named))
             .map_err(refusal)?;
-        let inputs = match query.operation {
+        let authors =
+            self.query_authors.as_ref().cloned().ok_or_else(|| {
+                refusal("Product query lost its authored source occurrence".into())
+            })?;
+        let mut inputs = match query.operation {
             TerminalBuildQueryOperation::Parameter
             | TerminalBuildQueryOperation::Field
             | TerminalBuildQueryOperation::Case
             | TerminalBuildQueryOperation::Entry
             | TerminalBuildQueryOperation::Schema
             | TerminalBuildQueryOperation::Provider => {
-                let author = self
-                    .query_authors
-                    .as_ref()
-                    .and_then(|sources| sources.file_at(query.occurrence))
-                    .ok_or_else(|| {
-                        refusal("Product query lost its authored source occurrence".into())
-                    })?;
+                let author = authors.file_at(query.occurrence).ok_or_else(|| {
+                    refusal("Product query lost its authored source occurrence".into())
+                })?;
                 inputs.with_declaration_path(author, query.occurrence.span, &query.path)
             }
             TerminalBuildQueryOperation::SchemaPath | TerminalBuildQueryOperation::ProviderPath => {
                 inputs
             }
         };
-        let authors =
-            self.query_authors.as_ref().cloned().ok_or_else(|| {
-                refusal("Product query lost its authored source occurrence".into())
-            })?;
+        for operand in query
+            .selection
+            .iter()
+            .flat_map(|request| request.operands.iter())
+        {
+            if let Some(graph) = &operand.application {
+                for (span, alias) in graph.file_qualifiers() {
+                    let author = authors.file_at(span).ok_or_else(|| {
+                        refusal(
+                            "Product member argument lost the source of its file qualifier".into(),
+                        )
+                    })?;
+                    inputs = inputs.with_file_qualifier(author, span.span, alias);
+                }
+            }
+        }
         let description =
             describe(self.product_declarations(&inputs)?, &authors, query).map_err(refusal)?;
         for (issuer, alias) in inputs.queried_file_aliases() {

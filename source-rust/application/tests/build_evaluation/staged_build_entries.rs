@@ -355,7 +355,7 @@ machine ready_case<Payload>() -> |reflect|::CaseInfo {
                 ("library/build.omg", &dependency),
                 (
                     "library/main.omg",
-                    "use types.omg as model; public data FileHolder { item: |model|::FileArgument; } public data Outcome<T> { #3 case Empty; #7 case Ready(#5 value: T); } public data PublicArgument { byte: u8; } data PrivateArgument { byte: u8; }",
+                    "public data Outcome<T> { #3 case Empty; #7 case Ready(#5 value: T); } public data PublicArgument { byte: u8; } data PrivateArgument { byte: u8; }",
                 ),
                 (
                     "library/types.omg",

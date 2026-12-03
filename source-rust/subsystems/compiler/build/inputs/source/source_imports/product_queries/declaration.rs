@@ -41,6 +41,20 @@ impl ProductQueryInputs {
         self
     }
 
+    /// A nested static argument selects a file even when the outer member is
+    /// named by package. Mount it under the argument author's Product scope.
+    pub fn with_file_qualifier(mut self, author: &SourceFile, span: Span, alias: &str) -> Self {
+        let lookup = DeclarationLookup {
+            author: author.clone(),
+            span,
+            alias: Some(alias.to_owned()),
+        };
+        if !self.declarations.contains(&lookup) {
+            self.declarations.push(lookup);
+        }
+        self
+    }
+
     /// File aliases that an executed Product query selected, in its issuing source.
     pub fn queried_file_aliases(&self) -> impl Iterator<Item = (&SourceFile, &str)> {
         self.declarations.iter().filter_map(|lookup| {
