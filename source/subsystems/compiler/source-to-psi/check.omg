@@ -322,12 +322,12 @@ data CfgStates {
     elem_idx: [u8; 64];             // slot * 4 + k (cached index PlaceId)
     elem_val: [u16; 64];            // slot * 4 + k (cached read ValId)
     elem_cnt: [u8; 16];             // slot
-    cg_guard: [u8; 128];            // slot * 8 + k (witness slot 1..=127)
-    cg_guard2: [u8; 128];           // slot * 8 + k (optional 2nd witness slot, 0 = none)
-    cg_target: [u8; 128];           // slot * 8 + k (target slot 1..=127)
-    cg_flags: [u8; 128];            // slot * 8 + k (bit0=wz1, bit1=lo_neg, bit2=hi_neg, bit3=wz2)
-    cg_lo: [u64; 128];              // slot * 8 + k
-    cg_hi: [u64; 128];              // slot * 8 + k
+    cg_guard: [u8; 512];            // slot * 32 + k (witness slot 1..=127)
+    cg_guard2: [u8; 512];           // slot * 32 + k (optional 2nd witness slot, 0 = none)
+    cg_target: [u8; 512];           // slot * 32 + k (target slot 1..=127)
+    cg_flags: [u8; 512];            // slot * 32 + k (bit0=wz1, bit1=lo_neg, bit2=hi_neg, bit3=wz2)
+    cg_lo: [u64; 512];              // slot * 32 + k
+    cg_hi: [u64; 512];              // slot * 32 + k
     cg_cnt: [u8; 16];               // slot
 }
 
@@ -392,12 +392,12 @@ public data CheckState {
     elem_idx: [u8; 4];
     elem_val: [u16; 4];
     elem_cnt: u8;
-    cg_guard: [u8; 8];
-    cg_guard2: [u8; 8];
-    cg_target: [u8; 8];
-    cg_flags: [u8; 8];
-    cg_lo: [u64; 8];
-    cg_hi: [u64; 8];
+    cg_guard: [u8; 32];
+    cg_guard2: [u8; 32];
+    cg_target: [u8; 32];
+    cg_flags: [u8; 32];
+    cg_lo: [u64; 32];
+    cg_hi: [u64; 32];
     cg_cnt: u8;
     blk_dead: u8; // 1 if current path is statically unreachable (Never / empty mask / empty interval).
 
@@ -3796,10 +3796,10 @@ machine same_cast_cs(ir: @|fir|::FlatIR, cs: @CheckState, v1: u64, v2: u64) -> b
     machine cmp_a(ir: @|fir|::FlatIR, cs: @CheckState, a1: u64, a2: u64) -> bool terminates? {
         let ca1: u64 = canon_read_val(ir, cs, a1);
         let ca2: u64 = canon_read_val(ir, cs, a2);
-        same_leaf_source(ir, a1, a2)
-            || (ca1 != a1 && same_leaf_source(ir, ca1, a2))
-            || (ca2 != a2 && same_leaf_source(ir, a1, ca2))
-            || (ca1 != a1 && ca2 != a2 && same_leaf_source(ir, ca1, ca2))
+        same_val_source(ir, a1, a2)
+            || (ca1 != a1 && same_val_source(ir, ca1, a2))
+            || (ca2 != a2 && same_val_source(ir, a1, ca2))
+            || (ca1 != a1 && ca2 != a2 && same_val_source(ir, ca1, ca2))
     }
 }
 
@@ -4319,13 +4319,13 @@ machine invalidate_elem_cache_place(pid: u64, cs: @mutable CheckState) terminate
 machine invalidate_cg_range(lo_slot: u64, hi_slot: u64, cs: @mutable CheckState) terminates? {
     walk_cg(lo_slot, hi_slot, 0, cs);
     machine walk_cg(lo_s: u64, hi_s: u64, k: u64, cs: @mutable CheckState) terminates? {
-        transition k < (cs.cg_cnt as u64) && k < 8 {
+        transition k < (cs.cg_cnt as u64) && k < 32 {
             true -> step_cg(lo_s, hi_s, k, cs),
             _ -> {}
         }
     }
     machine step_cg(lo_s: u64, hi_s: u64, k: u64, cs: @mutable CheckState)
-    requires k < 8 terminates? {
+    requires k < 32 terminates? {
         let g: u64 = cs.cg_guard[k] as u64;
         let g2: u64 = cs.cg_guard2[k] as u64;
         let q: u64 = cs.cg_target[k] as u64;
@@ -4342,13 +4342,13 @@ machine copy_cg_witness(src_s: u8, dst_s: u8, cs: @mutable CheckState) terminate
     let orig: u64 = cs.cg_cnt as u64;
     walk_cp(src_s, dst_s, orig, 0, cs);
     machine walk_cp(src_s: u8, dst_s: u8, orig: u64, k: u64, cs: @mutable CheckState) terminates? {
-        transition k < orig && k < 8 && (cs.cg_cnt as u64) < 8 {
+        transition k < orig && k < 32 && (cs.cg_cnt as u64) < 32 {
             true -> step_cp(src_s, dst_s, orig, k, cs),
             _ -> {}
         }
     }
     machine step_cp(src_s: u8, dst_s: u8, orig: u64, k: u64, cs: @mutable CheckState)
-    requires k < 8 terminates? {
+    requires k < 32 terminates? {
         let g: u8 = cs.cg_guard[k];
         let g2: u8 = cs.cg_guard2[k];
         let q: u8 = cs.cg_target[k];
@@ -4360,7 +4360,7 @@ machine copy_cg_witness(src_s: u8, dst_s: u8, cs: @mutable CheckState) terminate
         let changed: bool = (g == src_s || g2 == src_s) && q > 0 && q != dst_s;
         let cnt8: u8 = cs.cg_cnt;
         match changed {
-            true -> match cnt8 < 8 {
+            true -> match cnt8 < 32 {
                 true -> {
                     let c: u64 = cnt8 as u64;
                     cs.cg_guard[c] = ng;
@@ -4387,13 +4387,13 @@ machine push_cg_live(g: u8, q: u8, wz: u8, lo: SmInt, hi: SmInt, cs: @mutable Ch
     let fl: u8 = b0 | b1 | b2;
     walk(g, q, wz1, lo, hi, fl, 0, cs);
     machine walk(g: u8, q: u8, wz1: u8, lo: SmInt, hi: SmInt, fl: u8, k: u64, cs: @mutable CheckState) terminates? {
-        transition k < (cs.cg_cnt as u64) && k < 8 {
+        transition k < (cs.cg_cnt as u64) && k < 32 {
             true -> step(g, q, wz1, lo, hi, fl, k, cs),
             _ -> append(g, q, fl, lo, hi, cs)
         }
     }
     machine step(g: u8, q: u8, wz1: u8, lo: SmInt, hi: SmInt, fl: u8, k: u64, cs: @mutable CheckState)
-    requires k < 8 terminates? {
+    requires k < 32 terminates? {
         let same: bool = cs.cg_guard[k] == g && cs.cg_guard2[k] == 0 && cs.cg_target[k] == q && (cs.cg_flags[k] & 1) == wz1;
         transition same {
             true -> {
@@ -4414,7 +4414,7 @@ machine push_cg_live(g: u8, q: u8, wz: u8, lo: SmInt, hi: SmInt, cs: @mutable Ch
     }
     machine append(g: u8, q: u8, fl: u8, lo: SmInt, hi: SmInt, cs: @mutable CheckState) terminates? {
         let cnt8: u8 = cs.cg_cnt;
-        match cnt8 < 8 {
+        match cnt8 < 32 {
             true -> {
                 let c: u64 = cnt8 as u64;
                 cs.cg_guard[c] = g;
@@ -4961,13 +4961,13 @@ machine tighten_branch(ir: @|fir|::FlatIR, cond_v: u64, is_true: bool, cs: @muta
     machine apply_cg_guards(cs: @mutable CheckState) terminates? {
         walk_acg(0, cs);
         machine walk_acg(k: u64, cs: @mutable CheckState) terminates? {
-            transition k < (cs.cg_cnt as u64) && k < 8 && cs.blk_dead == 0 {
+            transition k < (cs.cg_cnt as u64) && k < 32 && cs.blk_dead == 0 {
                 true -> step_acg(k, cs),
                 _ -> {}
             }
         }
         machine step_acg(k: u64, cs: @mutable CheckState)
-        requires k < 8 terminates? {
+        requires k < 32 terminates? {
             let g: u64 = cs.cg_guard[k] as u64;
             let g2: u64 = cs.cg_guard2[k] as u64;
             let q: u64 = cs.cg_target[k] as u64;
@@ -12562,7 +12562,7 @@ requires slot < 16 terminates? {
     cs.cfg.elem_arr[be + 1] = cs.elem_arr[1]; cs.cfg.elem_idx[be + 1] = cs.elem_idx[1]; cs.cfg.elem_val[be + 1] = cs.elem_val[1];
     cs.cfg.elem_arr[be + 2] = cs.elem_arr[2]; cs.cfg.elem_idx[be + 2] = cs.elem_idx[2]; cs.cfg.elem_val[be + 2] = cs.elem_val[2];
     cs.cfg.elem_arr[be + 3] = cs.elem_arr[3]; cs.cfg.elem_idx[be + 3] = cs.elem_idx[3]; cs.cfg.elem_val[be + 3] = cs.elem_val[3];
-    let bcg: u64 = slot * 8;
+    let bcg: u64 = slot * 32;
     let cgc: u64 = cs.cg_cnt as u64;
     cs.cfg.cg_cnt[slot] = cs.cg_cnt;
     match cgc > 0 { true -> st_cg(cs, bcg, cgc, 0), _ -> {} };
@@ -12573,14 +12573,14 @@ requires slot < 16 terminates? {
     match sc > 0 { true -> st_s(cs, bs, sc, 0), _ -> {} };
 
     machine st_cg(cs: @mutable CheckState, bcg: u64, cgc: u64, i: u64)
-    requires bcg <= 120 terminates? {
-        transition i < cgc && i < 8 {
+    requires bcg <= 480 terminates? {
+        transition i < cgc && i < 32 {
             true -> step_st_cg(cs, bcg, cgc, i),
             _ -> {}
         }
     }
     machine step_st_cg(cs: @mutable CheckState, bcg: u64, cgc: u64, i: u64)
-    requires bcg <= 120, i < 8 terminates? {
+    requires bcg <= 480, i < 32 terminates? {
         let idx: u64 = bcg + i;
         cs.cfg.cg_guard[idx] = cs.cg_guard[i];
         cs.cfg.cg_guard2[idx] = cs.cg_guard2[i];
@@ -12745,7 +12745,7 @@ requires slot < 16 terminates? {
     cs.elem_arr[1] = cs.cfg.elem_arr[be + 1]; cs.elem_idx[1] = cs.cfg.elem_idx[be + 1]; cs.elem_val[1] = cs.cfg.elem_val[be + 1];
     cs.elem_arr[2] = cs.cfg.elem_arr[be + 2]; cs.elem_idx[2] = cs.cfg.elem_idx[be + 2]; cs.elem_val[2] = cs.cfg.elem_val[be + 2];
     cs.elem_arr[3] = cs.cfg.elem_arr[be + 3]; cs.elem_idx[3] = cs.cfg.elem_idx[be + 3]; cs.elem_val[3] = cs.cfg.elem_val[be + 3];
-    let bcg: u64 = slot * 8;
+    let bcg: u64 = slot * 32;
     let cgc: u64 = cs.cfg.cg_cnt[slot] as u64;
     cs.cg_cnt = cs.cfg.cg_cnt[slot];
     match cgc > 0 { true -> ld_cg(cs, bcg, cgc, 0), _ -> {} };
@@ -12758,14 +12758,14 @@ requires slot < 16 terminates? {
     match sc > 0 { true -> ld_s(cs, bs, sc, 0), _ -> {} };
 
     machine ld_cg(cs: @mutable CheckState, bcg: u64, cgc: u64, i: u64)
-    requires bcg <= 120 terminates? {
-        transition i < cgc && i < 8 {
+    requires bcg <= 480 terminates? {
+        transition i < cgc && i < 32 {
             true -> step_ld_cg(cs, bcg, cgc, i),
             _ -> {}
         }
     }
     machine step_ld_cg(cs: @mutable CheckState, bcg: u64, cgc: u64, i: u64)
-    requires bcg <= 120, i < 8 terminates? {
+    requires bcg <= 480, i < 32 terminates? {
         let idx: u64 = bcg + i;
         cs.cg_guard[i] = cs.cfg.cg_guard[idx];
         cs.cg_guard2[i] = cs.cfg.cg_guard2[idx];
@@ -12943,23 +12943,23 @@ requires slot < 16 terminates? {
 
     machine merge_cg_guards(slot: u64, bp: u64, max_p: u64, cs: @mutable CheckState)
     requires slot < 16, bp <= 1920 terminates? {
-        let bcg: u64 = slot * 8;
+        let bcg: u64 = slot * 32;
         let c1: u64 = cs.cfg.cg_cnt[slot] as u64;
         let c2: u64 = cs.cg_cnt as u64;
-        let mutable og: [u8; 8];
-        let mutable og2: [u8; 8];
-        let mutable oq: [u8; 8];
-        let mutable ofl: [u8; 8];
-        let mutable olo: [u64; 8];
-        let mutable ohi: [u64; 8];
+        let mutable og: [u8; 32];
+        let mutable og2: [u8; 32];
+        let mutable oq: [u8; 32];
+        let mutable ofl: [u8; 32];
+        let mutable olo: [u64; 32];
+        let mutable ohi: [u64; 32];
         let n1: u64 = keep_from_s1(bcg, c1, c2, 0, 0, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs);
         let n2: u64 = keep_from_s2(bp, max_p, c2, 0, n1, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs);
         let n3: u64 = derive_witnesses(bp, max_p, 1, n2, @mutable og, @mutable og2, @mutable oq, @mutable ofl, @mutable olo, @mutable ohi, cs);
-        cs.cfg.cg_cnt[slot] = match n3 <= 8 { true -> (n3 as u8), _ -> 8 };
+        cs.cfg.cg_cnt[slot] = match n3 <= 32 { true -> (n3 as u8), _ -> 32 };
         write_out(bcg, n3, 0, @og, @og2, @oq, @ofl, @olo, @ohi, cs);
 
-        machine has_out(g: u8, g2: u8, q: u8, wz: u8, wz2: u8, cnt: u64, k: u64, og: @[u8; 8], og2: @[u8; 8], oq: @[u8; 8], ofl: @[u8; 8]) -> bool terminates? {
-            transition k < cnt && k < 8 {
+        machine has_out(g: u8, g2: u8, q: u8, wz: u8, wz2: u8, cnt: u64, k: u64, og: @[u8; 32], og2: @[u8; 32], oq: @[u8; 32], ofl: @[u8; 32]) -> bool terminates? {
+            transition k < cnt && k < 32 {
                 true -> match og[k] == g && og2[k] == g2 && oq[k] == q && (ofl[k] & 1) == wz && ((ofl[k] >> 3) & 1) == wz2 {
                     true -> true,
                     _ -> has_out(g, g2, q, wz, wz2, cnt, k + 1, og, og2, oq, ofl)
@@ -12967,14 +12967,14 @@ requires slot < 16 terminates? {
                 _ -> false
             }
         }
-        machine push_out(g: u8, g2: u8, q: u8, wz: u8, wz2: u8, lo: SmInt, hi: SmInt, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8]) -> u64
-        requires cnt <= 8 terminates? {
-            transition cnt < 8 && !has_out(g, g2, q, wz, wz2, cnt, 0, og, og2, oq, ofl) {
+        machine push_out(g: u8, g2: u8, q: u8, wz: u8, wz2: u8, lo: SmInt, hi: SmInt, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32]) -> u64
+        requires cnt <= 32 terminates? {
+            transition cnt < 32 && !has_out(g, g2, q, wz, wz2, cnt, 0, og, og2, oq, ofl) {
                 true -> do_push(g, g2, q, wz, wz2, lo, hi, cnt, og, og2, oq, ofl, olo, ohi),
                 _ -> cnt
             }
-            machine do_push(g: u8, g2: u8, q: u8, wz: u8, wz2: u8, lo: SmInt, hi: SmInt, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8]) -> u64
-            requires cnt < 8 terminates? {
+            machine do_push(g: u8, g2: u8, q: u8, wz: u8, wz2: u8, lo: SmInt, hi: SmInt, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32]) -> u64
+            requires cnt < 32 terminates? {
                 let b0: u8 = match wz != 0 { true -> 1, _ -> 0 };
                 let b1: u8 = match lo.neg != 0 { true -> 2, _ -> 0 };
                 let b2: u8 = match hi.neg != 0 { true -> 4, _ -> 0 };
@@ -13007,7 +13007,7 @@ requires slot < 16 terminates? {
             cs.place_live[s] == 1 && ((cs.place_lo_neg[s] == 0 && cs.place_lo[s] > 0) || (cs.place_hi_neg[s] == 1 && cs.place_hi[s] > 0))
         }
         machine find_in_s2(g: u8, g2: u8, q: u8, wz: u8, wz2: u8, c2: u64, k: u64, cs: @CheckState) -> u64 terminates? {
-            transition k < c2 && k < 8 {
+            transition k < c2 && k < 32 {
                 true -> match cs.cg_guard[k] == g && cs.cg_guard2[k] == g2 && cs.cg_target[k] == q && (cs.cg_flags[k] & 1) == wz && ((cs.cg_flags[k] >> 3) & 1) == wz2 {
                     true -> (k + 1),
                     _ -> find_in_s2(g, g2, q, wz, wz2, c2, k + 1, cs)
@@ -13036,15 +13036,15 @@ requires slot < 16 terminates? {
                 }
             }
         }
-        machine keep_from_s1(bcg: u64, c1: u64, c2: u64, k: u64, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8], cs: @CheckState) -> u64
-        requires bcg <= 120 terminates? {
-            transition k < c1 && k < 8 && cnt < 8 {
+        machine keep_from_s1(bcg: u64, c1: u64, c2: u64, k: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @CheckState) -> u64
+        requires bcg <= 480 terminates? {
+            transition k < c1 && k < 32 && cnt < 32 {
                 true -> step_k1(bcg, c1, c2, k, cnt, og, og2, oq, ofl, olo, ohi, cs),
                 _ -> cnt
             }
         }
-        machine step_k1(bcg: u64, c1: u64, c2: u64, k: u64, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8], cs: @CheckState) -> u64
-        requires bcg <= 120, k < 8, cnt < 8 terminates? {
+        machine step_k1(bcg: u64, c1: u64, c2: u64, k: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @CheckState) -> u64
+        requires bcg <= 480, k < 32, cnt < 32 terminates? {
             let idx: u64 = bcg + k;
             let g: u8 = cs.cfg.cg_guard[idx];
             let g2: u8 = cs.cfg.cg_guard2[idx];
@@ -13062,7 +13062,7 @@ requires slot < 16 terminates? {
             let m2: u64 = match g > 0 && q > 0 && !vac { true -> find_in_s2(g, g2, q, wz, wz2, c2, 0, cs), _ -> 0 };
             let nc: u64 = match {
                 g > 0 && q > 0 && vac -> push_out(g, g2, q, wz, wz2, lo1, hi1, cnt, og, og2, oq, ofl, olo, ohi),
-                g > 0 && q > 0 && m2 > 0 && m2 <= 8 -> {
+                g > 0 && q > 0 && m2 > 0 && m2 <= 32 -> {
                     let j: u64 = m2 - 1;
                     let fl2: u8 = cs.cg_flags[j];
                     let lo2: SmInt = SmInt { neg: (fl2 >> 1) & 1, mag: cs.cg_lo[j] };
@@ -13073,15 +13073,15 @@ requires slot < 16 terminates? {
             };
             transition { _ -> keep_from_s1(bcg, c1, c2, k + 1, nc, og, og2, oq, ofl, olo, ohi, cs) }
         }
-        machine keep_from_s2(bp: u64, max_p: u64, c2: u64, k: u64, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8], cs: @CheckState) -> u64
+        machine keep_from_s2(bp: u64, max_p: u64, c2: u64, k: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @CheckState) -> u64
         requires bp <= 1920 terminates? {
-            transition k < c2 && k < 8 && cnt < 8 {
+            transition k < c2 && k < 32 && cnt < 32 {
                 true -> step_k2(bp, max_p, c2, k, cnt, og, og2, oq, ofl, olo, ohi, cs),
                 _ -> cnt
             }
         }
-        machine step_k2(bp: u64, max_p: u64, c2: u64, k: u64, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8], cs: @CheckState) -> u64
-        requires bp <= 1920, k < 8, cnt < 8 terminates? {
+        machine step_k2(bp: u64, max_p: u64, c2: u64, k: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @CheckState) -> u64
+        requires bp <= 1920, k < 32, cnt < 32 terminates? {
             let g: u8 = cs.cg_guard[k];
             let g2: u8 = cs.cg_guard2[k];
             let q: u8 = cs.cg_target[k];
@@ -13105,14 +13105,14 @@ requires slot < 16 terminates? {
             };
             transition { _ -> keep_from_s2(bp, max_p, c2, k + 1, nc, og, og2, oq, ofl, olo, ohi, cs) }
         }
-        machine derive_witnesses(bp: u64, max_p: u64, g: u64, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8], cs: @CheckState) -> u64
+        machine derive_witnesses(bp: u64, max_p: u64, g: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @CheckState) -> u64
         requires bp <= 1920 terminates? {
-            transition g <= max_p && g < 128 && cnt < 8 {
+            transition g <= max_p && g < 128 && cnt < 32 {
                 true -> step_w(bp, max_p, g, cnt, og, og2, oq, ofl, olo, ohi, cs),
                 _ -> cnt
             }
         }
-        machine step_w(bp: u64, max_p: u64, g: u64, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8], cs: @CheckState) -> u64
+        machine step_w(bp: u64, max_p: u64, g: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @CheckState) -> u64
         requires bp <= 1920, g < 128 terminates? {
             let z1: bool = is_s1_zero(bp, g, cs);
             let z2: bool = is_s2_zero(g, cs);
@@ -13124,15 +13124,15 @@ requires slot < 16 terminates? {
             let c4: u64 = match nz2 && z1 { true -> scan_q(bp, max_p, g, 1, false, 1, c3, og, og2, oq, ofl, olo, ohi, cs), _ -> c3 };
             transition { _ -> derive_witnesses(bp, max_p, g + 1, c4, og, og2, oq, ofl, olo, ohi, cs) }
         }
-        machine scan_q(bp: u64, max_p: u64, g: u64, wz: u8, take_s2: bool, q: u64, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8], cs: @CheckState) -> u64
+        machine scan_q(bp: u64, max_p: u64, g: u64, wz: u8, take_s2: bool, q: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @CheckState) -> u64
         requires bp <= 1920, g < 128 terminates? {
-            transition q <= max_p && q < 128 && cnt < 8 {
+            transition q <= max_p && q < 128 && cnt < 32 {
                 true -> step_q(bp, max_p, g, wz, take_s2, q, cnt, og, og2, oq, ofl, olo, ohi, cs),
                 _ -> cnt
             }
         }
-        machine step_q(bp: u64, max_p: u64, g: u64, wz: u8, take_s2: bool, q: u64, cnt: u64, og: @mutable [u8; 8], og2: @mutable [u8; 8], oq: @mutable [u8; 8], ofl: @mutable [u8; 8], olo: @mutable [u64; 8], ohi: @mutable [u64; 8], cs: @CheckState) -> u64
-        requires bp <= 1920, g < 128, q < 128, cnt < 8 terminates? {
+        machine step_q(bp: u64, max_p: u64, g: u64, wz: u8, take_s2: bool, q: u64, cnt: u64, og: @mutable [u8; 32], og2: @mutable [u8; 32], oq: @mutable [u8; 32], ofl: @mutable [u8; 32], olo: @mutable [u64; 32], ohi: @mutable [u64; 32], cs: @CheckState) -> u64
+        requires bp <= 1920, g < 128, q < 128, cnt < 32 terminates? {
             let f1: u8 = cs.cfg.place_flags[bp + q];
             let both_live: bool = q != g && (f1 & 1) == 1 && cs.place_live[q] == 1;
             let lo1: SmInt = SmInt { neg: (f1 >> 1) & 1, mag: cs.cfg.place_lo[bp + q] };
@@ -13152,15 +13152,15 @@ requires slot < 16 terminates? {
             };
             transition { _ -> scan_q(bp, max_p, g, wz, take_s2, q + 1, nc, og, og2, oq, ofl, olo, ohi, cs) }
         }
-        machine write_out(bcg: u64, cnt: u64, i: u64, og: @[u8; 8], og2: @[u8; 8], oq: @[u8; 8], ofl: @[u8; 8], olo: @[u64; 8], ohi: @[u64; 8], cs: @mutable CheckState)
-        requires bcg <= 120 terminates? {
-            transition i < cnt && i < 8 {
+        machine write_out(bcg: u64, cnt: u64, i: u64, og: @[u8; 32], og2: @[u8; 32], oq: @[u8; 32], ofl: @[u8; 32], olo: @[u64; 32], ohi: @[u64; 32], cs: @mutable CheckState)
+        requires bcg <= 480 terminates? {
+            transition i < cnt && i < 32 {
                 true -> step_wo(bcg, cnt, i, og, og2, oq, ofl, olo, ohi, cs),
                 _ -> {}
             }
         }
-        machine step_wo(bcg: u64, cnt: u64, i: u64, og: @[u8; 8], og2: @[u8; 8], oq: @[u8; 8], ofl: @[u8; 8], olo: @[u64; 8], ohi: @[u64; 8], cs: @mutable CheckState)
-        requires bcg <= 120, i < 8 terminates? {
+        machine step_wo(bcg: u64, cnt: u64, i: u64, og: @[u8; 32], og2: @[u8; 32], oq: @[u8; 32], ofl: @[u8; 32], olo: @[u64; 32], ohi: @[u64; 32], cs: @mutable CheckState)
+        requires bcg <= 480, i < 32 terminates? {
             let idx: u64 = bcg + i;
             cs.cfg.cg_guard[idx] = og[i];
             cs.cfg.cg_guard2[idx] = og2[i];
