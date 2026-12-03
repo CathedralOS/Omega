@@ -430,3 +430,104 @@ fn static_callback_const_binder_rejects_wrong_carrier_and_reach_violation() {
         "calling Console-reaching callback from `reaches none` observer must be rejected"
     );
 }
+
+#[test]
+fn boundary_result_lifetimes_through_retained_borrow_carrying_record_review() {
+    let make_case = |label: &str, holder_visibility: &str, trait_visibility: &str| {
+        let temporary =
+            platform_custody::temporary_directory::TemporaryDirectory::create(label, false)
+                .unwrap();
+        let root = temporary.path();
+        let build = root.join("build.omg");
+        std::fs::write(
+            &build,
+            r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    Build::select_provider::<|app|::SelectedApply, |app|::LinuxX8664Apply>(builder, linux_x86_64);
+    builder.product = BuildProduct::Application { name: "invocation_lifetime_review" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("main.omg"),
+            format!(
+                r#"
+{holder_visibility}data Holder<'held> [copy] {{ reference: @'held u64; }}
+machine pick<'call, Context [copy]>(context: Context, item: @'call u64) -> @'call u64 {{ item }}
+{trait_visibility}data ContextItemApply<Context [copy]> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'fresh u64 reaches none;
+{trait_visibility}boundary trait SelectedApply {{
+    machine apply<'item, Context [copy], const Selected: ContextItemApply<Context>>(context: Context, item: @'item u64) -> @'item u64
+        reaches none;
+}}
+{trait_visibility}LinuxX8664Apply satisfies SelectedApply {{
+    machine apply<'borrow, Environment [copy], const Callback: ContextItemApply<Environment>>(environment: Environment, value: @'borrow u64) -> @'borrow u64
+        reaches none
+    {{ Callback(environment, value) }}
+}}
+machine relay<'call>(context: Holder<'call>, item: @'call u64) -> @'call u64 {{
+    SelectedApply::apply::<Holder<'call>, pick<Holder<'call>>>(context, item)
+}}
+machine main() {{
+    let left: u64 = 17;
+    let right: u64 = 42;
+    let context: Holder = Holder {{ reference: @left }};
+    let _result: @u64 = relay(context, @right);
+}}
+"#
+            ),
+        )
+        .unwrap();
+        (temporary, build)
+    };
+
+    // Positive: private boundary with same-package borrow-carrying record passes review
+    // and encodes into a canonical package policy lock without leaking caller lifetimes.
+    let (_temp_private, build_private) = make_case("review-result-lifetimes-private-ok", "", "");
+    let reviewed = super::try_reviewed_policy(&build_private, TargetProfile::LinuxX64)
+        .expect("same-package borrow-carrying record on closed private boundary requirement should pass review");
+    let encoded = reviewed
+        .policy
+        .canonical_bytes()
+        .expect("private closed boundary policy should encode cleanly");
+    let recovered = review_evidence::record::PackagePolicyBaseline::recover_canonical(
+        &encoded,
+        review_evidence::encoding::PackagePolicyRecoveryLimits::default(),
+    )
+    .expect("private closed boundary policy should decode cleanly");
+    assert_eq!(
+        recovered
+            .canonical_bytes()
+            .expect("recovered private policy should re-encode cleanly"),
+        encoded
+    );
+
+    // Positive: public boundary with public borrow-carrying record passes review
+    // and encodes into a canonical package policy lock.
+    let (_temp_public, build_public) =
+        make_case("review-result-lifetimes-public-ok", "public ", "public ");
+    let reviewed = super::try_reviewed_policy(&build_public, TargetProfile::LinuxX64)
+        .expect("public borrow-carrying record on public boundary requirement should pass review");
+    let encoded = reviewed
+        .policy
+        .canonical_bytes()
+        .expect("public closed boundary policy should encode cleanly");
+    let recovered = review_evidence::record::PackagePolicyBaseline::recover_canonical(
+        &encoded,
+        review_evidence::encoding::PackagePolicyRecoveryLimits::default(),
+    )
+    .expect("public closed boundary policy should decode cleanly");
+    assert_eq!(
+        recovered
+            .canonical_bytes()
+            .expect("recovered public policy should re-encode cleanly"),
+        encoded
+    );
+
+    // Negative: private borrow-carrying record on public boundary must be refused.
+    let (_temp_leak, build_leak) = make_case("review-result-lifetimes-private-leak", "", "public ");
+    assert!(
+        super::try_reviewed_policy(&build_leak, TargetProfile::LinuxX64).is_err(),
+        "private borrow-carrying record in public boundary requirement must not pass review"
+    );
+}

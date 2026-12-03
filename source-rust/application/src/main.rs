@@ -33,11 +33,15 @@ own.
 
 */
 
+#[path = "arguments/arguments.rs"]
 mod arguments;
 mod commands;
 mod diagnostic_output;
+#[path = "execution/execution.rs"]
 mod execution;
+#[path = "inspection/inspection.rs"]
 mod inspection;
+#[path = "saved_program/saved_program.rs"]
 mod saved_program;
 
 use arguments::{InspectTerminalArguments, Invocation};

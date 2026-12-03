@@ -245,7 +245,8 @@ impl<'a> Storage<'a> {
                     }
                     (
                         Segment::FixedIndex(index),
-                        StructuralTypeShape::FixedArray { element, .. },
+                        StructuralTypeShape::FixedArray { element, .. }
+                        | StructuralTypeShape::ElementView { element, .. },
                     ) => {
                         steps.push(StepMatch::FixedIndex(*index));
                         current = *element;
@@ -253,7 +254,8 @@ impl<'a> Storage<'a> {
                     }
                     (
                         Segment::RuntimeIndex { .. },
-                        StructuralTypeShape::FixedArray { element, .. },
+                        StructuralTypeShape::FixedArray { element, .. }
+                        | StructuralTypeShape::ElementView { element, .. },
                     ) => {
                         steps.push(StepMatch::AnyIndex);
                         current = *element;

@@ -39,6 +39,7 @@ pub mod bound_directory;
 pub mod directory_mappings;
 pub mod file_publication;
 pub mod lock_file;
+#[path = "record_file/record_file.rs"]
 pub mod record_file;
 pub mod temporary_directory;
 

@@ -31,6 +31,7 @@ pub struct CastEntry {
     pub kind: CastEntryKind,
     pub first: bool, // The innermost entry: its operand is the value the whole cast accounts for.
     pub after_carrier: bool, // The run follows `as T`, which may only add.
+    pub slice_element: bool, // Bracketed `[=A -B +C]` targeting the immediate element of a borrowed slice.
 }
 
 impl CastForm {

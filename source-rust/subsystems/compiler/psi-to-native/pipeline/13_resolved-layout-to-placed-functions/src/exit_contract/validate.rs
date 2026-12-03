@@ -222,7 +222,7 @@ pub(super) fn check_ordinary_exit_roster(
                     .ok_or(MissingInstruction(instruction.id))?;
                 let relaxed_comparison = matches!(
                     contract.layout_custody,
-                    WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8V1
+                    WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8
                 ) && (instruction.comparison_branch
                     == Some(actual.alternative.key.family))
                     && actual.alternative.key.variant == 0

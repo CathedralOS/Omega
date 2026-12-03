@@ -1,4 +1,6 @@
+#[path = "fixed_view/fixed_precolored_segment_homes/fixed_precolored_segment_homes.rs"]
 pub(crate) mod fixed_precolored_segment_homes;
+#[path = "fixed_view/fixed_view_copies/fixed_view_copies.rs"]
 pub(crate) mod fixed_view_copies;
 
 pub(crate) use fixed_precolored_segment_homes::StagedOptimizedFixedPrecoloredSegmentHomes;

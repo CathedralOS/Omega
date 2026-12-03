@@ -416,6 +416,10 @@ pub enum StaticImplementation {
     /// The caller provides the contract of this open parameter. Its eventual
     /// concrete machine is bound when that caller is itself applied.
     Parameter(terminal_psi::static_reach::StaticReachParameter),
+    /// A public requirement callback contract supplying a provider method's
+    /// own callback parameter contract, checked contravariantly without
+    /// registering an extra call-site reach parameter on the provider body.
+    Requirement(MachineId),
     Native {
         source: SymbolHandle,
         candidate: usize,

@@ -22,6 +22,7 @@ archived beside it under
 pub use structural_storage_queries::access_reference_validation as access_references;
 pub mod callable_values;
 mod current_ownership;
+#[path = "descriptor_results/descriptor_results.rs"]
 pub mod descriptor_results;
 mod error;
 mod unit_validation;

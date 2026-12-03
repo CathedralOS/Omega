@@ -33,6 +33,7 @@ data OmegaConstructionState {
     parameter_count: i32;
     block_bound: i32;
     crash_bound: i32;
+    may_diverge: i32;
     name_start: i32;
 }
 
@@ -45,12 +46,14 @@ data OmegaConstructionDirectory {
     unit_root_parameters: i32;
     max_nested_parameters: i32;
     parameter_rows: [i32; 16384];
+    parameter_states: [i32; 16384];
     // The field, payload field and parameter each own a disjoint range of 16384 rows.
     arrays: [OmegaConstructionArray; 49152];
     machines: [OmegaConstructionDeclaration; 4096];
     types: [OmegaConstructionDeclaration; 4096];
     data_empty: [i32; 4096];
     services: [OmegaConstructionDeclaration; 4096];
+    service_has_parents: [i32; 4096];
     service_kinds: [i32; 4096];
     service_starts: [i32; 4096];
     consts: [OmegaConstructionDeclaration; 4096];
@@ -231,6 +234,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.services[global].unit = unit;
         self.construction.services[global].is_public = row.is_public;
         self.construction.service_kinds[global] = kind;
+        self.construction.service_has_parents[global] = row.parent_count > 0;
         self.construction.service_starts[global] = row.boundary_keyword.start;
         transition true { true -> service_item(unit, index + 1) }
     }
@@ -328,7 +332,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine reference_parameter(unit: i32, index: i32, kind: i32) {
-        transition (kind == omega_shared_byte_slice()) || (omega_array_reference_row(kind) >= 0) {
+        transition (omega_slice_element(kind) > 0) || (omega_array_reference_row(kind) >= 0) {
             true -> parameter(unit, index + 1)
             _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
         }
@@ -350,6 +354,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.states[global].parameter_count = row.parameter_count;
         self.construction.states[global].block_bound = row.block_bound;
         self.construction.states[global].crash_bound = row.crash_bound;
+        self.construction.states[global].may_diverge = row.may_diverge;
         self.construction.states[global].name_start = row.name.start;
         transition row.lexical_parent < 0 {
             true -> root_parameters(unit, index, row.parameter_count)
@@ -388,13 +393,9 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
             OmegaMachineClauseKind::Blocks -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::BlocksFalse -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::Reaches -> clauses(unit, local, row, offset + 1)
-            OmegaMachineClauseKind::EventualTermination -> mark_eventual(unit, local, row, offset)
+            OmegaMachineClauseKind::EventualTermination -> clauses(unit, local, row, offset + 1)
             _ -> mark_ineligible(unit, self.parser.machine_clauses[row.first_clause + offset].start)
         }
-    }
-    machine mark_eventual(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32) {
-        self.allow_recursion = 1;
-        transition true { true -> clauses(unit, local, row, offset + 1) }
     }
     machine retain(unit: i32, local: i32, row: OmegaMachineSyntax, global: i32) {
         self.construction.machines[global].name = self.parser.members[row.first_path_member];
@@ -566,6 +567,7 @@ machine OmegaScalarCompiler::load_construction_unit(@mutable self, source: @[u8]
     }
     machine bind_parameter(row: i32, root: i32, nested: i32, slot: i32, syntax: i32, count: i32) {
         self.construction.parameter_rows[slot] = syntax;
+        self.construction.parameter_states[slot] = self.construction.state_first + row;
         transition true { true -> parameter_row(row, root, nested, slot + 1, syntax + 1, count - 1) }
     }
 
@@ -729,6 +731,13 @@ machine OmegaScalarCompiler::state_crash_bound(@mutable self, index: i32) -> i32
     }
 }
 
+machine OmegaScalarCompiler::state_may_diverge(@mutable self, index: i32) -> i32 {
+    transition self.construction.active {
+        1 -> return self.construction.states[index].may_diverge
+        _ -> return self.parser.machine_states[index].may_diverge
+    }
+}
+
 machine OmegaScalarCompiler::state_name_start(@mutable self, index: i32) -> i32 {
     transition self.construction.active {
         1 -> return self.construction.states[index].name_start
@@ -765,7 +774,7 @@ machine OmegaScalarCompiler::prepare_nested_parameters(@mutable self, source: @[
     }
     machine assign(slot: i32, limit: i32, kind: i32) {
         self.parameter_types[slot] = kind;
-        transition self.require_cell(source, slot, kind) {
+        transition self.require_cell(source, self.construction.parameter_states[slot], slot, kind) {
             1 -> slots(slot + 1, limit)
             _ -> return 0
         }

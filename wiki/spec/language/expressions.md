@@ -190,10 +190,11 @@ tokens, and its suffix is the `%`, `|` or `!` immediately following the second
 `>`; no `>>` token is added. The suffixed forms are builtin integer operations
 only, so a `machine` declaration cannot bind one.
 
-`as` and its [cast entries](domains.md#grouping) form one postfix cast: after
-`as`, an optional carrier type and then every following `=D`, `+D` or `-D` entry
-belong to the cast. A `+` or `-` directly after a cast therefore begins an
-entry, never an addition or subtraction, and arithmetic on a cast result is
+`as` and its [cast entries](domains.md#grouping) form one postfix cast.
+In `samples as [-Km]`, the closing bracket ends the list of entries applied
+to the [slice elements](domains.md#slice-element-domain-casts). In the
+unbracketed form, the optional carrier type and every following `=D`, `+D` or
+`-D` entry belong to the cast. Arithmetic on an unbracketed cast result is
 written `(x as -Km) + y` or `(x as u32) + y`.
 
 Grouping is separate from the evaluation schedule. One declaration binds at

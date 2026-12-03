@@ -145,7 +145,7 @@ competing declarations.
 
 ### Builtin type names
 
-Named decision: `role-separated-builtin-type-names`, ratified 2026-11-13.
+Named decision: `role-separated-builtin-type-names`, ratified 2026-11-13; amended 2026-12-02.
 
 Compiler-defined type names, such as `bool`, `f32`, `f64`, `address` and the
 integer family, exist only in the type role. The integer family is open-ended:
@@ -153,15 +153,16 @@ integer family, exist only in the type role. The integer family is open-ended:
 digits form a valid width. `u0` is a family spelling and an invalid type. A
 value binding with the same spelling never hides one, and no declaration may
 redefine one. What is decided is the role of the name being introduced, not its
-letters. A declaration introducing a type or namespace name may not use a
-builtin type spelling. Value and universe-level binders may use those spellings.
+letters. A declaration introducing a type name may not use a builtin type
+spelling. Value binders, universe-level binders and file import aliases may use
+those spellings.
 
 | Introduced name | May use a builtin type spelling |
 | --- | --- |
 | A value: local, machine or state parameter, field, pattern binding, value constant, generic value binder, machine, named implementation | Yes. It does not affect type lookup. |
 | A universe level: a binder declared with `\|proof\|::Level` | Yes. It introduces a name in level expressions. |
 | A type: data declaration, trait schema, type alias, generic type binder | No. It would compete with the builtin type, and rejects where it is introduced. |
-| A namespace: file import alias | No, for the same reason. |
+| A namespace: file import alias | Yes. File prefixes use `\|alias\|::`, so they never compete with bare type names. |
 
 Each use resolves by its role, determined before any operation is chosen:
 

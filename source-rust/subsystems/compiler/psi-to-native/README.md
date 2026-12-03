@@ -6,30 +6,30 @@ The Rust compiler checks grants for raw-address borrows and mutability upgrades 
 
 ## Follow a compilation
 
-On Linux x86-64, preparing a fixed activation measures the worker's frames, reachable calls and entry adapter. Its two saved contexts, job, result and stack must fit inside the caller's byte view. A rejected preparation returns the job and the original view. [Fixed activation layout](pipeline/09_post-allocation-machine-to-framed-machine/entry-planning/src/fixed_activation.rs)
+On Linux x86-64, preparing a fixed activation measures the worker's frames, reachable calls and entry adapter. Its two saved contexts, job, result and stack must fit inside the caller's byte view. A rejected preparation returns the job and the original view. [Fixed activation layout](pipeline/09_post-allocation-machine-to-framed-machine/entry-planning/src/fixed_activation/fixed_activation.rs)
 
-Stepping enters the selected worker or continues its parked call. A park hands control back to the caller. A matching typed reply writes the answer into the suspended call, which continues on the next step. The worker's ordinary return delivers its result and restores custody of the original byte view. The native object links each step to its selected worker in the same text section. [Stack transfer](pipeline/11_bound-framed-machine-to-selected-form-encoding/src/entries/fixed_activation.rs) · [Object linkage](pipeline/14_placed-functions-to-objects/src/body_object/fixed_activations.rs)
+Stepping enters the selected worker or continues its parked call. A park hands control back to the caller. A matching typed reply writes the answer into the suspended call, which continues on the next step. The worker's ordinary return delivers its result and restores custody of the original byte view. The native object links each step to its selected worker in the same text section. [Stack transfer](pipeline/11_bound-framed-machine-to-selected-form-encoding/src/entries/fixed_activation/fixed_activation.rs) · [Object linkage](pipeline/14_placed-functions-to-objects/src/body_object/fixed_activations.rs)
 
 | Work | Owner |
 | --- | --- |
-| Admit the exact program, entry and provider demand | [Stage 00](pipeline/00_psi-to-admitted-native-inputs/src/lib.rs) receives the program and the [provider installation](representations/admitted-native-inputs/host-providers/src/lib.rs). [Stage 01](pipeline/01_admitted-native-inputs-to-target-bound-program/src/lib.rs) binds the [published entry and its calling contracts](pipeline/01_admitted-native-inputs-to-target-bound-program/src/published_application.rs) to the selected target and reachable bodies through one sealed `bind` entry. Both `--check` and execution check the assembly catalog target of every body the image needs. This includes the functions named by dynamic dispatch tables. Each populated table slot stores a relocated function address even if the entry never invokes the slot. Its [provider selection](pipeline/01_admitted-native-inputs-to-target-bound-program/src/native_execution/provider_bindings.rs) matches the reachable requirements to providers and checks competing external bindings for both programs and exports. |
-| Prepare the target inputs | [Target preparation](driver/inputs/mod.rs) checks the retained publication, private entry memory and scalar inputs. Build and the interpreter use the same [scalar input checks](../psi/execution-inputs/scalar-applications/scalar_applications.rs). |
+| Admit the exact program, entry and provider demand | [Stage 00](pipeline/00_psi-to-admitted-native-inputs/src/lib.rs) receives the program and the [provider installation](representations/admitted-native-inputs/host-providers/src/lib.rs). [Stage 01](pipeline/01_admitted-native-inputs-to-target-bound-program/src/lib.rs) binds the [published entry and its calling contracts](pipeline/01_admitted-native-inputs-to-target-bound-program/src/published_application/published_application.rs) to the selected target and reachable bodies through one sealed `bind` entry. Both `--check` and execution check the assembly catalog target of every body the image needs. This includes the functions named by dynamic dispatch tables. Each populated table slot stores a relocated function address even if the entry never invokes the slot. Its [provider selection](pipeline/01_admitted-native-inputs-to-target-bound-program/src/native_execution/provider_bindings.rs) matches the reachable requirements to providers and checks competing external bindings for both programs and exports. |
+| Prepare the target inputs | [Target preparation](driver/inputs/inputs.rs) checks the retained publication, private entry memory and scalar inputs. Build and the interpreter use the same [scalar input checks](../psi/execution-inputs/scalar-applications/scalar_applications.rs). |
 | Lower one selected body | [Stage 02](pipeline/02_target-bound-program-to-abstract-operations/src/lib.rs) lowers checked Psi to abstract operations and admits providers and entry settlements through one sealed `lower` entry. The [body driver](driver/compile_body.rs) coordinates stages 04–15 for the entry and its private callables, from target lowering through object construction. |
-| Complete the requested product | The [program driver](driver/mod.rs) returns the interpreter’s provisions at runtime admission. An image request [collects the required bodies](driver/image/mod.rs) and [stage 15](pipeline/15_objects-to-image/) publishes the finished image. [Entry signature and storage contract](representations/program-entry-contracts/program_entry.rs) · [Target arrival ABI](targets/calling-conventions/src/process_entry.rs) |
+| Complete the requested product | The [program driver](driver/driver.rs) returns the interpreter’s provisions at runtime admission. An image request [collects the required bodies](driver/image/image.rs) and [stage 15](pipeline/15_objects-to-image/) publishes the finished image. [Entry signature and storage contract](representations/program-entry-contracts/program_entry.rs) · [Target arrival ABI](targets/calling-conventions/src/process_entry.rs) |
 | Verify an emitted object | An [explicit stage validator](verification/stage_validators.rs) requests originals from the emission and gives them to [published-object verification](verification/published-objects/). Its checks compare the root and private callable objects against their retained stage inputs before the caller releases the image. |
 
 The public standalone program file is the portable `.psi` artifact. The historical `OMGNTI41` record captured a native realization proposal for a particular artifact and target. Its reader and writer are retained in [the native derivation archive](../../../../_recycling/source-rust/subsystems/compiler/psi-to-native/native-derivation-record/). [Portable Psi encoding](../psi/artifact/wire/encoding.md)
 
 When Psi runs a caller-owned worker, target preparation retains its selected body, its callees and the storage of its execution owner. Provider admission checks the authority of that body and records the sealed operations the interpreter implements. Image requests must also supply a physical implementation for those operations. [Worker selection](representations/target-bound-program/execution_preparation.rs) · [Provider admission](verification/provider-admission/src/admission.rs)
 
-The image driver plans reachable private callables and emits callback thunks. Runtime admission prepares target ABI adapters for foreign calls. [Callback thunks](driver/image/callback_thunks.rs) · [Foreign adapters](driver/runtime/foreign_adapters.rs) · [Interpreter provisions](driver/runtime/mod.rs)
+The image driver plans reachable private callables and emits callback thunks. Runtime admission prepares target ABI adapters for foreign calls. [Callback thunks](driver/image/callback_thunks/callback_thunks.rs) · [Foreign adapters](driver/runtime/foreign_adapters.rs) · [Interpreter provisions](driver/runtime/runtime.rs)
 
 ## Where code belongs
 
 | Code | Owner |
 | --- | --- |
 | Transformation of an issued program form | The numbered stage under [pipeline/](pipeline/). |
-| Coordination of several transformations | The [program driver](driver/mod.rs) coordinates input admission, body compilation and the requested image or runtime product. |
+| Coordination of several transformations | The [program driver](driver/driver.rs) coordinates input admission, body compilation and the requested image or runtime product. |
 | Program records exchanged by stages | The corresponding form under [representations/](representations/). |
 | Target descriptions, calling conventions and registers | [targets/](targets/) |
 | Independent checks of provider, installation or emitted object evidence | [verification/](verification/) |
@@ -54,7 +54,7 @@ that the return address or register fragments write to the selected result area.
 Stage 09 runs in two phases because one body's installed-handler stack bound
 depends on other bodies. First it frames each body on its own. The driver then
 measures every retained installed handler across the whole body roster. Last,
-stage 09's [installation binding](pipeline/09_post-allocation-machine-to-framed-machine/entry-planning/src/installation_binding.rs)
+stage 09's [installation binding](pipeline/09_post-allocation-machine-to-framed-machine/entry-planning/src/installation_binding/installation_binding.rs)
 checks each body's installation guards against those measurements and issues
 the `BoundFunctionBody` and bound entry recipes that stage 11 encodes. Only that
 module links the [binding issuer](representations/bound-framed-machine/issuer/issuer.rs),
@@ -114,8 +114,8 @@ phase, measured on `baa76c5b222e` (after archiving Stage 03), with the two
 | `FunctionRelativeLayout` | 1 | 12, 13 |
 
 Call inlining and vector promotion run only when a build selects them, as the
-`SelectedLowering` entries `SelectedAcyclicCallInliningV1` and
-`SelectedPackedVectorPromotionV1`. Stage 05 used to run both on every build,
+`SelectedLowering` entries `SelectedAcyclicCallInlining` and
+`SelectedPackedVectorPromotion`. Stage 05 used to run both on every build,
 which the contract forbids. Stage 06 now runs them before the pair-rule
 literal folds, without starting those folds when no pair rule is selected
 ([`structural_rewrites.rs`](pipeline/06_selected-instructions-to-selected-instructions/src/selected_rewrites/structural_rewrites.rs)).
@@ -125,7 +125,7 @@ legalization. Every hosted target compiled the test fixtures and the
 dependency-free samples with both turned off, and x86-64 lowers packed
 operations cleanly without promotion. Promotion uses 128-bit packed register
 forms, which both x86-64 and AArch64 supply, so either target can run
-`SelectedPackedVectorPromotionV1` when selected.
+`SelectedPackedVectorPromotion` when selected.
 
 ## Plan identities
 

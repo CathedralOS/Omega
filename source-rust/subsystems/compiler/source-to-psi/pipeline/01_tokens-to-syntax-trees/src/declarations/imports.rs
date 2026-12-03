@@ -60,13 +60,6 @@ pub(crate) fn parse_use_item<'tokens, 'source>(
             )
         })?
     };
-    if symbols::BuiltinTypeAtom::is_builtin_type_spelling(alias.as_str(trees)) {
-        return Err(ParseError::with_kind(
-            diagnostics::ParseRefusalKind::InvalidImport,
-            format!("file alias `{}` names a builtin type", alias.as_str(trees)),
-            alias.source_span(),
-        ));
-    }
     Ok((
         UseItem {
             qualifiers: Vec::new(),

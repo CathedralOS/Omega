@@ -767,7 +767,7 @@ impl IdentityFixture {
     ) -> X86BranchRelaxationIdentity {
         artifact_identity(
             self.roots,
-            X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8V1,
+            X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8,
             self.budget,
             self.usage,
             self.output_revision,

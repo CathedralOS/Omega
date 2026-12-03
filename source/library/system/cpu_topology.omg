@@ -1,12 +1,15 @@
 use {omega}/language/core/wait_wake.omg as core_wait;
+use {omega}/language/core/filesystem_authority.omg as filesystem;
 
-// Portable runtime host CPU and cache topology query.
+// Portable runtime host CPU and cache topology query. Linux reads sysfs
+// files to produce the complete result, including for the individual accessors.
 //
 // Each hosted target selects its own provider in `system/build.omg`:
 //   - Windows (`windows_x86_64`, `windows_arm64`): `kernel32.dll`
 //     (`GetLogicalProcessorInformation`, with `GetSystemInfo` fallback).
 //   - Linux (`linux_x86_64`, `linux_arm64`): `libc.so.6`
-//     (`sysconf` for `_SC_NPROCESSORS_ONLN`, `_SC_LEVEL1_DCACHE_LINESIZE`,
+//     (sysfs online CPU sibling lists for physical cores, and `sysconf` for
+//     `_SC_NPROCESSORS_ONLN`, `_SC_LEVEL1_DCACHE_LINESIZE`,
 //     `_SC_LEVEL1_DCACHE_SIZE`, `_SC_LEVEL2_CACHE_SIZE`).
 //   - macOS (`macos_arm64`, `macos_x86_64`): `/usr/lib/libSystem.B.dylib`
 //     (`_sysctlbyname` for `hw.physicalcpu`, `hw.logicalcpu`, `hw.cachelinesize`,
@@ -15,7 +18,9 @@ use {omega}/language/core/wait_wake.omg as core_wait;
 // All fields are guaranteed positive after normalization with safe fallback
 // defaults when an OS query is unavailable on a target:
 //   - logical_cores    >= 1
-//   - physical_cores   >= 1
+//   - physical_cores   >= 1; Linux returns logical_cores when it cannot read
+//     a complete topology. Equal counts may mean one online thread per core
+//     or unavailable topology.
 //   - cache_line_bytes >= 64  (default 64)
 //   - l1d_cache_bytes  >= 1   (default 32768 = 32 KiB)
 //   - l2_cache_bytes   >= 1   (default 524288 = 512 KiB)
@@ -30,12 +35,12 @@ public data CpuTopology {
 
 public boundary trait CpuTopologyHost {
     machine query() -> CpuTopology
-    reaches |core_wait|::WaitWake
+    reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
     crashes? Trap crashes? Abort;
 }
 
 public machine query() -> CpuTopology
-reaches |core_wait|::WaitWake
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
 crashes? Trap crashes? Abort {
     let raw: CpuTopology = CpuTopologyHost::query();
     let logical: u64 = fallback_nonzero(raw.logical_cores, 1u64);
@@ -60,35 +65,35 @@ crashes? Trap crashes? Abort {
 }
 
 public machine physical_core_count() -> u64
-reaches |core_wait|::WaitWake
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
 crashes? Trap crashes? Abort {
     let topo: CpuTopology = query();
     topo.physical_cores
 }
 
 public machine logical_core_count() -> u64
-reaches |core_wait|::WaitWake
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
 crashes? Trap crashes? Abort {
     let topo: CpuTopology = query();
     topo.logical_cores
 }
 
 public machine cache_line_bytes() -> u64
-reaches |core_wait|::WaitWake
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
 crashes? Trap crashes? Abort {
     let topo: CpuTopology = query();
     topo.cache_line_bytes
 }
 
 public machine l1d_cache_bytes() -> u64
-reaches |core_wait|::WaitWake
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
 crashes? Trap crashes? Abort {
     let topo: CpuTopology = query();
     topo.l1d_cache_bytes
 }
 
 public machine l2_cache_bytes() -> u64
-reaches |core_wait|::WaitWake
+reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
 crashes? Trap crashes? Abort {
     let topo: CpuTopology = query();
     topo.l2_cache_bytes

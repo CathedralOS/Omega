@@ -10,6 +10,6 @@ machine generate(
     dungeon_generator: @mutable DungeonGenerator,
     seed: u64 in |numeric_policy|::Wrapping,
     out_level: @mutable |rooms|::Level
-) {
+) terminates? {
     |maze_builder|::build(@mutable dungeon_generator.maze, seed, out_level);
 }
