@@ -701,3 +701,72 @@ fn differential_randomized_protocol_soundness_against_explicit_state_model_check
         "checker must also accept safe protocols: {safe_accepted}"
     );
 }
+
+#[test]
+fn a_join_requires_agreement_on_each_record_field() {
+    let target = BlockId::new(1).unwrap();
+    let entry = terminal_psi::Block::plain(
+        target,
+        vec![],
+        Terminator::ReturnUnit {
+            edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+            cleanup_actions: vec![],
+        },
+    );
+    let blocks = [entry];
+    let block_indices = [(target, 0usize)].into_iter().collect();
+    let place = PlaceId::new(7).unwrap();
+    let field = |n| StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(n));
+    for alternatives in [[2, 3], [3, 2]] {
+        let mut places = [Facts::default()];
+        let mut reachable = [false];
+        let mut held = [vec![]];
+        let mut stores = [None];
+        let mut masks = [None];
+        let mut queue = vec![];
+        let mut queued = [false];
+        for (visit, other) in [alternatives[0], alternatives[1], alternatives[1]]
+            .into_iter()
+            .enumerate()
+        {
+            let incoming = [(
+                place,
+                LockBinding::Record {
+                    fields: vec![(vec![field(1)], lock(1)), (vec![field(2)], lock(other))],
+                    guard: None,
+                },
+            )]
+            .into_iter()
+            .collect();
+            propagate_edge(
+                &blocks,
+                target,
+                &[],
+                &incoming,
+                &[],
+                &[],
+                MaskState::MayUnmasked,
+                &block_indices,
+                &mut reachable,
+                &mut held,
+                &mut stores,
+                &mut masks,
+                &mut places,
+                &mut queue,
+                &mut queued,
+            );
+            assert_eq!(queued[0], visit < 2);
+            queue.clear();
+            queued[0] = false;
+        }
+        assert_eq!(
+            resolve_resource(&places[0], place, &[field(1)]),
+            Some(lock(1))
+        );
+        assert_eq!(
+            resolve_resource(&places[0], place, &[field(2)]),
+            None,
+            "a field that selects different locks has no single established identity"
+        );
+    }
+}

@@ -581,11 +581,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     OperationKind::AtomicAccess {
                         place,
                         path,
-                        event: AtomicAccessEvent::Store { value, .. },
+                        event,
                         resident_obligation: None,
-                    } => {
+                    } if !matches!(event, AtomicAccessEvent::Load { .. }) => {
                         if let Some(target) = resolve_resource(&places, *place, path) {
-                            if let Some(&scalar) = scalars.get(value) {
+                            if let AtomicAccessEvent::Store { value, .. } = event
+                                && let Some(&scalar) = scalars.get(value)
+                            {
                                 apply_atomic_store(&target, scalar, &mut held, &mut def_stores);
                                 events.push(ProtocolEvent::WriteSignal {
                                     subject: target,
@@ -593,20 +595,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     guaranteed: !may_have_crashed,
                                 });
                             } else {
-                                // Non-literal store: could write any value (including a signal's
-                                // wait value), so mark the target as potentially resettable.
                                 events.push(ProtocolEvent::MayResetSignal { subject: target });
                             }
-                        }
-                    }
-                    OperationKind::AtomicAccess {
-                        place,
-                        path,
-                        event,
-                        resident_obligation: None,
-                    } if !matches!(event, AtomicAccessEvent::Load { .. }) => {
-                        if let Some(target) = resolve_resource(&places, *place, path) {
-                            events.push(ProtocolEvent::MayResetSignal { subject: target });
+                        } else {
+                            unresolved_binding.get_or_insert(PrivateWaitFailure {
+                                machine: machine.id,
+                                operation: op.id,
+                                cause: ProgressFailure::Unproved,
+                            });
                         }
                     }
                     _ => {}
@@ -664,7 +660,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             (&cleaned_held, &cleaned_stores)
                         };
                         propagate_edge(
-                            machine,
+                            &machine.blocks,
                             edge.target,
                             edge.structural_arguments,
                             &places,

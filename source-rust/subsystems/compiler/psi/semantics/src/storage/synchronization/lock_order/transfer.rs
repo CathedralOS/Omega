@@ -326,9 +326,50 @@ pub(super) fn intersect_stores(
     }
 }
 
+/// Only identities established on every incoming edge can identify a particular
+/// lock at the join. A record can keep those identities field by field.
+fn join_places(
+    existing: &mut Facts<PlaceId, LockBinding>,
+    incoming: &Facts<PlaceId, LockBinding>,
+) -> bool {
+    let mut changed = false;
+    existing.retain(|place, binding| {
+        let Some(other) = incoming.get(place) else {
+            changed = true;
+            return false;
+        };
+        if binding == other {
+            return true;
+        }
+        match (binding, other) {
+            (
+                LockBinding::Record { fields, guard },
+                LockBinding::Record {
+                    fields: incoming_fields,
+                    guard: incoming_guard,
+                },
+            ) => {
+                let before = fields.len();
+                fields.retain(|field| incoming_fields.contains(field));
+                changed |= fields.len() != before;
+                if guard.is_some() && guard != incoming_guard {
+                    *guard = None;
+                    changed = true;
+                }
+                true
+            }
+            _ => {
+                changed = true;
+                false
+            }
+        }
+    });
+    changed
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn propagate_edge(
-    machine: &TerminalMachine,
+    blocks: &[terminal_psi::Block],
     target: BlockId,
     structural_arguments: &[StructuralArgument],
     caller_places: &Facts<PlaceId, LockBinding>,
@@ -347,31 +388,25 @@ pub(super) fn propagate_edge(
     let Some(&succ_idx) = block_indices.get(&target) else {
         return;
     };
-    let mut changed = false;
-    if !reachable[succ_idx] {
-        reachable[succ_idx] = true;
-        changed = true;
-        // Propagate ambient places + block structural parameters on first visit.
-        let mut succ_places = caller_places.clone();
-        if let Some(succ_block) = machine.blocks.get(succ_idx) {
-            for (formal, actual) in succ_block
-                .structural_parameters
-                .iter()
-                .zip(structural_arguments)
-            {
-                if actual.path.is_empty()
-                    && let Some(binding) = caller_places.get(&actual.place).cloned()
-                {
-                    succ_places.insert(formal.place, binding);
-                } else if let Some(res) =
-                    resolve_reference_or_resource(caller_places, actual.place, &actual.path)
-                {
-                    succ_places.insert(formal.place, LockBinding::Resource(res));
-                }
-            }
+    let mut incoming = std::borrow::Cow::Borrowed(caller_places);
+    for (position, formal) in blocks[succ_idx].structural_parameters.iter().enumerate() {
+        let binding = structural_arguments
+            .get(position)
+            .and_then(|arg| capture_argument_binding(caller_places, arg));
+        let places = incoming.to_mut();
+        if let Some(binding) = binding {
+            places.insert(formal.place, binding);
+        } else {
+            places.remove(&formal.place);
         }
-        block_places[succ_idx] = succ_places;
     }
+    let mut changed = if reachable[succ_idx] {
+        join_places(&mut block_places[succ_idx], &incoming)
+    } else {
+        reachable[succ_idx] = true;
+        block_places[succ_idx] = incoming.into_owned();
+        true
+    };
     if union_held(&mut block_held[succ_idx], edge_held) {
         changed = true;
     }
