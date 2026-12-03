@@ -795,6 +795,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             129 -> domain_carrier_token()
             130 -> domain_name_token()
             131 -> domain_tail_token()
+            132 -> domain_policy_name()
             146 -> terminal_target_close()
             147 -> lifetime_list_element()
             148 -> lifetime_name_token(1)
@@ -1337,6 +1338,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             129 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDomainCarrier, source.len, source.len)
             130 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDomainName, source.len, source.len)
             131 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDomainEnd, source.len, source.len)
+            132 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDomainPolicy, source.len, source.len)
             146 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTransitionTargetClose, source.len, source.len)
             147 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedReferenceLifetime, source.len, source.len)
             148 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedReferenceLifetime, source.len, source.len)
@@ -1581,6 +1583,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine type_end_at_view_end() {
         transition self.type_consumer {
             OmegaTypeConsumer::ImplementationTrait -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
+            OmegaTypeConsumer::DomainPolicy -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDomainEnd, source.len, source.len)
             OmegaTypeConsumer::AliasTarget -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAliasEnd, source.len, source.len)
             OmegaTypeConsumer::ArrayElement -> syntax_failure(OmegaParseDiagnosticCode::ExpectedArraySeparatorOrEnd, source.len, source.len)
             OmegaTypeConsumer::Argument -> syntax_failure(OmegaParseDiagnosticCode::ExpectedStaticArgumentEnd, source.len, source.len)
@@ -4539,6 +4542,14 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine requirement_machine_clause_tail() {
         transition self.requirement_owner {
             OmegaRequirementOwner::Machine -> requirement_machine_clause_identifier()
+            OmegaRequirementOwner::Domain -> domain_requirement_tail()
+            _ -> non_callable_clause()
+        }
+    }
+
+    machine domain_requirement_tail() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "access") {
+            1 -> finish_requirement_expression()
             _ -> non_callable_clause()
         }
     }
@@ -10878,6 +10889,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.domains[self.domain_count].is_public = is_public;
         self.domains[self.domain_count].start = self.item_start;
         self.domains[self.domain_count].keyword_start = self.scan.token_start;
+        self.domains[self.domain_count].access_policy = -1;
         self.domains[self.domain_count].first_requirement = self.requirement_count;
         self.type_consumer = OmegaTypeConsumer::DomainCarrier;
         transition true { true -> begin_type_for(129) }
@@ -10950,9 +10962,51 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine domain_clause() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "requires") {
             1 -> begin_domain_requirement()
+            _ -> domain_policy_clause()
+        }
+    }
+    machine domain_policy_clause() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "access") {
+            1 -> begin_domain_policy()
             _ -> non_callable_clause()
         }
     }
+    machine begin_domain_policy() {
+        self.cursor = self.scan.next_cursor;
+        self.type_consumer = OmegaTypeConsumer::DomainPolicy;
+        transition true { true -> initialize_type(132) }
+    }
+    machine domain_policy_name() {
+        transition self.reference_token(source) {
+            OmegaTokenKind::Identifier -> retain_type_name()
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDomainPolicy, self.scan.token_start, self.scan.token_end)
+        }
+    }
+    machine domain_policy_tail() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> type_base_end_punctuation()
+            _ -> missing_domain_end()
+        }
+    }
+    machine domain_policy_end() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Semicolon -> retain_type_for_consumer(self.type_end, self.scan.next_cursor)
+            _ -> missing_domain_end()
+        }
+    }
+    machine retain_domain_policy() {
+        transition self.type_references[self.type_root].kind {
+            OmegaTypeReferenceKind::Named -> select_domain_policy()
+            OmegaTypeReferenceKind::Applied -> select_domain_policy()
+            OmegaTypeReferenceKind::AppliedValue -> select_domain_policy()
+            _ -> incomplete_root()
+        }
+    }
+    machine select_domain_policy() {
+        self.domains[self.domain_count].access_policy = self.type_root;
+        transition true { true -> retain_domain() }
+    }
+
     machine begin_domain_requirement() {
         self.predicate_direction = OmegaPredicateDirection::Entry;
         self.requirement_owner = OmegaRequirementOwner::Domain;
@@ -12438,6 +12492,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine type_end_token() {
         transition self.type_consumer {
             OmegaTypeConsumer::DomainCarrier -> domain_separator_token()
+            OmegaTypeConsumer::DomainPolicy -> domain_policy_tail()
             _ -> ordinary_type_end_token()
         }
     }
@@ -12853,6 +12908,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine type_consumer_punctuation() {
         transition self.type_consumer {
             OmegaTypeConsumer::ImplementationTrait -> implementation_trait_end()
+            OmegaTypeConsumer::DomainPolicy -> domain_policy_end()
             OmegaTypeConsumer::DirectDataField -> direct_data_field_end()
             OmegaTypeConsumer::CasePayloadField -> case_payload_field_end()
             OmegaTypeConsumer::MachineParameter -> machine_parameter_end()
@@ -13518,6 +13574,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine retain_type_consumer_row(member_end: i32, next_cursor: i32) {
         transition self.type_consumer {
             OmegaTypeConsumer::ImplementationTrait -> retain_implementation_trait()
+            OmegaTypeConsumer::DomainPolicy -> retain_domain_policy()
             OmegaTypeConsumer::DirectDataField -> retain_direct_data_field_bounded(
                 member_end,
                 next_cursor
