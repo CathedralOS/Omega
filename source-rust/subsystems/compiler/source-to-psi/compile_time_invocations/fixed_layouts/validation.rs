@@ -175,23 +175,21 @@ pub(super) fn record_plan(
             _ => return Err("layout field does not have a public fixed placement".into()),
         }
         spans.extend(
-            occupied_bits(&storage, source.byte_size, little_endian)?
+            storage
+                .occupied_bits(source.byte_size, little_endian)?
                 .into_iter()
-                .map(|(start, end)| (start, end, key, *group)),
+                .map(|(start, end)| layout_plans::overlay::FieldBits {
+                    start,
+                    end,
+                    field: key,
+                    group: *group,
+                }),
         );
     }
-    spans.sort_unstable();
-    // A long field can overlap several shorter fields. Check each intersecting
-    // pair, including fragments of the same field inside an overlay.
-    for (index, &(_, end, key, group)) in spans.iter().enumerate() {
-        for &(_, _, other, other_group) in spans[index + 1..].iter().take_while(|span| span.0 < end)
-        {
-            if key == other || group.is_none() || group != other_group {
-                return Err(format!(
-                    "layout placements of field keys {key} and {other} overlap"
-                ));
-            }
-        }
+    if let Some((first, second)) = layout_plans::overlay::conflicting_fields(&mut spans) {
+        return Err(format!(
+            "layout placements of field keys {first} and {second} overlap"
+        ));
     }
     report.offsets = (offsets.len() == schema.len()).then_some(offsets);
     let members: Vec<_> = schema
@@ -207,32 +205,4 @@ pub(super) fn record_plan(
             members,
         })
     }
-}
-
-/// Public fields and private slots may occupy disjoint bits of the same byte.
-pub(super) fn occupied_bits(
-    storage: &AuthoredFieldStorage,
-    byte_size: u64,
-    little_endian: bool,
-) -> Result<Vec<(u128, u128)>, &'static str> {
-    if let AuthoredFieldStorage::Fragmented(recipe) = storage {
-        let mut occupied = Vec::new();
-        for fragment in recipe.fragments() {
-            occupied.extend(
-                fragment
-                    .destination_intervals(little_endian)
-                    .ok_or("fragment extends past its transfer container")?,
-            );
-        }
-        return Ok(occupied);
-    }
-    let start = u128::from(
-        storage
-            .byte_offset()
-            .ok_or("contiguous field has no byte offset")?,
-    ) * 8;
-    Ok((byte_size != 0)
-        .then_some((start, start + u128::from(byte_size) * 8))
-        .into_iter()
-        .collect())
 }

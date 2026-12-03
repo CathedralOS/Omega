@@ -2209,6 +2209,11 @@ placements identified by represented field id. Each field argument retains the
 represented and semantic field ids, key, optional stable number, size,
 alignment, kind and layout source.
 
+ABI 6 appends a counted list of pairs to a record realization. Each pair
+contains the represented field ID followed by its overlay group as a `u64`.
+A group applies only within this realization. Membership permits intersection
+with another member's placed bits and supplies no value or access evidence.
+
 ABI 4 describes records. ABI 5 appends the tag byte offset and width as
 `u64`s and the counted cases. Each case row gives its represented and semantic
 case ids, key, optional stable number, declaration ordinal, physical tag value,

@@ -723,6 +723,7 @@ mod tests {
         let realizations = inputs
             .iter()
             .map(|input| TargetLayoutRealization {
+                overlay_members: Vec::new(),
                 tagged: None,
                 target: input.target.clone(),
                 pointer_size: input.pointer_size,

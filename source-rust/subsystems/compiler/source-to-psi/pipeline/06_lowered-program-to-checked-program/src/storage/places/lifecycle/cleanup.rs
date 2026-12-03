@@ -126,7 +126,8 @@ impl<'a> Storage<'a> {
             .iter()
             .filter(|write| write.edge == edge && write.action_ordinal < ordinal)
             .all(|write| {
-                !overlap(
+                !crate::places::overlap(
+                    &self.field_overlaps,
                     &place,
                     &Backing::direct(Lineage {
                         root: write.backing.root,
@@ -169,9 +170,9 @@ impl<'a> Storage<'a> {
                 root: write.backing.root,
                 segments: write.backing.path.clone(),
             });
-            if !overlap(watched, &written)
+            if !crate::places::overlap(&self.field_overlaps, watched, &written)
                 || (write.content == Content::Vacated
-                    && written.only_carrier_above_referent(watched))
+                    && written.only_carrier_above_referent(self, watched))
             {
                 continue;
             }
@@ -218,9 +219,9 @@ impl<'a> Storage<'a> {
                 root: write.backing.root,
                 segments: write.backing.path.clone(),
             });
-            if !overlap(watched, &written)
+            if !crate::places::overlap(&self.field_overlaps, watched, &written)
                 || (write.content == Content::Vacated
-                    && written.only_carrier_above_referent(watched))
+                    && written.only_carrier_above_referent(self, watched))
             {
                 continue;
             }

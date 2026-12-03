@@ -778,6 +778,7 @@ impl TerminalExecution<'_> {
         value: &TerminalStructuralValue,
         leaves: &[ZeroedStructuralLeaf],
     ) -> Result<(), TerminalInterpretError> {
+        let mut overlay_groups = Vec::new();
         for leaf in leaves {
             let storage_path = || {
                 let mut path = value.path.clone();
@@ -797,6 +798,24 @@ impl TerminalExecution<'_> {
                         path: storage_path(),
                     };
                     let cell = StructuralScalarRuntimeField::member(parent, *field);
+                    if let Some(layouts) = self
+                        .program
+                        .target_layouts
+                        .as_ref()
+                        .map(|layout| &layout.overlay_fields)
+                        .filter(|fields| !fields.is_empty())
+                    {
+                        let parent_type = crate::engine::custody::resolve_structural_path_type(
+                            &self.structural_types(),
+                            value.structural_type,
+                            leaf.path(),
+                        )?;
+                        if let Some(group) = layouts.group(parent_type, *field)
+                            && group.first().is_some_and(|first| first.field == *field)
+                        {
+                            overlay_groups.push((parent_type, cell.clone()));
+                        }
+                    }
                     self.structural_scalar_fields.insert(
                         cell,
                         TerminalScalarValue::zero(*scalar_type).ok_or(malformed())?,
@@ -929,6 +948,16 @@ impl TerminalExecution<'_> {
                     )?;
                 }
             }
+        }
+        for (parent_type, cell) in overlay_groups {
+            let group = self
+                .program
+                .target_layouts
+                .as_ref()
+                .and_then(|layout| layout.overlay_fields.group(parent_type, cell.field))
+                .ok_or(malformed())?;
+            self.structural_scalar_fields
+                .bind_overlay_group(&cell, group)?;
         }
         Ok(())
     }

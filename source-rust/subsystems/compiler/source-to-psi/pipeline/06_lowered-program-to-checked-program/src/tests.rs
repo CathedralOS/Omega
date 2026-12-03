@@ -2502,8 +2502,8 @@ fn sibling_fields_are_disjoint_and_ancestors_overlap() {
     let tables = elaboration.tables.machines.get(id(1)).unwrap();
     let overlap = |left, right| {
         let of = |place| crate::places::lineage(id(1), &tables.places, place).unwrap();
-        let forward = crate::places::overlap(&of(left), &of(right));
-        let backward = crate::places::overlap(&of(right), &of(left));
+        let forward = crate::places::overlap(&Default::default(), &of(left), &of(right));
+        let backward = crate::places::overlap(&Default::default(), &of(right), &of(left));
         assert_eq!(forward, backward, "overlap is symmetric");
         forward
     };
@@ -2543,7 +2543,7 @@ fn sibling_fields_are_disjoint_and_ancestors_overlap() {
     let first_index = child(Segment::FixedIndex(0));
     let second_index = child(Segment::FixedIndex(1));
     let of = |place| crate::places::lineage(id(1), &places, place).unwrap();
-    let may = |left, right| crate::places::overlap(&of(left), &of(right));
+    let may = |left, right| crate::places::overlap(&Default::default(), &of(left), &of(right));
     assert!(may(first_case, second_case));
     assert!(may(first_case, field));
     assert!(may(field, first_case));
@@ -3637,7 +3637,11 @@ fn a_bound_payload_is_what_its_leaf_was_constructed_with_and_nothing_from_a_sibl
         }
         crate::places::lineage(id(1), &tables.places, place).unwrap()
     };
-    assert!(!crate::places::overlap(&leaf(2, 4), &leaf(2, 5)));
+    assert!(!crate::places::overlap(
+        &Default::default(),
+        &leaf(2, 4),
+        &leaf(2, 5)
+    ));
 }
 
 #[test]
@@ -3659,8 +3663,11 @@ fn payloads_of_two_cases_under_one_sum_overlap() {
     let r = child(pair, Segment::Field(id(5)));
     let of = |place| crate::places::lineage(id(1), &places, place).unwrap();
     let may = |left, right| {
-        let forward = crate::places::overlap(&of(left), &of(right));
-        assert_eq!(forward, crate::places::overlap(&of(right), &of(left)));
+        let forward = crate::places::overlap(&Default::default(), &of(left), &of(right));
+        assert_eq!(
+            forward,
+            crate::places::overlap(&Default::default(), &of(right), &of(left))
+        );
         forward
     };
     assert!(may(at, l));

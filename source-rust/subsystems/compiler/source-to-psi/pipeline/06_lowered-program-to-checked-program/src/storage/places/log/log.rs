@@ -254,6 +254,58 @@ impl<'a> Storage<'a> {
         Ok(log)
     }
 
+    fn check_overlay_constructor(
+        &self,
+        operation: &Operation,
+        fields: &[terminal_psi::RecordFieldInitializer],
+        tables: &MachineTables,
+        concerns: Construct,
+    ) -> Checked<()> {
+        let result = operation
+            .result
+            .structural()
+            .ok_or_else(|| self.foreign(concerns, "record constructor has no result"))?;
+        let Some(application) = self
+            .module
+            .layouts
+            .target_layout_applications
+            .iter()
+            .find(|application| application.record == result.structural_type)
+        else {
+            return Ok(());
+        };
+        let record = self.declaration(application.record, concerns)?;
+        for realization in &application.realizations {
+            let mut groups = terminal_psi::layouts::overlay::OverlayFields::default();
+            groups
+                .add(record, realization)
+                .map_err(|reason| self.unsupported(concerns, reason))?;
+            groups
+                .check_values(|field| {
+                    let RecordFieldValue::Scalar { value, .. } =
+                        &fields.iter().find(|entry| entry.field == field)?.value
+                    else {
+                        return None;
+                    };
+                    let terminal_check_tables::values::ValueOrigin::Operation(producer) =
+                        tables.values.get(*value)?.origin
+                    else {
+                        return None;
+                    };
+                    let (_, bits) = terminal_semantics::scalar_operation_literal(
+                        self.lowered.operation(producer)?,
+                        *value,
+                    )?;
+                    Some(match bits {
+                        semantic_vocabulary::IntegerValue::Signed(value) => value as u128,
+                        semantic_vocabulary::IntegerValue::Unsigned(value) => value,
+                    })
+                })
+                .map_err(|reason| self.unsupported(concerns, reason))?;
+        }
+        Ok(())
+    }
+
     /// The stores an operation makes, with each whole store before its fields.
     fn stored_by(
         &self,
@@ -448,6 +500,9 @@ impl<'a> Storage<'a> {
                 }
             }
             OperationKind::EstablishRecord { fields } => {
+                if !self.field_overlaps.is_empty() {
+                    self.check_overlay_constructor(operation, fields, tables, concerns)?;
+                }
                 let root = fresh()?;
                 for field in fields {
                     rows.push((

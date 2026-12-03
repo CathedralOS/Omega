@@ -164,7 +164,9 @@ pub(crate) fn validate(
                 &realization.tagged,
                 realization.schema_argument.abi_version,
             ) {
-                (Some(represented), Some(semantic), Some(tagged), 5) => {
+                (Some(represented), Some(semantic), Some(tagged), 5)
+                    if realization.overlay_members.is_empty() =>
+                {
                     if !strictly_increasing(realization.fields.iter().map(|field| field.field))
                         || represented.len() != semantic.len()
                         || represented.len() != tagged.cases.len()
@@ -226,7 +228,30 @@ pub(crate) fn validate(
                         .map_err(CodecError::MalformedStructuralFoundation)?;
                     continue;
                 }
-                (None, None, None, 4) => {}
+                (None, None, None, 4) if realization.overlay_members.is_empty() => {}
+                (None, None, None, 6) => {
+                    terminal_psi::layouts::overlay::OverlayFields::default()
+                        .add(record, realization)
+                        .map_err(CodecError::MalformedStructuralFoundation)?;
+                    if realization.overlay_members.is_empty()
+                        || !strictly_increasing(
+                            realization
+                                .overlay_members
+                                .iter()
+                                .map(|member| member.field),
+                        )
+                        || realization.overlay_members.iter().any(|member| {
+                            realization
+                                .fields
+                                .binary_search_by_key(&member.field, |field| field.field)
+                                .is_err()
+                        })
+                    {
+                        return malformed(
+                            "overlay membership must name distinct live fields in field order",
+                        );
+                    }
+                }
                 _ => return malformed("layout schema ABI differs from its structural shape"),
             }
             let mut resolved = record.clone();
@@ -249,6 +274,7 @@ pub(crate) fn validate(
                 &resolved,
                 attachments,
                 realization.little_endian,
+                Some(realization),
             )?;
         }
     }

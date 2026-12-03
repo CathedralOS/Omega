@@ -110,7 +110,7 @@ public machine main() crashes? Trap {{
     declared_exit::assert_declared_exit(project.path(), "build.omg");
 }
 
-fn check_tagged_reading(source: &str) -> (Output, String) {
+fn check_reading(source: &str) -> (Output, String) {
     let project = project::stage(
         "tagged-reading",
         &[("main.omg", source), ("build.omg", TAGGED_BUILD)],
@@ -118,8 +118,8 @@ fn check_tagged_reading(source: &str) -> (Output, String) {
     check(project.path(), "build.omg")
 }
 
-fn assert_tagged_reading_refused(source: &str, expected: &str) {
-    let (output, report) = check_tagged_reading(source);
+fn assert_reading_refused(source: &str, expected: &str) {
+    let (output, report) = check_reading(source);
     assert!(
         !output.status.success() && report.contains(expected),
         "{report}"
@@ -333,7 +333,7 @@ fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
     for (before, after, expected) in inputs {
         let twin = TAGGED_READING.replacen(before, after, 1);
         assert_ne!(twin, TAGGED_READING);
-        assert_tagged_reading_refused(&twin, expected);
+        assert_reading_refused(&twin, expected);
     }
 
     let write_during_byte_loan = TAGGED_READING
@@ -342,7 +342,7 @@ fn tagged_layouts_refuse_invalid_placements_and_unproved_payload_access() {
             "let error_bytes:",
             "temperature = Reading::DeviceError { code: 255u8 };\n    let error_bytes:",
         );
-    assert_tagged_reading_refused(&write_during_byte_loan, "conflicting loans");
+    assert_reading_refused(&write_during_byte_loan, "conflicting loans");
 }
 
 #[test]
@@ -369,7 +369,7 @@ public machine main() crashes? Trap {{
             machine bad() crashes Trap {{ crash Trap; }}
         }}"
     );
-    let (checked, report) = check_tagged_reading(&program);
+    let (checked, report) = check_reading(&program);
     assert!(checked.status.success(), "{report}");
     // DeviceError writes detail to byte two. Temperature has no field there.
     let with_view = program.replace(
@@ -377,7 +377,7 @@ public machine main() crashes? Trap {{
         "let bytes: @[u8; 3] = @value as @[u8; 3];
             transition bytes[2] == 0u8 && size_of",
     );
-    assert_tagged_reading_refused(
+    assert_reading_refused(
         &with_view,
         "shared storage view contains bytes not initialized in every case",
     );
@@ -387,7 +387,7 @@ public machine main() crashes? Trap {{
 fn tagged_storage_requires_the_constructor_of_its_exact_semantic_application() {
     let wrong_declaration = TAGGED_READING.replace("public data Reading", "data OtherReading [copy] { #9 case DeviceError(#1 code: u8); #3 case Temperature(#1 degrees: i8); }\npublic data Reading")
         .replace("= Reading::Temperature {", "= OtherReading::Temperature {");
-    assert_tagged_reading_refused(
+    assert_reading_refused(
         &wrong_declaration,
         "incompatible data types because their declarations differ",
     );
@@ -400,14 +400,14 @@ fn tagged_storage_requires_the_constructor_of_its_exact_semantic_application() {
         .replace("FixedLayout<Reading>", "FixedLayout<Reading<1u64>>")
         .replace("LayoutStorage<Reading,", "LayoutStorage<Reading<1u64>,")
         .replace("= Reading::", "= Reading::<1u64>::");
-    let (output, report) = check_tagged_reading(&applied);
+    let (output, report) = check_reading(&applied);
     assert!(output.status.success(), "{report}");
     let wrong_argument = applied.replace(
         "= Reading::<1u64>::Temperature",
         "= Reading::<2u64>::Temperature",
     );
     assert_ne!(wrong_argument, applied);
-    assert_tagged_reading_refused(&wrong_argument, "Revision = 1");
+    assert_reading_refused(&wrong_argument, "Revision = 1");
 }
 
 #[test]
@@ -949,4 +949,115 @@ fn untagged_integer_views_observe_each_others_writes() {
         ],
     );
     declared_exit::assert_declared_exit(program.path(), "build.omg");
+    let target = target::TargetProfile::host().target_name();
+    let file = program.path().join("reading.psi");
+    let emitted = project::omega(
+        program.path(),
+        &[
+            "--emit-psi",
+            file.to_str().unwrap(),
+            "--target",
+            target,
+            "build.omg",
+        ],
+    );
+    assert!(emitted.status.success(), "{emitted:?}");
+    let run = project::omega(program.path(), &["run", "--target", target, "reading.psi"]);
+    let (ok, stderr) = project::status(&run);
+    assert!(
+        ok && stderr.lines().any(|line| line == "Psi exit 0"),
+        "{run:?}"
+    );
+
+    let bytes = std::fs::read(file).unwrap();
+    let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let mut module = artifact.semantic_module().clone();
+    let layout = module
+        .layouts
+        .target_layout_applications
+        .iter_mut()
+        .flat_map(|application| &mut application.realizations)
+        .find(|layout| layout.target == target && !layout.overlay_members.is_empty())
+        .unwrap();
+    let [first, second] = layout.overlay_members.as_mut_slice() else {
+        panic!("two overlay members")
+    };
+    assert_eq!(first.group, second.group);
+    second.group = first.group.wrapping_add(1);
+    let encoded = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+    let error = terminal_codec::ClosedTerminalModule::from_semantic_bytes(encoded.semantic_bytes())
+        .unwrap_err();
+    assert!(error.to_string().contains("overlap"), "{error}");
+}
+
+#[test]
+fn exclusive_overlay_borrows_depend_on_the_occupied_bits() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let (policy, _) = source.split_once("public machine main()").unwrap();
+    let siblings = format!(
+        r#"{policy}
+machine set_both(code: @mutable u8, temperature: @mutable i8) {{
+    $code = 8u8;
+    $temperature = 3i8;
+}}
+public machine main() crashes? Trap {{
+    let mutable reading: |layout|::LayoutStorage<Reading, ReadingLayout>;
+    set_both(@mutable reading.code, @mutable reading.temperature);
+    transition reading.code == 8u8 && reading.temperature == 3i8 {{
+        true -> done(), false -> bad(),
+    }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+    );
+    assert_reading_refused(&siblings, "conflicting loans");
+
+    let separate = siblings
+        .replace(
+            "schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 }",
+            "schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 1 }",
+        )
+        .replace("size_fixed: 1", "size_fixed: 2");
+    let project = project::stage(
+        "disjoint-overlay-borrows",
+        &[
+            ("main.omg", &separate),
+            ("build.omg", TAGGED_BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(project.path(), "build.omg");
+}
+
+#[test]
+fn overlay_construction_requires_values_that_share_one_representation() {
+    let source = include_str!("../../fixtures/layouts/run/untagged_reading/main.omg");
+    let (policy, _) = source.split_once("public machine main()").unwrap();
+    let compatible = format!(
+        r#"{policy}
+public machine main() crashes? Trap {{
+    let reading: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading {{ code: 3u8, temperature: 3i8 }};
+    transition reading.code == 3u8 && reading.temperature == 3i8 {{
+        true -> done(), false -> bad(),
+    }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+    );
+    let incompatible = compatible.replace("temperature: 3i8", "temperature: 4i8");
+    assert_reading_refused(
+        &incompatible,
+        "overlay field values disagree on shared bits",
+    );
+    let project = project::stage(
+        "compatible-overlay-construction",
+        &[
+            ("main.omg", &compatible),
+            ("build.omg", TAGGED_BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(project.path(), "build.omg");
 }

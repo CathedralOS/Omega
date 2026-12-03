@@ -1118,7 +1118,12 @@ impl PlanLaidGeometry {
         &'static str,
     > {
         Ok(layout_plans::NativeLayoutPlanReport {
-            layout: self.validated_layout.record()?.clone(),
+            layout: match &self.validated_layout {
+                FixedStoragePlan::Record(record) | FixedStoragePlan::Overlay { record, .. } => {
+                    record.clone()
+                }
+                FixedStoragePlan::Tagged(_) => return Err("a tagged sum requires its case layout"),
+            },
             private_callback_demands: self
                 .private_callback_demands
                 .iter()

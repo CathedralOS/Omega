@@ -163,6 +163,7 @@ impl<'a> super::super::Storage<'a> {
                         self, references, block_idx, edge_pos, edge, ordinal, action_idx,
                     )?;
                     if competing_borrows(
+                        self,
                         loan.access,
                         &loan.lineage,
                         ReferenceAccess::Mutable,
@@ -181,7 +182,7 @@ impl<'a> super::super::Storage<'a> {
                     }
                     if let Some(accesses) = &effects.accesses {
                         for (raw, backing, access) in accesses {
-                            if competing_borrows(loan.access, &loan.lineage, *access, backing)
+                            if competing_borrows(self, loan.access, &loan.lineage, *access, backing)
                                 .is_some()
                                 && ((access.is_exclusive() && !loan.access.is_exclusive())
                                     || !self.authorized_cleanup_reference(
@@ -231,7 +232,7 @@ impl<'a> super::super::Storage<'a> {
             Touch::Read | Touch::AtomicChange => ReferenceAccess::Shared,
             Touch::Change | Touch::CallUpgrade | Touch::NativeWrite => ReferenceAccess::Mutable,
         };
-        if competing_borrows(loan.access, &loan.lineage, access, backing).is_none()
+        if competing_borrows(self, loan.access, &loan.lineage, access, backing).is_none()
             || self.proved_distinct_elements(&loan.lineage, backing, at, prove_distinct)?
         {
             return Ok(None);
@@ -684,7 +685,7 @@ impl<'a> super::super::Storage<'a> {
                     all_governed = false;
                     break;
                 }
-                if !candidate.can_govern_same_use(loan) {
+                if !candidate.can_govern_same_use(self, loan) {
                     continue;
                 }
                 if exclusive_descendant && !candidate.access.is_exclusive() {
@@ -810,7 +811,7 @@ impl<'a> super::super::Storage<'a> {
                             (Some((block, a)), Some((other_block, b))) if block == other_block && a != b);
                         if !separate_inputs
                             && let Some(conflict) =
-                                competing_borrows(access, &backing, *other_access, other)
+                                competing_borrows(self, access, &backing, *other_access, other)
                         {
                             return Err(self.successor_conflict(concerns, conflict));
                         }
@@ -821,8 +822,13 @@ impl<'a> super::super::Storage<'a> {
                             .lifetime
                             .as_ref()
                             .is_some_and(|life| life.live.contains(&at))
-                            && let Some(conflict) =
-                                competing_borrows(loan.access, &loan.lineage, access, &backing)
+                            && let Some(conflict) = competing_borrows(
+                                self,
+                                loan.access,
+                                &loan.lineage,
+                                access,
+                                &backing,
+                            )
                         {
                             let index = pre_loans.get_or_insert_with(|| {
                                 PostRetentionLoanIndex::build(formed, active_loans.by_obligation())
@@ -857,8 +863,14 @@ impl<'a> super::super::Storage<'a> {
                         self.cleanup_backing(references, &cleaned, edge, ordinal, concerns)?,
                     );
                     if captured.iter().any(|(access, capture, _)| {
-                        competing_borrows(*access, capture, ReferenceAccess::Mutable, &backing)
-                            .is_some()
+                        competing_borrows(
+                            self,
+                            *access,
+                            capture,
+                            ReferenceAccess::Mutable,
+                            &backing,
+                        )
+                        .is_some()
                     }) {
                         return Err(crate::refusal(
                             RefusalReason::Conflict,
@@ -873,7 +885,8 @@ impl<'a> super::super::Storage<'a> {
                             self.cleanup_reference_accesses(references, edge, ordinal, cleanup)?
                         {
                             if captured.iter().any(|(access, capture, _)| {
-                                competing_borrows(*access, capture, effect, &backing).is_some()
+                                competing_borrows(self, *access, capture, effect, &backing)
+                                    .is_some()
                             }) {
                                 return Err(crate::refusal(
                                     RefusalReason::Conflict,
