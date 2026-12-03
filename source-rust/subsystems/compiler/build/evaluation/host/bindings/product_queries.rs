@@ -28,6 +28,7 @@ pub struct BuildProductQuery {
     pub path: Vec<u8>,
     pub slot: Option<Vec<u8>>,
     pub selecting_machine: Option<source_text::SourceSpan>,
+    pub static_environment: Option<Arc<source_compiler::representations::declaration_selection::product_operands::ProductStaticEnvironment>>,
     pub selection: Option<
         Arc<source_compiler::representations::declaration_selection::ProductDeclarationRequest>,
     >,
@@ -69,6 +70,7 @@ impl QueryArguments<'_> {
             && request.slot.as_deref() == self.slot
             && request.selecting_machine == call.selecting_machine
             && request.selection == call.request
+            && request.static_environment == call.static_environment
     }
 }
 
@@ -236,6 +238,7 @@ impl TerminalBuildBindingHost {
                 slot: request.slot.map(copy).transpose()?,
                 selecting_machine: call.selecting_machine,
                 selection: call.request.clone(),
+                static_environment: call.static_environment.clone(),
             }),
             answer: None,
             _request_storage: storage,

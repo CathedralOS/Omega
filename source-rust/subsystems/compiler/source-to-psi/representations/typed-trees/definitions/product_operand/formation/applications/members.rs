@@ -57,6 +57,7 @@ pub fn selected_member_path(graph: &ProductStaticOperandGraph) -> Result<String,
 pub fn prepare_member_owner(
     program: &mut TypedTrees,
     graph: &ProductStaticOperandGraph,
+    environment: Option<&super::ProductStaticEnvironment>,
     author: SymbolHandle,
     occurrence: source_text::SourceSpan,
 ) -> Result<TypeReferenceHandle, String> {
@@ -89,7 +90,7 @@ pub fn prepare_member_owner(
             program,
             graph,
             source: Some(&source),
-            environment: None,
+            environment,
             helper: author,
             selecting_operand: occurrence,
             nodes: 0,

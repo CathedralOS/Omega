@@ -323,14 +323,20 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
     let registration: DependencyRegistration = Build::dependency(plan, dependency);
     let ready: |reflect|::CaseInfo = |reflect|::case_of(api::Outcome::<u64>::Ready);
     let payload: |reflect|::FieldInfo = |reflect|::field(api::Outcome::<u64>::Ready::value);
+    let same: |reflect|::CaseInfo = ready_case::<u64>();
+    let different: |reflect|::CaseInfo = ready_case::<u8>();
     let nested: |reflect|::CaseInfo = |reflect|::case_of(api::Outcome::<api::PublicArgument>::Ready);
     transition ready.stable_number == 7 && payload.stable_number == 5
         && ready.owner_identity == nested.owner_identity && ready.owner_application != nested.owner_application
-        && ready.owner_application == payload.owner_application && ready.member_identity == payload.case_identity {
+        && ready.owner_application == payload.owner_application && ready.member_identity == payload.case_identity
+        && same.owner_application == ready.owner_application && different.owner_application != same.owner_application {
         true -> done(), false -> bad()
     }
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
+}
+machine ready_case<Payload>() -> |reflect|::CaseInfo {
+    |reflect|::case_of(api::Outcome::<Payload>::Ready)
 }"#;
     let dependency = build(r#"builder.product = BuildProduct::Package { name: "library" };"#);
     for (argument, refusal) in [

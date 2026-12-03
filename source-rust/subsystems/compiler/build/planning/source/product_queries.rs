@@ -172,6 +172,7 @@ fn describe(
             .describe_field(
                 author,
                 graph,
+                query.static_environment.as_deref(),
                 occurrence,
                 selecting.ok_or("field query lost its author")?,
                 &query.path,
@@ -181,6 +182,7 @@ fn describe(
             .describe_case(
                 author,
                 graph,
+                query.static_environment.as_deref(),
                 occurrence,
                 selecting.ok_or("case query lost its author")?,
                 &query.path,
