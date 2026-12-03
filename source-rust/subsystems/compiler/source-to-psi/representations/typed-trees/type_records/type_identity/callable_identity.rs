@@ -530,16 +530,26 @@ impl TypedTrees {
                 .cloned(),
         );
         let requirement_lifetime_owner = self.lifetime_declaration_owner(requirement.symbol);
+        let declared = super::declaration_lifetime_parameters(self, requirement_lifetime_owner)
+            .map_or(requirement.lifetime_parameters.len(), <[_]>::len);
+        let formals = self.executable_lifetime_parameters(requirement.symbol);
+        let mut regions = Vec::new();
+        for formal in formals.iter().skip(declared) {
+            regions.push((
+                *formal,
+                super::LifetimeParameterIdentity {
+                    declaration: requirement_lifetime_owner,
+                    ordinal: formal.ordinal,
+                },
+            ));
+        }
         scope.with_identity_scopes(self, |application_scopes| {
             self.signature_definition_types(
                 super::callable_type_binders(owner.symbol, (&type_parameters).into()),
                 (requirement.symbol, requirement.symbol),
                 &[
                     (owner.symbol, owner.lifetime_parameters.len()),
-                    (
-                        requirement_lifetime_owner,
-                        requirement.lifetime_parameters.len(),
-                    ),
+                    (requirement_lifetime_owner, formals.len()),
                 ],
                 self.state_signature_parameters(requirement),
                 requirement.return_type,
@@ -548,6 +558,7 @@ impl TypedTrees {
                     substitution_scope_starts: &scope.substitution_scope_starts,
                     application_scopes,
                     application_argument_owner: scope.argument_owner,
+                    resolved_lifetimes: &regions,
                     exact_toolchain_sources: exact_sources,
                     missing_exact_nominal_owner: missing_owner,
                     ..Default::default()
@@ -685,10 +696,19 @@ impl TypedTrees {
                 .enumerate()
                 .map(|(ordinal, parameter)| (parameter.symbol, format!("$value{ordinal}"))),
         );
-        let lifetimes = super::signature_lifetime_binders(lifetime_owners.iter().copied());
+        let lifetimes = super::signature_lifetime_binders(self, lifetime_owners.iter().copied());
         let invalid = Cell::new(false);
-        let declared = lifetime_owners.last()?.1;
-        let outer = lifetimes.len() - declared;
+        let (last_owner, last_count) = *lifetime_owners.last()?;
+        let last_original = self.lifetime_declaration_owner(last_owner);
+        let declared = super::declaration_lifetime_parameters(self, last_original)
+            .map_or(last_count, <[_]>::len)
+            .min(last_count);
+        let outer = lifetimes.len() - last_count;
+        let only = if declared == 1 {
+            outer
+        } else {
+            lifetimes.len()
+        };
         let elision = SignatureElision::inputs(lifetimes.len());
         let context = TypeIdentityContext {
             binders: &binders,
@@ -713,8 +733,9 @@ impl TypedTrees {
             .map(|parameter| declared_type(parameter.type_reference))
             .collect::<Option<Vec<_>>>()?;
         // Only the callable's own lifetimes participate in output
-        // elision; enclosing lifetimes remain distinct captured regions.
-        elision.enter_result(declared, outer);
+        // elision; enclosing lifetimes and specialized type-argument regions
+        // remain distinct from output elision.
+        elision.enter_result(declared, only);
         // An omitted result is the signature's Unit result, represented
         // by the zero handle. A nonzero stale handle remains unavailable.
         let result = if result.is_valid() {

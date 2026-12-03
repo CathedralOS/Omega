@@ -239,29 +239,52 @@ pub(super) fn boundary_callable(boundary: BoundaryCallable) -> PackagePolicyCall
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check_requirement_result_lifetimes(
-    module: &terminal_psi::TerminalModule,
+    accepted: &source_compiler::publication::AcceptedTerminalSource,
+    signature: &source_compiler::representations::source_state::signature::StateSignature,
     boundary: &BoundaryMachineDeclaration,
     groups: &[terminal_psi::DeclaredResultLifetime],
     count: usize,
     parameters: &[String],
     result: Option<&str>,
+    private_owner: Option<semantic_vocabulary::PackageKeyIdentity>,
 ) -> Result<(), Vec<Diagnostic>> {
     if groups.is_empty() {
         return Ok(());
     }
     let result =
         result.ok_or_else(|| unavailable("a declared result for the boundary lifetime groups"))?;
-    let declared = terminal_semantics::references::boundary_result_lifetimes_from_signature(
+    let module = accepted.module();
+    match terminal_semantics::references::boundary_result_lifetimes_from_signature(
         module, boundary, count, parameters, result,
-    )
-    .map_err(unavailable)?;
-    if declared != groups {
-        return Err(unavailable(
-            "boundary result lifetime groups matching the declared signature",
-        ));
+    ) {
+        Ok(declared) => {
+            if declared != groups {
+                return Err(unavailable(
+                    "boundary result lifetime groups matching the declared signature",
+                ));
+            }
+            Ok(())
+        }
+        Err(
+            reason @ ("original public type has an unserved embedded declaration"
+            | "original public type has an unserved declared lifetime frontier"),
+        ) => {
+            if super::reference_outputs::result_lifetimes_retained(
+                accepted,
+                signature,
+                boundary,
+                groups,
+                private_owner,
+            ) {
+                Ok(())
+            } else {
+                Err(unavailable(reason))
+            }
+        }
+        Err(reason) => Err(unavailable(reason)),
     }
-    Ok(())
 }
 
 /// Project the complete schema once the caller has joined its declaration and

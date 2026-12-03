@@ -552,6 +552,7 @@ fn all_local_arguments_retained<'a>(
                     | TypeParameterKind::Const { .. }
                     | TypeParameterKind::Value { .. }
                     | TypeParameterKind::Machine { .. }
+                    | TypeParameterKind::Implementation
             )
         })
 }

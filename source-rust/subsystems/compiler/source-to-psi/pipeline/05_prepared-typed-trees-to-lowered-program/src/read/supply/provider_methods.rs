@@ -198,6 +198,7 @@ impl<'program> Program<'program> {
                         self.match_method_callback(
                             context,
                             public.symbol,
+                            private.symbol,
                             required,
                             implementation,
                         )?;
@@ -278,10 +279,15 @@ impl<'program> Program<'program> {
 
     /// A provider's body can use only the callback contract available to
     /// everyone calling the public requirement, including its effect ceiling.
+    /// Callback parameters are contravariant: when the provider asks for a
+    /// different contract or envelope with the same calling shape, emit a
+    /// static conformance question so Stage 06 proves that the public callback
+    /// contract refines the provider's callback contract.
     fn match_method_callback(
         &mut self,
         context: MachineId,
-        parameter: SymbolHandle,
+        public_parameter: SymbolHandle,
+        private_parameter: SymbolHandle,
         required: &'program crate::source_state::data::MachineParameterContract,
         implementation: &'program crate::source_state::data::MachineParameterContract,
     ) -> Checked<()> {
@@ -365,12 +371,14 @@ impl<'program> Program<'program> {
                     )
                 })
         };
-        let public_values = if has_value_parameters(required) {
+        let public_has_values = has_value_parameters(required);
+        let private_has_values = has_value_parameters(implementation);
+        let public_values = if public_has_values {
             crate::read::machine::RequirementValues::Rigid
         } else {
             crate::read::machine::RequirementValues::Bound(&[])
         };
-        let private_values = if has_value_parameters(implementation) {
+        let private_values = if private_has_values {
             crate::read::machine::RequirementValues::Rigid
         } else {
             crate::read::machine::RequirementValues::Bound(&[])
@@ -387,21 +395,71 @@ impl<'program> Program<'program> {
             .typed
             .trait_machine_signature(implementation.symbol)
             .is_some_and(|(owner, _)| owner.is_boundary);
-        if public_signature != private_signature
+        let public_envelope = self.static_envelope(context, required, required_is_boundary)?;
+        let private_envelope =
+            self.static_envelope(context, implementation, implementation_is_boundary)?;
+        if !self.same_signature(
+            context,
+            &private_signature,
+            &public_signature,
+            required.symbol,
+        )? || public_signature.erased != private_signature.erased
+            || public_has_values != private_has_values
             || required.service_reach_is_installation_bound
                 != implementation.service_reach_is_installation_bound
-            || self.static_envelope(context, required, required_is_boundary)?
-                != self.static_envelope(context, implementation, implementation_is_boundary)?
         {
             return Err(crate::read::unavailable(
                 context,
                 "the method requires a different callback contract from its public requirement",
             ));
         }
-        if has_value_parameters(required) {
-            self.rigid_binder_requirement(parameter, required)?;
+        let public_requirement = if public_has_values {
+            self.rigid_binder_requirement(public_parameter, required)?
         } else {
-            self.binder_requirement(parameter, required, &[])?;
+            self.binder_requirement(public_parameter, required, &[])?
+        };
+        let same_behavior = public_signature.operational == private_signature.operational
+            && public_signature.membership_requires == private_signature.membership_requires
+            && public_signature.membership_ensures == private_signature.membership_ensures
+            && public_signature.content_ensures == private_signature.content_ensures
+            && public_signature.requires == private_signature.requires
+            && public_signature.ensures == private_signature.ensures
+            && public_signature.crashes == private_signature.crashes
+            && public_signature.reaches == private_signature.reaches
+            && public_signature.invokes == private_signature.invokes
+            && public_signature.termination == private_signature.termination
+            && public_signature.ranking == private_signature.ranking
+            && public_envelope == private_envelope;
+        if !same_behavior {
+            let application = format!(
+                "method-callback:{}:{}:{}:{}",
+                context.get(),
+                public_parameter.arena_index(),
+                private_parameter.arena_index(),
+                public_requirement.get(),
+            );
+            let source_impl = crate::callables::static_contracts::SourceImplementation::Requirement(
+                public_requirement,
+            );
+            if !self.static_contracts.conformances.iter().any(|existing| {
+                existing.declaration == private_parameter
+                    && existing.requirement == implementation.symbol
+                    && existing.application == application
+                    && existing.implementation == source_impl
+            }) {
+                self.static_contracts.conformances.push(
+                    crate::callables::static_contracts::SourceConformance {
+                        declaration: private_parameter,
+                        requirement: implementation.symbol,
+                        application,
+                        implementation: source_impl,
+                        captured_scalars: Vec::new(),
+                        signature: private_signature,
+                        envelope: private_envelope,
+                        provider: None,
+                    },
+                );
+            }
         }
         Ok(())
     }
