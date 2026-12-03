@@ -445,6 +445,7 @@ data OmegaDataMemberKind {
 }
 
 data OmegaTypeConsumer {
+    case ExpressionOperand;
     case ImplementationTrait;
     case AliasTarget;
     case Argument;
@@ -861,6 +862,7 @@ data OmegaExpressionKind {
     case Borrow;
     case Projection;
     case ArrayLiteral;
+    case TypeExpression;
     // An Assembly statement selects this row. Its mnemonic span and ordered
     // operands survive parsing. The selected contract determines access.
     case AssemblyInstruction;
@@ -1047,6 +1049,7 @@ data OmegaStructLiteralSyntax {
 // payload2/payload3 for the complete operator span; payload4/payload5 are zero.
 // ArrayLiteral payload0/payload1 select ordered call_arguments; payload2 and
 // payload3 contain the complete bracket span.
+// TypeExpression payload0 is the type-reference root and payload1 is its opening byte.
 // Projection payload0 names the completed base; payload1/payload2 are the
 // member name span and payload3 bounds the postfix chain depth at 128.
 // AssemblyInstruction payload0/payload1 bound its mnemonic. payload2/payload3
@@ -1321,6 +1324,16 @@ data OmegaSuspendedExpressionSlot {
     prefix_end: i32;
 }
 
+// Each written @ has its own access and optional lifetime. Keep outer layers
+// while the type reader reads the innermost referent.
+data OmegaReferencePrefix {
+    access: OmegaReferenceAccess;
+    is_exclusive: i32;
+    has_lifetime: i32;
+    lifetime_start: i32;
+    lifetime_end: i32;
+}
+
 // Parsing an argument temporarily gives the ordinary type parser a new consumer.
 // On return, the enclosing array, domain and reference wrap the entire application.
 data OmegaNestedTypeFrame {
@@ -1339,11 +1352,8 @@ data OmegaNestedTypeFrame {
     array_depth: i32;
     base_kind: OmegaTypeBaseKind;
     has_reference: i32;
-    reference_access: OmegaReferenceAccess;
-    reference_is_exclusive: i32;
-    reference_has_lifetime: i32;
-    reference_lifetime_start: i32;
-    reference_lifetime_end: i32;
+    reference_prefix: OmegaReferencePrefix;
+    outer_reference_count: i32;
 }
 
 data OmegaParser {
@@ -1522,6 +1532,7 @@ data OmegaParser {
     data_is_opaque: i32;
     data_multiplicity: OmegaDataMultiplicity;
     data_asserts_multiplicity: i32;
+    type_operand_start: i32;
     type_subject_start: i32;
     type_subject_name_start: i32;
     type_subject_name_end: i32;
@@ -1590,11 +1601,10 @@ data OmegaParser {
     machine_parameter_binding_access: OmegaReferenceAccess;
     type_base_kind: OmegaTypeBaseKind;
     type_has_reference: i32;
-    type_reference_access: OmegaReferenceAccess;
-    type_reference_is_exclusive: i32;
-    type_reference_has_lifetime: i32;
-    type_reference_lifetime_start: i32;
-    type_reference_lifetime_end: i32;
+    type_reference_prefix: OmegaReferencePrefix;
+    outer_reference_count: i32;
+    reference_stack_size: i32;
+    reference_stack: [OmegaReferencePrefix; 128];
     statement_start: i32;
     statement_first_path_member: i32;
     statement_path_member_count: i32;
