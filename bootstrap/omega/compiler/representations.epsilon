@@ -839,6 +839,16 @@ data OmegaExpressionConsumer {
     case TransitionResult;
 }
 
+// Each unfinished match owns its subject and arms until its closing brace.
+data OmegaMatchExpressionFrame {
+    consumer: OmegaExpressionConsumer;
+    enclosing_has_subject: i32;
+    start: i32;
+    subject: i32;
+    true_arm: i32;
+    reading_false_arm: i32;
+}
+
 // Every postfix index suspends its surrounding expression while its selector
 // uses the ordinary operand grammar. These metadata frames preserve enclosing
 // bracket/range builders; the shared expression frames preserve operators,
@@ -1485,11 +1495,8 @@ data OmegaParser {
     expression_pending_operator_start: i32;
     expression_pending_operator_end: i32;
     membership_domain_active: i32;
-    in_match_expr: i32;
-    match_saved_consumer: OmegaExpressionConsumer;
-    match_start: i32;
-    match_subject: i32;
-    match_true_expr: i32;
+    match_frames: [OmegaMatchExpressionFrame; 128];
+    match_depth: i32;
     // Streaming multi-unit parse mode resets syntax arenas after each
     // completed top-level declaration and accumulates totals here.
     streaming: i32;

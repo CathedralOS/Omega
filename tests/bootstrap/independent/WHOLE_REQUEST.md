@@ -83,7 +83,7 @@ returned Invalid and an extra byte after a valid packet returned a framing error
 | Complete v1 input | Source units | First compiler result |
 | --- | ---: | --- |
 | Construction application | 256 | Incomplete at buffer byte 5,345, the opening brace of the statement arm in `alpha_compiler.omg:188` |
-| Hosted compiler CLI | 325 | Invalid at buffer byte 20,121, the semicolon after a nested transition in `cli.omg:491` |
+| Hosted compiler CLI | 325 | Invalid at buffer byte 20,121, the semicolon after nested match expressions in `cli.omg:491` |
 
 Both runs produced a refusal coordinate and zero tape bytes.
 
