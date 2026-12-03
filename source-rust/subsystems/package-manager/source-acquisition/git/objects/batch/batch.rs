@@ -9,6 +9,18 @@
 // When `git_batch_plan` returns `None`, every entry is a directory tree and no
 // child process is launched.
 
+mod availability;
+mod request;
+mod response;
+
+pub(in crate::git) use availability::{
+    ExactGitObjectAvailability, ExactGitObjectKind, probe_exact_git_object,
+};
+pub(crate) use request::PendingGitBatchRequest;
+#[cfg(test)]
+use request::TemporaryFileGuard;
+pub(crate) use response::{assign_git_batch_output, git_batch_output_limit};
+
 use std::fs::File;
 #[cfg(test)]
 use std::fs::OpenOptions;
@@ -30,11 +42,6 @@ use crate::limits::LocalSourceLimits;
 use crate::limits::STAGING_SEQUENCE;
 use crate::tree::filesystem::IoResultAt;
 use bounded_process::BoundedProcessInput;
-
-#[cfg(test)]
-use super::TemporaryFileGuard;
-use super::git_batch_request_bytes;
-use super::{PendingGitBatchRequest, assign_git_batch_output, git_batch_output_limit};
 
 pub(in crate::git::objects) fn read_git_blobs_batch(
     executor: &GitExecutor,
@@ -152,4 +159,13 @@ fn execute_git_blob_batch(
     }
     assign_git_batch_output(entries, output.stdout)?;
     executor.verify_budget()
+}
+
+fn git_batch_request_bytes(entries: &[GitTreeEntry]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for entry in entries.iter().filter(|entry| entry.kind.carries_blob()) {
+        bytes.extend_from_slice(entry.oid.as_bytes());
+        bytes.push(b'\n');
+    }
+    bytes
 }

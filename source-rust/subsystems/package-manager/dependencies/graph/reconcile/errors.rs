@@ -1,86 +1,22 @@
-/*
-    We perform bounded traversal and reconciliation of the complete package
-    source closure. Source custody defines what was selected, resolution
-    traverses every declared request, and the resolved closure exposes the
-    validated result.
-
-    Dependency-row ordinals keep repeated otherwise-identical authored requests
-    distinguishable along root-to-dependency explanation paths. Applications may
-    be selected only as the closure root; non-package dependency roles,
-    conflicting custodies for a single `PackageKey`, alias collisions, and
-    exceeded package/request/depth ceilings all fail closed.
-*/
-
-/*
-    Source-closure reconciliation belongs to the package graph layer
-    (`resolution/graph/reconcile/mod.rs`).
-*/
-
-mod dependency_paths;
-#[path = "resolution/resolution.rs"]
-mod resolution;
-mod resolved_closure;
-
-pub(crate) use super::root_request::PackageRootSourceRequest;
-pub(crate) use dependency_paths::DependencyRequestPaths;
-
-pub(crate) use resolved_closure::{ExactTargetPackageSourceClosure, ResolvedPackageSourceClosure};
-
-use super::PackageClosureValidationError;
-use crate::declarations::BuildDeclarationKind;
+use super::DependencyRequestPath;
 #[cfg(test)]
 use crate::declarations::dependencies::read::DependencySourceRequest;
 use crate::declarations::dependencies::read::{DependencyAliasError, DependencyPurpose};
-use crate::declarations::{AliasName, PackageKey};
+use crate::declarations::{BuildDeclarationKind, PackageKey};
+use crate::resolution::graph::PackageClosureValidationError;
 use crate::resolution::source::PackageSourceCustody;
-pub(crate) use resolution::{PendingSourceResolution, SourceClosureStep, begin_source_closure};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DependencyRequestPathStep {
-    requester: PackageKey,
-    purpose: DependencyPurpose,
-    dependency_index: usize,
-    alias: AliasName,
-    target: PackageKey,
-}
-
-impl DependencyRequestPathStep {
-    pub fn alias(&self) -> &AliasName {
-        &self.alias
-    }
-
-    pub fn target(&self) -> &PackageKey {
-        &self.target
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DependencyRequestPath {
-    root: PackageKey,
-    steps: Vec<DependencyRequestPathStep>,
-}
-
-impl DependencyRequestPath {
-    pub fn root(&self) -> &PackageKey {
-        &self.root
-    }
-
-    pub fn steps(&self) -> &[DependencyRequestPathStep] {
-        &self.steps
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageSourceClosureConflictCandidate {
-    custody: PackageSourceCustody,
-    requesting_paths: Vec<DependencyRequestPath>,
+    pub(super) custody: PackageSourceCustody,
+    pub(super) requesting_paths: Vec<DependencyRequestPath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageSourceClosureConflict {
-    key: PackageKey,
-    candidates: Vec<PackageSourceClosureConflictCandidate>,
+    pub(super) key: PackageKey,
+    pub(super) candidates: Vec<PackageSourceClosureConflictCandidate>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

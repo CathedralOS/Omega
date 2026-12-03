@@ -16,6 +16,7 @@ updates, and `subject` projects the validated closure into a canonical review su
 
 mod accepted;
 mod git_pins;
+#[path = "reconcile/reconcile.rs"]
 pub(crate) mod reconcile;
 mod root_request;
 pub(crate) mod subject;

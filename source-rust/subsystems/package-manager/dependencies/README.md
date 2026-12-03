@@ -1,6 +1,6 @@
 # Package resolution
 
-[Project preparation](prepare_project/prepare_project.rs) opens the project. [Source resolution](graph/reconcile/resolution/resolution.rs) follows its dependency requests.
+[Project preparation](prepare_project/prepare_project.rs) opens the project. [Source resolution](graph/reconcile/reconcile.rs) follows its dependency requests.
 [Source selection](../../../../wiki/spec/packages/sources.md) owns the
 public contract; acquisition keeps immutable trees and approves no package.
 

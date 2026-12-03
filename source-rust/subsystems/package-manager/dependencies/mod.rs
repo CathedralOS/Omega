@@ -13,6 +13,7 @@
 */
 
 mod compiler_input;
+#[path = "graph/graph.rs"]
 pub mod graph;
 pub mod source;
 

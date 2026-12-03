@@ -8,19 +8,25 @@
 // role, edge, and cycle. Empty dependency rosters are drained iteratively so a
 // wide frontier never turns into a chain of recursive resumes.
 
-use super::super::{
-    ResolvedDependency, ResolvedPackageClosure, ResolvedPackageNode, ResolvedSourceIdentity,
+mod dependency_paths;
+mod errors;
+mod resolved_closure;
+pub(crate) use dependency_paths::{
+    DependencyRequestPath, DependencyRequestPathStep, DependencyRequestPaths,
 };
-use super::resolved_closure::ResolvedPackageSourceClosure;
+pub(crate) use errors::{
+    PackageSourceClosureConflict, PackageSourceClosureConflictCandidate,
+    PackageSourceClosureLimitKind, PackageSourceClosureLimits, PackageSourceClosureResolutionError,
+};
+pub(crate) use resolved_closure::{ExactTargetPackageSourceClosure, ResolvedPackageSourceClosure};
+
+pub(crate) use super::root_request::PackageRootSourceRequest;
 use super::{
-    DependencyRequestPath, DependencyRequestPathStep, PackageSourceClosureConflict,
-    PackageSourceClosureConflictCandidate, PackageSourceClosureLimitKind,
-    PackageSourceClosureLimits, PackageSourceClosureResolutionError,
+    ResolvedDependency, ResolvedPackageClosure, ResolvedPackageNode, ResolvedSourceIdentity,
 };
 use crate::declarations::BuildDeclarationKind;
 use crate::declarations::dependencies::read::{DependencyPurpose, DependencySourceRequest};
 use crate::declarations::{AliasName, PackageKey};
-use crate::resolution::graph::PackageRootSourceRequest;
 use crate::resolution::source::PackageSourceCustody;
 
 use crate::resolution::source::PackageSourceNavigation;
