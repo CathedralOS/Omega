@@ -228,6 +228,7 @@ data OmegaScalarCompiler {
     inferred_index_bound: [i32; 16384];
     bound_total: i32;
     entry_bounds: [OmegaEntryBound; 16384];
+    order_search: OmegaEntryOrderSearch;
     value_states: [i32; 16384];
     value_befores: [i32; 16384];
     local_befores: [i32; 16384];
@@ -8697,7 +8698,8 @@ machine OmegaScalarCompiler::prove_place_bound(
     machine contract(index: i32) {
         transition index < self.bound_count[state_index] {
             true -> bound(index, self.entry_bounds[self.bound_first[state_index] + index])
-            _ -> return 0
+            _ -> return (minimum == 1) && (maximum < 0) && (omega_unsigned_width(kind) > 0) &&
+                (self.entry_order_path(state_index, -1, root, offset, field, 1) == 1)
         }
     }
     machine bound(index: i32, bound: OmegaEntryBound) {
