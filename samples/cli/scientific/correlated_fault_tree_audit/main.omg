@@ -23,16 +23,16 @@ data Main {
     event: i32;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     transition { _ -> blocks? read(main) }
-    machine read(main: @mutable Main) blocks? {
+    machine read(main: @mutable Main) terminates? blocks? {
         transition main.bytes >= 0 && main.bytes < 256 {
             true -> blocks? byte(main),
             _ -> invalid(main)
         }
     }
     machine byte(main: @mutable Main)
-    requires main.bytes >= 0 && main.bytes < 256 blocks? {
+    requires main.bytes >= 0 && main.bytes < 256 blocks?  terminates? {
         main.bytes = main.bytes + 1;
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
@@ -41,89 +41,89 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Byte { value } -> blocks? classify(main, value)
         }
     }
-    machine classify(main: @mutable Main, value: i32) blocks? {
+    machine classify(main: @mutable Main, value: i32) terminates? blocks? {
         transition value >= 48 && value <= 57 {
             true -> blocks? digit(main, value),
             _ -> blocks? separator(main, value)
         }
     }
-    machine digit(main: @mutable Main, value: i32) blocks? {
+    machine digit(main: @mutable Main, value: i32) terminates? blocks? {
         transition main.digits >= 0 && main.digits < 7 {
             true -> blocks? accumulate(main, value),
             _ -> invalid(main)
         }
     }
     machine accumulate(main: @mutable Main, value: i32)
-    requires main.digits >= 0 && main.digits < 7 blocks? {
+    requires main.digits >= 0 && main.digits < 7 blocks?  terminates? {
         main.token = main.token * 10 + (value as + |numeric_policy|::Wrapping) - 48;
         main.digits = main.digits + 1;
-        transition main.token <= 1000000 {
+        transition (main.token as - |numeric_policy|::Wrapping) <= 1000000 {
             true -> blocks? read(main),
             _ -> invalid(main)
         }
     }
-    machine separator(main: @mutable Main, value: i32) blocks? {
+    machine separator(main: @mutable Main, value: i32) terminates? blocks? {
         transition value == 32 || value == 9 || value == 10 || value == 13 {
             true -> blocks? flush(main),
             _ -> invalid(main)
         }
     }
-    machine flush(main: @mutable Main) blocks? {
+    machine flush(main: @mutable Main) terminates? blocks? {
         transition main.digits > 0 {
             true -> blocks? store(main),
             _ -> blocks? read(main)
         }
     }
-    machine store(main: @mutable Main) blocks? {
+    machine store(main: @mutable Main) terminates? blocks? {
         transition main.position >= 0 && main.position < 13 {
             true -> blocks? save(main),
             _ -> invalid(main)
         }
     }
     machine save(main: @mutable Main)
-    requires main.position >= 0 && main.position < 13 blocks? {
+    requires main.position >= 0 && main.position < 13 blocks?  terminates? {
         main.input[main.position] = main.token as - |numeric_policy|::Wrapping;
         main.position = main.position + 1;
-        main.token = 0;
+        main.token = 0 as + |numeric_policy|::Wrapping;
         main.digits = 0;
         transition { _ -> blocks? read(main) }
     }
-    machine end(main: @mutable Main) {
+    machine end(main: @mutable Main) terminates? {
         transition main.digits > 0 {
             true -> last(main),
             _ -> validate(main)
         }
     }
-    machine last(main: @mutable Main) {
+    machine last(main: @mutable Main) terminates? {
         transition main.position >= 0 && main.position < 13 {
             true -> save_last(main),
             _ -> invalid(main)
         }
     }
     machine save_last(main: @mutable Main)
-    requires main.position >= 0 && main.position < 13 {
+    requires main.position >= 0 && main.position < 13  terminates? {
         main.input[main.position] = main.token as - |numeric_policy|::Wrapping;
         main.position = main.position + 1;
         transition { _ -> validate(main) }
     }
-    machine validate(main: @mutable Main) {
+    machine validate(main: @mutable Main) terminates? {
         transition main.position == 13 && main.input[0] <= 4 {
             true -> terms(main),
             _ -> invalid(main)
         }
     }
-    machine terms(main: @mutable Main) {
+    machine terms(main: @mutable Main) terminates? {
         main.index = 0;
         transition { _ -> term_loop(main) }
     }
-    machine term_loop(main: @mutable Main) {
+    machine term_loop(main: @mutable Main) terminates? {
         transition main.index >= 0 && main.index < 4 {
             true -> term(main),
             _ -> weights(main)
         }
     }
     machine term(main: @mutable Main)
-    requires main.index >= 0 && main.index < 4 {
+    requires main.index >= 0 && main.index < 4  terminates? {
         let mask: i32 = main.input[main.index + 1];
         transition mask <= 7 && (main.index < main.input[0] || mask == 0) {
             true -> copy_term(main, mask),
@@ -131,23 +131,23 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine copy_term(main: @mutable Main, mask: i32)
-    requires main.index >= 0 && main.index < 4 {
+    requires main.index >= 0 && main.index < 4  terminates? {
         main.terms[main.index] = mask;
         main.index = main.index + 1;
         transition { _ -> term_loop(main) }
     }
-    machine weights(main: @mutable Main) {
+    machine weights(main: @mutable Main) terminates? {
         main.index = 0;
         transition { _ -> weight_loop(main) }
     }
-    machine weight_loop(main: @mutable Main) {
+    machine weight_loop(main: @mutable Main) terminates? {
         transition main.index >= 0 && main.index < 8 {
             true -> weight(main),
             _ -> normalized(main)
         }
     }
     machine weight(main: @mutable Main)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         main.total = main.total + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition |logic|::fails(@main.terms, main.input[0], main.index) {
             true -> failed_weight(main),
@@ -155,77 +155,77 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine failed_weight(main: @mutable Main)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         main.failure = main.failure + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> next_weight(main) }
     }
     machine next_weight(main: @mutable Main)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         main.index = main.index + 1;
         transition { _ -> weight_loop(main) }
     }
-    machine normalized(main: @mutable Main) {
-        transition main.total == 1000000 {
+    machine normalized(main: @mutable Main) terminates? {
+        transition (main.total as - |numeric_policy|::Wrapping) == 1000000 {
             true -> report(main),
             _ -> invalid(main)
         }
     }
-    machine report(main: @mutable Main) {
+    machine report(main: @mutable Main) terminates? {
         |console|::Console::write("failure_ppm=");
         |report|::number(main.failure as - |numeric_policy|::Wrapping);
         |console|::Console::write_line("/1000000");
         main.index = 0;
         transition { _ -> cuts(main) }
     }
-    machine cuts(main: @mutable Main) {
+    machine cuts(main: @mutable Main) terminates? {
         transition main.index >= 0 && main.index < 8 {
             true -> cut(main),
             _ -> sensitivity(main)
         }
     }
     machine cut(main: @mutable Main)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         transition |logic|::minimal_cut(@main.terms, main.input[0], main.index) {
             true -> emit_cut(main),
             _ -> next_cut(main)
         }
     }
-    machine emit_cut(main: @mutable Main) {
+    machine emit_cut(main: @mutable Main) terminates? {
         |console|::Console::write("cut_mask=");
         |report|::number(main.index);
         |console|::Console::write_line("");
         transition { _ -> next_cut(main) }
     }
     machine next_cut(main: @mutable Main)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         main.index = main.index + 1;
         transition { _ -> cuts(main) }
     }
-    machine sensitivity(main: @mutable Main) {
+    machine sensitivity(main: @mutable Main) terminates? {
         main.event = 0;
         transition { _ -> event_loop(main) }
     }
-    machine event_loop(main: @mutable Main) {
+    machine event_loop(main: @mutable Main) terminates? {
         transition main.event >= 0 && main.event < 3 {
             true -> event_start(main),
             _ -> done(main)
         }
     }
-    machine event_start(main: @mutable Main) {
-        main.repaired = 0;
-        main.forced = 0;
-        main.marginal = 0;
+    machine event_start(main: @mutable Main) terminates? {
+        main.repaired = 0 as + |numeric_policy|::Wrapping;
+        main.forced = 0 as + |numeric_policy|::Wrapping;
+        main.marginal = 0 as + |numeric_policy|::Wrapping;
         main.index = 0;
         transition { _ -> audit_loop(main) }
     }
-    machine audit_loop(main: @mutable Main) {
+    machine audit_loop(main: @mutable Main) terminates? {
         transition main.index >= 0 && main.index < 8 {
             true -> audit(main),
             _ -> emit_audit(main)
         }
     }
     machine audit(main: @mutable Main)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         let off: i32 = |logic|::force_event(main.index, main.event, false);
         let on: i32 = |logic|::force_event(main.index, main.event, true);
         transition off != main.index {
@@ -234,39 +234,39 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine marginal(main: @mutable Main, off: i32, on: i32)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         main.marginal = main.marginal + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> repair(main, off, on) }
     }
-    machine repair(main: @mutable Main, off: i32, on: i32) {
+    machine repair(main: @mutable Main, off: i32, on: i32) terminates? {
         transition |logic|::fails(@main.terms, main.input[0], off) {
             true -> add_repair(main, on),
             _ -> force(main, on)
         }
     }
     machine add_repair(main: @mutable Main, on: i32)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         main.repaired = main.repaired + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> force(main, on) }
     }
-    machine force(main: @mutable Main, on: i32) {
+    machine force(main: @mutable Main, on: i32) terminates? {
         transition |logic|::fails(@main.terms, main.input[0], on) {
             true -> add_force(main),
             _ -> next_audit(main)
         }
     }
     machine add_force(main: @mutable Main)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         main.forced = main.forced + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> next_audit(main) }
     }
     machine next_audit(main: @mutable Main)
-    requires main.index >= 0 && main.index < 8 {
+    requires main.index >= 0 && main.index < 8  terminates? {
         main.index = main.index + 1;
         transition { _ -> audit_loop(main) }
     }
     machine emit_audit(main: @mutable Main)
-    requires main.event >= 0 && main.event < 3 {
+    terminates? {
         |console|::Console::write("event="); |report|::number(main.event);
         |console|::Console::write(" marginal_ppm="); |report|::number(main.marginal as - |numeric_policy|::Wrapping);
         |console|::Console::write(" repaired_ppm="); |report|::number(main.repaired as - |numeric_policy|::Wrapping);
@@ -281,22 +281,22 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine advance_event(main: @mutable Main)
-    requires main.event >= 0 && main.event < 3 {
+    requires main.event >= 0 && main.event < 3  terminates? {
         main.event = main.event + 1;
         transition { _ -> event_loop(main) }
     }
-    machine done(main: @mutable Main) {
+    machine done(main: @mutable Main) terminates? {
         |console|::Console::write_line("AUDIT COMPLETE");
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine invalid(main: @mutable Main) {
+    machine invalid(main: @mutable Main) terminates? {
         |console|::Console::write_line("INVALID INPUT");
         |process_exit|::ProcessExit::exit_process(2);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

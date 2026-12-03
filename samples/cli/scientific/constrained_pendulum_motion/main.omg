@@ -14,7 +14,7 @@ data Main {
     initial_energy: f64;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("NEW021 constrained pendulum; signed micro-units; dt=0.01; gravity=9.81; mass=1");
     let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition input {
@@ -22,13 +22,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::ByteRead::Byte { value } -> blocks? scenario(main, value),
         |console|::ByteRead::Eof -> invalid(main)
     }
-    machine scenario(main: @mutable Main, value: i32) blocks? {
+    machine scenario(main: @mutable Main, value: i32) terminates? blocks? {
         transition value >= 48 && value <= 51 {
             true -> blocks? length_input(main, value - 48),
             false -> invalid(main)
         }
     }
-    machine length_input(main: @mutable Main, scenario: i32) blocks? {
+    machine length_input(main: @mutable Main, scenario: i32) terminates? blocks? {
         main.scenario = scenario;
         let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition input {
@@ -37,22 +37,22 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Eof -> invalid(main)
         }
     }
-    machine length(main: @mutable Main, value: i32) blocks? {
+    machine length(main: @mutable Main, value: i32) terminates? blocks? {
         transition value {
             49 -> blocks? unit_length(main),
             50 -> blocks? double_length(main),
             _ -> invalid(main)
         }
     }
-    machine unit_length(main: @mutable Main) blocks? {
+    machine unit_length(main: @mutable Main) terminates? blocks? {
         main.pendulum.length = 1.0;
         transition { _ -> blocks? newline(main) }
     }
-    machine double_length(main: @mutable Main) blocks? {
+    machine double_length(main: @mutable Main) terminates? blocks? {
         main.pendulum.length = 2.0;
         transition { _ -> blocks? newline(main) }
     }
-    machine newline(main: @mutable Main) blocks? {
+    machine newline(main: @mutable Main) terminates? blocks? {
         let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition input {
             |console|::ByteRead::Error -> invalid(main),
@@ -60,13 +60,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Eof -> invalid(main)
         }
     }
-    machine check_newline(main: @mutable Main, value: i32) blocks? {
+    machine check_newline(main: @mutable Main, value: i32) terminates? blocks? {
         transition value == 10 {
             true -> blocks? end_input(main),
             false -> invalid(main)
         }
     }
-    machine end_input(main: @mutable Main) blocks? {
+    machine end_input(main: @mutable Main) terminates? blocks? {
         let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition input {
             |console|::ByteRead::Error -> invalid(main),
@@ -74,7 +74,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Byte { value } -> invalid(main)
         }
     }
-    machine initialize(main: @mutable Main) {
+    machine initialize(main: @mutable Main) terminates? {
         main.step = 0;
         main.pendulum.vx = 0.0;
         main.pendulum.vy = 0.0;
@@ -85,34 +85,34 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> displaced(main)
         }
     }
-    machine equilibrium(main: @mutable Main) {
+    machine equilibrium(main: @mutable Main) terminates? {
         main.pendulum.x = 0.0;
         main.pendulum.y = 0.0 - main.pendulum.length;
         transition { _ -> project(main) }
     }
-    machine small_angle(main: @mutable Main) {
+    machine small_angle(main: @mutable Main) terminates? {
         main.pendulum.x = 0.01 * main.pendulum.length;
         main.pendulum.y = 0.0 - |float_operations|::F64::square_root(main.pendulum.length * main.pendulum.length - main.pendulum.x * main.pendulum.x);
         transition { _ -> project(main) }
     }
-    machine released(main: @mutable Main) {
+    machine released(main: @mutable Main) terminates? {
         main.pendulum.x = 0.6 * main.pendulum.length;
         main.pendulum.y = 0.0 - 0.8 * main.pendulum.length;
         transition { _ -> project(main) }
     }
-    machine displaced(main: @mutable Main) {
+    machine displaced(main: @mutable Main) terminates? {
         main.pendulum.x = 0.66 * main.pendulum.length;
         main.pendulum.y = 0.0 - 0.88 * main.pendulum.length;
         main.pendulum.vx = 0.3;
         main.pendulum.vy = 0.4;
         transition { _ -> project(main) }
     }
-    machine project(main: @mutable Main) {
+    machine project(main: @mutable Main) terminates? {
         |integrator|::pendulum_project(@mutable main.pendulum);
         main.initial_energy = main.pendulum.energy;
         transition { _ -> row(main) }
     }
-    machine row(main: @mutable Main) {
+    machine row(main: @mutable Main) terminates? {
         |console|::Console::write("ROW ");
         |report|::print_micro(|float_operations|::F64::from_i32(main.step));
         |console|::Console::write(" ");
@@ -138,27 +138,26 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine advance(main: @mutable Main)
-    requires main.step >= 0 && main.step < 32
-    {
+    requires main.step >= 0 && main.step < 32 terminates? {
         main.step = main.step + 1;
         |integrator|::step(@mutable main.pendulum);
         transition { _ -> row(main) }
     }
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) terminates? {
         |console|::Console::write("ENERGY_CHANGE ");
         |report|::print_micro(main.pendulum.energy - main.initial_energy);
         |console|::Console::write_line("");
         |console|::Console::write_line("COMPLETE 32 steps");
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine invalid(main: @mutable Main) {
+    machine invalid(main: @mutable Main) terminates? {
         |console|::Console::write_line("INVALID: expected scenario 0..3, length 1..2, LF, EOF");
         |process_exit|::ProcessExit::exit_process(64);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
