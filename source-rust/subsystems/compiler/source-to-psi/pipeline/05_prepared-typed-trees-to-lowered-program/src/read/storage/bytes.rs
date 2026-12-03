@@ -305,10 +305,46 @@ impl Program<'_> {
         }
     }
 
-    /// `view[index]`: one byte of a borrowed byte view. The index is a
-    /// `u64` (byte_views.md, `ByteSequenceRead`: "`u64` index and length"),
-    /// and whether it lies inside the view is the checker's judgment, not
-    /// this reading's.
+    /// Convert any plain fixed-width integer selector or range endpoint to the
+    /// `u64` count carrier required by Terminal Psi slice and byte operations.
+    /// Narrower unsigned carriers widen losslessly; signed or wider carriers
+    /// emit an exact conversion whose safety obligation proves
+    /// `0 <= value <= u64::MAX`.
+    pub(in crate::read) fn exact_collection_count(
+        &self,
+        machine: MachineId,
+        operand: Expression,
+        detail: &'static str,
+    ) -> Checked<Expression> {
+        use semantic_vocabulary::{IntegerCarrier, IntegerSign, IntegerType, ScalarType};
+        let count_int = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+        let count = ScalarType::Integer(count_int);
+        let Some(ValueType::Scalar(ScalarType::Integer(integer), qualification)) = operand.result
+        else {
+            return Err(refuse_at(machine, Unserved::Typing(detail)));
+        };
+        if !qualification.is_none() || integer.carrier() != IntegerCarrier::Fixed {
+            return Err(refuse_at(machine, Unserved::Typing(detail)));
+        }
+        if integer == count_int {
+            return Ok(operand);
+        }
+        if !integer.can_widen_to(count_int) && !integer.can_exact_cast_to(count_int) {
+            return Err(refuse_at(machine, Unserved::Typing(detail)));
+        }
+        let source = operand.source;
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::Cast(Box::new(operand)),
+            result: Some(ValueType::plain(count)),
+            source,
+        })
+    }
+
+    /// `view[index]`: one byte of a borrowed byte view. Terminal Psi takes a
+    /// `u64` count (`byte_views.md`, `ByteSequenceRead`); other plain fixed
+    /// integer selectors convert exactly to `u64` before the collection bounds
+    /// check.
     pub(in crate::read) fn byte_element(
         &mut self,
         machine: MachineId,
@@ -324,12 +360,11 @@ impl Program<'_> {
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).expect("valid width"))
         };
         let index = self.expression(machine, slots, index, Some(ValueType::plain(scalar(64))))?;
-        if index.result.and_then(ValueType::scalar) != Some(scalar(64)) {
-            return Err(refuse_at(
-                machine,
-                Unserved::Typing("byte view index that is not a u64"),
-            ));
-        }
+        let index = self.exact_collection_count(
+            machine,
+            index,
+            "byte view index that is not a plain fixed integer",
+        )?;
         let primitive = match access {
             crate::read::authority::Access::Read => CollectionPrimitive::Read,
             crate::read::authority::Access::Borrow => CollectionPrimitive::Borrow,
@@ -516,9 +551,11 @@ impl Program<'_> {
         let mut endpoint = |handle: crate::source_state::expression::ExpressionHandle| -> Checked<Option<Box<Expression>>> {
             if !handle.is_valid() { return Ok(None); }
             let value = self.expression(machine, slots, handle, Some(ValueType::plain(count)))?;
-            if value.result != Some(ValueType::plain(count)) {
-                return Err(unavailable("range endpoint that is not a plain u64"));
-            }
+            let value = self.exact_collection_count(
+                machine,
+                value,
+                "range endpoint that is not a plain fixed integer",
+            )?;
             Ok(Some(Box::new(value)))
         };
         let start = endpoint(range.start)?;
