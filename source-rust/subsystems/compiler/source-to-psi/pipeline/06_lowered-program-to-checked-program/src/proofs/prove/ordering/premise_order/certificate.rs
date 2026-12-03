@@ -3,7 +3,7 @@
 //! endpoints, and the kernel checks both endpoint equalities.
 use super::super::super::{ProofRule, chain_math, node};
 use super::offset::{Edge, Relation, Subject, constant};
-use super::{IntegerMathTerm as Term, ProofNode, Proposition, Prover, Step, math_order};
+use super::{IntegerMathTerm as Term, Premise, ProofNode, Proposition, Prover, Step, math_order};
 use bignum::BigInt;
 use semantic_vocabulary::IntegerValue;
 
@@ -116,9 +116,19 @@ impl Prover<'_> {
     }
 
     fn order_premise(&self, step: &Step) -> Option<ProofNode> {
-        let fact = &self.facts[step.fact];
-        let p = fact.proposition();
-        let mut proof = fact.proof(&self.facts);
+        let bound;
+        let (p, mut proof) = match step.premise {
+            Premise::Fact(index) => {
+                let fact = &self.facts[index];
+                (fact.proposition(), fact.proof(&self.facts))
+            }
+            Premise::Carrier(subject, direction) => {
+                bound = subject.carrier_bound(direction)?;
+                let rule = proof_admission::PrimitiveJudgment::IntegerCarrierBound;
+                proof_admission::decide_primitive(self.context, &bound, rule).ok()?;
+                (&bound, super::super::super::primitive(bound.clone(), rule))
+            }
+        };
         if let Some(math) = proof_admission::lift_fixed_integer_relation(p) {
             proof = proof_admission::restate_integer_relation(math, proof, self.assumptions.len());
         }

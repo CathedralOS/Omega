@@ -140,6 +140,24 @@ fn only_a_positive_cycle_proves_an_order_between_unrelated_subjects() {
 }
 
 #[test]
+fn carrier_bounds_refute_only_paths_outside_the_type() {
+    use Proposition::{IntegerMathLessOrEqual as le, IntegerMathLessThan as lt};
+    let byte = subject(1);
+    let zero = Term::literal(IntegerValue::Unsigned(0));
+    let limit = Term::literal(IntegerValue::Unsigned(255));
+    let goal = lt(subject(2), subject(3));
+    let contradiction = |prover: &Prover<'_>| prover.inconsistent_orders(&goal);
+    for (left, right) in [(limit, byte.clone()), (byte, zero)] {
+        assert!(admits(
+            &[lt(left.clone(), right.clone())],
+            &goal,
+            contradiction
+        ));
+        assert!(!admits(&[le(left, right)], &goal, contradiction));
+    }
+}
+
+#[test]
 fn sixty_four_step_chain_replays_under_floor_only() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let count = 65u64;

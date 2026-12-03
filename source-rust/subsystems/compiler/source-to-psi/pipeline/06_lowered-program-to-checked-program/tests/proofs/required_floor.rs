@@ -410,3 +410,23 @@ machine main() { separated(0u257, 1u257, 340282366920938463463374607431768211457
         );
     }
 }
+
+#[test]
+fn intermediate_carrier_bounds_prove_strict_order() {
+    let valid = "machine separated(low: u257, middle: u129, high: u257)
+requires low <= middle
+requires high >= 680564733841876926926749214863536422912u257
+ensures low < high {}
+machine main() { separated(0u257, 1u129, 680564733841876926926749214863536422912u257); }";
+    Program::of(valid).judged_floor_only().accepted();
+    let touching = valid.replace(
+        "high >= 680564733841876926926749214863536422912",
+        "high >= 680564733841876926926749214863536422911",
+    );
+    let rejection = Program::of(&touching).judged_floor_only().rejected();
+    assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
+    assert!(
+        rejection.unproved[0].starts_with("NormalGuarantee"),
+        "{rejection:?}"
+    );
+}
