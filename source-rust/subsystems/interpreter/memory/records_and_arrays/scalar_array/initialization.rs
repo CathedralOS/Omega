@@ -41,7 +41,10 @@ impl ArrayInitializationState {
                                 &path[..index],
                             )?;
                             let declaration = types.get(&owner).ok_or_else(malformed)?;
-                            if declaration.shape.cases().first().map(|first| first.id)
+                            if declaration
+                                .shape
+                                .zero_case()
+                                .map(|(selected, _)| selected.id)
                                 != Some(*case)
                             {
                                 return Ok(None);
@@ -192,11 +195,12 @@ impl ArrayInitialization {
         home: &StructuralRuntimePlace,
     ) -> Option<crate::boundary::structural_inputs::case_membership::StructuralCaseContents> {
         let structural_type = self.zero_element_type(types, home).ok()??;
-        let first = types.get(&structural_type)?.shape.cases().first()?;
+        let shape = &types.get(&structural_type)?.shape;
+        let (selected, _) = shape.zero_case()?;
         Some(
             crate::boundary::structural_inputs::case_membership::StructuralCaseContents {
                 structural_type,
-                case: first.id,
+                case: selected.id,
             },
         )
     }
@@ -217,15 +221,15 @@ impl ArrayInitialization {
             ),
             StructuralFieldNamespace::CasePayload => {
                 let declaration = types.get(&owner).ok_or_else(malformed)?;
-                let Some(first) = declaration.shape.cases().first() else {
+                let Some((selected, _)) = declaration.shape.zero_case() else {
                     return Ok(None);
                 };
                 if written.get(&key.parent).is_some_and(|stored| {
-                    stored.structural_type != owner || stored.case != first.id
+                    stored.structural_type != owner || stored.case != selected.id
                 }) {
                     return Ok(None);
                 }
-                Ok(first
+                Ok(selected
                     .fields
                     .iter()
                     .find(|field| field.id == key.field && !field.relevance.is_erased())

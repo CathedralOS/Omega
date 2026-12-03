@@ -6,7 +6,7 @@ use crate::source_state::data::DataDefinition;
 use crate::source_state::{PlanLaidSchemaField, TypedTrees};
 use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
+pub(super) fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
     let Value::Struct { fields, .. } = value else {
         return Err(format!("layout result `{name}` requires a record"));
     };
@@ -20,7 +20,7 @@ fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
     Ok(value)
 }
 
-fn count(value: &Value, name: &str) -> Result<u64, String> {
+pub(super) fn count(value: &Value, name: &str) -> Result<u64, String> {
     let Value::Int(value) = value else {
         return Err(format!("layout `{name}` is not an integer"));
     };
@@ -30,12 +30,13 @@ fn count(value: &Value, name: &str) -> Result<u64, String> {
     Ok(*value as u64)
 }
 
-pub(super) fn record_plan(
-    typed: &TypedTrees,
-    data: &DataDefinition,
-    schema: &[PlanLaidSchemaField],
-    result: &Value,
-) -> Result<LayoutPlanReport, String> {
+pub(super) struct ReturnedPlan<'a> {
+    pub entries: &'a [Value],
+    pub size: u64,
+    pub align: u64,
+}
+
+pub(super) fn returned_plan(result: &Value) -> Result<ReturnedPlan<'_>, String> {
     let entry_count = count(field(result, "entry_count")?, "entry_count")?;
     let Value::Array(cells) = field(result, "entries")? else {
         return Err("layout entries are not an array".into());
@@ -59,12 +60,29 @@ pub(super) fn record_plan(
     if !align.is_power_of_two() || !size.is_multiple_of(align) {
         return Err("layout size and alignment do not describe aligned fixed storage".into());
     }
+    Ok(ReturnedPlan {
+        entries: &cells[..entry_count as usize],
+        size,
+        align,
+    })
+}
+
+pub(super) fn record_plan(
+    typed: &TypedTrees,
+    data: &DataDefinition,
+    schema: &[PlanLaidSchemaField],
+    plan: ReturnedPlan<'_>,
+) -> Result<LayoutPlanReport, String> {
+    let ReturnedPlan {
+        entries: cells,
+        size,
+        align,
+    } = plan;
+    let entry_count = cells.len();
     let mut offsets = vec![None; schema.len()];
-    let entry_count =
-        usize::try_from(entry_count).map_err(|_| "layout entry count exceeds host size")?;
     let mut entries = Vec::with_capacity(entry_count);
     let mut spans = Vec::with_capacity(entry_count);
-    for cell in cells.iter().take(entry_count) {
+    for cell in cells {
         let key = count(field(cell, "key")?, "field key")?;
         let index = schema
             .iter()

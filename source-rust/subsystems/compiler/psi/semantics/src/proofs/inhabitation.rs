@@ -588,9 +588,9 @@ impl TypeContracts for TerminalContracts<'_> {
     }
     fn cases(&self, index: usize) -> Option<usize> {
         match &self.declarations[index].shape {
-            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-                Some(cases.len())
-            }
+            StructuralTypeShape::Sum { cases }
+            | StructuralTypeShape::Mixed { cases, .. }
+            | StructuralTypeShape::TargetSum { cases, .. } => Some(cases.len()),
             _ => None,
         }
     }
@@ -616,6 +616,11 @@ impl TypeContracts for TerminalContracts<'_> {
             StructuralTypeShape::Mixed {
                 fields: common,
                 cases,
+            }
+            | StructuralTypeShape::TargetSum {
+                fields: common,
+                cases,
+                ..
             } => {
                 fields(None, common);
                 for (index, case) in cases.iter().enumerate() {

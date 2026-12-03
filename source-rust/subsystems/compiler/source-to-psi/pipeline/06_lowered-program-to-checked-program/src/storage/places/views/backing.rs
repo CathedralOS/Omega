@@ -1008,7 +1008,7 @@ impl<'a> Storage<'a> {
         if sum != other {
             return Ok(None);
         }
-        let StructuralTypeShape::Sum { cases } = &self.declaration(sum, concerns)?.shape else {
+        let Some(cases) = self.declaration(sum, concerns)?.shape.sum_cases() else {
             return Ok(None);
         };
         Ok(cases

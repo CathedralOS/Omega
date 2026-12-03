@@ -279,10 +279,5 @@ pub(crate) fn roster_cases(
     unit: &PsiOptimizationUnit,
     type_id: StructuralTypeId,
 ) -> Option<&[StructuralCaseDeclaration]> {
-    match shape(unit, type_id)? {
-        StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-            Some(cases.as_slice())
-        }
-        _ => None,
-    }
+    shape(unit, type_id)?.sum_cases()
 }

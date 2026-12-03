@@ -44,6 +44,7 @@ type Discriminator = (
     Vec<NativeStorageRepetition>,
     StructuralTypeId,
     u32,
+    u8,
     Vec<NativeStorageCaseTag>,
 );
 type OpaqueRegion = (Vec<Path>, Vec<NativeStorageRepetition>, u32, u32);
@@ -108,19 +109,22 @@ impl StorageRecipes<'_, '_> {
             StructuralTypeShape::Record { fields, .. } => {
                 self.members(root, fields, None, offset)?;
             }
-            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
-                let common = match &declaration.shape {
-                    StructuralTypeShape::Mixed { fields, .. } => fields.as_slice(),
-                    _ => &[],
-                };
+            shape @ (StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }) => {
+                let (common, cases) = shape.sum_members()?;
                 let layout = self.geometry.sum_layout(root).ok()?;
+                // Sentinel payloads are predicates over storage, not equality with a tag.
+                if layout.discriminant != layout_plans::SumDiscriminantEncoding::Tagged {
+                    return None;
+                }
                 let tags = cases
                     .iter()
                     .enumerate()
                     .map(|(ordinal, case)| {
                         Some(NativeStorageCaseTag {
                             case: case.id,
-                            native_tag: i32::try_from(ordinal).ok()?,
+                            native_tag: layout.case_selector(ordinal)?,
                         })
                     })
                     .collect::<Option<Vec<_>>>()?;
@@ -129,6 +133,7 @@ impl StorageRecipes<'_, '_> {
                     self.repetitions.clone(),
                     root,
                     offset.checked_add(layout.tag_byte_offset)?,
+                    u8::try_from(layout.tag_shape.byte_size).ok()?,
                     tags,
                 ));
                 self.members(root, common, Some(&layout.common_fields), offset)?;
@@ -178,10 +183,14 @@ impl StorageRecipes<'_, '_> {
             let (placement, stride) = if let Some(packed) = packed {
                 // The sum layout defines all member offsets. There is no
                 // second authored placement for a live sum field.
-                if field.storage.is_some() {
-                    return None;
+                let slot = *packed.get(index)?;
+                match &field.storage {
+                    None => {}
+                    Some(semantic_vocabulary::AuthoredFieldStorage::Direct { byte_offset })
+                        if *byte_offset == u64::from(slot.byte_offset) => {}
+                    _ => return None,
                 }
-                (*packed.get(index)?, None)
+                (slot, None)
             } else {
                 let placement = self.geometry.field_placement(field, root, cursor).ok()?;
                 if field.storage.is_none() {

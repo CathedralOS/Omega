@@ -19,7 +19,12 @@ pub(crate) fn is_reference(
             types
                 .get(parameter.structural_type)
                 .map(|declaration| &declaration.shape),
-            Some(StructuralTypeShape::Record { .. } | StructuralTypeShape::Sum { .. })
+            Some(
+                StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+            )
         )
 }
 

@@ -65,8 +65,11 @@ pub(crate) fn static_field_geometry(
         return Err(invalid());
     }
     let (displacement, bytes) = if let Some(case) = selected_case {
-        let (StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. }) =
-            &declarations.get(carrier).ok_or_else(invalid)?.shape
+        let Some(cases) = declarations
+            .get(carrier)
+            .ok_or_else(invalid)?
+            .shape
+            .sum_cases()
         else {
             return Err(invalid());
         };
@@ -126,7 +129,9 @@ pub(crate) fn direct_scalar_field_geometry(
         .get(structural_type)
         .copied()
         .ok_or(LoweringError::UnknownStructuralType(structural_type))?;
-    if let StructuralTypeShape::Mixed { fields, .. } = &declaration.shape {
+    if let StructuralTypeShape::Mixed { fields, .. }
+    | StructuralTypeShape::TargetSum { fields, .. } = &declaration.shape
+    {
         let (position, candidate) = fields
             .iter()
             .filter(|candidate| !candidate.relevance.is_erased())

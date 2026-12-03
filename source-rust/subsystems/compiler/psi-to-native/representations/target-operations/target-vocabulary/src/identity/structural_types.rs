@@ -412,8 +412,14 @@ pub fn encode_structural_type(bytes: &mut Vec<u8>, declaration: &StructuralTypeD
                 encode_structural_fields(bytes, &case.fields);
             }
         }
-        StructuralTypeShape::Mixed { fields, cases } => {
-            bytes.push(5);
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            if let StructuralTypeShape::TargetSum { storage, .. } = &declaration.shape {
+                bytes.push(22);
+                storage.encode_identity(bytes);
+            } else {
+                bytes.push(5);
+            }
             encode_structural_fields(bytes, fields);
             encode_len(bytes, cases.len());
             for case in cases {
@@ -421,6 +427,14 @@ pub fn encode_structural_type(bytes: &mut Vec<u8>, declaration: &StructuralTypeD
                 bytes.extend_from_slice(&case.identity.0.to_le_bytes());
                 bytes.extend_from_slice(&case.declaration_identity.0.to_le_bytes());
                 encode_structural_fields(bytes, &case.fields);
+            }
+            if matches!(declaration.shape, StructuralTypeShape::TargetSum { .. }) {
+                for field in fields
+                    .iter()
+                    .chain(cases.iter().flat_map(|case| &case.fields))
+                {
+                    encode_authored_field_storage(bytes, field.storage.as_ref());
+                }
             }
         }
     }

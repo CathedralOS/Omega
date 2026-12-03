@@ -95,6 +95,12 @@ fn affine_declaration(
 
 #[test]
 fn omission_cleans_up_the_occupied_member_in_its_own_namespace() {
+    for authored_layout in [false, true] {
+        check_omitted_member_cleanup(authored_layout);
+    }
+}
+
+fn check_omitted_member_cleanup(authored_layout: bool) {
     use terminal_psi::{
         BindingRelevance, RecordFieldInitializer, RecordFieldValue, StructuralAffineDiscard,
         StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
@@ -111,14 +117,28 @@ fn omission_cleans_up_the_occupied_member_in_its_own_namespace() {
         field_type: StructuralFieldType::Structural(structural_type(2)),
         storage: None,
     };
-    let shape = StructuralTypeShape::Mixed {
-        fields: vec![member.clone()],
-        cases: vec![StructuralCaseDeclaration {
-            id: case,
-            identity: TerminalIdentityIndex(3),
-            declaration_identity: TerminalIdentityIndex(3),
-            fields: vec![member],
-        }],
+    let fields = vec![member.clone()];
+    let cases = vec![StructuralCaseDeclaration {
+        id: case,
+        identity: TerminalIdentityIndex(3),
+        declaration_identity: TerminalIdentityIndex(3),
+        fields: vec![member],
+    }];
+    let shape = if authored_layout {
+        let byte = layout_plans::StorageGeometry {
+            byte_size: 1,
+            byte_alignment: 1,
+        };
+        let mut geometry =
+            layout_plans::packing::conventional_sum_geometry(byte, [byte], [[byte]]).unwrap();
+        geometry.case_tag_values = Some(vec![42]);
+        StructuralTypeShape::TargetSum {
+            fields,
+            cases,
+            storage: terminal_psi::StructuralSumStorage::Resolved(Box::new(geometry)),
+        }
+    } else {
+        StructuralTypeShape::Mixed { fields, cases }
     };
     let declarations = [
         affine_declaration(1, shape),

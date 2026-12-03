@@ -379,6 +379,10 @@ pub fn schema_field_layout_source(
             StructuralTypeShape::Record {
                 storage: StructuralRecordStorage::TargetLayout(application),
                 ..
+            }
+            | StructuralTypeShape::TargetSum {
+                storage: terminal_psi::StructuralSumStorage::Target(application),
+                ..
             } => {
                 records.realization(identity, *application)?;
                 return Ok(TargetLayoutFieldLayoutSource::Explicit);
@@ -490,7 +494,8 @@ where
             .ok_or(StorageGeometryError::MissingType(root))?;
         let (fields, cases) = match &declaration.shape {
             StructuralTypeShape::Sum { cases } => (&[][..], cases),
-            StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => (fields.as_slice(), cases),
             _ => return Err(StorageGeometryError::UnsupportedType(root)),
         };
         sum_layout(
@@ -596,7 +601,7 @@ where
         stored: Option<ScalarType>,
         captured_geometry_matches: bool,
     ) -> bool {
-        let Some(StructuralTypeShape::Reference { referent, .. }) =
+        let Some(StructuralTypeShape::Reference { referent, access }) =
             crate::structural_shape(self.types.clone(), reference)
         else {
             return false;
@@ -629,7 +634,9 @@ where
                 if byte_endpoint {
                     return true;
                 }
-                if !plain_storage(self.types.clone(), source, &mut Vec::new()) {
+                let readable_sum = *access == terminal_psi::StructuralAccess::SharedBorrow
+                    && self.sum_bytes_are_initialized(source) == Some(true);
+                if !readable_sum && !plain_storage(self.types.clone(), source, &mut Vec::new()) {
                     return false;
                 }
                 if let (Ok(source_layout), Ok(target_layout)) =
@@ -655,6 +662,64 @@ where
             }
             _ => false,
         }
+    }
+
+    /// Every possible case must initialize the complete region before a reader
+    /// may observe it as plain bytes. Padding or an inactive payload cannot
+    /// supply missing bytes in a different case.
+    pub(super) fn sum_bytes_are_initialized(&mut self, owner: StructuralTypeId) -> Option<bool> {
+        let ty = crate::structural_declaration(self.types.clone(), owner)?;
+        let StructuralTypeShape::TargetSum { fields, cases, .. } = &ty.shape else {
+            return None;
+        };
+        let layout = self.sum_layout(owner).ok()?;
+        let size_of = |field: &StructuralFieldDeclaration| {
+            // Ordinary shared reads cannot observe an atomic cell through its bytes.
+            if matches!(
+                field.field_type,
+                StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_)
+            ) {
+                return None;
+            }
+            if let Some(scalar) = field.field_type.scalar_type() {
+                return crate::reference_storage_byte_width(scalar).map(u64::from);
+            }
+            let child = field.field_type.as_structural()?;
+            let layout = crate::representation_element_layout(self.types.clone(), child)?;
+            layout.is_tightly_tiled().then_some(layout.size)
+        };
+        let spans = |fields: &[StructuralFieldDeclaration], offsets: &[u64]| {
+            let mut live = fields.iter().filter(|field| !field.relevance.is_erased());
+            let mut regions = Vec::with_capacity(offsets.len());
+            for offset in offsets {
+                regions.push((*offset, offset.checked_add(size_of(live.next()?)?)?));
+            }
+            live.next().is_none().then_some(regions)
+        };
+        let mut shared = spans(fields, &layout.common_field_offsets)?;
+        shared.push((
+            layout.tag_byte_offset,
+            layout.tag_byte_offset.checked_add(layout.tag.byte_size)?,
+        ));
+        for (ordinal, case) in cases.iter().enumerate() {
+            let mut regions = shared.clone();
+            regions.extend(spans(
+                &case.fields,
+                layout.case_field_offsets.get(ordinal)?,
+            )?);
+            regions.sort_unstable();
+            let mut end = 0;
+            for (offset, next) in regions {
+                if end != offset {
+                    return Some(false);
+                }
+                end = next;
+            }
+            if end != layout.storage.byte_size {
+                return Some(false);
+            }
+        }
+        Some(true)
     }
 
     fn scalar_source_representation_compatible(
@@ -1034,7 +1099,8 @@ fn geometry<'types>(
         StructuralTypeShape::Sum { cases } => {
             sum_geometry(types, root, &[], cases, active, carriers, records, extents)
         }
-        StructuralTypeShape::Mixed { fields, cases } => sum_geometry(
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => sum_geometry(
             types, root, fields, cases, active, carriers, records, extents,
         ),
         _ => Err(StorageGeometryError::UnsupportedType(root)),
@@ -1093,6 +1159,20 @@ fn sum_layout<'types>(
     records: &impl RecordStorageResolver,
     extents: &mut impl FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
 ) -> Result<Option<layout_plans::ConventionalSumGeometry>, StorageGeometryError> {
+    if let Some(declaration) = crate::structural_declaration(types.clone(), owner)
+        && let StructuralTypeShape::TargetSum { storage, .. } = &declaration.shape
+    {
+        return match storage {
+            terminal_psi::StructuralSumStorage::Target(application) => records
+                .realization(owner, *application)?
+                .sum_geometry(common_fields, cases)
+                .map(Some)
+                .map_err(|_| StorageGeometryError::InvalidRecordStorage(owner)),
+            terminal_psi::StructuralSumStorage::Resolved(geometry) => {
+                Ok(Some((**geometry).clone()))
+            }
+        };
+    }
     let mut fields = |fields: &[StructuralFieldDeclaration]| {
         fields
             .iter()
@@ -1402,12 +1482,17 @@ where
         let shape = &crate::structural_shape(types.clone(), carrier)?;
         match (shape, segment) {
             (
-                StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. },
+                StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. },
                 StructuralPathSegment::Field(_) | StructuralPathSegment::Case(_),
             ) => {
                 let (common, cases) = match shape {
                     StructuralTypeShape::Sum { cases } => (&[][..], cases),
-                    StructuralTypeShape::Mixed { fields, cases } => (fields.as_slice(), cases),
+                    StructuralTypeShape::Mixed { fields, cases }
+                    | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                        (fields.as_slice(), cases)
+                    }
                     _ => return None,
                 };
                 let layout = sum_layout(
@@ -1638,7 +1723,8 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
                         _ => false,
                     })
             }),
-            StructuralTypeShape::Mixed { fields, cases } => {
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                 fields
                     .iter()
                     .filter(|field| !field.relevance.is_erased())

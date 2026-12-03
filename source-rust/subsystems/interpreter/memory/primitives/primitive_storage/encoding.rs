@@ -208,6 +208,7 @@ impl TerminalExecution<'_> {
             PrimitiveStorageEndpoint::OwnedArrayElement { .. } => "OwnedArrayElement",
             PrimitiveStorageEndpoint::RepresentationByte(_) => "RepresentationByte",
             PrimitiveStorageEndpoint::ViewByte { .. } => "ViewByte",
+            PrimitiveStorageEndpoint::CaseTagByte { .. } => "CaseTagByte",
             PrimitiveStorageEndpoint::Scalar(_) => "Scalar",
             PrimitiveStorageEndpoint::ScalarField(_) => "ScalarField",
         };
@@ -393,7 +394,9 @@ impl TerminalExecution<'_> {
                     }
                     *index = start;
                 }
-                PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_) => {
+                PrimitiveStorageEndpoint::Scalar(_)
+                | PrimitiveStorageEndpoint::ScalarField(_)
+                | PrimitiveStorageEndpoint::CaseTagByte { .. } => {
                     phase = "scalar endpoint has no stored byte width";
                     let source_width = usize::from(
                         reference_storage_byte_width(loan.scalar_type).ok_or(malformed())?,
@@ -625,7 +628,9 @@ pub(crate) fn shifted_byte_endpoint(
                 index: index.checked_add(byte_offset).ok_or(malformed())?,
             })
         }
-        PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_)
+        PrimitiveStorageEndpoint::Scalar(_)
+        | PrimitiveStorageEndpoint::ScalarField(_)
+        | PrimitiveStorageEndpoint::CaseTagByte { .. }
             if byte_offset == 0 =>
         {
             Ok(endpoint.clone())

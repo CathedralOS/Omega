@@ -215,8 +215,9 @@ impl<'m> Frame<'m> {
                     let shape = &module
                         .structural_type(op.result.structural()?.structural_type)?
                         .shape;
-                    match shape.cases().first() {
-                        Some(first) => Stored::ZERO.select_case(first.id),
+                    match shape.zero_case() {
+                        Some((selected, _)) => Stored::ZERO.select_case(selected.id),
+                        None if shape.sum_cases().is_some() => Stored::Unknown,
                         None => Stored::ZERO,
                     }
                 } else {

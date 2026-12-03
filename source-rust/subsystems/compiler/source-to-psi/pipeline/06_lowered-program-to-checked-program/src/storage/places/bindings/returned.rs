@@ -497,46 +497,42 @@ impl<'a> Storage<'a> {
         };
         const MAX_INLINE_RECORD_DEPTH: usize = 4;
         let mut work = Vec::new();
-        match &declaration.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar_type) => {
-                collect_leaf(Vec::new(), Vec::new(), *scalar_type, references, &mut facts)?;
-            }
-            StructuralTypeShape::Record { fields, .. }
-            | StructuralTypeShape::Mixed { fields, .. } => {
-                work.push((Vec::new(), Vec::new(), fields.as_slice(), 0usize));
-            }
-            StructuralTypeShape::Sum { cases } if allow_sum_case => {
-                let root = Lineage {
-                    root: returned,
-                    segments: Vec::new(),
+        if let StructuralTypeShape::PrimitiveScalar(scalar_type) = &declaration.shape {
+            collect_leaf(Vec::new(), Vec::new(), *scalar_type, references, &mut facts)?;
+        }
+        if let Some(fields) = declaration.shape.direct_fields() {
+            work.push((Vec::new(), Vec::new(), fields, 0usize));
+        }
+        if allow_sum_case && let Some(cases) = declaration.shape.sum_cases() {
+            let root = Lineage {
+                root: returned,
+                segments: Vec::new(),
+            };
+            let mut budget = self.snapshot_budget();
+            if let Reached::Case(case_id) = self.reaching(
+                references,
+                tables,
+                Asked::Case(&root, None),
+                (block, up_to),
+                &mut budget,
+                concerns,
+            )? && let Some(case) = cases.iter().find(|case| case.id == case_id)
+            {
+                let membership = Proposition::StructuralCaseMembership {
+                    subject: semantic_vocabulary::StructuralCaseSubject::new(
+                        declared_place,
+                        Vec::new(),
+                    ),
+                    case: case_id,
                 };
-                let mut budget = self.snapshot_budget();
-                if let Reached::Case(case_id) = self.reaching(
-                    references,
-                    tables,
-                    Asked::Case(&root, None),
-                    (block, up_to),
-                    &mut budget,
-                    concerns,
-                )? && let Some(case) = cases.iter().find(|case| case.id == case_id)
-                {
-                    let membership = Proposition::StructuralCaseMembership {
-                        subject: semantic_vocabulary::StructuralCaseSubject::new(
-                            declared_place,
-                            Vec::new(),
-                        ),
-                        case: case_id,
-                    };
-                    facts.push(membership);
-                    work.push((
-                        vec![Segment::Case(case_id)],
-                        vec![CanonicalStructuralPathSegment::Case(case_id)],
-                        case.fields.as_slice(),
-                        0usize,
-                    ));
-                }
+                facts.push(membership);
+                work.push((
+                    vec![Segment::Case(case_id)],
+                    vec![CanonicalStructuralPathSegment::Case(case_id)],
+                    case.fields.as_slice(),
+                    0usize,
+                ));
             }
-            _ => {}
         }
         while let Some((storage_prefix, canonical_prefix, fields, depth)) = work.pop() {
             for field in fields {
@@ -553,12 +549,9 @@ impl<'a> Storage<'a> {
                     && let terminal_psi::StructuralFieldType::Structural(nested_type) =
                         field.field_type
                     && let Ok(nested) = self.declaration(nested_type, concerns)
-                    && let StructuralTypeShape::Record {
-                        fields: nested_fields,
-                        ..
-                    } = &nested.shape
+                    && let Some(nested_fields) = nested.shape.direct_fields()
                 {
-                    work.push((segments, path, nested_fields.as_slice(), depth + 1));
+                    work.push((segments, path, nested_fields, depth + 1));
                 }
             }
         }

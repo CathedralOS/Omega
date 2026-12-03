@@ -206,7 +206,8 @@ fn collect_reference_inventory<'types>(
                 .iter()
                 .flat_map(|case| case.fields.iter().map(move |field| (Some(case.id), field)))
                 .collect(),
-            terminal_psi::StructuralTypeShape::Mixed { fields, cases } => cases
+            terminal_psi::StructuralTypeShape::Mixed { fields, cases }
+            | terminal_psi::StructuralTypeShape::TargetSum { fields, cases, .. } => cases
                 .iter()
                 .flat_map(|case| case.fields.iter().map(move |field| (Some(case.id), field)))
                 .chain(fields.iter().map(|field| (None, field)))

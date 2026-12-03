@@ -87,16 +87,6 @@ impl<'execution, 'program> ImageGeometry<'execution, 'program> {
         TerminalInterpretError::ValueImageGeometry(error)
     }
 
-    pub(crate) fn tag_width(&self) -> Result<usize, TerminalInterpretError> {
-        self.carriers
-            .map_err(TerminalInterpretError::ValueImageGeometry)?
-            .and_then(|layout| usize::try_from(layout.case_tag_byte_size).ok())
-            .filter(|width| (1..=8).contains(width))
-            .ok_or(TerminalInterpretError::ValueImageGeometry(
-                StorageGeometryError::MissingCarrierLayout,
-            ))
-    }
-
     pub(crate) fn layout(
         &self,
         root: StructuralTypeId,

@@ -208,32 +208,25 @@ impl<'a> Storage<'a> {
             for segment in &owner.segments {
                 let decl = self.declaration(current, concerns)?;
                 match (segment, &decl.shape) {
-                    (Segment::Field(field_id), StructuralTypeShape::Record { fields, .. }) => {
-                        let Some(field) = fields.iter().find(|f| f.id == *field_id) else {
-                            return Ok(Vec::new());
-                        };
-                        let StructuralFieldType::Structural(next) = field.field_type else {
-                            return Ok(Vec::new());
-                        };
-                        steps.push(StepMatch::Field(field.identity));
-                        current = next;
-                        active_case = None;
-                    }
-                    (Segment::Case(case_id), StructuralTypeShape::Sum { cases }) => {
-                        if !cases.iter().any(|c| c.id == *case_id) {
+                    (Segment::Case(case_id), shape) => {
+                        if !shape.cases().iter().any(|case| case.id == *case_id) {
                             return Ok(Vec::new());
                         }
                         steps.push(StepMatch::Case(*case_id));
                         active_case = Some(*case_id);
                     }
-                    (Segment::Field(field_id), StructuralTypeShape::Sum { cases }) => {
-                        let Some(case_id) = active_case else {
-                            return Ok(Vec::new());
+                    (Segment::Field(field_id), shape) => {
+                        let fields = match active_case {
+                            Some(case_id) => shape
+                                .cases()
+                                .iter()
+                                .find(|case| case.id == case_id)
+                                .map(|case| case.fields.as_slice()),
+                            None => shape.direct_fields(),
                         };
-                        let Some(case) = cases.iter().find(|c| c.id == case_id) else {
-                            return Ok(Vec::new());
-                        };
-                        let Some(field) = case.fields.iter().find(|f| f.id == *field_id) else {
+                        let Some(field) = fields
+                            .and_then(|fields| fields.iter().find(|field| field.id == *field_id))
+                        else {
                             return Ok(Vec::new());
                         };
                         let StructuralFieldType::Structural(next) = field.field_type else {
@@ -326,18 +319,15 @@ impl<'a> Storage<'a> {
             .map(|declaration| declaration.requires.as_slice())
     }
 
-    /// The first declared case of the sum a zero value holds at `beneath`
-    /// its root, when `beneath` is a path of the zero value: every case it
-    /// passes through is the first declared case of its sum.
-    /// data_and_literals.md: "The ordinary zero representation of a sum
-    /// selects the first declared case and a recursively zeroed payload."
+    /// Every case crossed by a zeroed value must be the one its representation
+    /// assigns to zero. An unresolved target layout supplies no such evidence.
     pub(super) fn zero_case(
         &self,
         root: PlaceId,
         beneath: &[Segment],
         concerns: Construct,
     ) -> Checked<Option<StructuralCaseId>> {
-        let first = |storage: &Self, length: usize| -> Checked<Option<StructuralCaseId>> {
+        let selected = |storage: &Self, length: usize| -> Checked<Option<StructuralCaseId>> {
             let prefix = Lineage {
                 root,
                 segments: beneath[..length].to_vec(),
@@ -345,19 +335,20 @@ impl<'a> Storage<'a> {
             let Shape::Typed(sum) = storage.shape(&prefix, concerns)? else {
                 return Ok(None);
             };
-            Ok(match &storage.declaration(sum, concerns)?.shape {
-                StructuralTypeShape::Sum { cases } => cases.first().map(|case| case.id),
-                _ => None,
-            })
+            Ok(storage
+                .declaration(sum, concerns)?
+                .shape
+                .zero_case()
+                .map(|(case, _)| case.id))
         };
         for (length, segment) in beneath.iter().enumerate() {
             if let Segment::Case(case) = segment
-                && first(self, length)? != Some(*case)
+                && selected(self, length)? != Some(*case)
             {
                 return Ok(None);
             }
         }
-        first(self, beneath.len())
+        selected(self, beneath.len())
     }
 
     /// Only runtime scalar storage is zero. Extents, reference crossings and
@@ -372,12 +363,16 @@ impl<'a> Storage<'a> {
         let shape = self.shape_with(root, beneath, concerns, |at, segment| {
             Ok(match (at, segment) {
                 (_, Segment::Field(_)) => true,
-                (Shape::Typed(owner), Segment::Case(case)) => {
-                    matches!(&self.declaration(*owner, concerns)?.shape,
-                        StructuralTypeShape::Sum { cases } if cases.first().is_some_and(|first| first.id == *case))
-                }
+                (Shape::Typed(owner), Segment::Case(case)) => self
+                    .declaration(*owner, concerns)?
+                    .shape
+                    .zero_case()
+                    .is_some_and(|(selected, _)| selected.id == *case),
                 (Shape::Typed(owner), Segment::FixedIndex(_) | Segment::RuntimeIndex { .. }) => {
-                    matches!(self.declaration(*owner, concerns)?.shape, StructuralTypeShape::FixedArray { .. })
+                    matches!(
+                        self.declaration(*owner, concerns)?.shape,
+                        StructuralTypeShape::FixedArray { .. }
+                    )
                 }
                 _ => false,
             })

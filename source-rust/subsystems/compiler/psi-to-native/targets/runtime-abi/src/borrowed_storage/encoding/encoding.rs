@@ -10,6 +10,9 @@ use std::sync::Arc;
 
 mod decoding;
 
+const ORDINARY: &[u8; 33] = b"omega.native-borrowed-storage.v1\0";
+const EXPLICIT_TAG_WIDTHS: &[u8; 33] = b"omega.native-borrowed-storage.v2\0";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BorrowedStorageEncodingError {
     pub layout: usize,
@@ -46,7 +49,16 @@ impl NativeBorrowedStorageLayouts {
     pub fn seal(
         layouts: Vec<NativeBorrowedStorageLayout>,
     ) -> Result<Self, BorrowedStorageEncodingError> {
-        let mut canonical = b"omega.native-borrowed-storage.v1\0".to_vec();
+        let explicit_widths = layouts
+            .iter()
+            .flat_map(|layout| layout.discriminators())
+            .any(|row| row.tag_byte_size != 4);
+        let mut canonical = if explicit_widths {
+            EXPLICIT_TAG_WIDTHS
+        } else {
+            ORDINARY
+        }
+        .to_vec();
         count(&mut canonical, layouts.len());
         let mut identities: Vec<_> = layouts
             .iter()
@@ -61,7 +73,7 @@ impl NativeBorrowedStorageLayouts {
             });
         }
         for (index, layout) in layouts.iter().enumerate() {
-            encode_layout(&mut canonical, layout).map_err(|reason| {
+            encode_layout(&mut canonical, layout, explicit_widths).map_err(|reason| {
                 BorrowedStorageEncodingError {
                     layout: index,
                     reason,
@@ -212,6 +224,7 @@ fn unique_paths(
 fn encode_layout(
     bytes: &mut Vec<u8>,
     layout: &NativeBorrowedStorageLayout,
+    explicit_widths: bool,
 ) -> Result<(), &'static str> {
     if !layout.alignment.is_power_of_two() {
         return Err("storage layout alignment must be a positive power of two");
@@ -241,16 +254,23 @@ fn encode_layout(
     for slot in discriminators {
         let discriminator = slot.0.as_ref().ok_or("missing discriminator row")?;
         discriminator_paths.push(discriminator.path);
+        let width = usize::from(discriminator.tag_byte_size);
+        if !(1..=8).contains(&width) {
+            return Err("invalid discriminator width");
+        }
         path(
             bytes,
             layout,
             discriminator.path,
             discriminator.repetitions,
             discriminator.byte_offset,
-            crate::CASE_TAG_BYTE_SIZE,
+            u64::from(discriminator.tag_byte_size),
         )?;
         bytes.extend_from_slice(&discriminator.structural_type.get().to_le_bytes());
         bytes.extend_from_slice(&discriminator.byte_offset.to_le_bytes());
+        if explicit_widths {
+            bytes.push(discriminator.tag_byte_size);
+        }
         let cases = rows(&layout.cases, discriminator.cases)?;
         let mut mappings = cases
             .iter()
@@ -271,7 +291,10 @@ fn encode_layout(
         for slot in cases {
             let case = slot.0.as_ref().ok_or("missing discriminator case row")?;
             bytes.extend_from_slice(&case.case.get().to_le_bytes());
-            bytes.extend_from_slice(&case.native_tag.to_le_bytes());
+            if width < 8 && case.native_tag >> (width * 8) != 0 {
+                return Err("discriminator tag exceeds its storage width");
+            }
+            bytes.extend_from_slice(&case.native_tag.to_le_bytes()[..width]);
         }
     }
     unique_paths(layout, discriminator_paths.into_iter())?;

@@ -135,7 +135,8 @@ fn type_mutation_indexed(
             active,
             &mut local_cycle,
         ),
-        StructuralTypeShape::Mixed { fields, cases } => fields_mutation_indexed(
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => fields_mutation_indexed(
             types,
             fields
                 .iter()
@@ -252,7 +253,8 @@ fn type_mutation<'types>(
             cases.iter().flat_map(|case| &case.fields),
             active,
         ),
-        StructuralTypeShape::Mixed { fields, cases } => fields_mutation(
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => fields_mutation(
             declarations.clone(),
             fields
                 .iter()

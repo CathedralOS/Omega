@@ -194,7 +194,8 @@ pub(crate) fn leaf_paths(
             }
             StructuralTypeShape::Record { .. }
             | StructuralTypeShape::Sum { .. }
-            | StructuralTypeShape::Mixed { .. } => {
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
                 let fields = declaration
                     .shape
                     .direct_fields()

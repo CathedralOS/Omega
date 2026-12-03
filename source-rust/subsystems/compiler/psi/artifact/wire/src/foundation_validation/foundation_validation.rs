@@ -62,7 +62,7 @@ use terminal_psi::{
     StructuralPathQualification, StructuralPathSegment, StructuralTypeShape, TerminalMachine,
     TerminalModule, TerminalRootServiceReach, Terminator, ValueDeclaration,
     call_structural_pair_pattern, field_by_identity, find_structural_case,
-    record_or_mixed_shape_pattern, structural_leaf_copy_pair_pattern,
+    structural_leaf_copy_pair_pattern,
 };
 use terminal_semantics::descriptor_results::terminal_payload_contract;
 use terminal_semantics::{

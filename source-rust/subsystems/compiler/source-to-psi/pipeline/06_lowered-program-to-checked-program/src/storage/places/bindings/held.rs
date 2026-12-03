@@ -125,8 +125,7 @@ impl Held<'_, '_> {
         let Shape::Typed(sum_type) = storage.shape(sum, concerns)? else {
             return Ok(None);
         };
-        let StructuralTypeShape::Sum { cases } = &storage.declaration(sum_type, concerns)?.shape
-        else {
+        let Some(cases) = storage.declaration(sum_type, concerns)?.shape.sum_cases() else {
             return Ok(None);
         };
         if !cases.iter().any(|declared| declared.id == case) {

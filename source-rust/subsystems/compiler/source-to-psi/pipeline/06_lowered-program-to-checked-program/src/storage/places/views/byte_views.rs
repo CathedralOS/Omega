@@ -947,7 +947,7 @@ impl<'a> Storage<'a> {
     ) -> Checked<StructuralArgument> {
         let carrier = self.stored_at(root, path, concerns)?;
         let fields = match self.shape(&carrier, concerns)? {
-            Shape::Typed(owner) => self.declaration(owner, concerns)?.shape.record_fields(),
+            Shape::Typed(owner) => self.declaration(owner, concerns)?.shape.direct_fields(),
             Shape::Payload(case) => Some(case.fields.as_slice()),
             _ => None,
         }

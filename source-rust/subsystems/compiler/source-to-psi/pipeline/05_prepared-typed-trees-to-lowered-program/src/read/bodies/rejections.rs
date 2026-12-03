@@ -370,13 +370,29 @@ impl Program<'_> {
     ) -> Option<String> {
         use crate::source_state::{data::TypeParameterKind, types::TypeReferenceNode};
 
-        let applied = |value| {
-            let ValueType::Record(row, _, _) = value else {
+        let source = |value| {
+            let ValueType::Record(row, ..) = value else {
                 return None;
             };
-            let source = self.record_sources.get(row)?.application.as_ref()?;
+            self.record_sources.get(row)?.application.as_ref()
+        };
+        let wanted_source = source(expected)?;
+        let carried_source = source(found)?;
+        // A literal names the semantic data even when its destination selects
+        // storage. Compare its written arguments to that exact semantic type.
+        // Two storage applications still compare their own selected policies.
+        let (wanted_reference, carried_reference) = match (
+            self.typed.layout_storage_arguments(wanted_source.reference),
+            self.typed
+                .layout_storage_arguments(carried_source.reference),
+        ) {
+            (Some(layout), None) => (layout.semantic_type, carried_source.reference),
+            (None, Some(layout)) => (wanted_source.reference, layout.semantic_type),
+            _ => (wanted_source.reference, carried_source.reference),
+        };
+        let applied = |reference| {
             let table = &self.typed.type_reference_table;
-            let mut reference = table.unconstrained_type_reference(source.reference);
+            let mut reference = table.unconstrained_type_reference(reference);
             if let TypeReferenceNode::Named { symbol, .. } = table.type_reference(reference) {
                 reference = self
                     .typed
@@ -395,11 +411,12 @@ impl Program<'_> {
                 reference,
                 *base_symbol,
                 table.type_reference_handles(*arguments),
-                &source.scope,
             ))
         };
-        let (wanted, family, wanted_args, wanted_scope) = applied(expected)?;
-        let (carried, other_family, carried_args, carried_scope) = applied(found)?;
+        let (wanted, family, wanted_args) = applied(wanted_reference)?;
+        let (carried, other_family, carried_args) = applied(carried_reference)?;
+        let wanted_scope = &wanted_source.scope;
+        let carried_scope = &carried_source.scope;
         let definition = self.typed.unique_data_definition_by_symbol(family)?;
         let parameters = self.typed.data_type_parameters(definition);
         if family != other_family

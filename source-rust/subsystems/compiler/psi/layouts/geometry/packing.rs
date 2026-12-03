@@ -44,6 +44,7 @@ pub fn conventional_sum_geometry(
         common_field_offsets,
         payload_byte_offset,
         case_field_offsets,
+        case_tag_values: None,
         discriminant: SumDiscriminantEncoding::Tagged,
     })
 }
@@ -65,6 +66,7 @@ pub fn zero_sentinel_sum_geometry(
         common_field_offsets: Vec::new(),
         payload_byte_offset: 0,
         case_field_offsets: vec![Vec::new(), vec![0]],
+        case_tag_values: None,
         discriminant: SumDiscriminantEncoding::ZeroSentinel,
     })
 }

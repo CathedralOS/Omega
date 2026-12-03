@@ -378,6 +378,35 @@ impl TerminalExecution<'_> {
             );
         }
         let scalar = match storage.endpoint {
+            PrimitiveStorageEndpoint::CaseTagByte { home, owner, index } => {
+                let case = self.require_case(&home)?;
+                let declaration = self.structural_declaration(owner)?;
+                let terminal_psi::StructuralTypeShape::TargetSum {
+                    storage: terminal_psi::StructuralSumStorage::Resolved(layout),
+                    cases,
+                    ..
+                } = &declaration.shape
+                else {
+                    return Err(malformed());
+                };
+                if case.structural_type != owner || u64::from(index) >= layout.tag.byte_size {
+                    return Err(malformed());
+                }
+                let ordinal =
+                    terminal_psi::structural_case_position(cases, case.case).ok_or(malformed())?;
+                let tag = layout.tag_for_case(ordinal).ok_or(malformed())?;
+                let shift = if self
+                    .program
+                    .target_layouts
+                    .as_ref()
+                    .is_some_and(|selected| !selected.target_facts().little_endian)
+                {
+                    layout.tag.byte_size - 1 - u64::from(index)
+                } else {
+                    u64::from(index)
+                };
+                encoding::unsigned_byte_scalar((tag >> (shift * 8)) as u8)
+            }
             PrimitiveStorageEndpoint::RepresentationByte(byte) => {
                 use crate::storage::byte_sequences::read::RepresentationByteReader;
                 let value = self.read_representation_byte(&byte.view, byte.index)?;
@@ -636,6 +665,7 @@ impl TerminalExecution<'_> {
             }
             PrimitiveStorageEndpoint::RepresentationByte(_)
             | PrimitiveStorageEndpoint::ViewByte { .. }
+            | PrimitiveStorageEndpoint::CaseTagByte { .. }
             | PrimitiveStorageEndpoint::Projection { .. } => return Err(malformed()),
         }
         Ok(())

@@ -143,9 +143,7 @@ impl<'types, I: Iterator<Item = &'types StructuralTypeDeclaration> + Clone>
             | StructuralTypeShape::Mixed { fields, .. } => self.fields(fields, path)?,
             _ => {}
         }
-        if let StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } =
-            &declaration.shape
-        {
+        if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
             for case in cases {
                 path.push(StructuralPathSegment::Case(case.id));
                 self.fields(&case.fields, path)?;

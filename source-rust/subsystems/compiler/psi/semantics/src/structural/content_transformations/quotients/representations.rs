@@ -151,7 +151,7 @@ fn validate_carrier(
                 case.fields.iter().for_each(&mut field);
             }
         }
-        S::Mixed { fields, cases } => {
+        S::Mixed { fields, cases } | S::TargetSum { fields, cases, .. } => {
             fields.iter().for_each(&mut field);
             for case in cases {
                 case.fields.iter().for_each(&mut field);

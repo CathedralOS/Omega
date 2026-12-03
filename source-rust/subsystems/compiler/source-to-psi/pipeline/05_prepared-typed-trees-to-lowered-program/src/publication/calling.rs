@@ -72,7 +72,8 @@ fn parameter_conflict_detail(
                 format!("fixed array of type {}", element.get())
             }
             StructuralTypeShape::Sum { cases } => format!("sum with {} cases", cases.len()),
-            StructuralTypeShape::Mixed { fields, cases } => {
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
                 format!("{} fields and {} cases", fields.len(), cases.len())
             }
             StructuralTypeShape::AtomicCell(cell) => format!("atomic cell {cell:?}"),

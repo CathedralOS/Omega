@@ -376,9 +376,7 @@ impl<'a> Storage<'a> {
                 let Shape::Typed(sum_type) = self.shape(&place, concerns)? else {
                     return Err(self.foreign(concerns, "a case name of storage that is no sum"));
                 };
-                let StructuralTypeShape::Sum { cases } =
-                    &self.declaration(sum_type, concerns)?.shape
-                else {
+                let Some(cases) = self.declaration(sum_type, concerns)?.shape.sum_cases() else {
                     return Err(self.foreign(concerns, "a case name of storage that is no sum"));
                 };
                 // Stage 05 names every declared case or none.
@@ -1158,8 +1156,10 @@ impl<'a> Storage<'a> {
             let block_concerns = Construct::Block(block.id);
             let subject = self.stored_at(*source, path, block_concerns)?;
             if let Shape::Typed(sum_type) = self.shape(&subject, block_concerns)?
-                && let StructuralTypeShape::Sum { cases: decl_cases } =
-                    &self.declaration(sum_type, block_concerns)?.shape
+                && let Some(decl_cases) = self
+                    .declaration(sum_type, block_concerns)?
+                    .shape
+                    .sum_cases()
             {
                 for edge in cases {
                     let Some(case_decl) = decl_cases.iter().find(|decl| decl.id == edge.case)
@@ -1247,8 +1247,8 @@ impl<'a> Storage<'a> {
                                 Err(crate::Unbound::Refused(refused)) => return Err(refused),
                             }
                         }
-                        if let StructuralTypeShape::Record { fields, .. } =
-                            &self.declaration(data, edge_concerns)?.shape
+                        if let Some(fields) =
+                            self.declaration(data, edge_concerns)?.shape.direct_fields()
                         {
                             for field in fields {
                                 if field.relevance.is_erased() {

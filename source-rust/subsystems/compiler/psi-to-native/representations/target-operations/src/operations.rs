@@ -258,7 +258,7 @@ pub enum TargetUnitOperation {
         tag_byte_size: u8,
         discriminant: calling_conventions::SumDiscriminantEncoding,
         case: semantic_vocabulary::StructuralCaseId,
-        case_tag: u32,
+        case_tag: u64,
         indices: Vec<TargetStructuralRuntimeIndex>,
         /// Pointer words crossed before the tag load, in chase order.
         pointer_slots: Vec<crate::TargetCasePointerSlot>,

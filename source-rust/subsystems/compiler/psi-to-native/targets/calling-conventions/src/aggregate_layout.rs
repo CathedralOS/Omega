@@ -1,9 +1,7 @@
 /*
 We derive the canonical native storage layout for closed sums and mixed
-record-sums (`ConventionalSumLayout`). We place the signed 32-bit case tag at
-byte zero, pack common fields in declaration order after the tag, and overlay
-every case payload at one shared, maximally aligned base padded to the
-complete value's strictest alignment. We delegate offset arithmetic to
+record-sums (`ConventionalSumLayout`). Conventional sums use a four-byte tag at byte zero; authored sums use the
+admitted geometry and tag mapping for the selected target. We delegate offset arithmetic to
 `layout_plans` while preserving each field's float or integer ABI
 classification on the resulting `PackedFieldLayout` rows.
 */
@@ -26,15 +24,38 @@ pub struct ConventionalSumLayout {
     pub shape: ValueShape,
     pub tag_byte_offset: u32,
     pub tag_shape: ValueShape,
+    pub case_tag_values: Option<Vec<u64>>,
     pub common_fields: Vec<PackedFieldLayout>,
     pub payload_byte_offset: u32,
     pub cases: Vec<ConventionalSumCaseLayout>,
     pub discriminant: layout_plans::SumDiscriminantEncoding,
 }
 
+impl ConventionalSumLayout {
+    pub fn has_ordinal_case_tags(&self) -> bool {
+        self.case_tag_values.as_ref().is_none_or(|tags| {
+            tags.len() == self.cases.len()
+                && tags
+                    .iter()
+                    .enumerate()
+                    .all(|(ordinal, &tag)| usize::try_from(tag) == Ok(ordinal))
+        })
+    }
+
+    /// A tagged case's physical tag, or its zero/nonzero selector for a sentinel sum.
+    pub fn case_selector(&self, ordinal: usize) -> Option<u64> {
+        self.cases.get(ordinal)?;
+        match &self.case_tag_values {
+            Some(tags) => tags.get(ordinal).copied(),
+            None => u64::try_from(ordinal).ok(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AggregateLayoutError {
     EmptyCaseSet,
+    InconsistentGeometry,
     ZeroAlignment,
     SizeOverflow,
 }
@@ -59,20 +80,38 @@ pub fn evaluate_conventional_sum_layout(
         layout_plans::AggregateGeometryError::ZeroAlignment => AggregateLayoutError::ZeroAlignment,
         layout_plans::AggregateGeometryError::SizeOverflow => AggregateLayoutError::SizeOverflow,
     })?;
-    let common_fields = native_fields(common_field_shapes, geometry.common_field_offsets)?;
+    native_sum_layout(&geometry, common_field_shapes, case_field_shapes)
+}
+
+pub(super) fn native_sum_layout(
+    geometry: &layout_plans::ConventionalSumGeometry,
+    common_field_shapes: &[ValueShape],
+    case_field_shapes: &[Vec<ValueShape>],
+) -> Result<ConventionalSumLayout, AggregateLayoutError> {
+    if case_field_shapes.len() != geometry.case_field_offsets.len()
+        || geometry
+            .case_tag_values
+            .as_ref()
+            .is_some_and(|tags| tags.len() != case_field_shapes.len())
+    {
+        return Err(AggregateLayoutError::InconsistentGeometry);
+    }
+    let common_fields = native_fields(common_field_shapes, &geometry.common_field_offsets)?;
     let cases = case_field_shapes
         .iter()
-        .zip(geometry.case_field_offsets)
+        .zip(&geometry.case_field_offsets)
         .map(|(shapes, offsets)| {
             Ok(ConventionalSumCaseLayout {
                 fields: native_fields(shapes, offsets)?,
             })
         })
-        .collect::<Result<Vec<_>, AggregateLayoutError>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(ConventionalSumLayout {
         shape: native_geometry(geometry.storage)?,
-        tag_byte_offset: 0,
-        tag_shape: native_geometry(tag)?,
+        tag_byte_offset: u32::try_from(geometry.tag_byte_offset)
+            .map_err(|_| AggregateLayoutError::SizeOverflow)?,
+        tag_shape: native_geometry(geometry.tag)?,
+        case_tag_values: geometry.case_tag_values.clone(),
         common_fields,
         payload_byte_offset: u32::try_from(geometry.payload_byte_offset)
             .map_err(|_| AggregateLayoutError::SizeOverflow)?,
@@ -101,6 +140,7 @@ pub fn evaluate_zero_sentinel_sum_layout(
         shape: native_geometry(geometry.storage)?,
         tag_byte_offset: 0,
         tag_shape: payload_shape,
+        case_tag_values: None,
         common_fields: Vec::new(),
         payload_byte_offset: 0,
         cases: vec![
@@ -134,11 +174,14 @@ fn native_geometry(
 
 fn native_fields(
     shapes: &[ValueShape],
-    offsets: Vec<u64>,
+    offsets: &[u64],
 ) -> Result<Vec<PackedFieldLayout>, AggregateLayoutError> {
+    if shapes.len() != offsets.len() {
+        return Err(AggregateLayoutError::InconsistentGeometry);
+    }
     shapes
         .iter()
-        .zip(offsets)
+        .zip(offsets.iter().copied())
         .map(|(shape, offset)| {
             Ok(PackedFieldLayout {
                 shape: *shape,

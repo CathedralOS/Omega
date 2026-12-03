@@ -65,7 +65,9 @@ pub(crate) fn foreign_storage_extent_dependencies(
                         }
                     }
                 }
-                StructuralTypeShape::Sum { .. } | StructuralTypeShape::Mixed { .. } => {
+                StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. } => {
                     return Err("case data is not yet classifiable as a boundary value; pass it by reference".into());
                 }
             }
