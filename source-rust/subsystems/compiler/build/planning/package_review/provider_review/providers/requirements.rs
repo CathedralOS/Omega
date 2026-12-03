@@ -28,6 +28,7 @@ impl PolicySource<'_> {
         schema: &ServiceSchema,
         requirement: PackageReviewNominalIdentity,
         requirement_owner: PackageReviewNominalIdentity,
+        expected_service: Option<&review_evidence::record::PackageReviewServiceIdentity>,
         declarations: &AcceptedDeclarations<'_>,
     ) -> Result<(PackagePolicyServiceMethod, PackagePolicyCallable), Vec<Diagnostic>> {
         let owner = boundary
@@ -47,10 +48,11 @@ impl PolicySource<'_> {
             (None, None) => schema.declaration.receiver_applications.is_empty(),
             _ => false,
         };
-        if published_owner.declaration != requirement_owner
-            || !exact_receiver
-            || declaring_receivers.next().is_some()
-        {
+        let owner_matches = match expected_service {
+            Some(expected) => published_owner == expected,
+            None => published_owner.declaration == requirement_owner,
+        };
+        if !owner_matches || !exact_receiver || declaring_receivers.next().is_some() {
             return Err(unavailable(
                 "the selected requirement's exact owning service",
             ));

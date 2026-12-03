@@ -249,6 +249,7 @@ pub(in crate::planning::package_review) fn prepare(
             schema,
             input.nominal(template)?,
             input.nominal(service.symbol)?,
+            None,
             declarations,
         )?;
         declared.push((rows.len(), method));

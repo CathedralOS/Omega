@@ -1,0 +1,7 @@
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "cannot prove that requirement `plan` implies `width == 4` required by implementation `UnselectedBadValuePlan::plan`"
+  ]
+}

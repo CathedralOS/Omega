@@ -1166,7 +1166,7 @@ name until the slice that serves it:
 | a length measure whose base is not a formal | `contract length ranking subject is not a resolved formal` |
 | another computed form outside constants, exact subtraction and descriptor length | `contract ranking expression has no pure integer normalization` |
 | a witness without resolved typed subjects | `contract ranking subjects have no resolved expressions` |
-| a termination promise that reaches a cycle with a member lacking a measure | `contract termination promise over a call cycle` |
+| a termination promise that reaches a cycle with a member lacking a measure | `recursive machine-call cycle has no ordinary termination proof` (Violation) |
 | `terminates` under a progress premise | `contract termination under a progress premise` |
 | a `crashes Cause` clause with a route guard on a member | `contract guarded crash route on a call cycle` |
 | a formal, result or local of a type parameter in a member | `machine value of a type parameter on a call cycle` |
