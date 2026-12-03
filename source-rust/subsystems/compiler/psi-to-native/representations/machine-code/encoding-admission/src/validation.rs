@@ -122,13 +122,17 @@ fn validate_ordinary(
     for_each_row(
         selected,
         machine,
-        |selected_function, selected_instruction, machine_function, machine_instruction| {
+        |function_index,
+         selected_function,
+         selected_instruction,
+         machine_function,
+         machine_instruction| {
             let candidate = candidate_rows
                 .next()
                 .ok_or(Error::InstructionRosterMismatch)?;
-            frame_address::validate_address(
+            frame_address::validate_address_with_geometry(
                 machine_function,
-                frame,
+                frame.and_then(|plan| plan.functions.get(function_index)),
                 machine_instruction,
                 candidate.address(),
             )?;
