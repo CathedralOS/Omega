@@ -191,3 +191,14 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## macOS x86_64 qualification
+
+Measured on `macos_x86_64` with the current-source release producer built from
+`d9dc29006c78` plus the `macos_x86_64` `target_body` / `invalid_target_body`
+provider selection fix (`X86BodyCheck` and `X86TargetValue` in place of
+`ArmBodyCheck` and `ArmTargetValue`):
+`mbx xtask sample-gate --filter samples/cli/facts/core/open_const_implementation`
+passed all 19 samples (10/10 positives passed with native wait status 0 and Psi
+returned unit, giving native/Psi agreement; 9/9 `invalid_*` twins rejected at
+their pinned obligation).
