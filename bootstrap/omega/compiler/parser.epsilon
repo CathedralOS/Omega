@@ -11482,12 +11482,16 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine data_property_token() {
         transition self.scan.token_kind {
-            OmegaTokenKind::Keyword -> data_property_keyword()
-            OmegaTokenKind::Identifier -> linear_opaque_property()
+            OmegaTokenKind::Identifier -> data_property_name()
             _ -> incomplete_root()
         }
     }
-
+    machine data_property_name() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "copy") {
+            1 -> retain_copy_property()
+            _ -> linear_opaque_property()
+        }
+    }
     machine linear_opaque_property() {
         transition (self.data_is_opaque == 1) && (self.scan.span_equals(source,
             self.scan.token_start, self.scan.token_end, "linear") == 1) {
@@ -11500,13 +11504,6 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(7) }
     }
-    machine data_property_keyword() {
-        transition self.scan.keyword {
-            OmegaKeywordKind::Copy -> retain_copy_property()
-            _ -> incomplete_root()
-        }
-    }
-
     machine retain_copy_property() {
         self.data_multiplicity = OmegaDataMultiplicity::Unrestricted;
         self.cursor = self.scan.next_cursor;

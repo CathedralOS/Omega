@@ -44,6 +44,12 @@ def cases():
                                   0, b"main", paths=paths)
         return data, rows
 
+    # The contextual [copy] property also works as an ordinary file alias.
+    copied = b"public data Pair [copy] { value:u8; } public machine score()->u8{let p:Pair=Pair {value:42};p.value}"
+    for name, selected in [("copy-stem", b"use copy.omg;"), ("copy-alias", b"use copy.omg as copy;")]:
+        caller = selected + b"machine main()->u8{|copy|::score()}"
+        yield name, packet([caller, copied], ["main.omg", "copy.omg"])[0], 42
+
     yield from data_lifetime_cases(packet)
     yield from trait_static_parameter_cases(packet)
     yield from callback_destination_cases(packet)
