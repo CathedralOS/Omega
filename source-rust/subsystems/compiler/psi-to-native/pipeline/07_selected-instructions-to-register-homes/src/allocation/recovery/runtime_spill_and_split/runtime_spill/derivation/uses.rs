@@ -424,14 +424,12 @@ pub(super) fn collect_victim_uses<'source>(
                     && binding.source_indices.is_empty()
                     && block_parameter_address
                         .is_some_and(|kind| resident_whole_value(kind, binding.transport))
-                    && terminal
-                        .operands
+                    && block
+                        .instructions
                         .iter()
+                        .chain(std::iter::once(terminal))
+                        .flat_map(|instruction| &instruction.operands)
                         .all(|operand| operand.virtual_register != register)
-                    && function
-                        .blocks
-                        .block_register_instruction_span(current_block_index, register)
-                        .is_none()
                 {
                     resident_bindings.insert((edge, binding_index));
                     continue;
