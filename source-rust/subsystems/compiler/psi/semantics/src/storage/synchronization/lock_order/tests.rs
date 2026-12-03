@@ -859,5 +859,15 @@ fn a_join_keeps_every_possible_lock_per_record_field() {
         })
         .unwrap();
         assert_eq!(edges, vec![edge(1, 2, 1), edge(2, 3, 1)]);
+        // The same arm numbers on a different join impose no relation.
+        let mut independent = LockTargets::One(lock(2));
+        independent.join_edge(
+            &LockTargets::One(lock(3)),
+            (machine, BlockId::new(2).unwrap()),
+            &[(2, 0)],
+            (3, 0),
+        );
+        let first = resolve_resource(&places[0], place, &[field(3)]).unwrap();
+        assert!(first.can_pair(&lock(2), &independent, &lock(2)));
     }
 }
