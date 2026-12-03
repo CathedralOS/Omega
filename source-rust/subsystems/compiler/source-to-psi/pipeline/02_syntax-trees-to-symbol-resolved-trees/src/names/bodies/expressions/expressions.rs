@@ -522,6 +522,7 @@ impl ExpressionSymbolContext<'_, '_> {
                 self.reassign_domain_arguments(membership.domain, membership.domain_arguments);
                 assign_membership_symbol(
                     self.symbols,
+                    Some(self.machine.type_aliases),
                     self.expression_table,
                     membership.domain,
                     expression,
@@ -592,7 +593,12 @@ impl ExpressionSymbolContext<'_, '_> {
                         [offset as usize];
                     self.assign_expression_table_symbols(field.value);
                 }
-                assign_struct_literal_symbols(self.symbols, self.expression_table, expression);
+                assign_struct_literal_symbols(
+                    self.symbols,
+                    Some(self.machine.type_aliases),
+                    self.expression_table,
+                    expression,
+                );
             }
             ExpressionNode::TypeExpression(type_reference)
             | ExpressionNode::ZeroValue(type_reference) => {
