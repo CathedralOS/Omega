@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,396,596 bytes with SHA-256
-`bb901bd06e3877d1cac7cddb1ce4d1d2634b09fdee91cc9631de88baecb69ad4`.
+The manifest materializes 1,397,976 bytes with SHA-256
+`de057c036b969e7e2795bbaa1e3f59a9a22241917727345126815aad0ac797b5`.
 The manifest itself is 3,249 bytes, SHA-256
-`646183d858375a21e94a6fdb945ecd90a7660499ddce0661b7208784c59feada`;
+`08ae516b56fa29e7a14cfea7b7f457d59ec046ec14114f05932f555ed104880b`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -216,7 +216,7 @@ nonzero. The implementation remains under construction; Epsilon source
 acceptance alone does not establish compilation of the Omega compiler closure.
 
 The emitted subset retains a nullary `u8` program entry. Free and nested
-machines may use plain `u8`, `u32`, `i32`, `u64`, `bool`, `u32 in Trapping`,
+machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
@@ -374,7 +374,7 @@ For `i32`, a literal mask of contiguous low ones admits either operand order.
 The Alpha emitter evaluates the other operand once, then normalizes signed
 remainder modulo `mask + 1`. Integer expressions accept binary, octal, decimal
 and hexadecimal spellings and digit separators. An expression with an
-explicit `u8`, `u32`, `i32`, or `u64` suffix
+explicit supported integer suffix
 retains that carrier through storage,
 calls, domain casts, and returns. A mismatched destination rejects at the
 literal. Other valid integer carriers retain their spelling in the parser and
@@ -409,13 +409,14 @@ results never acquire or drop a domain implicitly: `as +Trapping` and
 `as -Trapping`, or `as +Wrapping` and `as -Wrapping` on `u64`, express the
 supported domain changes. Core comparisons admit a
 plain peer of the same carrier, as specified by the policy-domain operator
-family; that does not qualify the peer. Carrier casts accept plain `u8`, `u32` and `u64` identity,
+family; that does not qualify the peer. Carrier casts accept supported plain unsigned identities,
 anonymous landing within the supported literal range, and exact widening
 between these carriers. On `u32` or `u64`, `value as T +Trapping` checks
 the carrier conversion and then the destination domain, evaluating the
 operand once. A value already qualified by Trapping must first remove it.
-A plain `u64 as u8` keeps the original value if its checked bit width or a
-current bound proves it is at most 255. Word masks participate in width
+An unsigned cast to a subword keeps the original value when checked width or a
+current bound proves it fits. For example, a `u16` handle widens to `u32` and
+a `u32` index bounded below 512 narrows to `u16`. Word masks participate in width
 reasoning. Exact shifts require a count below 64 and left shifts also require
 a representable result. Alpha word helpers are emitted when referenced.
 Remaining unsupported conversions and domain establishment produce coverage refusals.
