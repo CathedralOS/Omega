@@ -10,7 +10,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: principal_component_analysis
 data Main { input: |input|::Input; analysis: |model|::Analysis; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
  blocks? |input|::read(@mutable main.input);
  transition main.input.valid && main.input.count >= 3 { true -> header(main), false -> invalid(main) }
  machine header(main: @mutable Main) {
@@ -57,7 +57,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

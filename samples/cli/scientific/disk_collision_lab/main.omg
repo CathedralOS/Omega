@@ -11,16 +11,16 @@ use {system}/console.omg;
 // Expected exit: 2 (closed stdin).
 // Expected output contains: invalid input: one digit 0..9 and LF required
 data Main {lab:|model|::Lab; choice:i32;}
-machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
  let input:|console|::ByteRead=blocks? |console|::Console::read_byte();
  transition input {|console|::ByteRead::Byte{value} -> choice(main,value), _ -> invalid(main)}
- machine choice(main:@mutable Main,value:i32) {
+ machine choice(main:@mutable Main,value:i32) blocks? terminates? {
   transition value >= 48 && value <= 57 {true -> newline(main,value), _ -> invalid(main)}
  }
- machine newline(main:@mutable Main,value:i32) requires value >= 48 && value <= 57 {
+ machine newline(main:@mutable Main,value:i32) requires value >= 48 && value <= 57 blocks? terminates? {
   main.choice=value-48;
-  let ending:|console|::ByteRead=blocks? |console|::Console::read_byte();
-  transition ending {|console|::ByteRead::Byte{value: terminator} -> ending(main,terminator), _ -> invalid(main)}
+  let terminator_read:|console|::ByteRead=blocks? |console|::Console::read_byte();
+  transition terminator_read {|console|::ByteRead::Byte{value: terminator} -> ending(main,terminator), _ -> invalid(main)}
  }
  machine ending(main:@mutable Main,value:i32) {
   transition value == 10 {true -> initialize(main), _ -> invalid(main)}
@@ -74,7 +74,7 @@ machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

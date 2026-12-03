@@ -14,7 +14,7 @@ data Application {
     width: i32 in |numeric_policy|::Wrapping; index: i32 in |numeric_policy|::Wrapping; cutoff: i32 in |numeric_policy|::Wrapping;
     threshold: f64; input_energy: f64; coefficient_energy: f64; retained_energy: f64;
 }
-machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
     let length: |input|::Number = blocks? |input|::number(@mutable application.reader);
     let threshold: |input|::Number = blocks? |input|::number(@mutable application.reader);
     let levels: |input|::Number = blocks? |input|::number(@mutable application.reader);
@@ -27,11 +27,11 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine invalid(application: @mutable Application) {
         |console|::Console::write_line("ERROR input or options"); |process_exit|::ProcessExit::exit_process(10);
     }
-    machine options(application: @mutable Application, length: f64, threshold: f64, levels: f64) blocks? {
+    machine options(application: @mutable Application, length: f64, threshold: f64, levels: f64) blocks? terminates? {
         let depth: i32 in |numeric_policy|::Wrapping = match length == 8.0 { true -> 3, _ -> match length == 16.0 { true -> 4, _ -> match length == 32.0 { true -> 5, _ -> 6 } } };
         transition levels <= |float_operations|::F64::from_i32(depth as - |numeric_policy|::Wrapping) { true -> blocks? configure(application, length, threshold, levels, depth), _ -> invalid(application) }
     }
-    machine configure(application: @mutable Application, length: f64, threshold: f64, levels: f64, depth: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine configure(application: @mutable Application, length: f64, threshold: f64, levels: f64, depth: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         let size: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(length);
         let selected: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(levels);
         application.length = size as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping; application.levels = selected as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
@@ -39,22 +39,22 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.index = 0; application.input_energy = 0.0;
         transition { _ -> blocks? read(application) }
     }
-    machine read(application: @mutable Application) blocks? {
+    machine read(application: @mutable Application) blocks? terminates? {
         transition application.index >= 0 && application.index < application.length && application.index < 64 {
             true -> blocks? sample(application), _ -> blocks? finish(application)
         }
     }
-    machine sample(application: @mutable Application) blocks? {
+    machine sample(application: @mutable Application) blocks? terminates? {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid { true -> blocks? store(application, value.value), _ -> invalid(application) }
     }
-    machine store(application: @mutable Application, value: f64) blocks? {
+    machine store(application: @mutable Application, value: f64) blocks? terminates? {
         application.original[application.index] = value;
         application.input_energy = application.input_energy + value * value;
         application.index = application.index + 1;
         transition { _ -> blocks? read(application) }
     }
-    machine finish(application: @mutable Application) blocks? {
+    machine finish(application: @mutable Application) blocks? terminates? {
         let complete: bool = blocks? |input|::ended(@mutable application.reader);
         application.width = application.length;
         transition complete { true -> forward_stage(application), _ -> invalid(application) }
@@ -221,7 +221,7 @@ requires index < 32
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
     let mutable entry_storage: Application;
     blocks? main(@mutable entry_storage);
 }

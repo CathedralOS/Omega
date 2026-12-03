@@ -17,26 +17,27 @@ public machine main(application: @mutable |model|::Spectrometer) reaches |proces
 invokes |console|::Console
 blocks?
 crashes? Trap
+terminates?
 {
     transition { _ -> blocks? input(application, 0) }
-    machine input(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine input(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         transition index >= 0 && index < 27 {
             true -> blocks? token(application, index),
             false -> blocks? trailing(application)
         }
     }
-    machine token(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine token(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         transition blocks? |input|::read_integer(application) {
             |model|::IntegerRead::Value { value } -> blocks? store(application, index, value),
             _ -> invalid(application)
         }
     }
     machine store(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
-                value: i32 in |numeric_policy|::Wrapping) blocks? {
+                value: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         application.raw[index] = value;
         transition { _ -> blocks? input(application, index + 1) }
     }
-    machine trailing(application: @mutable |model|::Spectrometer) blocks? {
+    machine trailing(application: @mutable |model|::Spectrometer) blocks? terminates? {
         transition blocks? |input|::read_integer(application) {
             |model|::IntegerRead::End -> validate(application),
             _ -> invalid(application)

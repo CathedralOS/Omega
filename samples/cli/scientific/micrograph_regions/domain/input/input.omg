@@ -21,11 +21,11 @@ data Token { value: i32 in |numeric_policy|::Wrapping; valid: bool; }
 // number is accepted; EOF before a required number is invalid. Only ASCII
 // whitespace separates tokens. An offending character never becomes zero.
 machine token(token: @mutable Token)
-reaches |process_authority|::StandardInput {
+reaches |process_authority|::StandardInput blocks? terminates? {
     token.valid = false;
     token.value = 0;
     transition { _ -> leading(token) }
-    machine leading(token: @mutable Token) blocks? {
+    machine leading(token: @mutable Token) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> stopped(),
@@ -33,23 +33,23 @@ reaches |process_authority|::StandardInput {
             |console|::ByteRead::Byte { value } -> first(token, value)
         }
     }
-    machine first(token: @mutable Token, character: i32) {
+    machine first(token: @mutable Token, character: i32) blocks? terminates? {
         transition character == 32 || character == 9 || character == 10 || character == 13 {
             true -> leading(token),
             false -> digit(token, character, 0)
         }
     }
-    machine digit(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) {
+    machine digit(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         transition character >= 48 && character <= 57 && count < 3 {
             true -> accumulate(token, character, count),
             false -> stopped()
         }
     }
-    machine accumulate(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) {
+    machine accumulate(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         token.value = token.value * 10 + (character as + |numeric_policy|::Wrapping) - 48;
         transition { _ -> next(token, count + 1) }
     }
-    machine next(token: @mutable Token, count: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine next(token: @mutable Token, count: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> stopped(),
@@ -57,7 +57,7 @@ reaches |process_authority|::StandardInput {
             |console|::ByteRead::Byte { value } -> separator(token, value, count)
         }
     }
-    machine separator(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) {
+    machine separator(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         transition character == 32 || character == 9 || character == 10 || character == 13 {
             true -> complete(token),
             false -> digit(token, character, count)
@@ -72,6 +72,7 @@ invokes |console|::Console
 reaches |process_authority|::StandardInput
 blocks?
 crashes? Trap
+terminates?
 {
     let mutable number: Token;
     blocks? token(@mutable number);
@@ -80,7 +81,7 @@ crashes? Trap
         true -> height(image),
         false -> false
     }
-    machine height(image: @mutable Image) -> bool blocks? {
+    machine height(image: @mutable Image) -> bool blocks? terminates? {
         let mutable number: Token;
         blocks? token(@mutable number);
         image.height = number.value;
@@ -89,7 +90,7 @@ crashes? Trap
             false -> false
         }
     }
-    machine threshold(image: @mutable Image) -> bool blocks? {
+    machine threshold(image: @mutable Image) -> bool blocks? terminates? {
         let mutable number: Token;
         blocks? token(@mutable number);
         image.threshold = number.value;
@@ -98,7 +99,7 @@ crashes? Trap
             false -> false
         }
     }
-    machine connectivity(image: @mutable Image) -> bool blocks? {
+    machine connectivity(image: @mutable Image) -> bool blocks? terminates? {
         let mutable number: Token;
         blocks? token(@mutable number);
         image.connectivity = number.value;
@@ -108,13 +109,13 @@ crashes? Trap
             false -> false
         }
     }
-    machine pixels(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine pixels(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
         transition position >= 0 && position < 64 && position < image.length {
             true -> store(image, position),
             false -> trailing()
         }
     }
-    machine store(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping) -> bool blocks? {
+    machine store(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
         let mutable number: Token;
         blocks? token(@mutable number);
         transition number.valid && number.value <= 255 {
@@ -122,12 +123,12 @@ crashes? Trap
             false -> false
         }
     }
-    machine accepted(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool {
+    machine accepted(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool blocks? terminates? {
         image.pixels[position] = value as - |numeric_policy|::Wrapping;
         image.labels[position] = 0;
         transition { _ -> pixels(image, position + 1) }
     }
-    machine trailing() -> bool blocks? {
+    machine trailing() -> bool blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> false,
@@ -135,7 +136,7 @@ crashes? Trap
             |console|::ByteRead::Byte { value } -> whitespace(value)
         }
     }
-    machine whitespace(character: i32) -> bool {
+    machine whitespace(character: i32) -> bool blocks? terminates? {
         transition character == 32 || character == 9 || character == 10 || character == 13 {
             true -> trailing(),
             false -> false

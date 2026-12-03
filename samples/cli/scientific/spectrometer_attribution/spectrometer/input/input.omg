@@ -12,22 +12,23 @@ reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap
+terminates?
 {
     transition { _ -> blocks? begin(application) }
-    machine begin(application: @mutable |model|::Spectrometer) -> |model|::IntegerRead blocks? {
+    machine begin(application: @mutable |model|::Spectrometer) -> |model|::IntegerRead blocks? terminates? {
         transition blocks? |console|::Console::read_byte() {
             |console|::ByteRead::Error -> (|model|::IntegerRead::Invalid),
             |console|::ByteRead::Eof -> (|model|::IntegerRead::End),
             |console|::ByteRead::Byte { value } -> blocks? first(application, value)
         }
     }
-    machine first(application: @mutable |model|::Spectrometer, byte: i32) -> |model|::IntegerRead blocks? {
+    machine first(application: @mutable |model|::Spectrometer, byte: i32) -> |model|::IntegerRead blocks? terminates? {
         transition byte == 32 || byte == 10 || byte == 13 || byte == 9 {
             true -> blocks? begin(application),
             false -> blocks? sign(application, byte)
         }
     }
-    machine sign(application: @mutable |model|::Spectrometer, byte: i32) -> |model|::IntegerRead blocks? {
+    machine sign(application: @mutable |model|::Spectrometer, byte: i32) -> |model|::IntegerRead blocks? terminates? {
         transition byte == 45 {
             true -> blocks? following(application, 0, -1, false),
             false -> blocks? digit(application, byte, 0, 1, false)
@@ -35,21 +36,21 @@ crashes? Trap
     }
     machine digit(application: @mutable |model|::Spectrometer, byte: i32,
                 magnitude: i32 in |numeric_policy|::Wrapping, sign: i32 in |numeric_policy|::Wrapping,
-                seen: bool) -> |model|::IntegerRead blocks? {
+                seen: bool) -> |model|::IntegerRead blocks? terminates? {
         transition byte >= 48 && byte <= 57 {
             true -> blocks? accumulate(application, byte, magnitude, sign),
             false -> delimiter(application, byte, magnitude, sign, seen)
         }
     }
     machine accumulate(application: @mutable |model|::Spectrometer, byte: i32,
-                     magnitude: i32 in |numeric_policy|::Wrapping, sign: i32 in |numeric_policy|::Wrapping) -> |model|::IntegerRead blocks? {
+                     magnitude: i32 in |numeric_policy|::Wrapping, sign: i32 in |numeric_policy|::Wrapping) -> |model|::IntegerRead blocks? terminates? {
         transition magnitude <= 100000 {
             true -> blocks? append(application, byte, magnitude, sign),
             false -> (|model|::IntegerRead::Invalid)
         }
     }
     machine append(application: @mutable |model|::Spectrometer, byte: i32,
-                 magnitude: i32 in |numeric_policy|::Wrapping, sign: i32 in |numeric_policy|::Wrapping) -> |model|::IntegerRead blocks? {
+                 magnitude: i32 in |numeric_policy|::Wrapping, sign: i32 in |numeric_policy|::Wrapping) -> |model|::IntegerRead blocks? terminates? {
         let value: i32 in |numeric_policy|::Wrapping = magnitude * 10 + (byte as + |numeric_policy|::Wrapping) - 48;
         transition value <= 1000000 {
             true -> blocks? following(application, value, sign, true),
@@ -57,7 +58,7 @@ crashes? Trap
         }
     }
     machine following(application: @mutable |model|::Spectrometer, magnitude: i32 in |numeric_policy|::Wrapping,
-                    sign: i32 in |numeric_policy|::Wrapping, seen: bool) -> |model|::IntegerRead blocks? {
+                    sign: i32 in |numeric_policy|::Wrapping, seen: bool) -> |model|::IntegerRead blocks? terminates? {
         transition blocks? |console|::Console::read_byte() {
             |console|::ByteRead::Error -> (|model|::IntegerRead::Invalid),
             |console|::ByteRead::Eof -> finish(magnitude, sign, seen),

@@ -8,7 +8,7 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 // IND17: independent acquisition counter reconstruction and clock fitting.
 
-machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable acquisition: |model|::Acquisition;
     blocks? |reader|::read_acquisition(@mutable acquisition);
     transition acquisition.error == 0 { true -> decode(@mutable acquisition), false -> reject(@acquisition) }

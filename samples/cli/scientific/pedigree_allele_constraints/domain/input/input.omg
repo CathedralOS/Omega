@@ -12,6 +12,7 @@ reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap
+terminates?
 {
     let mutable tokens: Tokens;
     tokens.separated = true;
@@ -52,9 +53,9 @@ crashes? Trap
     }
 }
 
-machine scan(tokens: @mutable Tokens) -> bool reaches |process_authority|::StandardInput {
+machine scan(tokens: @mutable Tokens) -> bool reaches |process_authority|::StandardInput blocks? terminates? {
     transition { _ -> byte(tokens) }
-    machine byte(tokens: @mutable Tokens) -> bool blocks? {
+    machine byte(tokens: @mutable Tokens) -> bool blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> false,
@@ -62,23 +63,23 @@ machine scan(tokens: @mutable Tokens) -> bool reaches |process_authority|::Stand
             |console|::ByteRead::Byte { value } -> classify(tokens, value)
         }
     }
-    machine classify(tokens: @mutable Tokens, value: i32) -> bool {
+    machine classify(tokens: @mutable Tokens, value: i32) -> bool blocks? terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
             true -> space(tokens),
             _ -> digit(tokens, value)
         }
     }
-    machine space(tokens: @mutable Tokens) -> bool {
+    machine space(tokens: @mutable Tokens) -> bool blocks? terminates? {
         tokens.separated = true;
         transition { _ -> byte(tokens) }
     }
-    machine digit(tokens: @mutable Tokens, value: i32) -> bool {
+    machine digit(tokens: @mutable Tokens, value: i32) -> bool blocks? terminates? {
         transition value >= 48 && value <= 57 && tokens.separated && tokens.count >= 0 && tokens.count < 19 {
             true -> store(tokens, value - 48),
             _ -> false
         }
     }
-    machine store(tokens: @mutable Tokens, value: i32) -> bool {
+    machine store(tokens: @mutable Tokens, value: i32) -> bool blocks? terminates? {
         tokens.values[tokens.count] = value;
         tokens.count = tokens.count + 1;
         tokens.separated = false;

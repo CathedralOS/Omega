@@ -19,7 +19,7 @@ machine factorial(value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_p
 machine quotient(numerator: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     transition denominator > 0 {
         true -> divide(numerator, denominator),
-        false -> (0)
+        false -> (0 as + |numeric_policy|::Wrapping)
     }
     machine divide(numerator: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
     requires denominator > 0 { numerator / denominator }

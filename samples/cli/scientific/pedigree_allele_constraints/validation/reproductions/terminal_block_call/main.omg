@@ -4,7 +4,7 @@ public machine wait() -> bool blocks? { true }
 public machine relay() -> bool blocks? {
     transition { _ -> blocks? wait() }
 }
-machine main() crashes? Trap {
+machine main() crashes? Trap blocks? {
     let observed: bool = blocks? relay();
     transition observed { true -> done(), _ -> failed() }
     machine done() {}

@@ -8,33 +8,33 @@ public data Input {
  token: [i32 in |numeric_policy|::Wrapping; 64]; valid: bool;
 }
 public machine read(input: @mutable Input)
-invokes |console|::Console reaches |process_authority|::StandardInput blocks? crashes? Trap {
+invokes |console|::Console reaches |process_authority|::StandardInput blocks? crashes? Trap terminates? {
  input.count = 0; input.bytes = 0; input.length = 0; input.valid = true;
  transition { _ -> receive(input) }
- machine receive(input: @mutable Input) {
+ machine receive(input: @mutable Input) blocks? terminates? {
   transition blocks? |console|::Console::read_byte() {
    |console|::ByteRead::Error -> invalid(input),
    |console|::ByteRead::Eof -> finish(input),
    |console|::ByteRead::Byte { value } -> bound(input, value as i32 + |numeric_policy|::Wrapping)
   }
  }
- machine bound(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) {
+ machine bound(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
   transition input.bytes < 4096 { true -> byte(input, value), false -> invalid(input) }
  }
- machine byte(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) {
+ machine byte(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
   input.bytes = input.bytes + 1;
   transition value == 32 || value == 9 || value == 10 || value == 13 {
    true -> flush(input), false -> token_bound(input, value)
   }
  }
- machine token_bound(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) {
+ machine token_bound(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
   transition input.length < 64 { true -> store(input, value), false -> invalid(input) }
  }
- machine store(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) {
+ machine store(input: @mutable Input, value: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
   input.token[input.length] = value; input.length = input.length + 1;
   transition { _ -> receive(input) }
  }
- machine flush(input: @mutable Input) {
+ machine flush(input: @mutable Input) blocks? terminates? {
   input_flush(input);
   transition input.valid { true -> receive(input), false -> done() }
  }

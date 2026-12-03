@@ -10,10 +10,10 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main { }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable raster: |raster|::Raster;
     transition { _ -> blocks? read(main, @mutable raster, 0) }
-    machine read(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine read(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> invalid(main),
@@ -21,19 +21,19 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Byte { value } -> blocks? classify(main, raster, count, value)
         }
     }
-    machine classify(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping, value: i32) blocks? {
+    machine classify(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
         transition value == 32 || value == 9 || value == 10 || value == 13 {
             true -> blocks? read(main, raster, count),
             _ -> blocks? validate(main, raster, count, value)
         }
     }
-    machine validate(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping, value: i32) blocks? {
+    machine validate(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
         transition count >= 0 && count < 25 && value >= 48 && value <= 57 {
             true -> blocks? store(main, raster, count, value),
             _ -> invalid(main)
         }
     }
-    machine store(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping, value: i32) blocks? {
+    machine store(main: @mutable Main, raster: @mutable |raster|::Raster, count: i32 in |numeric_policy|::Wrapping, value: i32) blocks? terminates? {
         raster.heights[count] = (value as + |numeric_policy|::Wrapping) - 48;
         transition { _ -> blocks? read(main, raster, count + 1) }
     }
@@ -76,7 +76,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

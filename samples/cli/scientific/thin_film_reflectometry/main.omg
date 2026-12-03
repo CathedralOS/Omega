@@ -20,7 +20,7 @@ data Application {
     a: f64; b: f64; c: f64; d: f64;
     minimum: f64; minimum_wavelength: f64;
 }
-machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
     let ambient: |input|::Number = blocks? |input|::number(@mutable application.reader);
     let substrate: |input|::Number = blocks? |input|::number(@mutable application.reader);
     let layers: |input|::Number = blocks? |input|::number(@mutable application.reader);
@@ -30,7 +30,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         _ -> invalid(application)
     }
     machine invalid(application: @mutable Application) { |console|::Console::write_line("ERROR input or domain"); |process_exit|::ProcessExit::exit_process(10); }
-    machine options(application: @mutable Application, ambient: f64, substrate: f64, layers: f64, count: f64) blocks? {
+    machine options(application: @mutable Application, ambient: f64, substrate: f64, layers: f64, count: f64) blocks? terminates? {
         let layer_integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(layers);
         let count_integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(count);
         transition ambient >= 1.0 && ambient <= 4.0 && substrate >= 1.0 && substrate <= 4.0 && layers >= 0.0 && layers <= 8.0 && count >= 1.0 && count <= 32.0 && layers == |float_operations|::F64::from_i32(layer_integer as - |numeric_policy|::Saturating) && count == |float_operations|::F64::from_i32(count_integer as - |numeric_policy|::Saturating) {
@@ -38,15 +38,15 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
             _ -> invalid(application)
         }
     }
-    machine configure(application: @mutable Application, ambient: f64, substrate: f64, layers: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine configure(application: @mutable Application, ambient: f64, substrate: f64, layers: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         application.ambient = ambient; application.substrate = substrate;
         application.layers = layers; application.count = count; application.index = 0;
         transition { _ -> blocks? read_layer(application) }
     }
-    machine read_layer(application: @mutable Application) blocks? {
+    machine read_layer(application: @mutable Application) blocks? terminates? {
         transition application.index >= 0 && application.index < application.layers && application.index < 8 { true -> blocks? layer_tokens(application), _ -> blocks? start_wavelengths(application) }
     }
-    machine layer_tokens(application: @mutable Application) blocks? {
+    machine layer_tokens(application: @mutable Application) blocks? terminates? {
         let index: |input|::Number = blocks? |input|::number(@mutable application.reader);
         let thickness: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition index.valid && thickness.valid && index.value >= 1.0 && index.value <= 4.0 && thickness.value >= 0.0 && thickness.value <= 2000.0 {
@@ -54,24 +54,24 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
             _ -> invalid(application)
         }
     }
-    machine store_layer(application: @mutable Application, index: f64, thickness: f64) blocks? {
+    machine store_layer(application: @mutable Application, index: f64, thickness: f64) blocks? terminates? {
         application.indices[application.index] = index; application.thicknesses[application.index] = thickness;
         application.index = application.index + 1;
         transition { _ -> blocks? read_layer(application) }
     }
-    machine start_wavelengths(application: @mutable Application) { application.index = 0; transition { _ -> blocks? read_wavelength(application) } }
-    machine read_wavelength(application: @mutable Application) blocks? {
+    machine start_wavelengths(application: @mutable Application) blocks? terminates? { application.index = 0; transition { _ -> blocks? read_wavelength(application) } }
+    machine read_wavelength(application: @mutable Application) blocks? terminates? {
         transition application.index >= 0 && application.index < application.count && application.index < 32 { true -> blocks? wavelength_token(application), _ -> blocks? finish_input(application) }
     }
-    machine wavelength_token(application: @mutable Application) blocks? {
+    machine wavelength_token(application: @mutable Application) blocks? terminates? {
         let wavelength: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition wavelength.valid && wavelength.value >= 200.0 && wavelength.value <= 2000.0 { true -> blocks? store_wavelength(application, wavelength.value), _ -> invalid(application) }
     }
-    machine store_wavelength(application: @mutable Application, wavelength: f64) blocks? {
+    machine store_wavelength(application: @mutable Application, wavelength: f64) blocks? terminates? {
         application.wavelengths[application.index] = wavelength; application.index = application.index + 1;
         transition { _ -> blocks? read_wavelength(application) }
     }
-    machine finish_input(application: @mutable Application) blocks? {
+    machine finish_input(application: @mutable Application) blocks? terminates? {
         let complete: bool = blocks? |input|::ended(@mutable application.reader);
         transition complete { true -> initialize(application), _ -> invalid(application) }
     }
@@ -139,7 +139,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
     let mutable entry_storage: Application;
     blocks? main(@mutable entry_storage);
 }

@@ -8,7 +8,7 @@ public data Report { }
 public machine row(laboratory: @|model|::Laboratory, decision: i32) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    decision(decision);
+    decision_text(decision);
     |console|::Console::write(" owner=");
     number(laboratory.owner as i32 + |numeric_policy|::Saturating);
     |console|::Console::write(" phase=");
@@ -49,7 +49,7 @@ machine report_lid(closed: bool) reaches |process_authority|::StandardOutput {
     machine open() { |console|::Console::write("open"); }
 }
 
-machine decision(decision: i32) reaches |process_authority|::StandardOutput {
+machine decision_text(decision: i32) reaches |process_authority|::StandardOutput {
     transition decision {
         0 -> acquired(),
         1 -> loaded(),

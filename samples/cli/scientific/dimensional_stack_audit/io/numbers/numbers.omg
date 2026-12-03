@@ -8,11 +8,12 @@ public machine read_integer(input: @mutable Input) reaches |process_authority|::
 invokes |console|::Console
 blocks?
 crashes? Trap
+terminates?
 {
     input.value = 0;
     input.valid = false;
     transition { _ -> blocks? scan(input, 0, false, false) }
-    machine scan(input: @mutable Input, digits: u32, negative: bool, started: bool) blocks? {
+    machine scan(input: @mutable Input, digits: u32, negative: bool, started: bool) blocks? terminates? {
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition byte {
             |console|::ByteRead::Error -> done(),
@@ -20,26 +21,26 @@ crashes? Trap
             |console|::ByteRead::Byte { value } -> blocks? classify(input, digits, negative, started, value)
         }
     }
-    machine classify(input: @mutable Input, digits: u32, negative: bool, started: bool, byte: i32) blocks? {
+    machine classify(input: @mutable Input, digits: u32, negative: bool, started: bool, byte: i32) blocks? terminates? {
         transition byte == 10 {
             true -> finish(input, digits, negative),
             false -> blocks? sign(input, digits, negative, started, byte)
         }
     }
-    machine sign(input: @mutable Input, digits: u32, negative: bool, started: bool, byte: i32) blocks? {
+    machine sign(input: @mutable Input, digits: u32, negative: bool, started: bool, byte: i32) blocks? terminates? {
         transition byte == 45 && started == false {
             true -> blocks? scan(input, digits, true, true),
             false -> blocks? digit(input, digits, negative, byte)
         }
     }
-    machine digit(input: @mutable Input, digits: u32, negative: bool, byte: i32) blocks? {
+    machine digit(input: @mutable Input, digits: u32, negative: bool, byte: i32) blocks? terminates? {
         transition byte >= 48 && byte <= 57 && digits < 5 {
             true -> blocks? append(input, digits, negative, byte),
             false -> done()
         }
     }
     machine append(input: @mutable Input, digits: u32, negative: bool, byte: i32)
-    requires digits < 5 blocks? {
+    requires digits < 5 blocks? terminates? {
         input.value = input.value * 10 + (byte as i32 + |numeric_policy|::Saturating) - 48;
         transition { _ -> blocks? scan(input, digits + 1, negative, true) }
     }

@@ -18,16 +18,16 @@ public data Protocol {
 }
 // Fixed decimal notation, bounded to 512 bytes, exactly seven tokens and EOF.
 // Accumulator envelope prevents nonfinite values before any model operation.
-public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? crashes? Trap {
+public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? crashes? Trap terminates? {
     protocol.position = 0; protocol.length = 0;
     protocol.accumulator = 0.0; protocol.scale = 1.0;
     protocol.fraction = false; protocol.fractional_digits = 0; protocol.negative = false;
     protocol.digits = false; protocol.started = false;
     transition { _ -> scan(protocol) }
-    machine scan(protocol: @mutable Protocol) -> bool {
+    machine scan(protocol: @mutable Protocol) -> bool blocks? terminates? {
         transition protocol.length < 512 { true -> observe(protocol), false -> rejected() }
     }
-    machine observe(protocol: @mutable Protocol) -> bool blocks? {
+    machine observe(protocol: @mutable Protocol) -> bool blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         protocol.length = protocol.length + 1;
         transition observed {
@@ -36,87 +36,87 @@ public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|:
             |console|::ByteRead::Byte { value } -> character(protocol, value)
         }
     }
-    machine character(protocol: @mutable Protocol, value: i32) -> bool {
+    machine character(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
         transition value >= 48 && value <= 57 { true -> digit(protocol, value), false -> punctuation(protocol, value) }
     }
-    machine digit(protocol: @mutable Protocol, value: i32) -> bool {
+    machine digit(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
         transition protocol.position < 7 && protocol.accumulator < 1000000000000.0 && protocol.fractional_digits < 30 {
             true -> accumulate(protocol, value), false -> rejected()
         }
     }
-    machine accumulate(protocol: @mutable Protocol, value: i32) -> bool {
+    machine accumulate(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
         protocol.started = true; protocol.digits = true;
         transition protocol.fraction { true -> fraction(protocol, value), false -> integral(protocol, value) }
     }
-    machine integral(protocol: @mutable Protocol, value: i32) -> bool {
+    machine integral(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
         let digit: f64 = (value - 48) as f64;
         protocol.accumulator = protocol.accumulator * 10.0 + digit;
         transition { _ -> scan(protocol) }
     }
-    machine fraction(protocol: @mutable Protocol, value: i32) -> bool {
+    machine fraction(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
         let digit: f64 = (value - 48) as f64;
         protocol.fractional_digits = protocol.fractional_digits + 1;
         protocol.scale = protocol.scale * 10.0;
         protocol.accumulator = protocol.accumulator + digit / protocol.scale;
         transition { _ -> scan(protocol) }
     }
-    machine punctuation(protocol: @mutable Protocol, value: i32) -> bool {
+    machine punctuation(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
         transition value == 45 && !protocol.started && protocol.position < 7 {
             true -> minus(protocol), false -> decimal(protocol, value)
         }
     }
-    machine minus(protocol: @mutable Protocol) -> bool {
+    machine minus(protocol: @mutable Protocol) -> bool blocks? terminates? {
         protocol.started = true; protocol.negative = true;
         transition { _ -> scan(protocol) }
     }
-    machine decimal(protocol: @mutable Protocol, value: i32) -> bool {
+    machine decimal(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
         transition value == 46 && !protocol.fraction && protocol.position < 7 {
             true -> point(protocol), false -> whitespace(protocol, value)
         }
     }
-    machine point(protocol: @mutable Protocol) -> bool {
+    machine point(protocol: @mutable Protocol) -> bool blocks? terminates? {
         protocol.started = true; protocol.fraction = true;
         transition { _ -> scan(protocol) }
     }
-    machine whitespace(protocol: @mutable Protocol, value: i32) -> bool {
+    machine whitespace(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
         transition value == 32 || value == 9 || value == 10 || value == 13 {
             true -> commit(protocol, false), false -> rejected()
         }
     }
-    machine commit(protocol: @mutable Protocol, final: bool) -> bool {
+    machine commit(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
         transition protocol.digits { true -> guarded_store(protocol, final), false -> empty(protocol, final) }
     }
-    machine empty(protocol: @mutable Protocol, final: bool) -> bool {
+    machine empty(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
         transition protocol.started { true -> rejected(), false -> after(protocol, final) }
     }
-    machine guarded_store(protocol: @mutable Protocol, final: bool) -> bool {
+    machine guarded_store(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
         transition protocol.position >= 0 && protocol.position < 7 {
             true -> store(protocol, final, protocol.position), false -> rejected()
         }
     }
     machine store(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping) -> bool
-    requires position >= 0 && position < 7 {
+    requires position >= 0 && position < 7 blocks? terminates? {
         let magnitude: f64 = protocol.accumulator;
         transition protocol.negative { true -> negative(protocol, final, position, magnitude), false -> positive(protocol, final, position, magnitude) }
     }
     machine negative(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool
-    requires position >= 0 && position < 7 {
+    requires position >= 0 && position < 7 blocks? terminates? {
         protocol.fields[position] = 0.0 - value;
         transition { _ -> reset(protocol, final) }
     }
     machine positive(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool
-    requires position >= 0 && position < 7 {
+    requires position >= 0 && position < 7 blocks? terminates? {
         protocol.fields[position] = value;
         transition { _ -> reset(protocol, final) }
     }
-    machine reset(protocol: @mutable Protocol, final: bool) -> bool {
+    machine reset(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
         protocol.position = protocol.position + 1;
         protocol.accumulator = 0.0; protocol.scale = 1.0;
         protocol.fraction = false; protocol.fractional_digits = 0; protocol.negative = false;
         protocol.digits = false; protocol.started = false;
         transition { _ -> after(protocol, final) }
     }
-    machine after(protocol: @mutable Protocol, final: bool) -> bool {
+    machine after(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
         transition final { true -> complete(protocol), false -> scan(protocol) }
     }
     machine complete(protocol: @mutable Protocol) -> bool { protocol.position == 7 }

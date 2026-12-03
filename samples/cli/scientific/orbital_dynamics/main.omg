@@ -9,7 +9,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected output contains: ERROR syntax
 
 data Main { protocol: |protocol|::Protocol; orbit: |orbit|::Orbit; step: i32 in |numeric_policy|::Wrapping; steps: i32 in |numeric_policy|::Wrapping; time: f64; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let valid: bool = blocks? |protocol|::read(@mutable main.protocol);
     transition valid { true -> validate(main), false -> syntax(main) }
     machine syntax(main: @mutable Main) {
@@ -123,7 +123,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

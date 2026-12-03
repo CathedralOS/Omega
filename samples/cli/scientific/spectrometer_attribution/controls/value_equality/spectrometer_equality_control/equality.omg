@@ -15,6 +15,7 @@ public machine main(application: @mutable Main) reaches |process_exit|::ProcessE
 invokes |console|::Console
 blocks?
 crashes? Trap
+terminates?
 {
     transition blocks? |console|::Console::read_byte() {
         |console|::ByteRead::Byte { value } -> compare(application, value),
