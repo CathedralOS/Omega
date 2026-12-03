@@ -71,12 +71,14 @@ enum Query<'a> {
     Unshifted(&'a Edge),
     Exact(&'a Edge),
     WithCarrierBounds(&'a Edge),
+    Endpoint { from: Subject, to: Subject },
     Contradiction,
 }
 
 enum Search {
     Path(Vec<Step>),
     Cycle(Vec<Step>),
+    Endpoint(BigInt, Vec<Step>),
     NeedsOffsets,
     Unreachable,
 }
@@ -124,13 +126,43 @@ impl Prover<'_> {
         self.order_proof(goal, self.order_search(Query::WithCarrierBounds(&edge)))
     }
 
+    pub(in crate::proofs::prove) fn order_endpoint(
+        &self,
+        term: &ScalarTerm,
+        direction: Direction,
+    ) -> Option<(BigInt, ProofNode)> {
+        let ScalarTerm::Value { id, scalar_type } = term else {
+            return None;
+        };
+        let ty = scalar_type.as_integer()?;
+        let subject = Subject::Value(*id, ty);
+        let (from, to) = match direction {
+            Direction::Lower => (Subject::Zero, subject),
+            Direction::Upper => (subject, Subject::Zero),
+        };
+        let Search::Endpoint(distance, path) = self.order_search(Query::Endpoint { from, to })
+        else {
+            return None;
+        };
+        let endpoint = match direction {
+            Direction::Lower => distance,
+            Direction::Upper => distance.negate(),
+        };
+        let literal = ScalarTerm::integer_literal(ty, endpoint.clone()).ok()?;
+        let goal = match direction {
+            Direction::Lower => Proposition::LessOrEqual(literal, term.clone()),
+            Direction::Upper => Proposition::LessOrEqual(term.clone(), literal),
+        };
+        Some((endpoint, self.order_certificate(&goal, &path)?))
+    }
+
     fn order_proof(&self, goal: &Proposition, result: Search) -> Option<ProofNode> {
         match result {
             Search::Path(path) => self.order_certificate(goal, &path),
             Search::Cycle(cycle) => self
                 .order_cycle(&cycle)
                 .map(|absurd| ex_falso(absurd, goal)),
-            Search::NeedsOffsets | Search::Unreachable => None,
+            Search::Endpoint(..) | Search::NeedsOffsets | Search::Unreachable => None,
         }
     }
 
@@ -226,7 +258,10 @@ impl Prover<'_> {
     /// reopens the same search with exact distances.
     fn order_search(&self, query: Query<'_>) -> Search {
         let ordinary = matches!(query, Query::Unshifted(_));
-        let carriers = matches!(query, Query::WithCarrierBounds(_) | Query::Contradiction);
+        let carriers = matches!(
+            query,
+            Query::WithCarrierBounds(_) | Query::Endpoint { .. } | Query::Contradiction
+        );
         let one = BigInt::from_u64(1);
         let mut best = Distances {
             values: self.bounds.like(None),
@@ -250,7 +285,11 @@ impl Prover<'_> {
         let required = match query {
             Query::Unshifted(edge) | Query::Exact(edge) | Query::WithCarrierBounds(edge) => {
                 start_at(edge.left.subject);
-                Some((edge.right.subject, edge.required()))
+                Some((edge.right.subject, Some(edge.required())))
+            }
+            Query::Endpoint { from, to } => {
+                start_at(from);
+                Some((to, None))
             }
             Query::Contradiction => {
                 // Every positive cycle contains a positive edge. Its source
@@ -269,6 +308,7 @@ impl Prover<'_> {
         let mut reached = frontier.len();
         let mut steps = Vec::new();
         let mut depth = 0;
+        let mut endpoint = None;
         while !frontier.is_empty() {
             let mut next = BTreeMap::new();
             depth += 1;
@@ -306,11 +346,16 @@ impl Prover<'_> {
                             from: at,
                             parent: label.parent,
                         });
-                        if required
-                            .as_ref()
-                            .is_some_and(|(target, minimum)| id == *target && distance >= *minimum)
+                        if let Some((target, minimum)) = &required
+                            && id == *target
                         {
-                            return Search::Path(path(&steps, index));
+                            if let Some(minimum) = minimum {
+                                if distance >= *minimum {
+                                    return Search::Path(path(&steps, index));
+                                }
+                            } else {
+                                endpoint = Some((distance.clone(), index));
+                            }
                         }
                         // Every node on this walk has already been reached.
                         // With this many edges some node occurs twice, with
@@ -330,7 +375,10 @@ impl Prover<'_> {
             }
             frontier = next;
         }
-        Search::Unreachable
+        match endpoint {
+            Some((distance, index)) => Search::Endpoint(distance, path(&steps, index)),
+            None => Search::Unreachable,
+        }
     }
 }
 

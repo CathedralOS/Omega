@@ -47,11 +47,7 @@ impl<'a> Prover<'a> {
         }
         if let Some(proof) = self
             .positive_difference(&carrier_order)
-            .or_else(|| {
-                (!self.floor_only())
-                    .then(|| self.sum_order(&carrier_order))
-                    .flatten()
-            })
+            .or_else(|| self.unfolded_arithmetic_order(&carrier_order))
             .or_else(|| {
                 (!self.floor_only())
                     .then(|| self.guarded_wrapping_order(&carrier_order, left, right))

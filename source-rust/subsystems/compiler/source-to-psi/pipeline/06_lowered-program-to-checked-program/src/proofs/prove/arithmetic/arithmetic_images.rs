@@ -92,6 +92,24 @@ impl<'a> Prover<'a> {
         let (term, limit, direction) = match (left, right) {
             (term, IntegerMathTerm::IntegerLiteral(_)) => (term, right, Direction::Upper),
             (IntegerMathTerm::IntegerLiteral(_), term) => (term, left, Direction::Lower),
+            (term, limit)
+                if proof_admission::ClosedIntegerEvaluator::default()
+                    .evaluate_closed(limit)
+                    .ok()
+                    .flatten()
+                    .is_some() =>
+            {
+                (term, limit, Direction::Upper)
+            }
+            (limit, term)
+                if proof_admission::ClosedIntegerEvaluator::default()
+                    .evaluate_closed(limit)
+                    .ok()
+                    .flatten()
+                    .is_some() =>
+            {
+                (term, limit, Direction::Lower)
+            }
             (term @ IntegerMathTerm::Add(..), _) => (term, right, Direction::Upper),
             (_, term @ IntegerMathTerm::Add(..)) => (term, left, Direction::Lower),
             _ => return Err("arithmetic goal between two open terms"),

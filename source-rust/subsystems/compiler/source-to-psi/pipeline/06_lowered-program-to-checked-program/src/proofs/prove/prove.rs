@@ -298,7 +298,10 @@ fn closed_mathematical(term: &IntegerMathTerm, fixed: &dyn Fn(ValueId) -> bool) 
     match term {
         IntegerMathTerm::IntegerLiteral(_) => true,
         IntegerMathTerm::MathValue { value, .. } => fixed(*value),
-        IntegerMathTerm::Embed(_) => false,
+        IntegerMathTerm::Embed(scalar) => matches!(
+            scalar.as_ref(),
+            semantic_vocabulary::scalar_integer_literal!()
+        ),
         IntegerMathTerm::Add(..)
         | IntegerMathTerm::Subtract(..)
         | IntegerMathTerm::Multiply(..)
@@ -1521,6 +1524,14 @@ fn arithmetic_target(
                 .as_integer_value(integer)
                 .and_then(|value| ScalarTerm::integer(integer, value).ok())
                 .ok_or("literal operand outside the carrier"),
+            IntegerMathTerm::Embed(term)
+                if matches!(
+                    term.as_ref(),
+                    semantic_vocabulary::scalar_integer_literal!()
+                ) && term.scalar_type().as_integer() == Some(integer) =>
+            {
+                Ok(term.as_ref().clone())
+            }
             _ => Err("operand is not a value or literal of the operation's type"),
         }
     };

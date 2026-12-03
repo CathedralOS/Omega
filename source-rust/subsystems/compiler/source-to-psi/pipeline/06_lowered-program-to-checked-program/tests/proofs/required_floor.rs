@@ -430,3 +430,21 @@ machine main() { separated(0u257, 1u129, 680564733841876926926749214863536422912
         "{rejection:?}"
     );
 }
+
+#[test]
+fn product_bounds_use_transitive_wide_operand_bounds() {
+    let source = "machine doubled(x: u257, limit: u257) -> u257
+requires x <= limit
+requires limit <= 340282366920938463463374607431768211456u257
+ensures result <= 680564733841876926926749214863536422912u257
+{ x * 2u257 }
+machine main() { _ = doubled(1u257, 2u257); }";
+    Program::of(source).judged_floor_only().accepted();
+    let loose = source.replace("768211456u257", "768211457u257");
+    let refusal = Program::of(&loose).judged_floor_only().rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("NormalGuarantee"),
+        "{refusal:?}"
+    );
+}

@@ -2,7 +2,7 @@
 //! coefficients. Keep the carrier with the value for certificate replay.
 use super::{IntegerMathTerm as Term, Proposition};
 use bignum::BigInt;
-use semantic_vocabulary::{IntegerMathLiteral, IntegerSign, IntegerType, ScalarTerm, ValueId};
+use semantic_vocabulary::{IntegerType, ScalarTerm, ValueId};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Subject {
@@ -30,16 +30,7 @@ impl Subject {
 }
 
 pub(super) fn constant(offset: &BigInt) -> Term {
-    if let Some(magnitude) = offset.abs().to_u128() {
-        return Term::IntegerLiteral(
-            IntegerMathLiteral::new(offset.is_negative(), magnitude).expect("canonical integer"),
-        );
-    }
-    // A sum of offsets can exceed every fixed carrier on the path.
-    let literal =
-        ScalarTerm::integer_literal(IntegerType::unbounded(IntegerSign::Signed), offset.clone())
-            .expect("the unbounded signed carrier admits every integer");
-    Term::Embed(Box::new(literal))
+    Term::big_literal(offset)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
