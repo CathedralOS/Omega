@@ -1,10 +1,10 @@
 // Entry predicates describe what a caller supplies. Exit predicates must be
 // proved about the checked return value before this body can be emitted.
 machine OmegaScalarCompiler::check_result_contract(
-    @mutable self, source: @[u8], state_index: i32, result_expression: i32
+    @mutable self, source: @[u8], state_index: i32, result_expression: i32, statement_offset: i32
 ) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
-    transition true { true -> next(body.first_requirement, body.first_requirement + body.requirement_count, body.statement_count - 1) }
+    transition true { true -> next(body.first_requirement, body.first_requirement + body.requirement_count, statement_offset) }
     machine next(index: i32, end: i32, before: i32) {
         transition index < end {
             true -> predicate(index, end, before, self.parser.requirements[index])
@@ -19,6 +19,13 @@ machine OmegaScalarCompiler::check_result_contract(
     }
     machine discharge(index: i32, end: i32, before: i32, row: OmegaRequirementSyntax) {
         self.diagnostic_offset = row.start;
+        transition result_expression >= 0 {
+            true -> checked_result(index, end, before, row)
+            _ -> missing_result()
+        }
+    }
+    machine missing_result() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    machine checked_result(index: i32, end: i32, before: i32, row: OmegaRequirementSyntax) {
         transition self.prove_result_predicate(source, state_index, before, result_expression, row.expression) {
             1 -> next(index + 1, end, before)
             _ -> return 0

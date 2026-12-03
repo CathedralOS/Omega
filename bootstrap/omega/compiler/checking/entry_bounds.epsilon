@@ -23,8 +23,8 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
                 self.parser.machine_states[self.local_state_row(state_index)])
         }
     }
-    // A tail expression has one checked normal return. Transition exits need
-    // their own proof on every successor before they can publish a promise.
+    // Tail expressions and every arm of a joined result are checked against
+    // exit predicates. Transition exits still require a proof on every successor.
     machine postcondition(offset: i32, start: i32, body: OmegaMachineStateSyntax) {
         transition body.statement_count > 0 {
             true -> exit_kind(offset, start, self.parser.statements[body.first_statement + body.statement_count - 1].kind)
@@ -34,6 +34,7 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
     machine exit_kind(offset: i32, start: i32, kind: OmegaStatementKind) {
         transition kind {
             OmegaStatementKind::Expression -> next(offset + 1)
+            OmegaStatementKind::JoinedResult -> next(offset + 1)
             _ -> unsupported_exit(start)
         }
     }
