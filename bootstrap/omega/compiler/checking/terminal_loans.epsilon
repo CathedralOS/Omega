@@ -1,0 +1,96 @@
+// For each checked state, record which input loans it can pass through a
+// terminal transfer. A computed reference may denote any input. Slots for
+// compacted units are consumed before another unit reuses them.
+data OmegaTerminalLoanUses {
+    first_invocation: i32;
+    unknown: [i32; 16384];
+    forwarded: [i32; 16384];
+}
+
+machine OmegaScalarCompiler::clear_terminal_loan_uses(@mutable self, state: i32) {
+    self.terminal_loans.unknown[state] = 0;
+    transition true { true -> clear(self.state_first_parameter(state), self.state_parameter_count(state)) }
+    machine clear(slot: i32, remaining: i32) {
+        transition remaining > 0 { true -> reset(slot, remaining) _ -> return }
+    }
+    machine reset(slot: i32, remaining: i32) {
+        self.terminal_loans.forwarded[slot] = 0;
+        transition true { true -> clear(slot + 1, remaining - 1) }
+    }
+}
+
+machine OmegaScalarCompiler::note_terminal_loan_source(@mutable self, state: i32, value: i32) {
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::ForwardedReference -> origin(self.value_payloads[value])
+        OmegaCheckedValueKind::QuotedBytes -> return
+        _ -> unknown()
+    }
+    machine origin(slot: i32) {
+        transition (slot >= self.state_first_parameter(state)) &&
+            (slot < self.state_first_parameter(state) + self.state_parameter_count(state)) {
+            true -> record(slot)
+            _ -> unknown()
+        }
+    }
+    machine record(slot: i32) { self.terminal_loans.forwarded[slot] = 1; }
+    machine unknown() { self.terminal_loans.unknown[state] = 1; }
+}
+
+// States of one machine have disjoint homes in a shared activation. A loan
+// of a local can stay in that home when its receiving state finishes using
+// it before the next terminal transfer. Ordinary calls return to this frame.
+machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
+    transition true { true -> edge(first) }
+    machine edge(index: i32) {
+        transition index < self.state_invocation_count {
+            true -> inspect(index, self.state_invocations[index])
+            _ -> return
+        }
+    }
+    machine inspect(index: i32, row: OmegaStateInvocation) {
+        transition (row.retains_caller == 1) && (row.caller != row.target) &&
+            (self.state_owners[row.caller] == self.state_owners[row.target]) &&
+            (self.state_types[row.target] < 400000) {
+            true -> arguments(index, row, 0)
+            _ -> edge(index + 1)
+        }
+    }
+    machine arguments(index: i32, row: OmegaStateInvocation, offset: i32) {
+        transition offset < row.argument_count {
+            true -> parameter(index, row, offset, self.state_first_parameter(row.target) + offset)
+            _ -> reuse(index, row)
+        }
+    }
+    machine parameter(index: i32, row: OmegaStateInvocation, offset: i32, slot: i32) {
+        transition self.parameter_types[slot] >= 400000 {
+            true -> reference(index, row, offset, slot, self.parser.call_arguments[row.first_argument + offset])
+            _ -> arguments(index, row, offset + 1)
+        }
+    }
+    machine reference(index: i32, row: OmegaStateInvocation, offset: i32, slot: i32, value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::ForwardedReference -> forwarded(index, row, offset, self.value_payloads[value])
+            OmegaCheckedValueKind::Borrow -> local(index, row, offset, slot, self.value_payloads[value])
+            _ -> edge(index + 1)
+        }
+    }
+    machine forwarded(index: i32, row: OmegaStateInvocation, offset: i32, origin: i32) {
+        transition (origin >= self.state_first_parameter(row.caller)) &&
+            (origin < self.state_first_parameter(row.caller) + self.state_parameter_count(row.caller)) {
+            true -> arguments(index, row, offset + 1)
+            _ -> edge(index + 1)
+        }
+    }
+    machine local(index: i32, row: OmegaStateInvocation, offset: i32, slot: i32, place: i32) {
+        transition (self.place_roots[place] >= 16384) && (self.place_roots[place] < 32768) &&
+            (self.place_indirect[place] == 0) && (self.terminal_loans.unknown[row.target] == 0) && (self.terminal_loans.forwarded[slot] == 0) {
+            true -> arguments(index, row, offset + 1)
+            _ -> edge(index + 1)
+        }
+    }
+    machine reuse(index: i32, row: OmegaStateInvocation) {
+        self.transition_retains_caller[row.transition_row] = 0;
+        self.state_invocations[index].retains_caller = 0;
+        transition true { true -> edge(index + 1) }
+    }
+}

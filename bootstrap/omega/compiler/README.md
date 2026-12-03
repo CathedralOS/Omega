@@ -34,6 +34,9 @@ separately allocated trees, free-variable lookup and recursor arity.
 The [substitution regression](../../../tests/bootstrap/independent/kernel_substitution.py)
 adds the complete substitution module and executes capture-avoiding substitution
 under a lambda, including a free variable that must shift across the binder.
+The [weak-head normalization regression](../../../tests/bootstrap/independent/kernel_normalization.py)
+compiles the complete normalizer with those three modules. It applies an
+identity function, stops under a lambda and checks the exact budget error.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
@@ -125,10 +128,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,538,076 bytes with SHA-256
-`f2cec58b182854b016e20bb26a1e57b3245662ad3e62c4ebecc61b21940c64a7`.
+The manifest materializes 1,543,086 bytes with SHA-256
+`8ab38d54e7b4e96ea59164a79bd8befbb5ad94b3c4da917dbb13f4f825174fd2`.
 The manifest itself is 3,249 bytes, SHA-256
-`6958a40988fa11f13da0d6409deb7f1b6a8795f2319e779e4c4534268f125414`;
+`8c80a98b5046fd5f501c4c9ae198ff1b9c90ec70b8365f68d7fb19d8dd651b8f`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -160,8 +163,14 @@ file retains its original resource diagnostic. Free machines may take or return 
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
 The call keeps the actual input borrowed while its result is in use. Terminal
-calls retain the caller’s frame when a result argument borrows its local
-storage. An [immutable local slice](../../../tests/bootstrap/independent/local_views.py)
+calls can lend a local to another state of the same machine in their shared
+activation. The checker verifies that the receiving state consumes the loan
+before its next terminal transfer. It can still forward unrelated input
+references. Transfers that need the local beyond that point retain the caller’s
+frame, which the bootstrap checker refuses on a recursive cycle.
+[Terminal loan checks](../../../tests/bootstrap/independent/terminal_backing.py)
+
+An [immutable local slice](../../../tests/bootstrap/independent/local_views.py)
 copies the descriptor and preserves its backing through aliases and returns.
 Image bytes and shared incoming storage outlive that local. A slice into
 owned local storage or an exclusive input still requires a retained loan.
@@ -441,8 +450,10 @@ so a write through a mutable loan is visible when the caller resumes. A
 terminal transition forwarding incoming loans reuses the current frame after
 staging all arguments. On a transfer to another machine the emitter first
 assembles the target parameters above that frame, then copies them down before
-jumping. When the transfer borrows a caller place, the emitter uses a returning
-call and forwards its result. The caller's backing survives the callee's
+jumping. States of the same machine occupy disjoint storage in that frame.
+A receiving state can consume a loan of another state's local before
+transferring again. For loans that require the caller's frame, the emitter
+uses a returning call and forwards its result. The caller's backing survives the callee's
 terminal chain. The invocation checker refuses this lowering if the lending
 edge lies on a cycle, where preserving another caller on each turn could
 accumulate frames. [Terminal backing](checking/terminal_backing.epsilon) ·

@@ -2,7 +2,7 @@
 // a caller place, including a slice of a local array, may need its frame.
 // Check every argument even after finding one that needs the frame.
 machine OmegaScalarCompiler::terminal_argument_backing(
-    @mutable self, first: i32, count: i32, parameters: i32
+    @mutable self, state: i32, first: i32, count: i32, parameters: i32
 ) -> i32 {
     transition true { true -> next(0, 0) }
     machine next(offset: i32, retain: i32) {
@@ -15,6 +15,7 @@ machine OmegaScalarCompiler::terminal_argument_backing(
         }
     }
     machine reference(offset: i32, retain: i32, expression: i32) {
+        self.note_terminal_loan_source(state, expression);
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Borrow -> next(offset + 1, 1)
             OmegaCheckedValueKind::SharedSliceRange -> next(offset + 1, 1)

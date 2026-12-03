@@ -54,6 +54,7 @@ data OmegaStateInvocation {
     ordinary_call: i32;
     rank_change: OmegaRankChange;
     retains_caller: i32;
+    transition_row: i32;
     // Exact checked operands are retained for deferred private-entry obligations.
     before: i32;
     first_argument: i32;
@@ -240,6 +241,7 @@ data OmegaScalarCompiler {
     effect_sizes: [i32; 16384];
     parameter_types: [i32; 16384];
     transition_targets: [i32; 16384];
+    terminal_loans: OmegaTerminalLoanUses;
     transition_retains_caller: [i32; 16384];
     // Case lookup and duplicate checking share a declaration-scoped name census.
     // Heads/links store arena index + 1; zero is empty. Retained bucket IDs let
@@ -3200,7 +3202,7 @@ machine OmegaScalarCompiler::check_transition_target(
         }
     }
     machine retain(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32) {
-        let retain: i32 = self.terminal_argument_backing(row.first_argument, row.argument_count, self.state_first_parameter(target));
+        let retain: i32 = self.terminal_argument_backing(state_index, row.first_argument, row.argument_count, self.state_first_parameter(target));
         transition retain >= 0 { true -> record(row, target, guard, truth, retain) _ -> unsupported(row.target.start) }
     }
     machine record(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32, retain: i32) {
@@ -3213,6 +3215,7 @@ machine OmegaScalarCompiler::check_transition_target(
     }
     machine context(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32, retain: i32) {
         self.state_invocations[self.state_invocation_count - 1].retains_caller = retain;
+        self.state_invocations[self.state_invocation_count - 1].transition_row = row_index;
         self.state_invocations[self.state_invocation_count - 1].rank_change =
             self.terminal_rank_change(state_index, target, before, row.first_argument, row.argument_count);
         self.retain_arrival_context(before, row.first_argument, row.argument_count, guard, truth);
@@ -4668,6 +4671,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     // A free machine owns a contiguous run of machine_states rows; the first
     // is its generated top-level entry and the rest are authored states.
     machine begin_states(index: i32) {
+        self.terminal_loans.first_invocation = self.state_invocation_count;
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         self.diagnostic_offset = item.start;
         transition true { true -> check_states(index, item.first_state) }
@@ -4682,6 +4686,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine state_body(index: i32, state_index: i32) {
+        self.clear_terminal_loan_uses(state_index);
         transition self.parser.machine_states[self.local_state_row(state_index)].statement_count {
             0 -> missing_terminal(index, state_index)
             _ -> with_match_edges(index, state_index)
@@ -5560,6 +5565,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine finish_machine(index: i32) {
+        self.finish_local_transfers(self.terminal_loans.first_invocation);
         transition self.check_private_arrivals(source, index) {
             1 -> finished_private_arrivals(index)
             _ -> return
