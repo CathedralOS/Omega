@@ -8538,6 +8538,7 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::IndexedRead -> indexed()
             OmegaCheckedValueKind::Place -> place()
             OmegaCheckedValueKind::WidthBoundArithmetic -> bit_ceiling(self.value_payloads[expression])
+            OmegaCheckedValueKind::ExactWordArithmetic -> derived()
             OmegaCheckedValueKind::ExactAddition -> exact_sum(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaCheckedValueKind::TrappingArithmetic -> trapping(self.parser.binary_expressions[self.value_payloads[expression]])
@@ -8614,7 +8615,7 @@ machine OmegaScalarCompiler::prove_bound(
         }
     }
     machine width_bound(row: OmegaBinaryExpressionSyntax) {
-        transition row.operator { OmegaBinaryOperatorKind::Add -> exact_sum(row) _ -> return 0 }
+        transition row.operator { OmegaBinaryOperatorKind::Add -> exact_sum(row) _ -> derived() }
     }
     machine exact_sum(row: OmegaBinaryExpressionSyntax) {
         transition (minimum == 0) && (maximum >= 0) && (self.preserved_sum_ceiling(source, state_index, before,
@@ -8635,8 +8636,12 @@ machine OmegaScalarCompiler::prove_bound(
     machine added(base: i32, amount: i32) {
         transition (amount >= 0) && ((maximum < 0) || (amount <= maximum)) {
             true -> floor(base, amount)
-            _ -> return 0
+            _ -> derived()
         }
+    }
+    machine derived() {
+        return (minimum <= 0) && (maximum >= 0) &&
+            (self.checked_term_below(state_index, expression, maximum) == 1);
     }
     machine floor(base: i32, amount: i32) {
         transition minimum > amount {

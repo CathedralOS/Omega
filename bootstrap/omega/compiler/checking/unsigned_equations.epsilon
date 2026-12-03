@@ -306,16 +306,18 @@ machine OmegaScalarCompiler::evaluate_equation_term(@mutable self, term: i32, fi
         OmegaEquationTerm::Product{a,b} -> multiply(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
     }
     machine literal(expression: i32) { transition expression >= 0 { true -> return self.interval_literal(expression) _ -> return -1 } }
-    machine add(a: i32, b: i32) {
-        transition (a >= 0) && (b >= 0) && (a <= 2147483647 - b) { true -> return a + b _ -> return -1 }
-    }
-    machine multiply(a: i32, b: i32) {
-        transition (a >= 0) && (b >= 0) { true -> checked(a, b) _ -> return -1 }
-    }
-    machine checked(a: i32, b: i32) {
-        transition b == 0 { true -> return 0 _ -> bound(a,b) }
-    }
-    machine bound(a: i32, b: i32) {
-        transition a <= 2147483647 / b { true -> return a * b _ -> return -1 }
-    }
+    machine add(a: i32, b: i32) { return omega_small_unsigned_sum(a, b); }
+    machine multiply(a: i32, b: i32) { return omega_small_unsigned_product(a, b); }
+}
+
+// A negative result means that the nonnegative value exceeds this checker's
+// representation, or one of its operands was already unknown.
+machine omega_small_unsigned_sum(a: i32, b: i32) -> i32 {
+    transition (a >= 0) && (b >= 0) && (a <= 2147483647 - b) { true -> return a + b _ -> return -1 }
+}
+
+machine omega_small_unsigned_product(a: i32, b: i32) -> i32 {
+    transition (a >= 0) && (b >= 0) { true -> checked() _ -> return -1 }
+    machine checked() { transition b == 0 { true -> return 0 _ -> bound() } }
+    machine bound() { transition a <= 2147483647 / b { true -> return a * b _ -> return -1 } }
 }
