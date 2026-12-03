@@ -615,7 +615,9 @@ machine Main::main(@mutable self) {
     self.check_refused();
 
     self.parser.parse_view("machine p() requires true ensures true {}");
-    self.check_refused();
+    self.check_complete();
+    self.check_state_requirement_range(0, 0, 2);
+    self.check_predicate_directions();
 
     self.parser.parse_view("machine p() {} data D requires true {}");
     self.check_complete();
@@ -1884,5 +1886,18 @@ machine Main::check_invokes_row(@mutable self, source: @[u8], index: i32, expect
         let name: OmegaRelativeSpan = self.parser.members[clause.first_member];
         self.check_span(source, name, expected);
         assert clause.end == name.end;
+    }
+}
+
+machine Main::check_predicate_directions(@mutable self) {
+    transition self.parser.requirements[0].direction {
+        OmegaPredicateDirection::Entry -> check_exit_predicate()
+        _ -> self.console.exit_process(1)
+    }
+    machine check_exit_predicate() {
+        transition self.parser.requirements[1].direction {
+            OmegaPredicateDirection::Exit -> return
+            _ -> self.console.exit_process(1)
+        }
     }
 }
