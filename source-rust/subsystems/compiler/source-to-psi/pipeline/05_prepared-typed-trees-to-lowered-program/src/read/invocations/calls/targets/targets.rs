@@ -497,10 +497,13 @@ impl<'t> Program<'t> {
             StaticArgumentCall::Expression(_, written)
                 if written.requirement_application.is_valid() =>
             {
-                self.typed.applied_requirement_scope(
-                    source.lexical_owner,
-                    written.requirement_application,
-                )
+                self.typed
+                    .named_conformance_capture_key(written)
+                    .map_err(unserved)?
+                    .and_then(|(supplier, _)| {
+                        self.typed
+                            .applied_requirement_scope(supplier, written.requirement_application)
+                    })
             }
             _ => group.conformance_application.trait_scope.scope(self.typed),
         }
