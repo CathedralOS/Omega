@@ -42,7 +42,7 @@ data Main {
 
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    let shapes: Shapes = Shapes {};
+    let shapes: Shapes = Shapes { .. };
     transition shapes.inclusive.storage.length == 256
         && shapes.exclusive.storage.length == 257
         && shapes.domained.storage.length == 256 {
