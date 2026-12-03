@@ -52,7 +52,7 @@ file-local exposure. Pulling in a module group does not import all its names.
 An authored `use` never falls back to a filename; direct source inputs the
 compiler issues are tracked separately.
 
-[Entry-contract seeds](source/source_imports/entry_contract_seed.rs) load each
+[Entry-contract seeds](source/source_imports/package_selection/entry_contract_seed.rs) load each
 bound target profile's exact file into Product scope. Declaration queries and
 products with no entry use their own source closures. An implicit main keeps
 every profile available until its deployments are chosen. When a resolved
@@ -64,7 +64,7 @@ without requiring an installed `system` directory on disk. The source, its
 checked schema and its content commitment identify the entry through
 publication and native planning.
 
-[Build prelude preparation](source/source_imports/build_prelude.rs) selects
+[Build prelude preparation](source/source_imports/build_library/build_prelude.rs) selects
 the toolchain Build source and its scoped aliases. An authored Build in the
 selected build source turns off injection; an unrelated product-local Build
 keeps its own identity. The declarations come from `build-declarations`;
