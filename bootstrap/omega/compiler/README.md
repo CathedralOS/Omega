@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,616,722 bytes with SHA-256
-`4eb55fadee75babcbc401ced69961554bbfbe47e9a8530d5fcf500804776807b`.
+The manifest materializes 1,619,733 bytes with SHA-256
+`25d325b3f99d3888befd53a6d70ca1b0e15ca6c198a59e6e26d9c5f50007a181`.
 The manifest itself is 3,249 bytes, SHA-256
-`abcbc9a4a0dcee621ea561b860e4254b3c9a23562e1642ab996a3f95218f9c9a`;
+`4c81e3a42057193af08c375737a19d836c3c724f8fdc31715b9e003c3c200b77`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -161,7 +161,11 @@ select a different imported declaration.
 
 The compiler parses a source set once and retains its syntax for resolution,
 checking, and Alpha emission. If a multi-file set fills a syntax arena, it
-retries with file-local arenas and a shared declaration directory. A single
+retries with file-local arenas and a shared declaration directory. During
+that invocation the first eight files can reuse their parsed bodies across
+checking and emission. Each load sees the current whole-program declaration
+headers. Later files and files using compacted parameter slots are parsed on
+demand. The compiler releases retained syntax on success and refusal. A single
 file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
