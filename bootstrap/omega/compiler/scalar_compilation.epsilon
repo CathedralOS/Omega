@@ -3343,7 +3343,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         }
     }
     machine addition(row: OmegaBinaryExpressionSyntax) {
-        let addend: i32 = self.literal_source(row.right);
+        let addend: i32 = self.immutable_value_source(row.right);
         transition (self.emit_value(row.left) == 1) &&
             (self.tape.emit_imm(1, self.value_payloads[addend], self.literal_upper_word(addend)) == 1) &&
             (self.tape.emit_rr(3, 0, 1) == 1) {
@@ -8554,8 +8554,8 @@ machine OmegaScalarCompiler::check_forward_reference(
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
-// Only whole immutable local copies preserve the initializer's literal value.
-machine OmegaScalarCompiler::literal_source(@mutable self, expression: i32) -> i32 {
+// Follow complete immutable local copies back to their originating expression.
+machine OmegaScalarCompiler::immutable_value_source(@mutable self, expression: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
         _ -> return expression
@@ -8569,7 +8569,7 @@ machine OmegaScalarCompiler::literal_source(@mutable self, expression: i32) -> i
     }
     machine local(row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> return self.literal_source(row.initial_value)
+            true -> return self.immutable_value_source(row.initial_value)
             _ -> return expression
         }
     }
@@ -8578,7 +8578,7 @@ machine OmegaScalarCompiler::literal_source(@mutable self, expression: i32) -> i
 // WideLiteral stores its high word separately. The low word alone cannot
 // establish a constant endpoint for the i32 interval proof.
 machine OmegaScalarCompiler::interval_literal(@mutable self, expression: i32) -> i32 {
-    let value: i32 = self.literal_source(expression);
+    let value: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::Literal -> return self.value_payloads[value]
         _ -> return -1
@@ -8937,11 +8937,8 @@ machine OmegaScalarCompiler::guard_place(@mutable self, expression: i32, root: i
         _ -> return 0
     }
     machine place() {
-        transition (self.place_roots[expression] == root) && (self.place_offsets[expression] == offset) &&
-            (self.place_extent[expression] == 8) {
-            true -> return 1
-            _ -> return 0
-        }
+        let read: i32 = self.guard_read(expression, root);
+        return (read >= 0) && (self.place_offsets[read] == offset) && (self.place_extent[read] == 8);
     }
 }
 

@@ -3,7 +3,7 @@
 machine OmegaScalarCompiler::prove_literal_sum(
     @mutable self, source: @[u8], state_index: i32, before: i32, row: OmegaBinaryExpressionSyntax, carrier: i32
 ) -> i32 {
-    let addend: i32 = self.literal_source(row.right);
+    let addend: i32 = self.immutable_value_source(row.right);
     transition self.value_kinds[addend] {
         OmegaCheckedValueKind::Literal -> literal(self.value_payloads[addend], 0)
         OmegaCheckedValueKind::WideLiteral -> literal(self.value_payloads[addend], self.wide_literal_highs[addend])
