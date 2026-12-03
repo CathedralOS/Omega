@@ -62,7 +62,10 @@ fn helper_order_resolves_the_locks_stored_in_a_record() {
     places.insert(
         place,
         LockBinding::Record {
-            fields: vec![(vec![field(1)], lock(4)), (vec![field(2)], lock(5))],
+            fields: vec![
+                (vec![field(1)], LockTargets::One(lock(4))),
+                (vec![field(2)], LockTargets::One(lock(5))),
+            ],
             guard: None,
         },
     );
@@ -90,11 +93,26 @@ fn helper_order_resolves_the_locks_stored_in_a_record() {
     apply(&places, &mut constraints).unwrap();
     assert_eq!(constraints, vec![edge(4, 5, 1)]);
 
+    // A helper called after a join contributes both possible orders.
+    let alternatives = LockTargets::Several(vec![lock(5), lock(6)]);
+    places.insert(
+        place,
+        LockBinding::Record {
+            fields: vec![
+                (vec![field(1)], LockTargets::One(lock(4))),
+                (vec![field(2)], alternatives),
+            ],
+            guard: None,
+        },
+    );
+    constraints.clear();
+    apply(&places, &mut constraints).unwrap();
+    assert_eq!(constraints, vec![edge(4, 5, 1), edge(4, 6, 1)]);
     // A known first field cannot stand in for a missing second field.
     places.insert(
         place,
         LockBinding::Record {
-            fields: vec![(vec![field(1)], lock(4))],
+            fields: vec![(vec![field(1)], LockTargets::One(lock(4)))],
             guard: None,
         },
     );
@@ -306,9 +324,49 @@ fn mixed_lock_and_signal_wait_while_holding_lock_rejects_in_either_worker_order(
         operation,
     };
     for actuals in [[Some(lock(0)), None], [None, Some(lock(1))]] {
-        assert!(symbolic_wait.bind(|slot| actuals[*slot].clone()).is_none());
+        assert!(
+            symbolic_wait
+                .bind_targets(
+                    |slot| actuals[*slot].clone().map(LockTargets::One),
+                    &[],
+                    &mut Vec::new()
+                )
+                .is_none()
+        );
     }
-    assert!(symbolic_wait.bind(|slot| Some(lock(*slot))).is_some());
+    assert!(
+        symbolic_wait
+            .bind_targets(
+                |slot| Some(LockTargets::One(lock(*slot))),
+                &[],
+                &mut Vec::new()
+            )
+            .is_some()
+    );
+
+    let write = ProtocolEvent::WriteSignal {
+        subject: (),
+        value: one,
+        guaranteed: true,
+    };
+    let choices = LockTargets::Several(vec![lock(1), lock(2)]);
+    let mut writes = Vec::new();
+    write
+        .bind_targets(|_| Some(choices.clone()), &[], &mut writes)
+        .unwrap();
+    assert_eq!(writes.len(), 2);
+    assert!(writes.iter().all(|event| matches!(
+        event,
+        ProtocolEvent::WriteSignal {
+            guaranteed: false,
+            ..
+        }
+    )));
+    let mut known_stores = vec![(lock(1), zero), (lock(2), one)];
+    let mut held = vec![(lock(1), eq_zero), (lock(2), eq_zero)];
+    apply_store_to_targets(&choices, one, &mut held, &mut known_stores);
+    assert_eq!(held.len(), 2);
+    assert_eq!(known_stores, vec![(lock(2), one)]);
 
     let lock_a = LockResource::local(1, Vec::new());
     let lock_b = LockResource::local(2, Vec::new());
@@ -703,7 +761,7 @@ fn differential_randomized_protocol_soundness_against_explicit_state_model_check
 }
 
 #[test]
-fn a_join_requires_agreement_on_each_record_field() {
+fn a_join_keeps_every_possible_lock_per_record_field() {
     let target = BlockId::new(1).unwrap();
     let entry = terminal_psi::Block::plain(
         target,
@@ -713,8 +771,7 @@ fn a_join_requires_agreement_on_each_record_field() {
             cleanup_actions: vec![],
         },
     );
-    let blocks = [entry];
-    let block_indices = [(target, 0usize)].into_iter().collect();
+
     let place = PlaceId::new(7).unwrap();
     let field = |n| StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(n));
     for alternatives in [[2, 3], [3, 2]] {
@@ -732,21 +789,24 @@ fn a_join_requires_agreement_on_each_record_field() {
             let incoming = [(
                 place,
                 LockBinding::Record {
-                    fields: vec![(vec![field(1)], lock(1)), (vec![field(2)], lock(other))],
+                    fields: vec![
+                        (vec![field(1)], LockTargets::One(lock(1))),
+                        (vec![field(2)], LockTargets::One(lock(other))),
+                    ],
                     guard: None,
                 },
             )]
             .into_iter()
             .collect();
             propagate_edge(
-                &blocks,
-                target,
+                &entry,
+                0,
+                false,
                 &[],
                 &incoming,
                 &[],
                 &[],
                 MaskState::MayUnmasked,
-                &block_indices,
                 &mut reachable,
                 &mut held,
                 &mut stores,
@@ -761,12 +821,12 @@ fn a_join_requires_agreement_on_each_record_field() {
         }
         assert_eq!(
             resolve_resource(&places[0], place, &[field(1)]),
-            Some(lock(1))
+            Some(LockTargets::One(lock(1)))
         );
         assert_eq!(
             resolve_resource(&places[0], place, &[field(2)]),
-            None,
-            "a field that selects different locks has no single established identity"
+            Some(LockTargets::Several(vec![lock(2), lock(3)])),
+            "either reachable branch can supply this field"
         );
     }
 }

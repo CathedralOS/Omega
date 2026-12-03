@@ -296,7 +296,7 @@ pub(super) fn substitute_resource(
 pub(super) fn bind_constraints(
     combined: &mut Vec<LockOrderEdge<LockResource>>,
     constraints: &[LockOrderEdge],
-    resolve: impl Fn(&LockSubject) -> Option<LockResource>,
+    resolve: impl Fn(&LockSubject) -> Option<LockTargets>,
 ) -> Result<(), PrivateWaitFailure> {
     for edge in constraints {
         let unresolved = PrivateWaitFailure {
@@ -304,15 +304,21 @@ pub(super) fn bind_constraints(
             operation: edge.operation,
             cause: ProgressFailure::Unproved,
         };
-        insert_edge(
-            combined,
-            LockOrderEdge {
-                before: resolve(&edge.before).ok_or(unresolved)?,
-                after: resolve(&edge.after).ok_or(unresolved)?,
-                machine: edge.machine,
-                operation: edge.operation,
-            },
-        );
+        let before = resolve(&edge.before).ok_or(unresolved)?;
+        let after = resolve(&edge.after).ok_or(unresolved)?;
+        for first in before.resources() {
+            for second in after.resources() {
+                insert_edge(
+                    combined,
+                    LockOrderEdge {
+                        before: first.clone(),
+                        after: second.clone(),
+                        machine: edge.machine,
+                        operation: edge.operation,
+                    },
+                );
+            }
+        }
     }
     Ok(())
 }

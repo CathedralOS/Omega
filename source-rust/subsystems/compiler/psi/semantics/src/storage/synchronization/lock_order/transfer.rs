@@ -1,9 +1,9 @@
 use super::*;
 
 pub(super) fn match_record_field(
-    fields: &[(Vec<StructuralPathSegment>, LockResource)],
+    fields: &[(Vec<StructuralPathSegment>, LockTargets)],
     path: &[StructuralPathSegment],
-) -> Option<LockResource> {
+) -> Option<LockTargets> {
     for (prefix, target) in fields {
         if let Some(rest) = path.strip_prefix(prefix.as_slice()) {
             let rest = rest
@@ -19,30 +19,21 @@ pub(super) fn resolve_resource(
     places: &Facts<PlaceId, LockBinding>,
     place: PlaceId,
     path: &[StructuralPathSegment],
-) -> Option<LockResource> {
-    match places.get(&place)? {
-        LockBinding::Resource(base) => base.extended(path),
-        LockBinding::Reference(target) => {
-            let rest = path
-                .strip_prefix(&[StructuralPathSegment::Referent])
-                .unwrap_or(path);
-            target.extended(rest)
-        }
-        LockBinding::Record { fields, .. } => match_record_field(fields, path),
-    }
+) -> Option<LockTargets> {
+    places.get(&place)?.targets_at(path)
 }
 
-pub(super) fn resolve_reference_or_resource(
-    places: &Facts<PlaceId, LockBinding>,
-    place: PlaceId,
-    path: &[StructuralPathSegment],
-) -> Option<LockResource> {
-    if path.is_empty()
-        && let Some(LockBinding::Reference(target)) = places.get(&place)
-    {
-        return Some(target.clone());
+impl LockBinding {
+    fn targets_at(&self, path: &[StructuralPathSegment]) -> Option<LockTargets> {
+        match self {
+            Self::Resource(base) => base.extended(path),
+            Self::Reference(target) => target.extended(
+                path.strip_prefix(&[StructuralPathSegment::Referent])
+                    .unwrap_or(path),
+            ),
+            Self::Record { fields, .. } => match_record_field(fields, path),
+        }
     }
-    resolve_resource(places, place, path)
 }
 
 pub(super) fn capture_argument_binding(
@@ -52,62 +43,44 @@ pub(super) fn capture_argument_binding(
     if arg.path.is_empty() {
         return places.get(&arg.place).cloned();
     }
-    resolve_reference_or_resource(places, arg.place, &arg.path).map(LockBinding::Resource)
+    resolve_resource(places, arg.place, &arg.path).map(LockBinding::Resource)
 }
 
 pub(super) fn substitute_in_bindings(
     subject: &LockSubject,
     actuals: &[Option<LockBinding>],
-) -> Option<LockResource> {
-    let binding = actuals.get(subject.parameter)?.as_ref()?;
-    match binding {
-        LockBinding::Resource(base) => base.extended(&subject.path),
-        LockBinding::Reference(target) => {
-            let rest = subject
-                .path
-                .strip_prefix(&[StructuralPathSegment::Referent])
-                .unwrap_or(&subject.path);
-            target.extended(rest)
-        }
-        LockBinding::Record { fields, .. } => match_record_field(fields, &subject.path),
-    }
+) -> Option<LockTargets> {
+    actuals
+        .get(subject.parameter)?
+        .as_ref()?
+        .targets_at(&subject.path)
 }
 
 pub(super) fn substitute_binding(
     binding: &LockBinding,
     caller_actuals: &[Option<LockBinding>],
 ) -> Option<LockBinding> {
+    let resolve = |target: &LockResource| match target {
+        LockResource::Formal(subject) => substitute_in_bindings(subject, caller_actuals),
+        local @ LockResource::Local { .. } => Some(LockTargets::One(local.clone())),
+    };
     Some(match binding {
-        LockBinding::Resource(LockResource::Formal(subject)) => {
-            LockBinding::Resource(substitute_in_bindings(subject, caller_actuals)?)
-        }
-        LockBinding::Resource(local @ LockResource::Local { .. }) => {
-            LockBinding::Resource(local.clone())
-        }
-        LockBinding::Reference(LockResource::Formal(subject)) => {
-            LockBinding::Reference(substitute_in_bindings(subject, caller_actuals)?)
-        }
-        LockBinding::Reference(local @ LockResource::Local { .. }) => {
-            LockBinding::Reference(local.clone())
-        }
-        LockBinding::Record { fields, guard } => {
-            let remapped_fields = fields
+        LockBinding::Resource(targets) => LockBinding::Resource(targets.remap(resolve)?),
+        LockBinding::Reference(targets) => LockBinding::Reference(targets.remap(resolve)?),
+        LockBinding::Record { fields, guard } => LockBinding::Record {
+            fields: fields
                 .iter()
-                .filter_map(|(path, target)| {
-                    let next = match target {
-                        LockResource::Formal(subject) => {
-                            substitute_in_bindings(subject, caller_actuals)?
-                        }
-                        local @ LockResource::Local { .. } => local.clone(),
-                    };
-                    Some((path.clone(), next))
-                })
-                .collect();
-            LockBinding::Record {
-                fields: remapped_fields,
-                guard: guard.clone(),
-            }
-        }
+                .filter_map(|(path, targets)| Some((path.clone(), targets.remap(resolve)?)))
+                .collect(),
+            guard: guard.as_ref().map(|guard| GuardBinding {
+                cleanup: guard.cleanup,
+                cleanup_stores: guard
+                    .cleanup_stores
+                    .iter()
+                    .filter_map(|(targets, scalar)| Some((targets.remap(resolve)?, *scalar)))
+                    .collect(),
+            }),
+        },
     })
 }
 
@@ -154,38 +127,63 @@ pub(super) fn apply_callee_summary(
     // Substitute locks the callee itself held while unmasked.
     for (subject, m, o) in &callee.held_while_unmasked {
         let target = resolve(subject).ok_or(unresolved)?;
-        insert_unmasked(all_unmasked, target, *m, *o);
+        for lock in target.resources() {
+            insert_unmasked(all_unmasked, lock.clone(), *m, *o);
+        }
     }
 
     // Every lock currently held in the caller must strictly precede every lock the callee acquires.
     for acq in &callee.acquires {
-        let after = resolve(acq).ok_or(unresolved)?;
-        if !all_acquires.contains(&after) {
-            all_acquires.push(after.clone());
-        }
-        if *mask == MaskState::MayUnmasked {
-            insert_unmasked(all_unmasked, after.clone(), caller_machine, call_op);
-        }
-        for (before, _) in held.iter() {
-            insert_edge(
-                all_constraints,
-                LockOrderEdge {
-                    before: before.clone(),
-                    after: after.clone(),
-                    machine: caller_machine,
-                    operation: call_op,
-                },
-            );
+        let targets = resolve(acq).ok_or(unresolved)?;
+        for after in targets.resources() {
+            if !all_acquires.contains(after) {
+                all_acquires.push(after.clone());
+            }
+            if *mask == MaskState::MayUnmasked {
+                insert_unmasked(all_unmasked, after.clone(), caller_machine, call_op);
+            }
+            for (before, _) in held.iter() {
+                insert_edge(
+                    all_constraints,
+                    LockOrderEdge {
+                        before: before.clone(),
+                        after: after.clone(),
+                        machine: caller_machine,
+                        operation: call_op,
+                    },
+                );
+            }
         }
     }
 
     // Substitute callee's internal strict ordering constraints into the caller's coordinates.
     bind_constraints(all_constraints, &callee.constraints, resolve).map_err(|_| unresolved)?;
 
+    // A possible write invalidates the caller's earlier value on that target.
+    // The callee's definite return stores below can establish a new value.
+    let first_event = events.len();
+    for event in &callee.protocol_events {
+        event
+            .bind_targets(resolve, &held_before_call, events)
+            .ok_or(unresolved)?;
+    }
+    for event in &events[first_event..] {
+        match event {
+            ProtocolEvent::WriteSignal { subject, value, .. } => {
+                def_stores.retain(|(lock, prior)| lock != subject || prior == value);
+            }
+            ProtocolEvent::AcquireLock { subject, .. }
+            | ProtocolEvent::MayResetSignal { subject } => {
+                def_stores.retain(|(lock, _)| lock != subject);
+            }
+            ProtocolEvent::WaitSignal { .. } => {}
+        }
+    }
+
     // A definite store can release only the actual lock named by this formal.
     for (subject, scalar) in &callee.definite_stores {
         let target = resolve(subject).ok_or(unresolved)?;
-        apply_atomic_store(&target, *scalar, held, def_stores);
+        apply_store_to_targets(&target, *scalar, held, def_stores);
     }
 
     // Update caller's interrupt mask state from the callee's effect.
@@ -197,25 +195,16 @@ pub(super) fn apply_callee_summary(
 
     // Add locks that remain held when the callee returns normally.
     for (subject, condition) in &callee.holds_on_return {
-        let target = resolve(subject).ok_or(unresolved)?;
-        if *mask == MaskState::MayUnmasked {
-            insert_unmasked(all_unmasked, target.clone(), caller_machine, call_op);
+        let targets = resolve(subject).ok_or(unresolved)?;
+        for target in targets.resources() {
+            if *mask == MaskState::MayUnmasked {
+                insert_unmasked(all_unmasked, target.clone(), caller_machine, call_op);
+            }
+            insert_held(held, target.clone(), *condition);
+            def_stores.retain(|(r, _)| r != target);
         }
-        insert_held(held, target.clone(), *condition);
-        def_stores.retain(|(r, _)| r != &target);
     }
 
-    for event in &callee.protocol_events {
-        let mut mapped = event.bind(resolve).ok_or(unresolved)?;
-        if let ProtocolEvent::WaitSignal { held_locks, .. } = &mut mapped {
-            for lock in &held_before_call {
-                if !held_locks.contains(lock) {
-                    held_locks.push(lock.clone());
-                }
-            }
-        }
-        events.push(mapped);
-    }
     Ok(())
 }
 
@@ -231,24 +220,25 @@ pub(super) fn bind_returned_guard(
     let Some(res) = op.result.structural() else {
         return;
     };
-    let resolved_actuals: Vec<Option<LockResource>> = actuals
+    let bindings: Vec<_> = actuals
         .iter()
-        .map(|arg| resolve_reference_or_resource(places, arg.place, &arg.path))
+        .map(|arg| capture_argument_binding(places, arg))
         .collect();
-    let fields: Vec<(Vec<StructuralPathSegment>, LockResource)> = guard
+    let fields = guard
         .references
         .iter()
-        .filter_map(|r| {
-            let target = substitute_resource(&r.source, &resolved_actuals)?;
-            Some((r.field.clone(), target))
+        .filter_map(|reference| {
+            Some((
+                reference.field.clone(),
+                substitute_in_bindings(&reference.source, &bindings)?,
+            ))
         })
         .collect();
-    let cleanup_stores: Vec<(LockResource, Scalar)> = guard
+    let cleanup_stores = guard
         .cleanup_stores
         .iter()
-        .filter_map(|(subj, scalar)| {
-            let target = substitute_resource(subj, &resolved_actuals)?;
-            Some((target, *scalar))
+        .filter_map(|(subject, scalar)| {
+            Some((substitute_in_bindings(subject, &bindings)?, *scalar))
         })
         .collect();
     places.insert(
@@ -263,7 +253,21 @@ pub(super) fn bind_returned_guard(
     );
 }
 
-pub(super) fn apply_atomic_store(
+pub(super) fn apply_store_to_targets(
+    targets: &LockTargets,
+    scalar: Scalar,
+    held: &mut Vec<(LockResource, SpinCondition)>,
+    def_stores: &mut Vec<(LockResource, Scalar)>,
+) {
+    if let Some(target) = targets.exact() {
+        apply_atomic_store(target, scalar, held, def_stores);
+    } else {
+        def_stores
+            .retain(|(target, prior)| *prior == scalar || !targets.resources().contains(target));
+    }
+}
+
+fn apply_atomic_store(
     target: &LockResource,
     scalar: Scalar,
     held: &mut Vec<(LockResource, SpinCondition)>,
@@ -326,13 +330,28 @@ pub(super) fn intersect_stores(
     }
 }
 
-/// Only identities established on every incoming edge can identify a particular
-/// lock at the join. A record can keep those identities field by field.
+/// Every predecessor must identify the field. Keep each possible target so later
+/// acquisitions cover either branch and definite releases require agreement.
 fn join_places(
     existing: &mut Facts<PlaceId, LockBinding>,
     incoming: &Facts<PlaceId, LockBinding>,
+    back_edge: bool,
 ) -> bool {
     let mut changed = false;
+    // A loop can extend a carried reference by another field on each trip.
+    // Without an iteration summary, forget that field when its targets grow
+    // across a back edge. A stable set needs no widening.
+    let join_targets = |targets: &mut LockTargets, others: &LockTargets| {
+        if back_edge
+            && others
+                .resources()
+                .iter()
+                .any(|lock| !targets.resources().contains(lock))
+        {
+            return None;
+        }
+        Some(targets.include(others))
+    };
     existing.retain(|place, binding| {
         let Some(other) = incoming.get(place) else {
             changed = true;
@@ -350,13 +369,34 @@ fn join_places(
                 },
             ) => {
                 let before = fields.len();
-                fields.retain(|field| incoming_fields.contains(field));
+                fields.retain_mut(|(path, targets)| {
+                    if let Some((_, others)) = incoming_fields.iter().find(|(p, _)| p == path) {
+                        if let Some(grew) = join_targets(targets, others) {
+                            changed |= grew;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                });
                 changed |= fields.len() != before;
                 if guard.is_some() && guard != incoming_guard {
                     *guard = None;
                     changed = true;
                 }
                 true
+            }
+            (LockBinding::Resource(left), LockBinding::Resource(right))
+            | (LockBinding::Reference(left), LockBinding::Reference(right)) => {
+                if let Some(grew) = join_targets(left, right) {
+                    changed |= grew;
+                    true
+                } else {
+                    changed = true;
+                    false
+                }
             }
             _ => {
                 changed = true;
@@ -369,14 +409,14 @@ fn join_places(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn propagate_edge(
-    blocks: &[terminal_psi::Block],
-    target: BlockId,
+    successor: &terminal_psi::Block,
+    succ_idx: usize,
+    back_edge: bool,
     structural_arguments: &[StructuralArgument],
     caller_places: &Facts<PlaceId, LockBinding>,
     edge_held: &[(LockResource, SpinCondition)],
     edge_stores: &[(LockResource, Scalar)],
     edge_mask: MaskState,
-    block_indices: &Facts<BlockId, usize>,
     reachable: &mut [bool],
     block_held: &mut [Vec<(LockResource, SpinCondition)>],
     block_stores: &mut [Option<Vec<(LockResource, Scalar)>>],
@@ -385,11 +425,8 @@ pub(super) fn propagate_edge(
     worklist: &mut Vec<usize>,
     in_queue: &mut [bool],
 ) {
-    let Some(&succ_idx) = block_indices.get(&target) else {
-        return;
-    };
     let mut incoming = std::borrow::Cow::Borrowed(caller_places);
-    for (position, formal) in blocks[succ_idx].structural_parameters.iter().enumerate() {
+    for (position, formal) in successor.structural_parameters.iter().enumerate() {
         let binding = structural_arguments
             .get(position)
             .and_then(|arg| capture_argument_binding(caller_places, arg));
@@ -401,7 +438,7 @@ pub(super) fn propagate_edge(
         }
     }
     let mut changed = if reachable[succ_idx] {
-        join_places(&mut block_places[succ_idx], &incoming)
+        join_places(&mut block_places[succ_idx], &incoming, back_edge)
     } else {
         reachable[succ_idx] = true;
         block_places[succ_idx] = incoming.into_owned();

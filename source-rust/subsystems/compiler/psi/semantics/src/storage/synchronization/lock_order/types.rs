@@ -95,6 +95,67 @@ impl LockResource {
     }
 }
 
+/// A place may denote different established locks on different incoming paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum LockTargets {
+    One(LockResource),
+    Several(Vec<LockResource>),
+}
+
+impl LockTargets {
+    pub(super) fn resources(&self) -> &[LockResource] {
+        match self {
+            Self::One(lock) => std::slice::from_ref(lock),
+            Self::Several(locks) => locks,
+        }
+    }
+
+    pub(super) fn exact(&self) -> Option<&LockResource> {
+        match self {
+            Self::One(lock) => Some(lock),
+            Self::Several(_) => None,
+        }
+    }
+
+    pub(super) fn include(&mut self, incoming: &Self) -> bool {
+        if self == incoming {
+            return false;
+        }
+        let mut changed = false;
+        for lock in incoming.resources() {
+            match self {
+                Self::One(old) if old != lock => {
+                    let mut targets = vec![old.clone(), lock.clone()];
+                    targets.sort_unstable();
+                    *self = Self::Several(targets);
+                    changed = true;
+                }
+                Self::Several(targets) => {
+                    if let Err(index) = targets.binary_search(lock) {
+                        targets.insert(index, lock.clone());
+                        changed = true;
+                    }
+                }
+                Self::One(_) => {}
+            }
+        }
+        changed
+    }
+
+    pub(super) fn remap(&self, resolve: impl Fn(&LockResource) -> Option<Self>) -> Option<Self> {
+        let (first, rest) = self.resources().split_first()?;
+        let mut mapped = resolve(first)?;
+        for target in rest {
+            mapped.include(&resolve(target)?);
+        }
+        Some(mapped)
+    }
+
+    pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
+        self.remap(|target| target.extended(suffix).map(Self::One))
+    }
+}
+
 /// Strict lock-ordering constraint: `before` may be held while waiting to acquire `after`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LockOrderEdge<R = LockSubject> {
@@ -136,46 +197,67 @@ pub(in crate::storage::synchronization) enum ProtocolEvent<R = LockSubject> {
 }
 
 impl<R> ProtocolEvent<R> {
-    /// A worker's wait depends on its signal and on every lock held at that wait.
-    pub(super) fn bind<S>(&self, resolve: impl Fn(&R) -> Option<S>) -> Option<ProtocolEvent<S>> {
-        Some(match self {
-            Self::AcquireLock {
-                subject,
-                while_value,
-                machine,
-                operation,
-            } => ProtocolEvent::AcquireLock {
-                subject: resolve(subject)?,
-                while_value: *while_value,
-                machine: *machine,
-                operation: *operation,
-            },
-            Self::WaitSignal {
-                subject,
-                while_value,
-                held_locks,
-                machine,
-                operation,
-            } => ProtocolEvent::WaitSignal {
-                subject: resolve(subject)?,
-                while_value: *while_value,
-                held_locks: held_locks.iter().map(resolve).collect::<Option<Vec<_>>>()?,
-                machine: *machine,
-                operation: *operation,
-            },
-            Self::WriteSignal {
-                subject,
-                value,
-                guaranteed,
-            } => ProtocolEvent::WriteSignal {
-                subject: resolve(subject)?,
-                value: *value,
-                guaranteed: *guaranteed,
-            },
-            Self::MayResetSignal { subject } => ProtocolEvent::MayResetSignal {
-                subject: resolve(subject)?,
-            },
-        })
+    /// An acquisition or wait may reach any candidate. A write can promise a
+    /// release to one particular lock only when its target is established.
+    pub(super) fn bind_targets(
+        &self,
+        resolve: impl Fn(&R) -> Option<LockTargets>,
+        held_before: &[LockResource],
+        events: &mut Vec<ProtocolEvent<LockResource>>,
+    ) -> Option<()> {
+        let subject = match self {
+            Self::AcquireLock { subject, .. }
+            | Self::WaitSignal { subject, .. }
+            | Self::WriteSignal { subject, .. }
+            | Self::MayResetSignal { subject } => subject,
+        };
+        let targets = resolve(subject)?;
+        let mut held = Vec::new();
+        if let Self::WaitSignal { held_locks, .. } = self {
+            held.extend_from_slice(held_before);
+            for lock in held_locks {
+                held.extend_from_slice(resolve(lock)?.resources());
+            }
+            held.sort_unstable();
+            held.dedup();
+        }
+        for target in targets.resources() {
+            let subject = target.clone();
+            events.push(match self {
+                Self::AcquireLock {
+                    while_value,
+                    machine,
+                    operation,
+                    ..
+                } => ProtocolEvent::AcquireLock {
+                    subject,
+                    while_value: *while_value,
+                    machine: *machine,
+                    operation: *operation,
+                },
+                Self::WaitSignal {
+                    while_value,
+                    machine,
+                    operation,
+                    ..
+                } => ProtocolEvent::WaitSignal {
+                    subject,
+                    while_value: *while_value,
+                    machine: *machine,
+                    operation: *operation,
+                    held_locks: held.clone(),
+                },
+                Self::WriteSignal {
+                    value, guaranteed, ..
+                } => ProtocolEvent::WriteSignal {
+                    subject,
+                    value: *value,
+                    guaranteed: *guaranteed && targets.exact().is_some(),
+                },
+                Self::MayResetSignal { .. } => ProtocolEvent::MayResetSignal { subject },
+            });
+        }
+        Some(())
     }
 }
 

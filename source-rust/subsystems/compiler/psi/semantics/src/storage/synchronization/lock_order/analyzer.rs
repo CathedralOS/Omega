@@ -37,12 +37,12 @@ pub(super) struct BodyAnalysis {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum LockBinding {
     /// Direct storage (a formal parameter or local allocation).
-    Resource(LockResource),
+    Resource(LockTargets),
     /// A reference/borrow pointing to `LockResource` (dereferenced via `Segment::Referent`).
-    Reference(LockResource),
+    Reference(LockTargets),
     /// A struct/record holding field-level reference bindings and optional guard cleanup.
     Record {
-        fields: Vec<(Vec<StructuralPathSegment>, LockResource)>,
+        fields: Vec<(Vec<StructuralPathSegment>, LockTargets)>,
         guard: Option<GuardBinding>,
     },
 }
@@ -50,7 +50,7 @@ pub(super) enum LockBinding {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct GuardBinding {
     pub(super) cleanup: MachineId,
-    pub(super) cleanup_stores: Vec<(LockResource, Scalar)>,
+    pub(super) cleanup_stores: Vec<(LockTargets, Scalar)>,
 }
 
 pub(super) struct Analyzer<'m, 'b, B> {
@@ -221,6 +221,12 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             })
             .collect();
 
+        let rpo_order = rpo_reachable_blocks(machine, entry_idx, &conditions, &block_indices);
+        let mut visit_order = vec![0; block_count];
+        for (position, &block) in rpo_order.iter().enumerate() {
+            visit_order[block] = position;
+        }
+
         // Allocate stable local IDs per (block_idx, op_idx) so revisiting a block
         // in the fixed-point worklist always produces the exact same LockResource ID.
         let mut next_alloc_base = vec![0usize; block_count];
@@ -235,7 +241,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         for (param_idx, formal) in machine.structural_parameters.iter().enumerate() {
             entry_places.insert(
                 formal.place,
-                LockBinding::Resource(LockResource::formal(param_idx, Vec::new())),
+                LockBinding::Resource(LockTargets::One(LockResource::formal(
+                    param_idx,
+                    Vec::new(),
+                ))),
             );
         }
 
@@ -266,13 +275,15 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut unknown_while_holding: Option<(MachineId, OperationId)> = None;
         let mut unresolved_binding = None;
         let mut unknown_call: Option<(MachineId, OperationId)> = None;
-        let mut prepared_workers: Vec<PreparedWorker> = Vec::new();
+        let mut block_workers = vec![Vec::new(); block_count];
         let mut returned_place: Option<LockBinding> = None;
         let mut block_may_crash = vec![false; block_count];
 
         while let Some(b_idx) = worklist.pop() {
             in_queue[b_idx] = false;
             let block = &machine.blocks[b_idx];
+            let prepared_workers = &mut block_workers[b_idx];
+            prepared_workers.clear();
             let mut held = block_held[b_idx].clone();
             let mut def_stores = block_stores[b_idx].clone().unwrap_or_default();
             let mut mask = block_mask[b_idx].unwrap_or(entry_mask);
@@ -308,7 +319,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         &mut unknown_while_holding,
                         &mut unknown_call,
                         &mut unresolved_binding,
-                        &mut prepared_workers,
+                        prepared_workers,
                     );
                     if may_have_crashed {
                         for ev in &mut events[prev_len..] {
@@ -436,10 +447,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if let Some(res) = op.result.structural() {
                             places.insert(
                                 res.place,
-                                LockBinding::Resource(LockResource::local(
+                                LockBinding::Resource(LockTargets::One(LockResource::local(
                                     alloc_base + op_idx,
                                     Vec::new(),
-                                )),
+                                ))),
                             );
                         }
                     }
@@ -465,9 +476,8 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                         &init.value
                                         && let Some(field_decl) =
                                             terminal_psi::live_field_by_id(direct, init.field)
-                                        && let Some(target) = resolve_reference_or_resource(
-                                            &places, src.place, &src.path,
-                                        )
+                                        && let Some(target) =
+                                            resolve_resource(&places, src.place, &src.path)
                                     {
                                         field_refs.push((
                                             vec![StructuralPathSegment::Field(field_decl.identity)],
@@ -521,7 +531,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 places.insert(*destination, binding);
                             }
                         } else if let Some(target) =
-                            resolve_reference_or_resource(&places, value.place, &value.path)
+                            resolve_resource(&places, value.place, &value.path)
                         {
                             match places.get_mut(destination) {
                                 Some(LockBinding::Record { fields, .. }) => {
@@ -563,17 +573,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             {
                                 full_path.push(StructuralPathSegment::Field(decl.identity));
                             }
-                            if let Some(target) =
-                                resolve_reference_or_resource(&places, *source, &full_path)
-                            {
+                            if let Some(target) = resolve_resource(&places, *source, &full_path) {
                                 places.insert(res.place, LockBinding::Reference(target));
                             }
                         }
                     }
                     OperationKind::StructuralLeafCopy { source, path } => {
                         if let Some(res) = op.result.structural()
-                            && let Some(target) =
-                                resolve_reference_or_resource(&places, *source, path)
+                            && let Some(target) = resolve_resource(&places, *source, path)
                         {
                             places.insert(res.place, LockBinding::Reference(target));
                         }
@@ -588,14 +595,21 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             if let AtomicAccessEvent::Store { value, .. } = event
                                 && let Some(&scalar) = scalars.get(value)
                             {
-                                apply_atomic_store(&target, scalar, &mut held, &mut def_stores);
-                                events.push(ProtocolEvent::WriteSignal {
-                                    subject: target,
-                                    value: scalar,
-                                    guaranteed: !may_have_crashed,
-                                });
+                                apply_store_to_targets(&target, scalar, &mut held, &mut def_stores);
+                                for lock in target.resources() {
+                                    events.push(ProtocolEvent::WriteSignal {
+                                        subject: lock.clone(),
+                                        value: scalar,
+                                        guaranteed: !may_have_crashed && target.exact().is_some(),
+                                    });
+                                }
                             } else {
-                                events.push(ProtocolEvent::MayResetSignal { subject: target });
+                                def_stores.retain(|(lock, _)| !target.resources().contains(lock));
+                                for lock in target.resources() {
+                                    events.push(ProtocolEvent::MayResetSignal {
+                                        subject: lock.clone(),
+                                    });
+                                }
                             }
                         } else {
                             unresolved_binding.get_or_insert(PrivateWaitFailure {
@@ -659,15 +673,18 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             );
                             (&cleaned_held, &cleaned_stores)
                         };
+                        let Some(&successor) = block_indices.get(&edge.target) else {
+                            continue;
+                        };
                         propagate_edge(
-                            &machine.blocks,
-                            edge.target,
+                            &machine.blocks[successor],
+                            successor,
+                            visit_order[successor] <= visit_order[b_idx],
                             edge.structural_arguments,
                             &places,
                             edge_held,
                             edge_stores,
                             mask,
-                            &block_indices,
                             &mut reachable,
                             &mut block_held,
                             &mut block_stores,
@@ -734,7 +751,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             &conditions,
             &block_indices,
         );
-        let rpo_order = rpo_reachable_blocks(machine, entry_idx, &conditions, &block_indices);
         let formal_protocol_events: Vec<ProtocolEvent<LockSubject>> = rpo_order
             .into_iter()
             .filter(|&idx| reachable[idx])
@@ -803,7 +819,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 unresolved_binding,
             },
             all_constraints,
-            prepared_workers,
+            prepared_workers: block_workers.into_iter().flatten().collect(),
         })
     }
 
@@ -856,7 +872,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 if let Some(res) = op.result.structural() {
                     places.insert(
                         res.place,
-                        LockBinding::Reference(LockResource::formal(0, Vec::new())),
+                        LockBinding::Reference(LockTargets::One(LockResource::formal(
+                            0,
+                            Vec::new(),
+                        ))),
                     );
                 }
                 return;
@@ -909,6 +928,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     && let Some(mapped) =
                                         substitute_in_bindings(formal, &caller_args)
                                 {
+                                    let Some(mapped_lock) = mapped.exact() else {
+                                        remapped_stores.retain(|(resource, _)| {
+                                            !mapped.resources().contains(resource)
+                                        });
+                                        continue;
+                                    };
+                                    let mapped = mapped_lock.clone();
                                     if let Some(existing) =
                                         remapped_stores.iter_mut().find(|(r, _)| r == &mapped)
                                     {
@@ -1059,7 +1085,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 && guard.cleanup == invocation.cleanup_machine
             {
                 for (resource, scalar) in &guard.cleanup_stores {
-                    apply_atomic_store(resource, *scalar, held, def_stores);
+                    apply_store_to_targets(resource, *scalar, held, def_stores);
                 }
             } else if let LockBinding::Record {
                 fields,
@@ -1072,7 +1098,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                     if store_subj.parameter == 0
                         && let Some(target) = match_record_field(fields, &store_subj.path)
                     {
-                        apply_atomic_store(&target, *scalar, held, def_stores);
+                        apply_store_to_targets(&target, *scalar, held, def_stores);
                     }
                 }
             }
@@ -1104,7 +1130,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 .filter_map(|(field_path, target)| {
                     Some(ReturnedGuardReference {
                         field: field_path.clone(),
-                        source: target.as_formal()?.clone(),
+                        source: target.exact()?.as_formal()?.clone(),
                     })
                 })
                 .collect(),
