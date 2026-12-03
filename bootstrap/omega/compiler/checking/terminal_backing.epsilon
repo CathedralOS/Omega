@@ -19,9 +19,15 @@ machine OmegaScalarCompiler::terminal_argument_backing(
             OmegaCheckedValueKind::Borrow -> next(offset + 1, 1)
             OmegaCheckedValueKind::SharedSliceRange -> next(offset + 1, 1)
             OmegaCheckedValueKind::ForwardedReference -> next(offset + 1, retain)
-            OmegaCheckedValueKind::SharedSliceSubrange -> next(offset + 1, retain)
+            OmegaCheckedValueKind::SharedSliceSubrange -> subrange(offset, retain, self.slice_subranges[expression].backing)
             OmegaCheckedValueKind::QuotedBytes -> next(offset + 1, retain)
             _ -> return -1
+        }
+    }
+    machine subrange(offset: i32, retain: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Array{place, extent} -> next(offset + 1, 1)
+            OmegaSliceBacking::Incoming{slot} -> next(offset + 1, retain)
         }
     }
 }

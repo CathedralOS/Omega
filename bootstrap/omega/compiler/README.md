@@ -119,10 +119,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,480,140 bytes with SHA-256
-`e09ee7db96d419bbb58836c0caa127b95bfc068a2101a06ad8f7db915863e49e`.
+The manifest materializes 1,482,761 bytes with SHA-256
+`82a1e9e4525be8de656e51861470c079eaf879c0267906046b37269999368f74`.
 The manifest itself is 3,249 bytes, SHA-256
-`560b4387cf2754a97a5801c4741b510dfd4a5ab33d4a0e327e49f0da98f3b865`;
+`abb29655d63e569b88a769210ef7b0332b8e172177f65117c4827e4af0f30308`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -616,8 +616,10 @@ requirements can establish the relation on that exact pair. A selected compariso
 can supply either of its comparisons. With `index < bytes.length`, the plain
 `u64` successor `index + 1` cannot overflow and can reach the endpoint.
 Reading at that successor requires a further bound. A preserved strict pair
-`unit < limit` likewise establishes that `unit + 1` fits its unsigned carrier. Callers can borrow a whole plain scalar array or a half-open subrange with literal endpoints,
-including an empty range. The descriptor carries the original address and
+`unit < limit` likewise establishes that `unit + 1` fits its unsigned carrier. Callers can borrow a whole scalar array or a half-open subrange, including
+an empty range. For dynamic endpoints the compiler checks that both are
+`u64`, that `start <= end`, and that `end` fits the array extent. A terminal
+call borrowing such a range retains its backing just as a literal range does. The descriptor carries the original address and
 the live length in two words. The caller retains the shared loan through
 argument evaluation. The storage test forwards the final two bytes of the
 construction input and reads the last byte through a nested call.
