@@ -18,7 +18,7 @@ public machine interpolate(points: @[Knot], stimulus: i32 in |numeric_policy|::W
         false -> (-1 as i32 + |numeric_policy|::Wrapping)
     }
     machine interval(points: @[Knot], stimulus: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
-    requires points.length >= 2 {
+    requires points.length >= 2 terminates by points -> Slice::Length {
         let left: Knot = points[0];
         let right: Knot = points[1];
         transition stimulus >= left.stimulus && stimulus <= right.stimulus {
@@ -37,7 +37,7 @@ public machine interpolate(points: @[Knot], stimulus: i32 in |numeric_policy|::W
     requires denominator > 0 {
         left.response + (stimulus - left.stimulus) * (right.response - left.response) / denominator
     }
-    machine scan(points: @[Knot], stimulus: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    machine scan(points: @[Knot], stimulus: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates by points -> Slice::Length {
         transition points.length >= 2 {
             true -> interval(points, stimulus),
             false -> (-1 as i32 + |numeric_policy|::Wrapping)

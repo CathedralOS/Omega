@@ -18,11 +18,11 @@ data Instrument {
 }
 // One finite record per iteration. Invalid records never mutate history.
 // The 256-row bound keeps counts and residual sums within signed i32.
-machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? {
     |calibration|::initialize(@mutable instrument.calibration);
     |console|::Console::write_line("row stimulus branch prediction observed residual width (response milliunits)");
     transition { _ -> blocks? read(instrument) }
-    machine read(instrument: @mutable Instrument) blocks? {
+    machine read(instrument: @mutable Instrument) blocks? terminates? {
         let input: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable instrument.buffer[..]);
         transition input {
             |console|::LineReadResult::LineComplete { count } -> blocks? bounded(instrument, count),
@@ -30,32 +30,32 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
             _ -> invalid(instrument)
         }
     }
-    machine end_of_input(instrument: @mutable Instrument, count: u64) {
+    machine end_of_input(instrument: @mutable Instrument, count: u64) terminates? {
         transition count == 0 {
             true -> summary(instrument),
             false -> invalid(instrument)
         }
     }
-    machine bounded(instrument: @mutable Instrument, count: u64) blocks? {
+    machine bounded(instrument: @mutable Instrument, count: u64) blocks? terminates? {
         transition count <= 64 {
             true -> blocks? parse(instrument, count),
             false -> invalid(instrument)
         }
     }
-    machine parse(instrument: @mutable Instrument, count: u64) requires count <= 64 blocks? {
+    machine parse(instrument: @mutable Instrument, count: u64) requires count <= 64 blocks? terminates? {
         let parsed: |input|::Input = |input|::parse_line(@instrument.buffer[0..count]);
         transition parsed {
             |input|::Input::Sample { stimulus, observed } -> blocks? validate(instrument, stimulus, observed),
             |input|::Input::Invalid -> invalid(instrument)
         }
     }
-    machine validate(instrument: @mutable Instrument, stimulus: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine validate(instrument: @mutable Instrument, stimulus: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         transition stimulus <= 100 && observed <= 200000 && instrument.trace.rows < 256 {
             true -> blocks? analyze(instrument, stimulus, observed),
             false -> range_error(instrument)
         }
     }
-    machine analyze(instrument: @mutable Instrument, stimulus: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine analyze(instrument: @mutable Instrument, stimulus: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         let forward: i32 in |numeric_policy|::Wrapping = |calibration|::interpolate(@instrument.calibration.forward[..], stimulus);
         let reverse: i32 in |numeric_policy|::Wrapping = |calibration|::interpolate(@instrument.calibration.reverse[..], stimulus);
         let width: i32 in |numeric_policy|::Wrapping = reverse - forward;
@@ -69,7 +69,7 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
             _ -> blocks? ambiguous(instrument, observed, width)
         }
     }
-    machine calibrated(instrument: @mutable Instrument, prediction: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, branch: @[u8]) blocks? {
+    machine calibrated(instrument: @mutable Instrument, prediction: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, branch: @[u8]) blocks? terminates? {
         let residual: i32 in |numeric_policy|::Wrapping = observed - prediction;
         |trace|::residual_statistics(@mutable instrument.trace, residual);
         |console|::Console::write(" ");
@@ -81,7 +81,7 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
         |console|::Console::write_line("");
         transition { _ -> blocks? read(instrument) }
     }
-    machine ambiguous(instrument: @mutable Instrument, observed: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine ambiguous(instrument: @mutable Instrument, observed: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
         |console|::Console::write(" ambiguous NA");
         |report|::field(observed);
         |console|::Console::write(" NA");
@@ -89,7 +89,7 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
         |console|::Console::write_line("");
         transition { _ -> blocks? read(instrument) }
     }
-    machine summary(instrument: @mutable Instrument) {
+    machine summary(instrument: @mutable Instrument) terminates? {
         |console|::Console::write("forward count sum_abs max_abs");
         |report|::field(instrument.trace.forward_count);
         |report|::field(instrument.trace.forward_sum);
@@ -109,18 +109,18 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine invalid(instrument: @mutable Instrument) {
+    machine invalid(instrument: @mutable Instrument) terminates? {
         |console|::Console::write_line("ERROR malformed input: expected stimulus response LF");
         |process_exit|::ProcessExit::exit_process(64);
     }
-    machine range_error(instrument: @mutable Instrument) {
+    machine range_error(instrument: @mutable Instrument) terminates? {
         |console|::Console::write_line("ERROR range: stimulus 0..100, response 0..200000, at most 256 rows");
         |process_exit|::ProcessExit::exit_process(65);
     }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput terminates? blocks? {
     let mutable entry_storage: Instrument;
     blocks? run(@mutable entry_storage);
 }

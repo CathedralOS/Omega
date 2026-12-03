@@ -1,3 +1,4 @@
+use {omega}/language/core/nat.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
@@ -5,24 +6,24 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(value),
-        false -> digits(value, 100000000 as i32 + |numeric_policy|::Wrapping, false)
+        false -> digits(value, 100000000, false)
     }
     machine negative(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(0 - value, 100000000 as i32 + |numeric_policy|::Wrapping, false) }
+        transition { _ -> digits(0 - value, 100000000, false) }
     }
-    machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) requires divisor > 0 {
-        let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
+    machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: u32, started: bool) requires divisor > 0 && divisor <= 100000000 terminates by divisor -> |nat|::Nat::Descending {
+        let digit: i32 in |numeric_policy|::Wrapping = value / (divisor as i32 as + |numeric_policy|::Wrapping);
         transition digit != 0 || started || divisor == 1 {
             true -> emit(value, divisor, digit),
             false -> next(value, divisor, false)
         }
     }
-    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping) requires divisor > 0 {
+    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: u32, digit: i32 in |numeric_policy|::Wrapping) requires divisor > 0 && divisor <= 100000000 terminates by divisor -> |nat|::Nat::Descending {
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
-        transition { _ -> next(value % divisor, divisor, true) }
+        transition { _ -> next(value % (divisor as i32 as + |numeric_policy|::Wrapping), divisor, true) }
     }
-    machine next(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) requires divisor > 0 {
+    machine next(value: i32 in |numeric_policy|::Wrapping, divisor: u32, started: bool) requires divisor > 0 && divisor <= 100000000 terminates by divisor -> |nat|::Nat::Descending {
         transition divisor >= 10 {
             true -> digits(value, divisor / 10, started),
             false -> done()
