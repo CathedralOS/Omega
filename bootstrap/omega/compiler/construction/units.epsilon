@@ -261,6 +261,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     machine parameter_shape(unit: i32, index: i32, type_index: i32, row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Reference -> referent(unit, index, type_index, row)
+            OmegaTypeReferenceKind::FixedArray -> array_shape(unit, index, row)
             _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
         }
     }

@@ -125,10 +125,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,493,584 bytes with SHA-256
-`3b42b0e5eb14e246f556916b4b53780cb6c4ccdafe9a3585e225ec1f80767c4b`.
+The manifest materializes 1,493,831 bytes with SHA-256
+`3bd6d8f37a72aa0f965d336434ee4f5c103dcddd7faa7e3ac8b0f7791db6079b`.
 The manifest itself is 3,249 bytes, SHA-256
-`1a7c72b582e694ff9a5db9f1d1a96fed5296c9a7621f9a198ac1a3e7692671ba`;
+`201f37ac67e6fed4287e1d5e8d588b237b2cd33173210ba96974a280069968a4`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -210,8 +210,10 @@ effects are checked before publishing the tape.
 Shared byte-slice parameters carry a borrowed range and its live length across
 a file boundary. Sum predicates and machine entry requirements resolve in the
 declaring file. The checked case bounds, parameter bounds and crash ceilings
-remain available after that file's syntax is released. Nested array fields,
-array-valued parameters and results, other references and clauses naming
+remain available after that file's syntax is released. [Fixed-array value
+parameters](../../../tests/bootstrap/independent/array_parameters.py) retain their
+element identity and extent. Passing a copyable array captures its value before
+the next argument runs. Nested array fields, array results, other references and clauses naming
 services still use the pooled checker. The single-unit public resource limits
 remain in force.
 [Per-unit compilation](construction/units.epsilon)

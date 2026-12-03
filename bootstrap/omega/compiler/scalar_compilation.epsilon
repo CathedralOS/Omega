@@ -1087,16 +1087,28 @@ machine OmegaScalarCompiler::parameter_type(
     }
     machine retain(kind: i32) {
         let array: i32 = omega_array_reference_row(kind);
-        transition (array >= 0) && (self.construction.active == 1) {
-            true -> parameter_array(kind, array)
+        transition self.construction.active {
+            1 -> construction_array(kind, array, self.fixed_array_row(kind))
             _ -> return kind
         }
     }
-    machine parameter_array(kind: i32, array: i32) {
+    machine construction_array(kind: i32, referent: i32, owned: i32) {
+        transition referent >= 0 {
+            true -> parameter_array(kind, referent, 1)
+            _ -> owned_array(kind, owned)
+        }
+    }
+    machine owned_array(kind: i32, array: i32) {
+        transition array >= 0 { true -> parameter_array(kind, array, 0) _ -> return kind }
+    }
+    machine parameter_array(kind: i32, array: i32, reference: i32) {
         let slot: i32 = 32768 + parameter_index;
         self.construction.arrays[slot].count = self.array_count(source, array);
         self.construction.arrays[slot].element = self.array_element_kind(source, array);
-        return omega_array_reference(16384 + slot, kind / 100000 - 4);
+        transition reference {
+            1 -> return omega_array_reference(16384 + slot, kind / 100000 - 4)
+            _ -> return omega_fixed_array_type(16384 + slot, kind / 100000 - 2)
+        }
     }
 }
 
@@ -1938,7 +1950,7 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine member_type(row: OmegaExpressionSyntax, field: i32) {
-        transition self.field_types[field] == expected {
+        transition self.matches_array_or_value(source, self.field_types[field], expected) == 1 {
             true -> member_copy(row, field)
             _ -> rejected(row.payload1)
         }
@@ -3963,7 +3975,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     machine parameter_type(index: i32, offset: i32, slot: i32) {
         let kind: i32 = self.parameter_type(source, slot);
         self.parameter_types[slot] = kind;
-        transition ((kind > 0) && (kind != 2) && (kind < 200000) &&
+        transition ((kind > 0) && (kind != 2) && (kind < 400000) &&
             (self.type_copy(source, kind) == 1)) ||
             ((kind >= 400000) && (kind < 404096)) ||
             ((kind >= 500000) && (kind < 504096)) || (omega_array_reference_row(kind) >= 0) ||
@@ -4039,7 +4051,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         }
     }
     machine same_parameter(index: i32, previous: i32, coordinate: i32, offset: i32) {
-        transition self.same_reference_type(source,
+        transition self.same_parameter_type(source,
             self.parameter_types[self.state_first_parameter(index) + offset],
             self.parameter_types[self.state_first_parameter(previous) + offset]) {
             true -> same_parameters(index, previous, coordinate, offset + 1)
@@ -4591,10 +4603,10 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine duplicate_parameter_type(index: i32, previous: i32,
         offset: i32, coordinate: i32) {
-        transition self.parameter_types[self.state_first_parameter(
-            self.parser.machine_items[index].first_state) + offset] ==
+        transition self.matches_array_or_value(source, self.parameter_types[self.state_first_parameter(
+            self.parser.machine_items[index].first_state) + offset],
             self.parameter_types[self.state_first_parameter(
-            self.parser.machine_items[previous].first_state) + offset] {
+            self.parser.machine_items[previous].first_state) + offset]) == 1 {
             true -> duplicate_parameter(index, previous, offset + 1, coordinate)
             _ -> incomplete(4, coordinate)
         }
@@ -6190,7 +6202,7 @@ machine OmegaScalarCompiler::matches_array_or_value(@mutable self, source: @[u8]
         }
     }
 }
-machine OmegaScalarCompiler::same_reference_type(@mutable self, source: @[u8], left: i32, right: i32) -> i32 {
+machine OmegaScalarCompiler::same_parameter_type(@mutable self, source: @[u8], left: i32, right: i32) -> i32 {
     transition left == right {
         true -> return 1
         _ -> arrays()
@@ -6199,7 +6211,7 @@ machine OmegaScalarCompiler::same_reference_type(@mutable self, source: @[u8], l
         transition (omega_array_reference_row(left) >= 0) && (omega_array_reference_row(right) >= 0) &&
             (left / 100000 == right / 100000) {
             true -> return self.matches_array_or_value(source, omega_reference_target(left), omega_reference_target(right))
-            _ -> return 0
+            _ -> return self.matches_array_or_value(source, left, right)
         }
     }
 }
@@ -6208,7 +6220,7 @@ machine OmegaScalarCompiler::same_reference_type(@mutable self, source: @[u8], l
 // parameter. Signature equality stays exact. Compare the checked referents so
 // different records, array element types and array counts cannot cross here.
 machine OmegaScalarCompiler::can_forward_reference(@mutable self, source: @[u8], actual: i32, expected: i32) -> i32 {
-    transition self.same_reference_type(source, actual, expected) {
+    transition self.same_parameter_type(source, actual, expected) {
         1 -> return 1
         _ -> access()
     }
@@ -7377,18 +7389,8 @@ machine OmegaScalarCompiler::check_place_value(
         _ -> return 0
     }
     machine type() {
-        transition self.place_types[expression] == expected {
-            true -> copy()
-            _ -> array_identity()
-        }
-    }
-    // Array layout custody uses the authored type row. Separate spellings can
-    // denote the same structural type; decline until their equivalence is
-    // checked instead of rejecting valid array-to-array value transport.
-    machine array_identity() {
-        transition (expected >= 200000) && (expected < 400000) &&
-            (self.place_types[expression] >= 200000) && (self.place_types[expression] < 400000) {
-            true -> unsupported()
+        transition self.matches_array_or_value(source, self.place_types[expression], expected) {
+            1 -> copy()
             _ -> implicit_shared()
         }
     }
