@@ -93,7 +93,7 @@ parameters remain available for its own calls. Runtime values pass through
 ordinary arguments.
 
 A fully applied named map with a default type-only telescope uses the same
-[copier](src/passes/specialization/named_conformances.rs). The call identifies
+[copier](src/passes/specialization/conformances/named_conformances.rs). The call identifies
 the public requirement. One `CapturedMachineApplication` retains the map's
 constructor bindings, complete argument tuple and supplying owner. It names
 the selected member as its root and records the source and entry of each

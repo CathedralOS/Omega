@@ -17,8 +17,8 @@
 //! value of another type than its sibling arms, and a write while a block
 //! local's loan is still live. The stage handoffs are tested at
 //! `pipeline/03_symbol-resolved-trees-to-typed-trees/tests/block_values.rs`,
-//! `pipeline/05_prepared-typed-trees-to-lowered-program/tests/block_values.rs`
-//! and `pipeline/06_lowered-program-to-checked-program/tests/block_values.rs`.
+//! `pipeline/05_prepared-typed-trees-to-lowered-program/tests/values/block_values.rs`
+//! and `pipeline/06_lowered-program-to-checked-program/tests/ownership/block_values.rs`.
 
 use super::{program, support};
 

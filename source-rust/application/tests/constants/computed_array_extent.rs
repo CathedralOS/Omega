@@ -12,7 +12,7 @@
 //! requests semantic evaluation." The stages this length crosses are tested
 //! one at a time in the source compiler's
 //! `pipeline/04_typed-trees-to-prepared-typed-trees/tests/computed_array_extents.rs`
-//! and `pipeline/05_prepared-typed-trees-to-lowered-program/tests/prepared_array_extents.rs`.
+//! and `pipeline/05_prepared-typed-trees-to-lowered-program/tests/preparation/prepared_array_extents.rs`.
 
 use super::{program, support};
 use program::invoke;

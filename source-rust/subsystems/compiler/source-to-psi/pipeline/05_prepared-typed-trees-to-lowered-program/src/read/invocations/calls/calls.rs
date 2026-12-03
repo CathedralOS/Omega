@@ -5,9 +5,13 @@ application and authored selection it must leave unused, and the call itself
 with its arguments.
 */
 
+#[path = "static_arguments/callback_bindings.rs"]
 mod callback_bindings;
+#[path = "primitives/installed_interrupts.rs"]
 pub(crate) mod installed_interrupts;
+#[path = "primitives/resident_index.rs"]
 mod resident_index;
+#[path = "primitives/resident_storage.rs"]
 mod resident_storage;
 
 use crate::body::Qualification;
@@ -289,17 +293,25 @@ fn argument_source(argument: &Expression) -> SourceOrigin {
     }
 }
 
+#[path = "primitives/collections.rs"]
 mod collections;
+#[path = "primitives/native_borrows.rs"]
 mod native_borrows;
 
 mod dispatch;
+#[path = "primitives/layout_and_borrows.rs"]
 mod layout_and_borrows;
 mod loans;
+#[path = "static_arguments/rigid.rs"]
 mod rigid;
+#[path = "targets/selection.rs"]
 mod selection;
+#[path = "targets/signatures.rs"]
 mod signatures;
 mod statements;
+#[path = "static_arguments/static_arguments.rs"]
 mod static_arguments;
+#[path = "targets/targets.rs"]
 mod targets;
 #[cfg(test)]
 mod tests;
