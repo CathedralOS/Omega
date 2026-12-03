@@ -15,7 +15,7 @@ use super::RuntimeRematerializationError;
 use crate::allocation::ValidatedSelectedAnalysis;
 use crate::allocation::rewrites::runtime_spill::{
     BlockDominance, control, next_instruction_id, next_register_id, require_dominated_uses,
-    slot::BlockUsePositions, unit_effects,
+    resident_whole_value, slot::BlockUsePositions, unit_effects,
 };
 use crate::allocation::rewrites::selected_operands::selected_operand;
 
@@ -72,18 +72,6 @@ pub(crate) fn admit<'source>(
             byte_offset,
         } => (instruction, Lineage::AbiTransport { place, byte_offset }),
         _ => return Err(RuntimeRematerializationError::UnsupportedValue),
-    };
-    let trace = std::env::var("OMEGA_TRACE_REMATERIALIZATION_MACHINE")
-        .ok()
-        .is_some_and(|machine| format!("{:?}", function.machine) == machine);
-    let reject = |reason: &str, error: RuntimeRematerializationError| {
-        if trace {
-            eprintln!(
-                "rematerialization {:?} {register:?}: {reason}: {error:?}",
-                function.machine
-            );
-        }
-        error
     };
     if victim.entry_fixed_view.is_some() {
         return Err(RuntimeRematerializationError::UnsupportedValue);
@@ -147,19 +135,7 @@ pub(crate) fn admit<'source>(
                         )
                     })
             {
-                if trace {
-                    for access in function
-                        .memory_accesses
-                        .iter()
-                        .filter(|access| access.instruction == definition)
-                    {
-                        eprintln!("  frame-address access: {access:?}");
-                    }
-                }
-                return Err(reject(
-                    "frame-address evidence",
-                    RuntimeRematerializationError::UnsupportedValue,
-                ));
+                return Err(RuntimeRematerializationError::UnsupportedValue);
             }
             keys.frame_address
                 .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
@@ -247,10 +223,7 @@ pub(crate) fn admit<'source>(
                         .iter()
                         .any(|other| other.tied_to == Some(operand.operand))
                     {
-                        return Err(reject(
-                            "unsupported terminal tie",
-                            RuntimeRematerializationError::UnsupportedUse,
-                        ));
+                        return Err(RuntimeRematerializationError::UnsupportedUse);
                     }
                     if track_positions {
                         use_positions[current_block_index].end_of_block = true;
@@ -259,12 +232,7 @@ pub(crate) fn admit<'source>(
                         .checked_add(1)
                         .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                 }
-                _ => {
-                    return Err(reject(
-                        "unsupported terminal operand",
-                        RuntimeRematerializationError::UnsupportedUse,
-                    ));
-                }
+                _ => return Err(RuntimeRematerializationError::UnsupportedUse),
             }
         }
         let mut retains_edge_address = false;
@@ -277,18 +245,11 @@ pub(crate) fn admit<'source>(
                 // Selection elides the descriptor copy on a self-transfer.
                 // The edge still records its source pointer. Leave that evidence
                 // on its original definition and shorten only executable uses.
-                if let SelectedStructuralTransport::WholeValue {
-                    argument,
-                    source_byte_offset: 0,
-                    destination,
-                    ..
-                } = binding.transport
+                if let SelectedStructuralTransport::WholeValue { argument, .. } = binding.transport
                     && argument == register
                     && successor.role
                         == selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
-                    && matches!(defined_instruction.kind, SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot), byte_offset: 0,
-                    } if slot == destination)
+                    && resident_whole_value(defined_instruction.kind, binding.transport)
                 {
                     retains_edge_address = true;
                     return false;
@@ -316,16 +277,7 @@ pub(crate) fn admit<'source>(
                 })
             })
         }) {
-            if trace {
-                eprintln!(
-                    "  rejected structural or scalar bindings in {:?}: {:?}",
-                    block.id, block.terminator
-                );
-            }
-            return Err(reject(
-                "recorded successor binding",
-                RuntimeRematerializationError::UnsupportedUse,
-            ));
+            return Err(RuntimeRematerializationError::UnsupportedUse);
         }
         if let Some((start_idx, end_idx)) = function
             .blocks
@@ -338,10 +290,7 @@ pub(crate) fn admit<'source>(
                         continue;
                     }
                     if retains_edge_address {
-                        return Err(reject(
-                            "recorded self transfer also executes an operand",
-                            RuntimeRematerializationError::UnsupportedUse,
-                        ));
+                        return Err(RuntimeRematerializationError::UnsupportedUse);
                     }
                     match operand.access {
                         RegisterOperandAccess::Def
@@ -364,10 +313,7 @@ pub(crate) fn admit<'source>(
                                 .iter()
                                 .any(|other| other.tied_to == Some(operand.operand))
                             {
-                                return Err(reject(
-                                    "unsupported operand tie",
-                                    RuntimeRematerializationError::UnsupportedUse,
-                                ));
+                                return Err(RuntimeRematerializationError::UnsupportedUse);
                             }
                             if track_positions {
                                 let unpinned = &mut use_positions[current_block_index].unpinned;
@@ -379,12 +325,7 @@ pub(crate) fn admit<'source>(
                                 .checked_add(1)
                                 .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
                         }
-                        _ => {
-                            return Err(reject(
-                                "unsupported instruction operand",
-                                RuntimeRematerializationError::UnsupportedUse,
-                            ));
-                        }
+                        _ => return Err(RuntimeRematerializationError::UnsupportedUse),
                     }
                 }
             }
@@ -420,12 +361,7 @@ pub(crate) fn admit<'source>(
         block_index,
         &use_blocks,
     )
-    .map_err(|error| {
-        reject(
-            "definition does not dominate rewritten operands",
-            spill_error(error),
-        )
-    })?;
+    .map_err(spill_error)?;
     if track_positions {
         // x86-64 `FrameAddress` clobbers the condition flags, so no copy
         // may land where a flag value is still live.
@@ -437,7 +373,7 @@ pub(crate) fn admit<'source>(
             &row.clobbers,
             &[],
         )
-        .map_err(|error| reject("live unit would be clobbered", spill_error(error)))?;
+        .map_err(spill_error)?;
     }
     let first_instruction =
         next_instruction_id(function).ok_or(RuntimeRematerializationError::IdentityOverflow)?;
