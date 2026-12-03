@@ -14,5 +14,5 @@ machine main() crashes? Trap {
         let observed: u64 = read(items);
         transition observed == 7 { true -> done(), _ -> bad() }
     }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }
