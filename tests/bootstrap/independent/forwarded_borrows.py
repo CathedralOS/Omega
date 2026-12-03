@@ -1,5 +1,5 @@
 """Exercise shared child loans of mutable record and array parameters on Alpha."""
-from compiler_cases import run_cases
+from compiler_cases import encode, run_cases
 
 
 def record(body, helpers=""):
@@ -13,7 +13,33 @@ def record(body, helpers=""):
     """
 
 
+def record_array(element="|types|::Decl", extent=3, copy=True):
+    types = b"public data Decl " + (b"[copy] " if copy else b"") + b"{ kind:u8; body:u32; }"
+    library = b"""use {types}/types.omg;
+        public machine read(out:@[|types|::Decl;3])->u32 {out[2].body}
+        public machine write(out:@mutable [|types|::Decl;3])->u32 {
+            out[2]=|types|::Decl{kind:5,body:42};
+            read(out)
+        }"""
+    main = f"""use {{kernel}}/fill.omg; use {{types}}/types.omg;
+        data Decl [copy] {{kind:u8;body:u32;}}
+        machine main()->u8 {{
+            let mutable out:[{element};{extent}];
+            let before:u32=|fill|::read(@out);
+            let n:u32=|fill|::write(@mutable out);
+            match before==0 && n==42 && out[2].kind==5 && out[1].body==0 {{true->42,_->7}}
+        }}"""
+    packet, _, _, _ = encode(
+        [("app", 0), ("kernel", 0), ("types", 0)],
+        [(0, 1, "kernel"), (0, 2, "types"), (1, 2, "types")],
+        [(0, main.encode()), (1, library), (2, types)], 0, b"main",
+        paths=["main.omg", "fill.omg", "types.omg"],
+    )
+    return packet
+
+
 PROGRAMS = (
+    ("borrow-array-of-records", record_array(), 42),
     ("resume-owning-loan", record("let old:u16=see(arena); arena.handle=42; "
                                   "match old==41 {true->arena.handle,_->0}"), 42),
     ("nested-shared-transfer", record(
@@ -31,6 +57,9 @@ PROGRAMS = (
             match run(@mutable handles)==42 {true->42,_->7} }""", 42),
 )
 REFUSALS = (
+    ("affine-record-elements", record_array(copy=False), 2),
+    ("other-record-declaration", record_array(element="Decl"), 1),
+    ("other-record-array-extent", record_array(extent=4), 1),
     ("shared-cannot-upgrade", record("read(arena)",
         "machine read(held:@Arena)->u16 { set(held) }"), 2),
     ("different-referent", record("other(arena)",

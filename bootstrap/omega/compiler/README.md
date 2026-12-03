@@ -119,10 +119,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,476,102 bytes with SHA-256
-`ee8c346c4a3f47bf86953c8bd62d3208e5c99a2a1f80aea077edef507df2f792`.
+The manifest materializes 1,476,809 bytes with SHA-256
+`79e3935970a7230dad84087e7f952ad43e486079142e9e08c5a1d1ef3fa1da8c`.
 The manifest itself is 3,249 bytes, SHA-256
-`8fcd7e2dc9b67e39a148c5c98722626c030f7f8be40163be853e8566ddcb536c`;
+`b7279dd3bfa86b7df39d241033a75bf07da549b1deb2065355e741d413207687`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -594,9 +594,10 @@ checked field offset. Whole-record stores copy exactly one element while the
 loan covers the parent array. Explicit shared or mutable removal of the array
 shell's `Trapping` domain preserves element types
 and closes its empty restoration debt. Reads use shared views and writes use
-mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. A bare fixed array of supported plain integers or Booleans
-without an initializer uses zero-initialized storage and the same
-checked selectors and element stride as a record field.
+mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. Bare fixed arrays of supported plain integers, Booleans and copy records
+use zero-initialized storage and the same checked selectors and element stride
+as a record field. Shared and mutable array parameters retain the declaring
+identity of a record element across package boundaries.
 
 A machine taking `@[u8]` can read the live length of a shared byte slice.
 A literal index needs a proved lower bound on that length. A scalar index
