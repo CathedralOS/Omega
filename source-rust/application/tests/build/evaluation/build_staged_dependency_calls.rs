@@ -405,23 +405,31 @@ machine build(builder: @mutable BuildPlan) suspends? {{
                 assert!(ran, "{layout} {form}: {output}");
             }
 
-            for (case, unused, diagnostic) in [
+            for (case, unused, call_unused, diagnostic) in [
                 (
                     "unused-name",
                     r"machine unused() { let bad: i32 = |missing|::v(); }",
+                    "unused(); ",
                     "no visible declaration in its source scope",
                 ),
                 (
                     "unused-overflow",
                     "machine unused(n: u64) -> u64 { n + 1u64 }",
+                    "_ = unused(1u64); ",
                     "may overflow `u64`",
                 ),
             ] {
                 let declarations = format!("{helpers}\n    {unused}");
                 let invalid_build = build.replace(helpers, &declarations);
-                let invalid_support = support
-                    .as_ref()
-                    .map(|body| body.replace(helpers, &declarations));
+                // The entry file checks every declaration (including uncalled ones);
+                // imported Build helper files enter through their demanded declarations.
+                let invalid_support = support.as_ref().map(|body| {
+                    let with_decl = body.replace(helpers, &declarations);
+                    with_decl.replace(
+                        "|counts|::value()",
+                        &format!("{call_unused}|counts|::value()"),
+                    )
+                });
                 let (ran, output) = run(case, &invalid_build, invalid_support.as_deref());
                 assert!(
                     !ran && output.contains(diagnostic)
@@ -1187,7 +1195,7 @@ fn a_local_call_after_a_wait_does_not_end_a_live_shared_borrow() {
     );
     assert!(
         !ran && report.contains("storage is changed while a conflicting reference remains live")
-            && report.contains("build.omg:16:14")
+            && report.contains("build.omg:18:14")
             && !report.contains("while resuming the Build after dependency preparation"),
         "{report}"
     );
@@ -1287,7 +1295,7 @@ fn a_preparation_refuses_shadowing_before_the_first_build_effects() {
     assert!(!compiled, "{stderr}");
     assert!(
         stderr.contains("an earlier local with this name is still visible")
-            && stderr.contains("build.omg:15:9"),
+            && stderr.contains("build.omg:17:9"),
         "{stderr}"
     );
 }
@@ -1350,7 +1358,7 @@ fn a_product_dependency_is_not_selectable_from_the_build() {
     );
     let location = stderr.lines().map(str::trim).find_map(|line| {
         line.strip_prefix("at ")
-            .and_then(|position| position.strip_suffix(":16:22"))
+            .and_then(|position| position.strip_suffix(":18:22"))
     });
     // `project::stage` names the directory `omega-<name>-<pid>-<sequence>`.
     let staged = format!("omega-product-dependency-{}-", std::process::id());
