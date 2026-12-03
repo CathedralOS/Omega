@@ -166,3 +166,7 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Open owner question
+
+The root of each program enters `Owned` through an ordinary cast in `main`. Whether a content-bearing domain without backing authority may introduce content that way is [owner question 1](../../../../../OWNER_QUESTIONS.md#open-questions). Until it is ruled, the checker refuses these programs without a verdict.
