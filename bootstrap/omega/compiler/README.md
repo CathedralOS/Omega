@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,590,527 bytes with SHA-256
-`619eb5e30a81d3a6a4fba6799d0899c1933928039ccf1f00254739b9879035c8`.
+The manifest materializes 1,603,780 bytes with SHA-256
+`d4e970ed4f9cfc3b032860319e7b9987a220a85328a3348c115500ef0f995702`.
 The manifest itself is 3,249 bytes, SHA-256
-`8a368da7d98e60278f6f7b7e4bc9982169ca938ecc460b0d18a176de16913d08`;
+`2d6df7620080fa5e20f7214cc6368f6e260684fc794be065728526abf37d9e65`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -200,6 +200,14 @@ bounds survive the release of the file.
 A state body, its lexical scope, and its checked terminal instructions belong
 to the current file. Calls across files resolve a machine root; nested states
 remain visible through their lexical owner.
+
+A transparent type alias owns its target type expression. Scalar and nominal
+aliases resolve in the file that declares each target, including through a
+chain of imports. Constructors and signatures use the resulting declaration
+identity. Cycles and public signatures that expose private names reject.
+Applied targets, stored lifetimes and explicit multiplicity assertions still
+require additional checking.
+[Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/bootstrap/independent/type_aliases.py)
 
 A bodiless `boundary data` declaration supplies an opaque nominal type.
 Its shared and exclusive borrows can pass through checked calls without a
