@@ -6,5 +6,6 @@
     "configure.omg",
     "dep",
     "main.omg"
-  ]
+  ],
+  "package_workflow": "staged"
 }
