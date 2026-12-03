@@ -50,30 +50,30 @@ machine Main::main(@mutable self) {
     }
     machine batch_1() {
         // u32-boundaries; expected normal completion.
-        self.positive("machine add(value:u32 in Trapping)->u32 in Trapping {value+1} machine sub(value:u32 in Trapping)->u32 in Trapping {value-1} machine mul(value:u32 in Trapping)->u32 in Trapping {value*65535} machine main()->u8 {let a:u32 in Trapping=add(4294967294 as +Trapping);let b:u32 in Trapping=sub(1 as +Trapping);let c:u32 in Trapping=mul(65535 as +Trapping);transition a==4294967295 && b==0 && c==4294836225 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,20);
+        self.positive("machine add(value:u32 in Trapping)->u32 in Trapping crashes? Trap {value+1} machine sub(value:u32 in Trapping)->u32 in Trapping crashes? Trap {value-1} machine mul(value:u32 in Trapping)->u32 in Trapping crashes? Trap {value*65535} machine main()->u8 crashes? Trap {let a:u32 in Trapping=add(4294967294 as +Trapping);let b:u32 in Trapping=sub(1 as +Trapping);let c:u32 in Trapping=mul(65535 as +Trapping);transition a==4294967295 && b==0 && c==4294836225 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,20);
         // u32-add-overflow; Alpha must Trap, not return normally.
-        self.positive("machine operation(value:u32 in Trapping)->u32 in Trapping {value+1} machine main()->u8 {let result:u32 in Trapping=operation(4294967295 as +Trapping);42}",0,21);
+        self.positive("machine operation(value:u32 in Trapping)->u32 in Trapping crashes? Trap {value+1} machine main()->u8 crashes? Trap {let result:u32 in Trapping=operation(4294967295 as +Trapping);42}",0,21);
         // u32-sub-underflow; Alpha must Trap, not return normally.
-        self.positive("machine operation(value:u32 in Trapping)->u32 in Trapping {value-1} machine main()->u8 {let result:u32 in Trapping=operation(0 as +Trapping);42}",0,22);
+        self.positive("machine operation(value:u32 in Trapping)->u32 in Trapping crashes? Trap {value-1} machine main()->u8 crashes? Trap {let result:u32 in Trapping=operation(0 as +Trapping);42}",0,22);
         // u32-mul-overflow; Alpha must Trap, not return normally.
-        self.positive("machine operation(value:u32 in Trapping)->u32 in Trapping {value*2} machine main()->u8 {let result:u32 in Trapping=operation(4294967295 as +Trapping);42}",0,23);
+        self.positive("machine operation(value:u32 in Trapping)->u32 in Trapping crashes? Trap {value*2} machine main()->u8 crashes? Trap {let result:u32 in Trapping=operation(4294967295 as +Trapping);42}",0,23);
         // capture-order; expected normal completion.
-        self.positive("data Cell [copy] {value:u32 in Trapping;} machine change(cell:@mutable Cell)->u32 in Trapping {cell.value=9 as +Trapping;cell.value} machine main()->u8 {let mutable cell:Cell=Cell{value:7 as +Trapping};let result:u32 in Trapping=cell.value+change(@mutable cell);transition result==16 && cell.value==9 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,24);
+        self.positive("data Cell [copy] {value:u32 in Trapping;} machine change(cell:@mutable Cell)->u32 in Trapping {cell.value=9 as +Trapping;cell.value} machine main()->u8 crashes? Trap {let mutable cell:Cell=Cell{value:7 as +Trapping};let result:u32 in Trapping=cell.value+change(@mutable cell);transition result==16 && cell.value==9 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,24);
         // short-circuit; expected normal completion.
-        self.positive("machine overflow()->bool {let value:u32 in Trapping=4294967295 as +Trapping;let sum:u32 in Trapping=value+1;sum==0} machine main()->u8 {transition false && overflow() {true->no(),_->yes()} machine yes()->u8{42} machine no()->u8{1}}",42,25);
+        self.positive("machine overflow()->bool crashes? Trap {let value:u32 in Trapping=4294967295 as +Trapping;let sum:u32 in Trapping=value+1;sum==0} machine main()->u8 crashes? Trap {transition false && overflow() {true->no(),_->yes()} machine yes()->u8{42} machine no()->u8{1}}",42,25);
         // plain-peer; expected normal completion.
-        self.positive("machine operation(value:u32 in Trapping,plain:u32)->u32 in Trapping {plain+value} machine main()->u8 {let result:u32 in Trapping=operation(40 as +Trapping,2);transition result==42 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,26);
+        self.positive("machine operation(value:u32 in Trapping,plain:u32)->u32 in Trapping crashes? Trap {plain+value} machine main()->u8 crashes? Trap {let result:u32 in Trapping=operation(40 as +Trapping,2);transition result==42 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,26);
         // Largest fitting odd and even factors, and the first overflowing odd product.
-        self.positive("machine product(a:u64 in Trapping,b:u64)->u64 in Trapping{a*b} machine main()->u8{transition product(0u64 as +Trapping,18446744073709551615u64)==0u64 && product(18446744073709551615u64 as +Trapping,1u64)==18446744073709551615u64 && product(6148914691236517205u64 as +Trapping,3u64)==18446744073709551615u64 && product(2305843009213693951u64 as +Trapping,8u64)==18446744073709551608u64 {true->42,_->1}}",42,27);
-        self.positive("machine product(a:u64 in Trapping,b:u64)->u64 in Trapping{a*b} machine main()->u8{let value:u64 in Trapping=product(6148914691236517206u64 as +Trapping,3u64);42}",0,28);
+        self.positive("machine product(a:u64 in Trapping,b:u64)->u64 in Trapping crashes? Trap{a*b} machine main()->u8 crashes? Trap{transition product(0u64 as +Trapping,18446744073709551615u64)==0u64 && product(18446744073709551615u64 as +Trapping,1u64)==18446744073709551615u64 && product(6148914691236517205u64 as +Trapping,3u64)==18446744073709551615u64 && product(2305843009213693951u64 as +Trapping,8u64)==18446744073709551608u64 {true->42,_->1}}",42,27);
+        self.positive("machine product(a:u64 in Trapping,b:u64)->u64 in Trapping crashes? Trap{a*b} machine main()->u8 crashes? Trap{let value:u64 in Trapping=product(6148914691236517206u64 as +Trapping,3u64);42}",0,28);
     }
     machine batch_2() {
         // u64-boundaries; expected normal completion.
-        self.positive("machine twice(value:u64 in Trapping)->u64 in Trapping {value+value} machine maximum()->u64 in Trapping {let x0:u64 in Trapping=4294967295 as +Trapping;let x1:u64 in Trapping=twice(x0);let x2:u64 in Trapping=twice(x1);let x3:u64 in Trapping=twice(x2);let x4:u64 in Trapping=twice(x3);let x5:u64 in Trapping=twice(x4);let x6:u64 in Trapping=twice(x5);let x7:u64 in Trapping=twice(x6);let x8:u64 in Trapping=twice(x7);let x9:u64 in Trapping=twice(x8);let x10:u64 in Trapping=twice(x9);let x11:u64 in Trapping=twice(x10);let x12:u64 in Trapping=twice(x11);let x13:u64 in Trapping=twice(x12);let x14:u64 in Trapping=twice(x13);let x15:u64 in Trapping=twice(x14);let x16:u64 in Trapping=twice(x15);let x17:u64 in Trapping=twice(x16);let x18:u64 in Trapping=twice(x17);let x19:u64 in Trapping=twice(x18);let x20:u64 in Trapping=twice(x19);let x21:u64 in Trapping=twice(x20);let x22:u64 in Trapping=twice(x21);let x23:u64 in Trapping=twice(x22);let x24:u64 in Trapping=twice(x23);let x25:u64 in Trapping=twice(x24);let x26:u64 in Trapping=twice(x25);let x27:u64 in Trapping=twice(x26);let x28:u64 in Trapping=twice(x27);let x29:u64 in Trapping=twice(x28);let x30:u64 in Trapping=twice(x29);let x31:u64 in Trapping=twice(x30);let x32:u64 in Trapping=twice(x31);x32+4294967295} machine main()->u8 {let high:u64 in Trapping=maximum();let zero:u64 in Trapping=high-high;let one:u64 in Trapping=high-(high-1);transition zero==0 && one==1 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,27);
+        self.positive("machine twice(value:u64 in Trapping)->u64 in Trapping crashes? Trap {value+value} machine maximum()->u64 in Trapping crashes? Trap {let x0:u64 in Trapping=4294967295 as +Trapping;let x1:u64 in Trapping=twice(x0);let x2:u64 in Trapping=twice(x1);let x3:u64 in Trapping=twice(x2);let x4:u64 in Trapping=twice(x3);let x5:u64 in Trapping=twice(x4);let x6:u64 in Trapping=twice(x5);let x7:u64 in Trapping=twice(x6);let x8:u64 in Trapping=twice(x7);let x9:u64 in Trapping=twice(x8);let x10:u64 in Trapping=twice(x9);let x11:u64 in Trapping=twice(x10);let x12:u64 in Trapping=twice(x11);let x13:u64 in Trapping=twice(x12);let x14:u64 in Trapping=twice(x13);let x15:u64 in Trapping=twice(x14);let x16:u64 in Trapping=twice(x15);let x17:u64 in Trapping=twice(x16);let x18:u64 in Trapping=twice(x17);let x19:u64 in Trapping=twice(x18);let x20:u64 in Trapping=twice(x19);let x21:u64 in Trapping=twice(x20);let x22:u64 in Trapping=twice(x21);let x23:u64 in Trapping=twice(x22);let x24:u64 in Trapping=twice(x23);let x25:u64 in Trapping=twice(x24);let x26:u64 in Trapping=twice(x25);let x27:u64 in Trapping=twice(x26);let x28:u64 in Trapping=twice(x27);let x29:u64 in Trapping=twice(x28);let x30:u64 in Trapping=twice(x29);let x31:u64 in Trapping=twice(x30);let x32:u64 in Trapping=twice(x31);x32+4294967295} machine main()->u8 crashes? Trap {let high:u64 in Trapping=maximum();let zero:u64 in Trapping=high-high;let one:u64 in Trapping=high-(high-1);transition zero==0 && one==1 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,27);
         // u64-add-overflow; Alpha must Trap, not return normally.
-        self.positive("machine twice(value:u64 in Trapping)->u64 in Trapping {value+value} machine maximum()->u64 in Trapping {let x0:u64 in Trapping=4294967295 as +Trapping;let x1:u64 in Trapping=twice(x0);let x2:u64 in Trapping=twice(x1);let x3:u64 in Trapping=twice(x2);let x4:u64 in Trapping=twice(x3);let x5:u64 in Trapping=twice(x4);let x6:u64 in Trapping=twice(x5);let x7:u64 in Trapping=twice(x6);let x8:u64 in Trapping=twice(x7);let x9:u64 in Trapping=twice(x8);let x10:u64 in Trapping=twice(x9);let x11:u64 in Trapping=twice(x10);let x12:u64 in Trapping=twice(x11);let x13:u64 in Trapping=twice(x12);let x14:u64 in Trapping=twice(x13);let x15:u64 in Trapping=twice(x14);let x16:u64 in Trapping=twice(x15);let x17:u64 in Trapping=twice(x16);let x18:u64 in Trapping=twice(x17);let x19:u64 in Trapping=twice(x18);let x20:u64 in Trapping=twice(x19);let x21:u64 in Trapping=twice(x20);let x22:u64 in Trapping=twice(x21);let x23:u64 in Trapping=twice(x22);let x24:u64 in Trapping=twice(x23);let x25:u64 in Trapping=twice(x24);let x26:u64 in Trapping=twice(x25);let x27:u64 in Trapping=twice(x26);let x28:u64 in Trapping=twice(x27);let x29:u64 in Trapping=twice(x28);let x30:u64 in Trapping=twice(x29);let x31:u64 in Trapping=twice(x30);let x32:u64 in Trapping=twice(x31);x32+4294967295} machine main()->u8 {let high:u64 in Trapping=maximum();let overflow:u64 in Trapping=high+1;42}",0,28);
+        self.positive("machine twice(value:u64 in Trapping)->u64 in Trapping crashes? Trap {value+value} machine maximum()->u64 in Trapping crashes? Trap {let x0:u64 in Trapping=4294967295 as +Trapping;let x1:u64 in Trapping=twice(x0);let x2:u64 in Trapping=twice(x1);let x3:u64 in Trapping=twice(x2);let x4:u64 in Trapping=twice(x3);let x5:u64 in Trapping=twice(x4);let x6:u64 in Trapping=twice(x5);let x7:u64 in Trapping=twice(x6);let x8:u64 in Trapping=twice(x7);let x9:u64 in Trapping=twice(x8);let x10:u64 in Trapping=twice(x9);let x11:u64 in Trapping=twice(x10);let x12:u64 in Trapping=twice(x11);let x13:u64 in Trapping=twice(x12);let x14:u64 in Trapping=twice(x13);let x15:u64 in Trapping=twice(x14);let x16:u64 in Trapping=twice(x15);let x17:u64 in Trapping=twice(x16);let x18:u64 in Trapping=twice(x17);let x19:u64 in Trapping=twice(x18);let x20:u64 in Trapping=twice(x19);let x21:u64 in Trapping=twice(x20);let x22:u64 in Trapping=twice(x21);let x23:u64 in Trapping=twice(x22);let x24:u64 in Trapping=twice(x23);let x25:u64 in Trapping=twice(x24);let x26:u64 in Trapping=twice(x25);let x27:u64 in Trapping=twice(x26);let x28:u64 in Trapping=twice(x27);let x29:u64 in Trapping=twice(x28);let x30:u64 in Trapping=twice(x29);let x31:u64 in Trapping=twice(x30);let x32:u64 in Trapping=twice(x31);x32+4294967295} machine main()->u8 crashes? Trap {let high:u64 in Trapping=maximum();let overflow:u64 in Trapping=high+1;42}",0,28);
         // u64-sub-underflow; Alpha must Trap, not return normally.
-        self.positive("machine operation(value:u64 in Trapping)->u64 in Trapping {value-1} machine main()->u8 {let result:u64 in Trapping=operation(0 as +Trapping);42}",0,29);
+        self.positive("machine operation(value:u64 in Trapping)->u64 in Trapping crashes? Trap {value-1} machine main()->u8 crashes? Trap {let result:u64 in Trapping=operation(0 as +Trapping);42}",0,29);
     }
     machine batch_3() {
         // ordinary-forward; expected normal completion.
@@ -82,8 +82,8 @@ machine Main::main(@mutable self) {
         self.refusal("machine bad(a:u32 in Trapping,b:u64)->u32 in Trapping {a+b} machine main()->u8{0}",1,50);
         // implicit domain removal.
         self.refusal("machine bad(a:u32 in Trapping)->u32 {a+1} machine main()->u8{0}",1,51);
-        // A crashes-none declaration needs evidence that the runtime product fits.
-        self.refusal("public machine product(a:u64 in Trapping,b:u64)->u64 in Trapping crashes none {a*b} machine main()->u8{0}",2,52);
+        // An omitted crash ceiling requires proof that the runtime product fits.
+        self.refusal("public machine product(a:u64 in Trapping,b:u64)->u64 in Trapping {a*b} machine main()->u8{0}",2,52);
         // ordinary forwarding retains loan.
         self.refusal("data Cell [copy] {value:u8;} machine take(cell:@mutable Cell,value:u8)->u8 {value} machine forward(cell:@mutable Cell)->u8 {take(cell,cell.value)} machine main()->u8{0}",1,53);
         // ordinary forwarding holds later borrow.
@@ -111,13 +111,13 @@ machine Main::main(@mutable self) {
         // Unconditional crash abandons a scalar return. Its empty-ceiling twin is invalid
         // even if no caller selects that declaration. A possible call without path proof
         // and a guarded declaration outside this slice both refuse coverage.
-        self.positive("public machine leaf()->u8 crashes Trap {crash Trap;} machine main()->u8 crashes Trap {leaf()}",0,64);
-        self.refusal("public machine leaf()->u8 crashes none {crash Trap;} machine main()->u8 {42}",1,65);
-        self.refusal("machine leaf()->u8{crash Trap;} machine main()->u8 crashes none {leaf()}",2,66);
-        self.refusal("machine guarded(n:u8)->u8 crashes Trap n == 0 {crash Trap;} machine main()->u8{42}",2,67);
-        self.refusal("machine main()->u8 crashes none crashes Trap {42}",1,68);
+        self.positive("public machine leaf()->u8 crashes? Trap {crash Trap;} machine main()->u8 crashes? Trap {leaf()}",0,64);
+        self.refusal("public machine leaf()->u8 {crash Trap;} machine main()->u8 {42}",1,65);
+        self.refusal("machine leaf()->u8 crashes Trap {crash Trap;} machine main()->u8 {leaf()}",2,66);
+        self.refusal("machine guarded(n:u8)->u8 crashes? Trap n == 0 {crash Trap;} machine main()->u8{42}",2,67);
+        self.refusal("machine main()->u8 crashes none crashes? Trap {42}",1,68);
         self.refusal("machine main()->u8 crashes Abort {42}",2,69);
-        self.positive("machine main()->u8 crashes none {59}",59,90);
+        self.positive("machine main()->u8 {59}",59,90);
     }
 
     machine batch_4() {
@@ -174,21 +174,21 @@ machine Main::main(@mutable self) {
 
     machine batch_6() {
         // Use ordinary precedence, explicit grouping and nested argument extents.
-        self.positive("machine main()->u8 {let x:u32 in Trapping=5 as +Trapping; transition true {true->finish(x+3*x)} machine finish(n:u32 in Trapping)->u8 {transition n==20 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,150);
-        self.positive("machine main()->u8 {let x:u32 in Trapping=5 as +Trapping; transition true {true->finish((x+3)*x)} machine finish(n:u32 in Trapping)->u8 {transition n==40 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,151);
-        self.positive("machine advance(n:u32 in Trapping)->u32 in Trapping {n+1} machine main()->u8 {let x:u32 in Trapping=5 as +Trapping; transition true {true->finish(advance(x),advance(advance(x)),x)} machine finish(a:u32 in Trapping,b:u32 in Trapping,c:u32 in Trapping)->u8 {transition a==6 && b==7 && c==5 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,152);
+        self.positive("machine main()->u8 crashes? Trap {let x:u32 in Trapping=5 as +Trapping; transition true {true->finish(x+3*x)} machine finish(n:u32 in Trapping)->u8 {transition n==20 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,150);
+        self.positive("machine main()->u8 crashes? Trap {let x:u32 in Trapping=5 as +Trapping; transition true {true->finish((x+3)*x)} machine finish(n:u32 in Trapping)->u8 {transition n==40 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,151);
+        self.positive("machine advance(n:u32 in Trapping)->u32 in Trapping crashes? Trap {n+1} machine main()->u8 crashes? Trap {let x:u32 in Trapping=5 as +Trapping; transition true {true->finish(advance(x),advance(advance(x)),x)} machine finish(a:u32 in Trapping,b:u32 in Trapping,c:u32 in Trapping)->u8 {transition a==6 && b==7 && c==5 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,152);
         // The target signature and the ordinary call in an operand are checked.
         self.refusal("machine main()->u8 {let x:u32 in Trapping=5 as +Trapping; transition true {true->finish(x+3*x,1)} machine finish(n:u32 in Trapping)->u8 {transition n==20 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",1,153);
         self.refusal("machine main()->u8 {let x:u32 in Trapping=5 as +Trapping; transition true {true->finish(x==3*x)} machine finish(n:u32 in Trapping)->u8 {transition n==20 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",1,154);
         self.refusal("machine main()->u8 {let x:u32 in Trapping=5 as +Trapping; transition true {true->finish(x+unknown())} machine finish(n:u32 in Trapping)->u8 {transition n==20 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",2,155);
         // A mutation in the middle argument is observed once, from left to right.
-        self.positive("data Cell [copy] {n:u32 in Trapping;} machine tick(cell:@mutable Cell)->u32 in Trapping {let old:u32 in Trapping=cell.n;cell.n=old+1;cell.n} machine main()->u8 {let mutable cell:Cell;cell.n=1 as +Trapping; transition true {true->finish(cell.n,tick(@mutable cell),cell.n)} machine finish(a:u32 in Trapping,b:u32 in Trapping,c:u32 in Trapping)->u8 {transition a==1 && b==2 && c==2 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,156);
+        self.positive("data Cell [copy] {n:u32 in Trapping;} machine tick(cell:@mutable Cell)->u32 in Trapping crashes? Trap {let old:u32 in Trapping=cell.n;cell.n=old+1;cell.n} machine main()->u8 crashes? Trap {let mutable cell:Cell;cell.n=1 as +Trapping; transition true {true->finish(cell.n,tick(@mutable cell),cell.n)} machine finish(a:u32 in Trapping,b:u32 in Trapping,c:u32 in Trapping)->u8 {transition a==1 && b==2 && c==2 {true->pass(),_->miss()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,156);
     }
 
     machine batch_7() {
         // Untaken transfer arguments and skipped logical operands cannot crash.
-        self.positive("machine fail()->bool crashes Trap {crash Trap;} machine main()->u8 {transition true {true->pick(false && fail()),_->pick(fail())} machine pick(n:bool)->u8 {transition n {true->miss(),_->pass()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,157);
-        self.positive("machine fail()->bool crashes Trap {crash Trap;} machine main()->u8 {transition true {true->pick(true && fail()),_->pick(fail())} machine pick(n:bool)->u8 {transition n {true->miss(),_->pass()}} machine pass()->u8 {42} machine miss()->u8 {1}}",0,158);
+        self.positive("machine fail()->bool crashes Trap {crash Trap;} machine main()->u8 crashes? Trap {transition true {true->pick(false && fail()),_->pick(fail())} machine pick(n:bool)->u8 {transition n {true->miss(),_->pass()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,157);
+        self.positive("machine fail()->bool crashes Trap {crash Trap;} machine main()->u8 crashes? Trap {transition true {true->pick(true && fail()),_->pick(fail())} machine pick(n:bool)->u8 {transition n {true->miss(),_->pass()}} machine pass()->u8 {42} machine miss()->u8 {1}}",0,158);
         self.positive("machine leaf()->u8 blocks {43} machine main()->u8 blocks {transition true {true->take(block leaf())} machine take(n:u8)->u8 {n}}",43,159);
         // A loan and a blocking call nested in an operand keep their normal obligations.
         self.refusal("data I {n:u32 in Trapping;} machine go(input:@mutable I)->u8 { transition true {true->block rows(input,input.n+1)} machine rows(input:@mutable I,n:u32 in Trapping)->u8 blocks {43}} machine main()->u8 blocks {let mutable x:I;block go(@mutable x)}",1,160);
@@ -196,7 +196,7 @@ machine Main::main(@mutable self) {
         // Plain unsigned arithmetic and the target precondition still require proof.
         self.refusal("machine step(index:u64)->u8 requires index<4 {transition true {true->next(index+1)} machine next(n:u64)->u8 requires n<2 {44}} machine main()->u8 {step(2)}",2,162);
         self.refusal("machine choose(v:u64)->u8 {transition true {true->take(v*3)} machine take(n:u64)->u8 {42}} machine main()->u8 {choose(3)}",2,163);
-        self.positive("data I {n:u32 in Trapping;} machine go(input:@mutable I)->u8 {let n:u32 in Trapping=input.n; transition true {true->block rows(input,n+1)} machine rows(input:@mutable I,n:u32 in Trapping)->u8 blocks {43}} machine main()->u8 blocks {let mutable x:I;block go(@mutable x)}",43,164);
+        self.positive("data I {n:u32 in Trapping;} machine go(input:@mutable I)->u8 crashes? Trap {let n:u32 in Trapping=input.n; transition true {true->block rows(input,n+1)} machine rows(input:@mutable I,n:u32 in Trapping)->u8 blocks {43}} machine main()->u8 blocks crashes? Trap {let mutable x:I;block go(@mutable x)}",43,164);
         self.positive("machine step(index:u64)->u8 requires index<4 {transition true {true->next(index+1)} machine next(n:u64)->u8 requires n<=4 {44}} machine main()->u8 {step(2)}",44,165);
     }
 
@@ -213,20 +213,20 @@ machine Main::main(@mutable self) {
         // The combined spelling and the explicit pair must perform the same conversion.
         self.positive("machine mark(n:u64)->u64 in Trapping {n as u64 +Trapping} machine main()->u8 {let x:u64 in Trapping=mark(3);transition x==3 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}}",42,180);
         self.positive("machine mark(n:u64)->u64 in Trapping {(n as u64) as +Trapping} machine main()->u8 {let x:u64 in Trapping=mark(3);transition x==3 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}}",42,181);
-        self.positive("machine mark(n:u32)->u64 in Trapping {n as u64 +Trapping} machine main()->u8 {let x:u64 in Trapping=mark(4294967295);let y:u64 in Trapping=x+1;transition y>4294967295 {true->pass(),_->miss()} machine pass()->u8 {43} machine miss()->u8 {1}}",43,182);
-        self.positive("data Cell {n:u32 in Trapping;} machine take(c:@mutable Cell)->u32 {let before:u32 in Trapping=c.n;c.n=before+1;before as -Trapping} machine main()->u8 {let mutable c:Cell;c.n=1 as +Trapping;let v:u64 in Trapping=(take(@mutable c)) as u64 +Trapping;transition c.n==2 && v==1 {true->pass(),_->miss()} machine pass()->u8 {44} machine miss()->u8 {1}}",44,183);
+        self.positive("machine mark(n:u32)->u64 in Trapping {n as u64 +Trapping} machine main()->u8 crashes? Trap {let x:u64 in Trapping=mark(4294967295);let y:u64 in Trapping=x+1;transition y>4294967295 {true->pass(),_->miss()} machine pass()->u8 {43} machine miss()->u8 {1}}",43,182);
+        self.positive("data Cell {n:u32 in Trapping;} machine take(c:@mutable Cell)->u32 crashes? Trap {let before:u32 in Trapping=c.n;c.n=before+1;before as -Trapping} machine main()->u8 crashes? Trap {let mutable c:Cell;c.n=1 as +Trapping;let v:u64 in Trapping=(take(@mutable c)) as u64 +Trapping;transition c.n==2 && v==1 {true->pass(),_->miss()} machine pass()->u8 {44} machine miss()->u8 {1}}",44,183);
         // A carrier cast accepts a plain operand. Unsupported proofs produce no artifact.
         self.refusal("machine mark(n:u64 in Trapping)->u64 in Trapping {n as u64 +Trapping} machine main()->u8 {let x:u64 in Trapping=mark(3 as +Trapping);transition x==3 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}}",1,184);
         self.refusal("machine bad(n:u64 in Trapping)->u64 in Trapping {n as u64 +Trapping} machine main()->u8 {42}",1,185);
         self.refusal("machine mark(n:u64)->u32 in Trapping {(n as u32) as +Trapping} machine main()->u8 {let x:u32 in Trapping=mark(3);transition x==3 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}}",2,186);
         self.refusal("machine mark(n:u64)->u64 in Trapping {n as u64 +Unseen} machine main()->u8 {let x:u64 in Trapping=mark(3);transition x==3 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}}",2,187);
-        self.positive("machine mark(n:u64)->u64 in Trapping {(n as u64 +Trapping)+1} machine main()->u8 {let x:u64 in Trapping=mark(3);transition x==4 {true->pass(),_->miss()} machine pass()->u8 {45} machine miss()->u8 {1}}",45,188);
+        self.positive("machine mark(n:u64)->u64 in Trapping crashes? Trap {(n as u64 +Trapping)+1} machine main()->u8 crashes? Trap {let x:u64 in Trapping=mark(3);transition x==4 {true->pass(),_->miss()} machine pass()->u8 {45} machine miss()->u8 {1}}",45,188);
     }
 
     machine batch_10() {
         // Preserve every u64 bit and the overflow behavior of its destination domain.
         self.positive("machine mark(n:u8)->u64 in Trapping {n as u64 +Trapping} machine main()->u8 {let x:u64 in Trapping=mark(3);transition x==3 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}}",42,189);
-        self.positive("machine twice(x:u64 in Trapping)->u64 in Trapping {x+x} machine grow(x:u64 in Trapping)->u64 in Trapping {twice(twice(twice(twice(x))))} machine maximum()->u64 in Trapping {let x:u64 in Trapping=4294967295 as +Trapping;grow(grow(grow(grow(grow(grow(grow(grow(x))))))))+4294967295} machine tag(n:u64)->u64 in Trapping {n as u64 +Trapping} machine main()->u8 {let high:u64 in Trapping=maximum();let plain:u64=high as -Trapping;let result:u64 in Trapping=tag(plain);let overflow:u64 in Trapping=result+1;42}",0,190);
+        self.positive("machine twice(x:u64 in Trapping)->u64 in Trapping crashes? Trap {x+x} machine grow(x:u64 in Trapping)->u64 in Trapping crashes? Trap {twice(twice(twice(twice(x))))} machine maximum()->u64 in Trapping crashes? Trap {let x:u64 in Trapping=4294967295 as +Trapping;grow(grow(grow(grow(grow(grow(grow(grow(x))))))))+4294967295} machine tag(n:u64)->u64 in Trapping {n as u64 +Trapping} machine main()->u8 crashes? Trap {let high:u64 in Trapping=maximum();let plain:u64=high as -Trapping;let result:u64 in Trapping=tag(plain);let overflow:u64 in Trapping=result+1;42}",0,190);
         self.positive("machine mark(n:u32)->u32 in Trapping {n as u32 +Trapping} machine main()->u8 {let x:u32 in Trapping=mark(3);transition x==3 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}}",42,191);
         // Domain entries cannot become arithmetic on the unparenthesized result.
         self.refusal("machine mark(n:u64)->u64 in Trapping {n as u64 -Trapping} machine main()->u8 {let x:u64 in Trapping=mark(3);transition x==3 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}}",2,192);
@@ -246,22 +246,22 @@ machine Main::main(@mutable self) {
 
     machine batch_11() {
         // Bounds belong to each entry. Unused helpers keep their own contracts.
-        self.positive("machine main()->u8 crashes none {transition{_->route(42)} machine route(n:u8)->u8 crashes none {n}}",42,200);
-        self.positive("machine main()->u8 crashes none {transition{_->good()} machine good()->u8 crashes none {42} machine unused()->u8 {crash Trap;}}",42,201);
-        self.positive("machine main()->u8 crashes Trap {transition{_->route()} machine route()->u8 crashes Trap {42}}",42,202);
-        self.refusal("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused()->u8 crashes none {crash Trap;}}",1,203);
-        self.refusal("machine main()->u8 crashes none {transition{_->route()} machine route()->u8 crashes Trap {42}}",2,204);
-        self.refusal("machine leaf()->u8 crashes Trap {42} machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused()->u8 crashes none {leaf()}}",2,205);
-        self.refusal("machine main()->u8 {transition{_->one(false)} machine one(done:bool)->u8 {transition done {true->end(),_->two()}} machine two()->u8 crashes none {transition{_->one(true)}} machine end()->u8 crashes Trap {42}}",2,206);
-        self.positive("machine main()->u8 {transition{_->pick(2)} machine pick(n:u64)->u8 crashes none requires n<3 {42}}",42,207);
-        self.positive("machine main()->u8 {transition{_->pick(2)} machine pick(n:u64)->u8 requires n<3 crashes none {42}}",42,208);
-        self.refusal("machine main()->u8 {transition{_->route()} machine route()->u8 crashes none crashes Trap {42}}",1,209);
-        self.refusal("machine main()->u8 {transition{_->route(0)} machine route(n:u8)->u8 crashes Trap n==0 {crash Trap;}}",2,210);
+        self.positive("machine main()->u8 {transition{_->route(42)} machine route(n:u8)->u8 {n}}",42,200);
+        self.positive("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused()->u8 crashes Trap {crash Trap;}}",42,201);
+        self.positive("machine main()->u8 crashes? Trap {transition{_->route()} machine route()->u8 crashes? Trap {42}}",42,202);
+        self.refusal("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused()->u8 {crash Trap;}}",1,203);
+        self.refusal("machine main()->u8 {transition{_->route()} machine route()->u8 crashes? Trap {42}}",2,204);
+        self.refusal("machine leaf()->u8 crashes? Trap {42} machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused()->u8 {leaf()}}",2,205);
+        self.refusal("machine main()->u8 {transition{_->one(false)} machine one(done:bool)->u8 {transition done {true->end(),_->two()}} machine two()->u8 {transition{_->one(true)}} machine end()->u8 crashes? Trap {42}}",2,206);
+        self.positive("machine main()->u8 {transition{_->pick(2)} machine pick(n:u64)->u8 requires n<3 {42}}",42,207);
+        self.positive("machine main()->u8 {transition{_->pick(2)} machine pick(n:u64)->u8 requires n<3 {42}}",42,208);
+        self.refusal("machine main()->u8 {transition{_->route()} machine route()->u8 crashes none crashes? Trap {42}}",1,209);
+        self.refusal("machine main()->u8 {transition{_->route(0)} machine route(n:u8)->u8 crashes? Trap n==0 {crash Trap;}}",2,210);
         self.refusal("machine main()->u8 {transition{_->route()} machine route()->u8 crashes Missing {42}}",1,211);
-        self.refusal("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused(n:u32 in Trapping)->u32 in Trapping crashes none {n+1}}",2,212);
-        self.positive("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused(n:u32 in Trapping)->bool crashes none {n==1}}",42,213);
-        self.positive("machine main()->u8 crashes Trap {transition{_->route()} machine route()->u8 crashes Trap {crash Trap;}}",0,214);
-        self.positive("machine main()->u8 crashes none {transition{_->route(42)} machine route(n:u8)->u8 crashes none {n}}",42,215);
+        self.refusal("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused(n:u32 in Trapping)->u32 in Trapping {n+1}}",2,212);
+        self.positive("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused(n:u32 in Trapping)->bool {n==1}}",42,213);
+        self.positive("machine main()->u8 crashes? Trap {transition{_->route()} machine route()->u8 crashes? Trap {crash Trap;}}",0,214);
+        self.positive("machine main()->u8 {transition{_->route(42)} machine route(n:u8)->u8 {n}}",42,215);
         // The source checker uses a parameter named target in a bound.
         self.positive("data Buffer {bytes:[u8;2];} machine read(target:u64)->u8 requires target<2 {let mutable b:Buffer;b.bytes[1]=42;b.bytes[target]} machine main()->u8{read(1)}",42,150);
         self.refusal("data Buffer {bytes:[u8;2];} machine read(target:u64)->u8 requires target<2 {let mutable b:Buffer;b.bytes[1]=42;b.bytes[target]} machine main()->u8{read(2)}",2,151);
@@ -270,9 +270,9 @@ machine Main::main(@mutable self) {
 
     machine batch_12() {
         // Modular results retain their domain. Each operand runs once, left to right.
-        self.positive("machine word(n:u64)->u64 in Wrapping crashes none {n as +Wrapping} machine main()->u8 {let zero:u64 in Wrapping=word(0);let max:u64 in Wrapping=zero-1;let plain:u64=max as -Wrapping;transition plain > 4294967295 && max+1==zero && max*max==1 && 0-max==1 {true->pass(),_->miss()} machine pass()->u8{42} machine miss()->u8{7}}",42,220);
+        self.positive("machine word(n:u64)->u64 in Wrapping {n as +Wrapping} machine main()->u8 {let zero:u64 in Wrapping=word(0);let max:u64 in Wrapping=zero-1;let plain:u64=max as -Wrapping;transition plain > 4294967295 && max+1==zero && max*max==1 && 0-max==1 {true->pass(),_->miss()} machine pass()->u8{42} machine miss()->u8{7}}",42,220);
         self.positive("data Cell [copy] {n:u64 in Wrapping;} machine next(c:@mutable Cell)->u64 in Wrapping {let old:u64 in Wrapping=c.n;c.n=old+1;old} machine main()->u8 {let mutable c:Cell;c.n=4 as +Wrapping;let answer:u64 in Wrapping=next(@mutable c)-next(@mutable c);transition answer+1==0 && c.n==6 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {7}}",42,221);
-        self.refusal("machine word(n:u64)->u64 in Wrapping crashes none {n as +Wrapping} machine mix(a:u64 in Wrapping,b:u64 in Trapping)->u64 in Wrapping{a-b} machine main()->u8 {42}",1,222);
+        self.refusal("machine word(n:u64)->u64 in Wrapping {n as +Wrapping} machine mix(a:u64 in Wrapping,b:u64 in Trapping)->u64 in Wrapping{a-b} machine main()->u8 {42}",1,222);
         self.refusal("machine mix(a:u64 in Wrapping,b:u64 in Trapping)->bool{a==b} machine main()->u8 {42}",1,223);
         self.refusal("machine mix(a:u64 in Wrapping)->u64 {a as -Trapping} machine main()->u8 {42}",1,224);
         self.refusal("machine mix(a:u64)->u64 in Wrapping {a as +Trapping} machine main()->u8 {42}",1,225);
@@ -280,9 +280,9 @@ machine Main::main(@mutable self) {
         self.refusal("machine mix(a:u64 in Wrapping,b:u32)->u64 in Wrapping{b+a} machine main()->u8 {42}",1,227);
         self.refusal("machine mix(a:u32 in Wrapping)->u32 in Wrapping {a} machine main()->u8 {42}",2,228);
         self.refusal("machine mix(a:u64 in Saturating)->u64 in Saturating {a} machine main()->u8 {42}",2,229);
-        self.refusal("machine risky()->u64 in Wrapping crashes Trap {0 as +Wrapping} machine sum(x:u64 in Wrapping)->u64 in Wrapping crashes none {x+risky()} machine main()->u8{42}",2,231);
+        self.refusal("machine risky()->u64 in Wrapping crashes? Trap {0 as +Wrapping} machine sum(x:u64 in Wrapping)->u64 in Wrapping {x+risky()} machine main()->u8{42}",2,231);
         self.refusal("data Wrapping [copy] {n:u8;} machine main()->u8 {42}",2,232);
-        self.positive("machine word(n:u64)->u64 in Wrapping crashes none {n as +Wrapping} machine main()->u8 {let one:u64 in Wrapping=word(1);let three:u64=3;transition three-one==2 && one+three==4 {true->pass(),_->miss()} machine pass()->u8{42} machine miss()->u8{7}}",42,230);
+        self.positive("machine word(n:u64)->u64 in Wrapping {n as +Wrapping} machine main()->u8 {let one:u64 in Wrapping=word(1);let three:u64=3;transition three-one==2 && one+three==4 {true->pass(),_->miss()} machine pass()->u8{42} machine miss()->u8{7}}",42,230);
         // A suffix keeps its exact carrier across calls, returns, locals and domain casts.
         self.positive("machine echo(n:u32)->u32 {n} machine word(n:u64 in Trapping)->u64 in Trapping {n} machine main()->u8 {let x:u32=echo(42u32);let y:u64 in Trapping=word(0u64 as +Trapping);transition x==42u32 && y==0 {true->yes(),_->no()} machine yes()->u8 {42u8} machine no()->u8 {1}}",42,244);
         self.refusal("machine main()->u8 {42u32}",1,245);
@@ -302,13 +302,13 @@ machine Main::main(@mutable self) {
         // Real hex_digit_value checks both ends of each ASCII range and the sentinel.
         self.positive(self.source.as_slice[0..self.length],42,233);
         // Weaker, opposite and invalidated bounds cannot discharge a crash or a call.
-        self.refusal("machine f(n:u32 in Trapping)->u32 in Trapping crashes none requires n>=47 {n-48} machine main()->u8{42}",2,234);
-        self.refusal("machine f(n:u32 in Trapping)->u32 in Trapping crashes none requires n<=48 {n-48} machine main()->u8{42}",2,235);
+        self.refusal("machine f(n:u32 in Trapping)->u32 in Trapping requires n>=47 {n-48} machine main()->u8{42}",2,234);
+        self.refusal("machine f(n:u32 in Trapping)->u32 in Trapping requires n<=48 {n-48} machine main()->u8{42}",2,235);
         self.refusal("machine take(n:u64)->u8 requires n<2 {42} machine send(n:u64)->u8 requires n>=1 {take(n)} machine main()->u8{send(2)}",2,236);
         self.refusal("machine main()->u8{send(47)} machine send(n:u64)->u8{transition n>=48 {true->miss(),_->take(n)} machine take(n:u64)->u8 requires n>=48 {42} machine miss()->u8{7}}",2,237);
-        self.refusal("data Cell {key:u32 in Trapping; padding:u8;} machine read(cell:@mutable Cell)->u32 in Trapping crashes none requires cell.key>=48 { cell.key=0 as +Trapping; cell.key-48 } machine main()->u8 {42}",2,238);
-        self.refusal("machine zero(cell:@mutable Cell) {cell.key=0 as +Trapping;} data Cell {key:u32 in Trapping; padding:u8;} machine read(cell:@mutable Cell)->u32 in Trapping crashes none requires cell.key>=48 { zero(cell); cell.key-48 } machine main()->u8 {42}",2,239);
-        self.positive("machine bad(n:u32 in Trapping)->u32 in Trapping crashes Trap requires n>=47 {n-48} machine main()->u8 crashes Trap {let under:u32 in Trapping=bad(47 as +Trapping);42}",0,240);
+        self.refusal("data Cell {key:u32 in Trapping; padding:u8;} machine read(cell:@mutable Cell)->u32 in Trapping requires cell.key>=48 { cell.key=0 as +Trapping; cell.key-48 } machine main()->u8 {42}",2,238);
+        self.refusal("machine zero(cell:@mutable Cell) {cell.key=0 as +Trapping;} data Cell {key:u32 in Trapping; padding:u8;} machine read(cell:@mutable Cell)->u32 in Trapping requires cell.key>=48 { zero(cell); cell.key-48 } machine main()->u8 {42}",2,239);
+        self.positive("machine bad(n:u32 in Trapping)->u32 in Trapping crashes? Trap requires n>=47 {n-48} machine main()->u8 crashes? Trap {let under:u32 in Trapping=bad(47 as +Trapping);42}",0,240);
         self.positive("machine main()->u8{send(49)} machine send(n:u64)->u8{transition 48<n {true->take(n),_->miss()} machine take(n:u64)->u8 requires n>47 {42} machine miss()->u8{7}}",42,241);
     }
     machine array_literals() {
@@ -338,9 +338,9 @@ machine Main::main(@mutable self) {
         self.compiler.compile_set(self.source.as_slice[0..self.length], 0, "main");
         self.publish_positive(42,40);
         // A ceiling bounds a returned difference. It cannot discharge underflow.
-        self.refusal("machine choose(depth:u64 in Trapping)->u8 crashes Trap requires depth<11 { transition depth>0 {true->bounded(depth-1),_->1} machine bounded(value:u64 in Trapping)->u8 requires value<9 {transition value==7 {true->42,_->1}} } machine main()->u8 crashes Trap {choose(8 as +Trapping)}",2,41);
-        self.refusal("machine choose(depth:u64 in Trapping)->u8 crashes none requires depth<9 { transition depth==0 {true->bounded(depth-1),_->1} machine bounded(value:u64 in Trapping)->u8 requires value<9 {transition value==7 {true->42,_->1}} } machine main()->u8 crashes Trap {choose(0 as +Trapping)}",2,42);
-        self.positive("machine choose(depth:u64 in Trapping)->u8 crashes Trap requires depth<9 { transition depth==0 {true->bounded(depth-1),_->1} machine bounded(value:u64 in Trapping)->u8 requires value<9 {transition value==7 {true->42,_->1}} } machine main()->u8 crashes Trap {choose(0 as +Trapping)}",0,43);
+        self.refusal("machine choose(depth:u64 in Trapping)->u8 crashes? Trap requires depth<11 { transition depth>0 {true->bounded(depth-1),_->1} machine bounded(value:u64 in Trapping)->u8 requires value<9 {transition value==7 {true->42,_->1}} } machine main()->u8 crashes? Trap {choose(8 as +Trapping)}",2,41);
+        self.refusal("machine choose(depth:u64 in Trapping)->u8 requires depth<9 { transition depth==0 {true->bounded(depth-1),_->1} machine bounded(value:u64 in Trapping)->u8 requires value<9 {transition value==7 {true->42,_->1}} } machine main()->u8 crashes? Trap {choose(0 as +Trapping)}",2,42);
+        self.positive("machine choose(depth:u64 in Trapping)->u8 crashes? Trap requires depth<9 { transition depth==0 {true->bounded(depth-1),_->1} machine bounded(value:u64 in Trapping)->u8 requires value<9 {transition value==7 {true->42,_->1}} } machine main()->u8 crashes? Trap {choose(0 as +Trapping)}",0,43);
     }
     machine array_loans() {
         self.positive(self.source.as_slice[0..self.length],42,40);

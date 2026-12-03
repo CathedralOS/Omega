@@ -96,7 +96,7 @@ the same entry contract after publication.
 A law over data that contains itself is judged apart from every machine.
 Stage 05 hands this crate one
 [mathematical signature](../../representations/lowered-program/README.md#the-mathematical-signature)
-for the compilation. [laws.rs](src/proofs/laws.rs) has the kernel check its
+for the compilation. [laws.rs](src/proofs/laws/laws.rs) has the kernel check its
 declarations once, then proves each law against the entries before that law's
 own statement. For a law that dispatches on a formal it proves one equality
 per case, over an arbitrary value of that case, and assembles the cases into
@@ -314,15 +314,15 @@ authored branch rows and associates its requirement role and first carried-proof
 offer once. These are inputs, not accepted facts; proof transport and kernel
 admission still run for each actual obligation. [minted.rs](src/obligations/minted.rs)
 checks that the rows to decide are the ones the lowered form owes;
-[graph.rs](src/control_flow/graph.rs) answers dominance between program points;
-[places.rs](src/storage/places.rs) says what a place holds when a field read observes
-it, from the stores [places/log.rs](src/storage/places/log.rs) derives from the
+[graph.rs](src/control_flow/graph/graph.rs) answers dominance between program points;
+[places.rs](src/storage/places/places.rs) says what a place holds when a field read observes
+it, from the stores [places/log.rs](src/storage/places/log/log.rs) derives from the
 operations; [prove.rs](src/proofs/prove/prove.rs) is the one prover.
 [branch_warnings.rs](src/reports/branch_warnings.rs) reports impossible authored arms
 from refutations the kernel accepted and the premises they cite. It shares
 results only within one machine's read-only analysis, never retries with a
 subset of the assumptions, and decides no obligation.
-[joins.rs](src/control_flow/joins.rs) infers and checks join predicates;
+[joins.rs](src/control_flow/joins/joins.rs) infers and checks join predicates;
 [crashes.rs](src/effects/crashes.rs) states crash-site coverage;
 [arrivals.rs](src/control_flow/arrivals.rs) admits a loop head's declared invariant.
 [rankings.rs](src/control_flow/rankings.rs) admits a loop's ranking and states its
@@ -335,7 +335,7 @@ rules could not have decided
 
 A contract clause justifies other code only once it is well defined:
 `a / b > 0` means nothing where `b` may be zero.
-[formation.rs](src/obligations/formation.rs) checks every partial scalar term with the
+[formation.rs](src/obligations/formation/formation.rs) checks every partial scalar term with the
 same safety goal, prover and proof kernel as an operation. Only clauses
 formed on their own supply premises. A pending clause can use a clause formed
 later in authored order, but a clause that depends on itself, or a cycle,
@@ -629,7 +629,7 @@ proved without touching an obligation row. None of what storage holds is
 taken on elaboration's word.
 
 **The write log is derived.** The walk reads only the log
-[places/log.rs](src/storage/places/log.rs) derives from the operation that makes
+[places/log.rs](src/storage/places/log/log.rs) derives from the operation that makes
 each store (`Storage::stores`), and, for cleanup actions, the writes
 `owned_cleanup::writes` derives from each action's effect:
 
@@ -674,7 +674,7 @@ formal, with that leaf's declared type
 (`Storage::entry_contents_are_of_formals`). Since the lowered form declares
 none of them, nothing in it says which identity belongs to which leaf, so
 they must be in the order of their leaves (`entry_contents` in
-[places.rs](src/storage/places.rs)): two rows of one type that exchange their
+[places.rs](src/storage/places/places.rs)): two rows of one type that exchange their
 leaves are refused, and so is a second value for one leaf.
 
 ## What a place holds
@@ -682,7 +682,7 @@ leaves are refused, and so is a second value for one leaf.
 A read, a whole copy, a dispatch's payload parameters and the two structural
 judgments all ask what a place holds on every path to a point: which value a
 scalar leaf holds, or which case a sum is established as.
-[places.rs](src/storage/places.rs) answers both with one walk (`Storage::reaching`)
+[places.rs](src/storage/places/places.rs) answers both with one walk (`Storage::reaching`)
 over the tables and the lowered form. The two questions differ only in which
 rows end a path and in what an edge can establish:
 
@@ -2215,7 +2215,7 @@ total < 3`, the false edge says only that the `||` join's Boolean parameter
 `p` is `false`, which alone tells a use nothing about `total <= 9000`. The
 specification's answer is a block predicate checked on every arrival before
 it justifies anything downstream (`fact_validity.md`, "Premise
-availability"; `control_flow.md`, "Equality relations"). [joins.rs](src/control_flow/joins.rs)
+availability"; `control_flow.md`, "Equality relations"). [joins.rs](src/control_flow/joins/joins.rs)
 builds one per join, so no shape of join is special:
 
 - Lowering mints an `ArrivalInvariant` obligation per edge into a block with

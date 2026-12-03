@@ -2,7 +2,7 @@
 
 This stage turns abstract operations into target operations, places call
 values, and publishes the execution plan instruction selection reads. Start at
-[lib.rs](../lib.rs). The target representation holds the resulting control
+[lower_abstract_body.rs](../lower_abstract_body.rs). The target representation holds the resulting control
 flow, values, storage, calls and boundary data; this stage assigns no
 registers or frame offsets.
 
@@ -24,7 +24,7 @@ sealed module retains. Preparation closes every scalar type it writes into
 the plan against those module types, including the leaf scalars of
 structural declarations it reads, so the plan carries only closed types. The
 result is a sealed
-[`PreparedExecutionPlan`](../lib.rs):
+[`PreparedExecutionPlan`](../lower_abstract_body.rs):
 
 | The plan carries | Where |
 | --- | --- |

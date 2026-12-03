@@ -12,7 +12,7 @@ membership nodes, `patterns/equality_and_exhaustiveness.rs` validates bare case
 equality and match exhaustiveness. After typed data applications acquire their
 substituted fields, `expressions/equality_preparation.rs` selects exact core
 comparisons. `declarations/items.rs` then lowers every declaration family through
-`declarations/contracts_and_signatures.rs`, `types/type_reference.rs`,
+`declarations/contracts_and_signatures.rs`, `types/type_reference/type_reference.rs`,
 `expressions/expression_lowering.rs`, `statements/statement_lowering.rs`, and
 `expressions/call_and_product_selections.rs`.
 */
@@ -92,6 +92,7 @@ mod statements {
 mod types {
     pub(crate) mod access_borrow_factory;
     pub(crate) mod domain_cast_accounting;
+    #[path = "type_reference/type_reference.rs"]
     pub(crate) mod type_reference;
     pub(crate) mod typing_queries;
     pub(crate) mod undeclared_type_names;

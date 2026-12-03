@@ -103,8 +103,6 @@ superseded run is not a current correctness or performance claim.
   checker task, not a superseded experiment pause.
 - [Stage trust](designs/stage_trust.md): current distinctions between accepted
   judgments, seals, independent validation and receiving-host admission.
-- [Deferred callback reach](designs/deferred_callback_reach.md): migrate inferred
-  rows and explicit `reaches none` requirements, then delete the plan.
 - [Operational markers and CLI](designs/operational_markers_and_cli.md): call-site
   markers and subsystem commands; delete on implementation closure.
 - [Normalized call inventory](designs/normalized_call_inventory_unification.md):

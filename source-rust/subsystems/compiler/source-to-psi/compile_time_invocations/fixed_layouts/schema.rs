@@ -8,7 +8,8 @@ use crate::source_state::{
     PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
 };
 
-const FIELD_CAPACITY: usize = 32;
+const FIELD_CAPACITY: usize = 64;
+const CASE_PAYLOAD_CAPACITY: usize = 32;
 const CASE_CAPACITY: usize = 32;
 
 fn record(name: &str, fields: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
@@ -74,15 +75,19 @@ fn field(field: Option<&PlanLaidSchemaField>) -> Value {
     )
 }
 
-fn field_list(fields: &[PlanLaidSchemaField], placeholder: &Value) -> Result<Value, String> {
-    if fields.len() > FIELD_CAPACITY {
+fn field_list(
+    fields: &[PlanLaidSchemaField],
+    placeholder: &Value,
+    capacity: usize,
+) -> Result<Value, String> {
+    if fields.len() > capacity {
         return Err("layout exceeds the core Schema's complete field capacity".into());
     }
     let mut values = fields
         .iter()
         .map(|entry| field(Some(entry)))
         .collect::<Vec<_>>();
-    values.resize(FIELD_CAPACITY, placeholder.clone());
+    values.resize(capacity, placeholder.clone());
     Ok(Value::Array(values))
 }
 
@@ -106,11 +111,14 @@ fn case_argument(member: Option<&LayoutCase>, placeholder: &Value) -> Result<Val
                 "identity",
                 optional_identity(member.and_then(|case| case.identity)),
             ),
-            ("payload_fields", field_list(fields, placeholder)?),
+            (
+                "payload_fields",
+                field_list(fields, placeholder, CASE_PAYLOAD_CAPACITY)?,
+            ),
             ("payload_field_count", count(fields.len() as u64)),
             (
                 "retired_payload_identities",
-                retirements(retired, FIELD_CAPACITY)?,
+                retirements(retired, CASE_PAYLOAD_CAPACITY)?,
             ),
             (
                 "retired_payload_identity_count",
@@ -146,7 +154,10 @@ pub(super) fn argument(schema: &LayoutSchema) -> Result<Value, String> {
     Ok(record(
         "Schema",
         [
-            ("fields", field_list(&schema.fields, &placeholder)?),
+            (
+                "fields",
+                field_list(&schema.fields, &placeholder, FIELD_CAPACITY)?,
+            ),
             ("field_count", count(schema.fields.len() as u64)),
             (
                 "retired_field_identities",

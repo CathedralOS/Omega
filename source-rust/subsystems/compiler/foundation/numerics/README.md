@@ -11,7 +11,7 @@ operands into exact rational or special-value meanings and implements rounding,
 arithmetic, comparisons, classification, square root, conversion, directed
 operations, fused/unfused arithmetic, and policy adapters. Its format records
 match the [core records](../../../../../source/library/core/float_format.omg).
-[bignum](../../../../foundation/bignum/src/lib.rs) supplies exact arithmetic and rounding; host `f64`
+[bignum](../../../../foundation/bignum/bignum.rs) supplies exact arithmetic and rounding; host `f64`
 does not define the meaning of a landed `f32` operation.
 
 `apply_trapping_policy` checks only the semantic result.

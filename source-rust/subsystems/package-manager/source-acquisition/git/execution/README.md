@@ -8,16 +8,15 @@ input is read, then pick one compiler-defined phase.
 
 ## Start here
 
-[resolver_execution.rs](resolver_execution.rs) holds the fixed executable,
+[execution.rs](execution.rs) holds the fixed executable,
 the closed phase list, root validation, command preparation and resource
 limits. `prepare(phase, working_root)` takes one working root for every phase;
 no phase has an optional root.
 
 The [path custody checks](path_custody.rs) require absolute, lexically
 canonical, bounded paths and keep the executable outside package-controlled
-roots and their canonical targets. Tests live beside them. `mod.rs` exports
-these operations to the rest of `source-acquisition`; callers name the
-shared `bounded-process` types directly.
+roots and their canonical targets. Tests exercise the checks through the backend. Callers use the shared
+`bounded-process` types directly.
 
 Dependencies run one way on purpose. Building a request yields an opaque
 prepared command, and running the process consumes it. Package declarations

@@ -32,7 +32,6 @@ data OmegaConstructionState {
     first_parameter: i32;
     parameter_count: i32;
     block_bound: i32;
-    crash_bound: i32;
     may_diverge: i32;
     name_start: i32;
 }
@@ -344,6 +343,12 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
+        transition row.static_parameter_count == 0 {
+            true -> result_signature(unit, index, row)
+            _ -> mark_ineligible(unit, self.parser.static_parameters[row.first_static_parameter].name.start)
+        }
+    }
+    machine result_signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
         transition (row.has_return_type == 0) || (self.construction_value_type(source, row.return_type) == 1) {
             true -> retain_state(unit, index, self.construction.total.state_count + index, row)
             _ -> mark_ineligible(unit, row.name.start)
@@ -353,7 +358,6 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         self.construction.states[global].first_parameter = self.construction.total.parameter_count + row.first_parameter;
         self.construction.states[global].parameter_count = row.parameter_count;
         self.construction.states[global].block_bound = row.block_bound;
-        self.construction.states[global].crash_bound = row.crash_bound;
         self.construction.states[global].may_diverge = row.may_diverge;
         self.construction.states[global].name_start = row.name.start;
         transition row.lexical_parent < 0 {
@@ -388,8 +392,8 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
     }
     machine clause(unit: i32, local: i32, row: OmegaMachineSyntax, offset: i32, kind: OmegaMachineClauseKind) {
         transition kind {
-            OmegaMachineClauseKind::CrashesTrap -> clauses(unit, local, row, offset + 1)
-            OmegaMachineClauseKind::CrashesNone -> clauses(unit, local, row, offset + 1)
+            OmegaMachineClauseKind::MayCrash -> clauses(unit, local, row, offset + 1)
+            OmegaMachineClauseKind::MustCrash -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::Blocks -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::BlocksFalse -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::Reaches -> clauses(unit, local, row, offset + 1)
@@ -721,13 +725,6 @@ machine OmegaScalarCompiler::state_block_bound(@mutable self, index: i32) -> i32
     transition self.construction.active {
         1 -> return self.construction.states[index].block_bound
         _ -> return self.parser.machine_states[index].block_bound
-    }
-}
-
-machine OmegaScalarCompiler::state_crash_bound(@mutable self, index: i32) -> i32 {
-    transition self.construction.active {
-        1 -> return self.construction.states[index].crash_bound
-        _ -> return self.parser.machine_states[index].crash_bound
     }
 }
 

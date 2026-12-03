@@ -13,5 +13,5 @@ This tree also ships the language libraries that Omega programs import.
 | [subsystems/compiler/source-to-psi](subsystems/compiler/source-to-psi) | The [driver](subsystems/compiler/source-to-psi/driver/driver.omg) checks a source file or indexed project using the indexer, monomorphizer, lowerer and lowered-form checker (`compiler_source_to_psi`). |
 | [subsystems/compiler/psi-to-native](subsystems/compiler/psi-to-native) | The [native driver](subsystems/compiler/psi-to-native/driver/driver.omg) selects the x86-64 or ARM64 emitter and patches calls. PE32+, ELF64 and Mach-O64 writers produce the image (`compiler_psi_to_native`). |
 | [subsystems/interpreter](subsystems/interpreter) | Psi wire encoder and interpreter support (`omega_interpreter`). |
-| [subsystems/package-manager](subsystems/package-manager) | Package manager subsystem placeholder mirroring `source-rust/subsystems/package-manager/` (M19). |
+| [subsystems/package-manager](subsystems/package-manager) | Dependency graphs, package identities, lockfiles, snapshots and build-action review (`omega_package_manager`). |
 | [library](library) | Expose core, allocation and standard-library code to Omega programs. |

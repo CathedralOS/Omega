@@ -210,13 +210,13 @@ Each occurrence opens a Product from the Build that resolved its sources.
 The compiler checks the declarations a package publishes, including unused
 exports, and selects providers for the requested target. A consumer whose
 semantic bindings change during discovery is checked with the settled bindings.
-[Review passes](review/candidate/passes/passes.rs)
+[Review passes](review/candidate/candidate.rs)
 
 When the same review makes a second pass, it can carry a package's first
 result if the selected entry, inputs, Build observations, permissions and
 target handoff still match. A later invocation starts a fresh review of the
 acquired source. The closure retains up to 64 MiB of canonical policy data.
-[Occurrence review](review/candidate/passes/occurrences.rs)
+[Occurrence review](review/candidate/occurrences.rs)
 
 Acquisition binds each returned package declaration and dependency ledger to
 the same immutable capture that admitted its Build. A staged Build can name

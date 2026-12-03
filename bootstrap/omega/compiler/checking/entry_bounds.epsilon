@@ -80,6 +80,15 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine subject(row: OmegaBinaryExpressionSyntax) {
         transition self.parser.expressions[row.left].kind {
             OmegaExpressionKind::Path -> place(row)
+            OmegaExpressionKind::Cast -> widened_index(row)
+            _ -> unsupported()
+        }
+    }
+    // A lossless cast preserves an index's mathematical value. The right
+    // endpoint here is specifically the u64 length of the named slice.
+    machine widened_index(row: OmegaBinaryExpressionSyntax) {
+        transition self.slice_length_parameter(source, state_index, 0, row.right) >= 0 {
+            true -> ordered(row)
             _ -> unsupported()
         }
     }

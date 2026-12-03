@@ -659,3 +659,101 @@ machine build(builder: @mutable BuildPlan) {
         "{messages:?}"
     );
 }
+
+#[test]
+fn boundary_requirement_retains_projected_byte_domain_on_elided_lifetime_sum() {
+    let project = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "boundary-projected-byte-domain",
+        false,
+    )
+    .unwrap();
+    let build = project.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "boundary_projected_byte_domain" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::ValuePlan, |app|::PlanImpl>(builder, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("main.omg"),
+        r#"
+public domain [u8]::Utf8
+requires
+    true;
+public data Rejection<'reason> {
+    reason: @'reason [u8] in Utf8;
+}
+public data PlanResult<'reason> {
+    case Accepted(value: u64);
+    case Rejected(reason: Rejection<'reason>);
+}
+boundary trait ValuePlan {
+    machine plan() -> PlanResult reaches none;
+}
+PlanImpl satisfies ValuePlan {
+    machine plan() -> PlanResult {
+        PlanResult::Accepted { value: 42 }
+    }
+}
+machine main() reaches ValuePlan {
+    let _result: PlanResult = ValuePlan::plan();
+}
+"#,
+    )
+    .unwrap();
+    let result = try_reviewed_policy(&build, TargetProfile::LinuxX64);
+    if let Err(failure) = result {
+        panic!(
+            "expected package review to succeed: {:?}",
+            failure.into_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn package_review_retains_ordinary_parent_trait_and_inherited_child_provider() {
+    let project = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "ordinary-parent-and-inherited-child",
+        false,
+    )
+    .unwrap();
+    let build = project.path().join("build.omg");
+    std::fs::write(
+        &build,
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "ordinary_parent_and_inherited_child" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::LocalEntry, |app|::LocalMap>(builder, linux_x86_64);
+    Build::select_provider::<|app|::ChildHelper, |app|::HelperMap>(builder, linux_x86_64);
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("main.omg"),
+        r#"
+public trait ParentEntry { machine value() -> u64 reaches none; }
+public boundary trait LocalEntry: ParentEntry {}
+LocalMap satisfies LocalEntry { machine value() -> u64 { 42 } }
+boundary trait ParentHelper { machine help() -> u64 reaches none; }
+boundary trait ChildHelper: ParentHelper {}
+HelperMap satisfies ChildHelper { machine help() -> u64 { 42 } }
+machine main() reaches LocalEntry, ParentHelper {
+    let _a: u64 = LocalMap::value();
+    let _b: u64 = ParentHelper::help();
+}
+"#,
+    )
+    .unwrap();
+    let result = try_reviewed_policy(&build, TargetProfile::LinuxX64);
+    if let Err(failure) = result {
+        panic!(
+            "expected package review to succeed: {:?}",
+            failure.into_diagnostics()
+        );
+    }
+}

@@ -12,7 +12,7 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
-    self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes none; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
+    self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
     self.check_declared_domains("domain u8::Raw; public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]); domain u8::Checked requires true,;");
     self.parser.parse_view("domain u8::D(subject);");
     self.check_syntax_refused(12, 13);
@@ -59,9 +59,12 @@ machine Main::main(@mutable self) {
     assert self.parser.expressions[0].payload2 == 0;
 
     self.check_boundary_traits(
-        "public boundary trait Service { machine stop(code:i32)->Never reaches Service crashes none terminates; machine stop()->u8; } boundary trait Other {} machine entry()->u8{42}"
+        "public boundary trait Service { machine stop(code:i32)->Never reaches Service crashes? Abort terminates; machine stop()->u8; } boundary trait Other {} machine entry()->u8{42}"
     );
     self.check_trait_static_parameters("public trait Calling<const Policy: CallingPolicy, const Limit: u64> { machine apply(x: u8); } trait Empty {} trait Separate<const Policy: Other> {}");
+    self.check_machine_static_parameters("machine route<const Raw: Backend, const Limit: u64>(count:u32)->u32 {count machine nested<const Raw: Other>(bytes:@[u8])->u8 terminates by bytes -> Slice::Length {42}} machine plain()->u8 {42}");
+    self.parser.parse_view("machine bad<const P: u8, const P: u8>() {}");
+    self.check_syntax_refused(31, 32);
     self.parser.parse_view("trait Bound<P satisfies CallingPolicy> {}");
     self.check_syntax_refused(14, 23);
     self.check_retired_trait_binder();
@@ -193,6 +196,16 @@ machine Main::main(@mutable self) {
 
     self.parser.parse_view("machine p() reaches Console terminates by n -> Ordinal::Down {}");
     self.check_header_rows(1, 0, 60, 27);
+
+    // Reuse an explicit-view row. An inferred view has no source path or arrow.
+    self.parser.parse_view("machine p(n:u64) terminates by n reaches Console {}");
+    self.check_complete();
+    assert self.parser.machine_clause_count == 2;
+    assert self.parser.machine_clauses[0].member_count == 1;
+    assert self.parser.machine_clauses[0].view_member_count == 0;
+    assert self.parser.machine_clauses[0].arrow.start == 0;
+    assert self.parser.machine_clauses[0].arrow.end == 0;
+    assert self.parser.machine_clauses[0].end == 32;
 
     self.parser.parse_view("machine p() terminates by n -> Ordinal::Down; {}");
     self.check_incomplete(44, 45);
@@ -372,7 +385,7 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("machine p() { take(&write value); }");
     self.check_refused();
     self.parser.parse_view("machine p(@mutable self) {}");
-    self.check_refused();
+    self.check_syntax_refused(19, 23);
 
     self.parser.parse_view("machine p() { take(@value, @mutable value, @write value); }");
     self.check_complete();
@@ -601,7 +614,9 @@ machine Main::main(@mutable self) {
     self.check_refused();
 
     self.parser.parse_view("machine p() { machine q() requires true reaches Console {} }");
-    self.check_refused();
+    self.check_complete();
+    assert self.parser.machine_states[1].requirement_count == 1;
+    assert self.parser.machine_states[1].header_clause_count == 1;
 
     self.parser.parse_view("machine p()->[u8;2 requires true { 1 }");
     self.check_refused();
@@ -610,7 +625,9 @@ machine Main::main(@mutable self) {
     self.check_refused();
 
     self.parser.parse_view("machine p() requires true ensures true {}");
-    self.check_refused();
+    self.check_complete();
+    self.check_state_requirement_range(0, 0, 2);
+    self.check_predicate_directions();
 
     self.parser.parse_view("machine p() {} data D requires true {}");
     self.check_complete();
@@ -1628,7 +1645,7 @@ machine Main::check_boundary_traits(@mutable self, source: @[u8]) {
     }
     machine check_crash() {
         transition self.parser.machine_clauses[1].kind {
-            OmegaMachineClauseKind::CrashesNone -> check_progress()
+            OmegaMachineClauseKind::MayCrash -> check_progress()
             _ -> self.console.exit_process(1)
         }
     }
@@ -1779,7 +1796,7 @@ machine Main::check_trait_static_parameters(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.ordinary_trait_count == 3;
-    assert self.parser.trait_static_parameter_count == 3;
+    assert self.parser.static_parameter_count == 3;
     let calling: OmegaTraitSyntax = self.parser.ordinary_traits[0];
     let empty: OmegaTraitSyntax = self.parser.ordinary_traits[1];
     let separate: OmegaTraitSyntax = self.parser.ordinary_traits[2];
@@ -1790,13 +1807,43 @@ machine Main::check_trait_static_parameters(@mutable self, source: @[u8]) {
     assert empty.static_parameter_count == 0;
     assert separate.first_static_parameter == 2;
     assert separate.static_parameter_count == 1;
-    self.check_trait_static_parameter(source, 0, "Policy", "CallingPolicy");
-    self.check_trait_static_parameter(source, 1, "Limit", "u64");
-    self.check_trait_static_parameter(source, 2, "Policy", "Other");
+    self.check_static_parameter(source, 0, "Policy", "CallingPolicy");
+    self.check_static_parameter(source, 1, "Limit", "u64");
+    self.check_static_parameter(source, 2, "Policy", "Other");
 }
 
-machine Main::check_trait_static_parameter(@mutable self, source: @[u8], slot: i32, name: @[u8], declared_type: @[u8]) {
-    let parameter: OmegaTraitStaticParameterSyntax = self.parser.trait_static_parameters[slot];
+machine Main::check_machine_static_parameters(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.machine_count == 2;
+    assert self.parser.machine_state_count == 3;
+    assert self.parser.static_parameter_count == 3;
+    let root: OmegaMachineStateSyntax = self.parser.machine_states[0];
+    let nested: OmegaMachineStateSyntax = self.parser.machine_states[1];
+    let plain: OmegaMachineStateSyntax = self.parser.machine_states[2];
+    assert root.first_static_parameter == 0;
+    assert root.static_parameter_count == 2;
+    assert root.parameter_count == 1;
+    assert nested.first_static_parameter == 2;
+    assert nested.static_parameter_count == 1;
+    assert nested.parameter_count == 1;
+    assert nested.lexical_parent == 0;
+    assert nested.header_clause_count == 1;
+    let witness: OmegaMachineClauseSyntax = self.parser.machine_clauses[nested.first_header_clause];
+    assert witness.member_count == 1;
+    assert witness.view_member_count == 2;
+    self.check_span(source, self.parser.members[witness.first_member], "bytes");
+    self.check_span(source, self.parser.members[witness.first_view_member], "Slice");
+    self.check_span(source, self.parser.members[witness.first_view_member + 1], "Length");
+    assert plain.static_parameter_count == 0;
+    assert plain.header_clause_count == 0;
+    self.check_static_parameter(source, 0, "Raw", "Backend");
+    self.check_static_parameter(source, 1, "Limit", "u64");
+    self.check_static_parameter(source, 2, "Raw", "Other");
+}
+
+machine Main::check_static_parameter(@mutable self, source: @[u8], slot: i32, name: @[u8], declared_type: @[u8]) {
+    let parameter: OmegaStaticParameterSyntax = self.parser.static_parameters[slot];
     self.check_span(source, parameter.name, name);
     self.check_type_name(source, parameter.type_reference, declared_type);
 }
@@ -1849,5 +1896,18 @@ machine Main::check_invokes_row(@mutable self, source: @[u8], index: i32, expect
         let name: OmegaRelativeSpan = self.parser.members[clause.first_member];
         self.check_span(source, name, expected);
         assert clause.end == name.end;
+    }
+}
+
+machine Main::check_predicate_directions(@mutable self) {
+    transition self.parser.requirements[0].direction {
+        OmegaPredicateDirection::Entry -> check_exit_predicate()
+        _ -> self.console.exit_process(1)
+    }
+    machine check_exit_predicate() {
+        transition self.parser.requirements[1].direction {
+            OmegaPredicateDirection::Exit -> return
+            _ -> self.console.exit_process(1)
+        }
     }
 }

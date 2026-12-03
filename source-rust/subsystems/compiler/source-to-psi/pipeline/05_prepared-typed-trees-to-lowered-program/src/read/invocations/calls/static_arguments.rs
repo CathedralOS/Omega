@@ -698,7 +698,7 @@ impl<'t> Program<'t> {
             &arguments.callables,
         )?;
         callbacks.extend(self.record_application_arguments(id, callee, &arguments.records)?);
-        callbacks.sort_unstable_by_key(|argument| argument.parameter);
+        callbacks.sort_unstable_by_key(|argument| (argument.parameter, argument.requirement));
         let operands = self.const_operands(id, slots, &arguments.values, source)?;
         let mut read = self.call_of_values(
             id,

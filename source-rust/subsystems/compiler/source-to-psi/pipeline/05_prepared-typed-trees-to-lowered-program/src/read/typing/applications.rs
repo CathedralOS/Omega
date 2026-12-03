@@ -517,10 +517,14 @@ impl<'source> Program<'source> {
                     let required_scope = typed
                         .static_record_schema(type_reference, target)
                         .and_then(|scope| {
-                            if const_sources.is_empty() {
+                            if type_sources.is_empty() && const_sources.is_empty() {
                                 Some(scope)
                             } else {
-                                scope.under_invocation(typed, target, caller, &const_sources, &[])
+                                let mut substitutions =
+                                    Vec::with_capacity(type_sources.len() + const_sources.len());
+                                substitutions.extend_from_slice(&type_sources);
+                                substitutions.extend_from_slice(&const_sources);
+                                scope.under_invocation(typed, target, caller, &substitutions, &[])
                             }
                         });
                     let admitted =

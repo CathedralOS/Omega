@@ -33,6 +33,7 @@ use syntax_trees::{
     types::{TypeReferenceHandle, TypeReferenceNode},
 };
 
+#[path = "argument_types/argument_types.rs"]
 mod argument_types;
 mod completion;
 use super::generic_data::canonicalize_selected_declared_const_definition;
