@@ -87,3 +87,23 @@ machine main() { dispatch(1i16, 3i16, 5u8, 0i32); }";
         "{report}"
     );
 }
+
+#[test]
+fn separated_bounds_prove_a_strict_order_across_carriers() {
+    let source = "machine need(low: i8, high: i32) requires low < high {}
+machine bounded(low: i8, high: i32)
+requires low <= 5i8 && high >= 6i32
+{ need(low, high); }
+machine main() { bounded(5i8, 6i32); }";
+    let (output, report) = program::invoke(source, &["--check", "--floor-only"]);
+    assert!(output.status.success(), "{report}");
+    program::assert_silent_return(source);
+
+    let touching = source.replace("high >= 6i32", "high >= 5i32");
+    let (output, report) = program::invoke(&touching, &["--check", "--floor-only"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove requires contract for call need from bounded"),
+        "{report}"
+    );
+}
