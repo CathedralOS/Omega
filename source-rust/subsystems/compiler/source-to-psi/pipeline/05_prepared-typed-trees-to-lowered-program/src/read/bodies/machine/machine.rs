@@ -29,6 +29,32 @@ use crate::read::{LocalSummaryBodies, Program, Slot, crash_cause, span};
 use crate::{Binder, MachineNames, SourceOrigin, Unserved};
 use source_text::SourceSpan;
 
+impl<'t> Program<'t> {
+    /// Machine `id`'s body, read with the machine as the owner of the
+    /// lifetimes its types name (lifetimes.md: a named data application
+    /// must "use binders declared in the lexical owner").
+    pub fn body(&mut self, id: MachineId) -> Checked<Body> {
+        if self.type_purpose == crate::read::storage_metadata::TypePurpose::StorageDescription {
+            return Err(refuse_at(
+                id,
+                Unserved::Declaration("body admission after storage metadata"),
+            ));
+        }
+        let symbol = *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
+        let owner = std::mem::replace(&mut self.lifetime_owner, symbol);
+        // Block slots belong to one body's statement at a time.
+        let blocks = (
+            std::mem::take(&mut self.block_slots),
+            std::mem::take(&mut self.block_slot_base),
+            self.block_floor.take(),
+        );
+        let read = self.read_body(id, symbol);
+        (self.block_slots, self.block_slot_base, self.block_floor) = blocks;
+        self.lifetime_owner = owner;
+        read.map_err(|refusal| self.read_failure_at(refusal, symbol, "the body"))
+    }
+}
+
 /// Where a conformance witness found the requirement contract it proves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WitnessRequirement {

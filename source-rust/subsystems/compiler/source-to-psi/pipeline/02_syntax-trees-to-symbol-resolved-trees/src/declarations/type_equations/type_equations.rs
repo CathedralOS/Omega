@@ -52,6 +52,7 @@ use syntax_trees::item::{ProofFact, TypeParameter, TypeParameterKind};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use type_structure::collect_binder_mentions;
 
+#[path = "type_structure/type_structure.rs"]
 mod type_structure;
 
 pub(crate) fn type_reference_parameter_mentions(

@@ -1,11 +1,43 @@
+/*
+    Symbol assignment inside expression tables: `references` resolves names,
+    cases, receivers and calls against the lexical value frontier, and
+    this module walks every expression a statement, signature or contract owns.
+*/
+
+/// Resolution may visit an arm again after it has added a membership test.
+pub(in crate::names) fn leading_domain_membership(
+    table: &crate::source_resolved::expression::ExpressionTable,
+    mut condition: crate::source_resolved::expression::ExpressionHandle,
+    domain: symbols::SymbolHandle,
+) -> Option<&crate::source_resolved::expression::TableMembershipExpression> {
+    use crate::source_resolved::expression::{BinaryOperator, ExpressionNode};
+    while table.expression_is_valid(condition) {
+        match table.expression(condition) {
+            ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And => {
+                condition = binary.left;
+            }
+            ExpressionNode::Membership(test) if test.domain_symbol == domain => return Some(test),
+            _ => break,
+        }
+    }
+    None
+}
+
+mod references;
+
+pub(in crate::names) use references::{
+    NameRole, assign_member_symbol, assign_membership_symbol, assign_name_symbol,
+    assign_requirement_binding_symbols, assign_struct_literal_symbols, lexical_value_head,
+    normalize_qualified_case_value, retain_unresolved_call, unresolved_call_name,
+};
+
+#[cfg(test)]
+mod case_pattern_tests;
+
 use crate::source_symbols::{JoinedPath, SymbolTable};
 use arena::HandleSpan;
 use symbols::SymbolHandle;
 
-use super::references::{
-    assign_call_symbol, assign_member_symbol, assign_membership_symbol, assign_name_symbol,
-    assign_pattern_head_symbol, assign_struct_literal_symbols,
-};
 use crate::names::expression_paths::assign_pattern_field_symbols;
 use crate::names::scopes::MachineScope;
 use crate::source_resolved::expression::ExpressionHandle;
@@ -15,6 +47,7 @@ use crate::source_resolved::expression::MatchPattern;
 use crate::source_resolved::expression::StaticMachineArgument;
 use crate::source_resolved::signature::StateParameter;
 use crate::source_resolved::types::TypeReference;
+use references::{assign_call_symbol, assign_pattern_head_symbol};
 
 /*
     Public entry into a walk: reborrow the shared tables and scope into the
@@ -545,7 +578,7 @@ impl ExpressionSymbolContext<'_, '_> {
                 for reference in binding.trait_arguments.handles() {
                     self.reassign_type_reference(reference);
                 }
-                super::references::assign_requirement_binding_symbols(
+                references::assign_requirement_binding_symbols(
                     self.symbols,
                     self.expression_table,
                     expression,
@@ -654,7 +687,7 @@ impl ExpressionSymbolContext<'_, '_> {
         };
         if let Some(previous) = previous
             && let Some(membership) =
-                super::leading_domain_membership(self.expression_table, previous.condition, domain)
+                leading_domain_membership(self.expression_table, previous.condition, domain)
             && let ExpressionNode::SavedSubject(saved) =
                 self.expression_table.expression(membership.value)
             && saved.capture == capture

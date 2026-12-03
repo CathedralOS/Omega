@@ -8,6 +8,7 @@ mod applied_identities;
 pub(crate) mod callable_identity;
 pub(crate) mod constraint_identity;
 pub(crate) mod derived_declarations;
+#[path = "identity_context/identity_context.rs"]
 pub(crate) mod identity_context;
 pub(crate) mod lifetime_parameters;
 pub(crate) mod normalized_identities;

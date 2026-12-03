@@ -95,14 +95,17 @@ use terminal_psi::{
 use crate::graph::Graph;
 use crate::{CaseAnswer, StorageUse, refusal};
 
+#[path = "bindings/bindings.rs"]
 mod bindings;
 mod establishment;
 mod lifecycle;
 mod lineage;
-#[path = "places/loans/loans.rs"]
+#[path = "loans/loans.rs"]
 mod loans;
+#[path = "log/log.rs"]
 mod log;
 mod omission;
+#[path = "reaching/reaching.rs"]
 mod reaching;
 mod reads;
 mod structure;

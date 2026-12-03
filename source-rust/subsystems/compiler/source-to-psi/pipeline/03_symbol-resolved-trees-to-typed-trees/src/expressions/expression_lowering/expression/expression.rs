@@ -38,6 +38,7 @@ pub(crate) mod domain_membership;
 pub(crate) mod name_paths;
 pub(crate) mod native_code_layout;
 pub(crate) mod operators;
+#[path = "table/table.rs"]
 pub(crate) mod table;
 pub(crate) use table::declared_receiver_method_target;
 

@@ -1,3 +1,4 @@
+#[path = "lowerer/lowerer.rs"]
 pub(crate) mod lowerer;
 pub(crate) mod member_binding;
 
