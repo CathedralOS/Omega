@@ -540,9 +540,14 @@ impl FlowAdapter<'_> {
             } => {
                 payload_writes.push(self.payload_query(*destination, path, *field));
             }
-            OperationKind::ByteSequenceWrite { destination, .. }
-            | OperationKind::ByteSequenceStore { destination, .. } => {
-                step.byte_write = Some(*destination);
+            OperationKind::ByteSequenceWrite { destination, .. } => {
+                step.byte_write = self.payload_query(destination.place, &destination.path, None);
+                payload_writes.push(None);
+            }
+            OperationKind::ByteSequenceStore { destination, .. } => {
+                step.byte_write = Some(DescriptorContentsQuery::from_location(
+                    &DescriptorLocation::whole(*destination),
+                ));
                 payload_writes.push(None);
             }
             OperationKind::ElementViewWrite {

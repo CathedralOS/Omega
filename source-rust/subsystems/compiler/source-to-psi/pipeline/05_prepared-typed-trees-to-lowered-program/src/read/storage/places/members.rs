@@ -487,7 +487,7 @@ impl Program<'_> {
             })
     }
 
-    pub(super) fn payload_type(
+    pub(in crate::read) fn payload_type(
         &mut self,
         id: MachineId,
         record: Opened,

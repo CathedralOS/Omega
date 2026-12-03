@@ -147,6 +147,7 @@ pub(crate) fn module(
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: false,
             facts: Facts::default(),
             activity: &mut *activity,
         };
@@ -203,6 +204,7 @@ pub(crate) fn module(
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
+            connective_premises: true,
             facts: Facts::default(),
             activity: &mut *activity,
         };
@@ -243,6 +245,7 @@ pub(crate) fn module(
                 subject_root: None,
                 subject_prefix: Vec::new(),
                 completion: false,
+                connective_premises: true,
                 facts: Facts::default(),
                 activity: &mut *activity,
             };

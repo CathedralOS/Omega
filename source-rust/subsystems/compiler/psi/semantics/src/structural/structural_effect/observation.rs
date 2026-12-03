@@ -148,14 +148,14 @@ pub enum StructuralEffectObservation {
         result: ValueId,
     },
     ByteSequenceRead {
-        source: PlaceId,
+        source: StructuralArgument,
         index: ValueId,
         length: ValueId,
         result: ValueId,
         obligation: ObligationId,
     },
     ByteSequenceWrite {
-        destination: PlaceId,
+        destination: StructuralArgument,
         index: ValueId,
         value: ValueId,
         length: ValueId,
@@ -570,7 +570,7 @@ pub(crate) fn structural_effect_leaf_observation_in(
                 obligation,
             },
         ) => StructuralEffectObservation::ByteSequenceRead {
-            source: *source,
+            source: source.clone(),
             index: *index,
             length: *length,
             result: operation.result.expect_scalar().id,
@@ -586,7 +586,7 @@ pub(crate) fn structural_effect_leaf_observation_in(
                 obligation,
             },
         ) => StructuralEffectObservation::ByteSequenceWrite {
-            destination: *destination,
+            destination: destination.clone(),
             index: *index,
             value: *value,
             length: *length,

@@ -11,7 +11,6 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     byte_concatenation, byte_field_store,
 };
-use crate::instruction_selection::selection::established_view_input::readable_byte_type;
 use terminal_psi::control_flow::ByteSequenceOperand;
 
 pub(crate) fn write(
@@ -20,7 +19,8 @@ pub(crate) fn write(
     row: &LegalizedScalarInstruction,
 ) -> Result<(), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ByteSequenceWrite {
-        destination,
+        ref destination,
+        ref indices,
         index,
         value,
         length,
@@ -32,8 +32,15 @@ pub(crate) fn write(
     };
     let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
     let (_, value_register, _, value_type) = builder.resolve(value).ok_or_else(|| invalid())?;
-    if readable_byte_type(function, destination).is_none()
-        || row.result.is_some()
+    let Some((geometry, terminal_psi::StructuralTypeShape::ByteSequence(_))) =
+        crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::source_geometry(function, destination)
+    else {
+        return Err(invalid());
+    };
+    if !crate::instruction_selection::structural_inputs::runtime_indices_match(
+        indices,
+        &geometry.elements,
+    ) || row.result.is_some()
         || index_type
             != semantic_vocabulary::ClosedScalarType::Integer(
                 semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
@@ -47,36 +54,55 @@ pub(crate) fn write(
     {
         return Err(invalid());
     }
-    let pointer = backing_pointer(function, builder, row, destination)?;
-    let physical_index = backing_index(builder, row, destination, index_register)?;
-    let address = transport_register(builder, destination, 0)?;
+    let pointer = if destination.path.is_empty() {
+        backing_pointer(function, builder, row, destination.place)?
+    } else {
+        crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::backing(
+            function,
+            builder,
+            row,
+            destination,
+            indices,
+        )?
+    };
+    let physical_index = if destination.path.is_empty() {
+        backing_index(builder, row, destination.place, index_register)?
+    } else {
+        index_register
+    };
+    let address = transport_register(builder, destination.place, 0)?;
     builder.emit_byte_view_address(
         pointer,
         physical_index,
         address,
         obligation_provenance(row, &[index, length], &[obligation]),
     )?;
-    charge_backing_roots(
-        function,
-        builder,
-        row,
-        destination,
+    let write_role = SelectedMemoryAccessRole::WriteByteSequence {
+        index,
+        value,
         length,
-        |extent| SelectedMemoryAccessRole::WriteByteSpan {
-            length: extent,
-            obligation,
-            accepted_fact,
-        },
-        0,
-        1,
-        SelectedMemoryAccessRole::WriteByteSequence {
-            index,
-            value,
+        obligation,
+        accepted_fact,
+    };
+    if destination.path.is_empty() {
+        charge_backing_roots(
+            function,
+            builder,
+            row,
+            destination.place,
             length,
-            obligation,
-            accepted_fact,
-        },
-    )?;
+            |extent| SelectedMemoryAccessRole::WriteByteSpan {
+                length: extent,
+                obligation,
+                accepted_fact,
+            },
+            0,
+            1,
+            write_role,
+        )?;
+    } else {
+        memory(builder, row, destination.place, 0, 1, write_role)?;
+    }
     builder.emit_store(
         0,
         1,
@@ -92,10 +118,7 @@ pub(crate) fn byte_observation(
     row: &LegalizedScalarInstruction,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     match &row.kind {
-        LegalizedScalarInstructionKind::ByteSequenceRead { source, .. } => {
-            if readable_byte_type(function, *source).is_none() {
-                return Err(invalid());
-            }
+        LegalizedScalarInstructionKind::ByteSequenceRead { .. } => {
             byte_sequence_read(function, builder, row)
         }
         LegalizedScalarInstructionKind::ByteSequenceLength {
@@ -148,7 +171,8 @@ fn byte_sequence_read(
     row: &LegalizedScalarInstruction,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ByteSequenceRead {
-        source,
+        ref source,
+        ref indices,
         index,
         length,
         obligation,
@@ -159,7 +183,15 @@ fn byte_sequence_read(
     };
     let definition = row.result.ok_or_else(|| invalid())?;
     let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
-    if definition.scalar_type
+    let Some((geometry, terminal_psi::StructuralTypeShape::ByteSequence(_))) =
+        crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::source_geometry(function, source)
+    else {
+        return Err(invalid());
+    };
+    if !crate::instruction_selection::structural_inputs::runtime_indices_match(
+        indices,
+        &geometry.elements,
+    ) || definition.scalar_type
         != semantic_vocabulary::ClosedScalarType::Integer(
             semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 8)
                 .map_err(|_| invalid())?,
@@ -172,33 +204,52 @@ fn byte_sequence_read(
     {
         return Err(invalid());
     }
-    let pointer = backing_pointer(function, builder, row, source)?;
-    let physical_index = backing_index(builder, row, source, index_register)?;
+    let pointer = if source.path.is_empty() {
+        backing_pointer(function, builder, row, source.place)?
+    } else {
+        crate::instruction_selection::selection::construction::scalar_graph::structural::descriptor_operands::backing(
+            function,
+            builder,
+            row,
+            source,
+            indices,
+        )?
+    };
+    let physical_index = if source.path.is_empty() {
+        backing_index(builder, row, source.place, index_register)?
+    } else {
+        index_register
+    };
     let output = builder.register(
         definition.value,
         definition.definition_site,
         definition.scalar_type,
     )?;
-    charge_backing_roots(
-        function,
-        builder,
-        row,
-        source,
+    let read_role = SelectedMemoryAccessRole::ReadByteSequence {
+        index,
         length,
-        |extent| SelectedMemoryAccessRole::ReadByteSpan {
-            length: extent,
-            obligation,
-            accepted_fact,
-        },
-        unsliced_payload_offset(function, source),
-        1,
-        SelectedMemoryAccessRole::ReadByteSequence {
-            index,
+        obligation,
+        accepted_fact,
+    };
+    if source.path.is_empty() {
+        charge_backing_roots(
+            function,
+            builder,
+            row,
+            source.place,
             length,
-            obligation,
-            accepted_fact,
-        },
-    )?;
+            |extent| SelectedMemoryAccessRole::ReadByteSpan {
+                length: extent,
+                obligation,
+                accepted_fact,
+            },
+            unsliced_payload_offset(function, source.place),
+            1,
+            read_role,
+        )?;
+    } else {
+        memory(builder, row, source.place, 0, 1, read_role)?;
+    }
     builder.emit(
         SelectedInstructionKind::Load8Indexed,
         builder

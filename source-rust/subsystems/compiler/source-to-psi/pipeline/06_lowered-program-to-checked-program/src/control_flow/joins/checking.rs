@@ -268,10 +268,11 @@ pub(crate) fn check<'a>(
                 machine.ranking_bindings,
             );
             let target_can_weaken = can_weaken_target(tables, target);
-            let is_identity = matches!(
-                &formed,
-                Ok(Proposition::DeclarationIdentity(clause)) if !clause.is_float_meaning()
-            );
+            let is_identity = match &formed {
+                Ok(Proposition::DeclarationIdentity(clause)) if !clause.is_float_meaning() => true,
+                Ok(goal) => crate::discharge::contains_non_integer_declaration_identity(goal),
+                Err(_) => false,
+            };
             let item = PendingArrival {
                 slot,
                 index,
@@ -501,6 +502,61 @@ pub(crate) fn check<'a>(
                             )
                             .map(|identity| JoinVerdict::Discharged(Discharged::Identity(identity)))
                         });
+                    }
+                    if matches!(goal, Proposition::Conjunction(_))
+                        && crate::discharge::contains_non_integer_declaration_identity(&goal)
+                    {
+                        let (identity_clauses, mut other_parts) =
+                            crate::discharge::split_mixed_identity_conjunction(&goal);
+                        let mut certificates = Vec::new();
+                        let mut identities = Vec::with_capacity(identity_clauses.len());
+                        for clause in identity_clauses {
+                            let discharged = crate::decide_identity(clause, &mut certify, || {
+                                crate::equality::discharge(
+                                    machine.module,
+                                    machine.lowered,
+                                    tables,
+                                    machine.graph,
+                                    machine.storage,
+                                    item.point,
+                                    item.obligation,
+                                    clause,
+                                    machine.law_instances.instances,
+                                    machine.law_instances.identities,
+                                    None,
+                                    &mut machine.storage.at_entry(references, tables),
+                                )
+                                .map(|identity| {
+                                    JoinVerdict::Discharged(Discharged::Identity(identity))
+                                })
+                            })?;
+                            match discharged {
+                                JoinVerdict::Discharged(Discharged::Identity(judgment)) => {
+                                    identities.push(judgment);
+                                }
+                                JoinVerdict::Discharged(Discharged::Certificate(evidence)) => {
+                                    certificates.push(evidence);
+                                }
+                                JoinVerdict::Cached { .. } => {}
+                                other => return Ok(other),
+                            }
+                        }
+                        if !other_parts.is_empty() {
+                            let scalar_goal = if other_parts.len() == 1 {
+                                other_parts.remove(0)
+                            } else {
+                                Proposition::Conjunction(other_parts)
+                            };
+                            if let JoinVerdict::Discharged(Discharged::Certificate(evidence)) =
+                                certify(scalar_goal)?
+                            {
+                                certificates.push(evidence);
+                            }
+                        }
+                        return Ok(JoinVerdict::Discharged(Discharged::MixedConjunction {
+                            certificates,
+                            identities,
+                        }));
                     }
                     certify(goal)
                 });

@@ -78,7 +78,8 @@ impl<'a> Storage<'a> {
                 self.unsupported(concerns, "view payload has no captured backing origins")
             })?;
         let mut backings = Vec::new();
-        for origin in origins {
+        let mut pending = origins;
+        while let Some(origin) = pending.pop() {
             match origin {
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
                     source,
@@ -128,7 +129,20 @@ impl<'a> Storage<'a> {
                         backings.push(payload);
                     }
                 }
-                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => {}
+                DescriptorSourceOrigin::Provider(provider) if !provider.is_access_view => {
+                    // A boundary-returned view may alias any storage retained
+                    // in its declared lifetime debts. Expand those debts so
+                    // writes invalidate facts on every backing the view reaches.
+                    pending.extend(
+                        provider
+                            .lifetime_dependencies
+                            .into_iter()
+                            .map(|debt| debt.origin),
+                    );
+                }
+                DescriptorSourceOrigin::Backing(
+                    DescriptorCallOrigin::Empty | DescriptorCallOrigin::Literal { .. },
+                ) => {}
                 _ => {
                     return Err(self.unsupported(
                         concerns,

@@ -43,14 +43,21 @@ impl<'a> Storage<'a> {
                 if !row.backing.covers_whole_storage(watched)
                     || !matches!(
                         row.stored,
-                        Stored::Moved(_) | Stored::Zeroed | Stored::Established | Stored::Case(_)
+                        Stored::Moved(_)
+                            | Stored::Zeroed
+                            | Stored::Established
+                            | Stored::IdentityTransfer(_)
+                            | Stored::Case(_)
                     )
                 {
                     return Ok(Supply::Direct(Reached::Unestablished));
                 }
                 if matches!(
                     row.stored,
-                    Stored::Zeroed | Stored::Established | Stored::Case(_)
+                    Stored::Zeroed
+                        | Stored::Established
+                        | Stored::IdentityTransfer(_)
+                        | Stored::Case(_)
                 ) {
                     return Ok(Supply::Direct(Reached::Established(
                         watched.place.segments.len(),
@@ -355,12 +362,17 @@ impl<'a> Storage<'a> {
                 {
                     Reached::Extent(row.operation)
                 }
-                (Stored::Established, Asked::Contents(_))
+                (Stored::Established, Asked::Contents(leaf))
                     if budget.observations == Observations::WholeInput
-                        && beneath.is_empty()
                         && row.destination.segments.is_empty() =>
                 {
-                    Reached::Input(row.destination.root)
+                    if beneath.is_empty() {
+                        Reached::Input(row.destination.root)
+                    } else if let Some(exact) = self.interned(tables, leaf, concerns)? {
+                        Reached::InputProjection(exact)
+                    } else {
+                        Reached::Established(beneath.len())
+                    }
                 }
                 (Stored::Established, Asked::Contents(leaf)) => {
                     let lookup = |candidate: &Lineage| -> Checked<Option<ValueId>> {
@@ -432,10 +444,42 @@ impl<'a> Storage<'a> {
                     }
                 }
                 // A window is answered by the row alone, above.
-                (Stored::Zeroed | Stored::Established, Asked::Window { .. }) => {
+                (
+                    Stored::Zeroed | Stored::Established | Stored::IdentityTransfer(_),
+                    Asked::Window { .. },
+                ) => {
                     return Err(
                         self.foreign(concerns, "a window is followed into a store's contents")
                     );
+                }
+                (Stored::IdentityTransfer(source), Asked::Contents(_) | Asked::Case(..)) => {
+                    if self.is_pure_value_projection(&row.destination, beneath, concerns)? {
+                        let leaf = source.beneath(beneath);
+                        let asked = match asked {
+                            Asked::Contents(_) => Asked::Contents(&leaf),
+                            Asked::Case(_, excluded) => Asked::Case(&leaf, excluded),
+                            Asked::Window { .. } => unreachable!("handled above"),
+                        };
+                        let before = row.position - 1;
+                        let supply = self
+                            .reaching_supply(
+                                references, tables, asked, row.block, before, budget, concerns,
+                            )?
+                            .within(beneath.len());
+                        return Ok(if weakened {
+                            supply.without_identity()
+                        } else {
+                            supply
+                        });
+                    }
+                    if let Some(established) = self.log[..row_index].iter().rposition(|prev| {
+                        prev.operation == row.operation
+                            && matches!(prev.stored, Stored::Established)
+                    }) {
+                        row_index = established;
+                        continue;
+                    }
+                    Reached::Unknown
                 }
                 (Stored::Moved(source), _) => {
                     let carry_depth = !weakened

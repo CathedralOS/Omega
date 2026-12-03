@@ -884,6 +884,37 @@ pub(super) fn substitute_record_receivers(
                     .prepare_applied_callable_signatures_for_application(scope_owner, reference)
                     .map_err(unserved)?;
             }
+            let supplying_application = program
+                .enclosing_invocation_frames(copied_machine)
+                .ok()
+                .and_then(|frames| {
+                    frames.into_iter().find_map(|frame| {
+                        let StaticMachineBindingValue::Const(raw_reference) = frame
+                            .bindings
+                            .iter()
+                            .find(|binding| binding.parameter == binder)?
+                            .value
+                        else {
+                            return None;
+                        };
+                        matches!(
+                            program.type_reference_table.type_reference(raw_reference),
+                            crate::source_state::types::TypeReferenceNode::Generic {
+                                base_symbol,
+                                ..
+                            } if *base_symbol == selected
+                        )
+                        .then_some((frame.argument_owner, raw_reference))
+                    })
+                });
+            if let Some((argument_owner, raw_reference)) = supplying_application {
+                program
+                    .prepare_applied_callable_signatures_for_application(
+                        argument_owner,
+                        raw_reference,
+                    )
+                    .map_err(unserved)?;
+            }
             let applied_scope =
                 crate::source_state::trait_definition::AppliedTraitScope::from_conformance_type_reference(
                     program,

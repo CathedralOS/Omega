@@ -341,6 +341,7 @@ fn check_prepared_machine(
         if can_parallelize_obligations
             && let Ok(goal) = &formed_goal
             && !matches!(goal, Proposition::DeclarationIdentity(clause) if !clause.is_float_meaning())
+            && !super::contains_non_integer_declaration_identity(goal)
         {
             parallel_obligations.push((index, obligation, discharge_point, goal.clone()));
             continue;
@@ -414,6 +415,75 @@ fn check_prepared_machine(
                         &mut storage.at_entry(references, tables),
                     )
                     .map(Discharged::Identity),
+                });
+            }
+            if matches!(goal, Proposition::Conjunction(_))
+                && super::contains_non_integer_declaration_identity(&goal)
+            {
+                let (identity_clauses, mut other_parts) =
+                    super::split_mixed_identity_conjunction(&goal);
+                let mut certificates = Vec::new();
+                let mut identities = Vec::with_capacity(identity_clauses.len());
+                for clause in identity_clauses {
+                    let discharged = decide_identity(clause, &mut certify, || match row.kind {
+                        ObligationKind::NormalGuarantee { exit, .. } => {
+                            let mut at_exit = storage.at_return(
+                                references,
+                                tables,
+                                exit,
+                                Construct::Obligation(obligation),
+                            )?;
+                            equality::discharge(
+                                module,
+                                lowered,
+                                tables,
+                                graph,
+                                storage,
+                                discharge_point,
+                                obligation,
+                                clause,
+                                law_instances.instances,
+                                law_instances.identities,
+                                None,
+                                &mut at_exit,
+                            )
+                            .map(Discharged::Identity)
+                        }
+                        _ => equality::discharge(
+                            module,
+                            lowered,
+                            tables,
+                            graph,
+                            storage,
+                            discharge_point,
+                            obligation,
+                            clause,
+                            law_instances.instances,
+                            law_instances.identities,
+                            None,
+                            &mut storage.at_entry(references, tables),
+                        )
+                        .map(Discharged::Identity),
+                    })?;
+                    match discharged {
+                        Discharged::Identity(judgment) => identities.push(judgment),
+                        Discharged::Certificate(evidence) => certificates.push(evidence),
+                        other => return Ok(other),
+                    }
+                }
+                if !other_parts.is_empty() {
+                    let scalar_goal = if other_parts.len() == 1 {
+                        other_parts.remove(0)
+                    } else {
+                        Proposition::Conjunction(other_parts)
+                    };
+                    if let Discharged::Certificate(evidence) = certify(scalar_goal)? {
+                        certificates.push(evidence);
+                    }
+                }
+                return Ok(Discharged::MixedConjunction {
+                    certificates,
+                    identities,
                 });
             }
             if let Some(carry) = &carrier
@@ -1379,7 +1449,7 @@ pub(super) fn fill_contract_facts<'a>(
         let realized = realized
             .iter()
             .filter_map(|(clause, statement)| {
-                substitute(
+                returned_guarantee(
                     statement,
                     &mut ErasedTerms {
                         terms: &erased,
@@ -1387,6 +1457,7 @@ pub(super) fn fill_contract_facts<'a>(
                     },
                 )
                 .ok()
+                .flatten()
                 .map(|proposition| (*clause, proposition))
             })
             .collect::<Vec<_>>();

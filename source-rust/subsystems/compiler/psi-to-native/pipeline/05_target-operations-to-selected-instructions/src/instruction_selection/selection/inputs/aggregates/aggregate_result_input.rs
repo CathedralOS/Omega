@@ -94,7 +94,17 @@ pub(crate) fn parameter_homes(
                     source, ..
                 }
                 | LegalizedScalarInstructionKind::ElementViewLength { source, .. }
+                | LegalizedScalarInstructionKind::ElementViewRead { source, .. }
+                | LegalizedScalarInstructionKind::ElementViewWrite {
+                    destination: source,
+                    ..
+                }
                 | LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
+                | LegalizedScalarInstructionKind::ByteSequenceRead { source, .. }
+                | LegalizedScalarInstructionKind::ByteSequenceWrite {
+                    destination: source,
+                    ..
+                }
                 | LegalizedScalarInstructionKind::ByteSequenceSubslice { source, .. }
                 | LegalizedScalarInstructionKind::ElementViewSubslice { source, .. } => {
                     mark(source.place)
@@ -124,8 +134,9 @@ pub(crate) fn parameter_homes(
                 LegalizedScalarInstructionKind::ObserveStorageLocation { source, .. }
                 | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, .. }
                 | LegalizedScalarInstructionKind::PrimitiveScalarRead { source, .. }
-                | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. }
-                | LegalizedScalarInstructionKind::ByteSequenceRead { source, .. } => mark(*source),
+                | LegalizedScalarInstructionKind::StructuralLeafCopy { source, .. } => {
+                    mark(*source)
+                }
                 LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. } => {
                     mark(source.place)
                 }

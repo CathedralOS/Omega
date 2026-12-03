@@ -412,7 +412,7 @@ pub(super) fn lower(
             }
             Ok(AbstractOperation::ByteSequenceWrite {
                 psi_operation: operation.id,
-                destination: *destination,
+                destination: destination.clone(),
                 index: *index,
                 value: *value,
                 length: *length,
@@ -492,7 +492,7 @@ pub(super) fn lower(
             Ok(AbstractOperation::ByteSequenceRead {
                 psi_operation: operation.id,
                 result: result.into(),
-                source: *source,
+                source: source.clone(),
                 index: *index,
                 length: *length,
                 obligation: *obligation,

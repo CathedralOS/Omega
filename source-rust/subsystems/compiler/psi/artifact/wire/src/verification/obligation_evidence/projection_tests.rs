@@ -290,7 +290,10 @@ fn byte_bounds_seals_belong_to_the_exact_operation_endpoints() {
                 qualifications: Default::default(),
             }),
             OperationKind::ByteSequenceRead {
-                source: PlaceId::new(1).unwrap(),
+                source: terminal_psi::StructuralArgument::whole(
+                    PlaceId::new(1).unwrap(),
+                    terminal_psi::StructuralAccess::SharedBorrow,
+                ),
                 index: value(1),
                 length: value(3),
                 obligation: ObligationId::new(1).unwrap(),

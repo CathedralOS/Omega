@@ -16,8 +16,9 @@ mod substitution;
 mod verification;
 
 pub(crate) use goals::{
-    ArrivalDisposition, ArrivalOutcome, VerifiedArrivalEvidence, decide, decide_identity,
-    decide_indexed, decide_indexed_with_arrivals, goal, unproved_conservation,
+    ArrivalDisposition, ArrivalOutcome, VerifiedArrivalEvidence,
+    contains_non_integer_declaration_identity, decide, decide_identity, decide_indexed,
+    decide_indexed_with_arrivals, goal, split_mixed_identity_conjunction, unproved_conservation,
 };
 #[cfg(test)]
 pub(crate) use knowledge_index::NarrowedKnowledge;
@@ -116,6 +117,12 @@ pub enum Discharged {
     /// A conjunction of same-type integer comparisons, each the truth that
     /// identity of its operands proves.
     Identities(Vec<equality::Judgment>),
+    /// A conjunction combining typed declaration identities with scalar or
+    /// structural clauses proved by the certificate prover.
+    MixedConjunction {
+        certificates: Vec<Evidence>,
+        identities: Vec<equality::Judgment>,
+    },
     /// The result conserves the declared projection of every listed owned entry claim on all normal returns.
     ConservedContent(Vec<semantic_vocabulary::ClaimId>),
     /// A certificate the kernel accepted.
@@ -185,6 +192,10 @@ impl Discharged {
     pub const fn certificate(&self) -> Option<&Evidence> {
         match self {
             Self::Certificate(evidence) => Some(evidence),
+            Self::MixedConjunction { certificates, .. } => match certificates.as_slice() {
+                [first, ..] => Some(first),
+                [] => None,
+            },
             Self::Identity(_)
             | Self::Identities(_)
             | Self::Law(_)

@@ -142,20 +142,20 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
     ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
-        if let Some((declared, formal_type, actual)) = self.structural.as_ref()
-            && *declared == subject.root()
+        if let Some((declared, formal_type, actual)) = self.structural.clone()
+            && declared == subject.root()
         {
             let translated = if subject.path().is_empty() {
                 Vec::new()
             } else {
-                let actual_type = self.storage.projection_type(actual, self.concerns).ok_or(
+                let actual_type = self.storage.projection_type(&actual, self.concerns).ok_or(
                     crate::Unbound::Unsupported(
                         "a contract projection has no corresponding field on the actual storage",
                     ),
                 )?;
                 terminal_semantics::call_projection::translate(
                     self.storage.types,
-                    *formal_type,
+                    formal_type,
                     actual_type,
                     subject.path(),
                 )
@@ -163,6 +163,45 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
                     "a contract projection has no corresponding field on the actual storage",
                 ))?
             };
+            let projected = extended(actual.clone(), &translated)?;
+            let (block, up_to) = self
+                .storage
+                .graph
+                .locate(self.point)
+                .map_err(crate::Unbound::Refused)?;
+            let mut trace = self.storage.budget();
+            trace.observations = Observations::WholeInput;
+            match self.storage.reaching(
+                self.inputs.references(),
+                self.tables,
+                Asked::Contents(&projected),
+                (block, up_to),
+                &mut trace,
+                self.concerns,
+            ) {
+                Ok(Reached::Input(origin)) => {
+                    return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                        origin,
+                        Vec::new(),
+                    ));
+                }
+                Ok(Reached::InputProjection(exact)) => {
+                    let origin = lineage(self.storage.machine, &self.tables.places, exact)
+                        .map_err(crate::Unbound::Refused)?;
+                    if let Some(path) = origin
+                        .segments
+                        .iter()
+                        .map(super::call_observations::canonical_segment)
+                        .collect::<Option<Vec<_>>>()
+                    {
+                        return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                            origin.root,
+                            path,
+                        ));
+                    }
+                }
+                _ => {}
+            }
             return Ok(semantic_vocabulary::StructuralCaseSubject::new(
                 self.whole_input(subject.root())?,
                 translated,

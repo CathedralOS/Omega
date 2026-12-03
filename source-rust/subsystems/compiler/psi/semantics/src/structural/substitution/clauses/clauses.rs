@@ -241,6 +241,14 @@ pub trait ClauseBindings {
 
     /// Remove premises added by a matching `push_implication_premise`.
     fn pop_implication_premise(&mut self, _count: usize) {}
+
+    /// True when already-formed operands of a conjunction (or negated operands
+    /// of a disjunction) may supply premises to form sibling operands.
+    /// Mathematical predicate definitions keep this false so a body cannot
+    /// assume its own conjuncts to justify partial terms.
+    fn connective_supplies_premises(&self) -> bool {
+        false
+    }
 }
 
 /// Substitute actual scalar and structural subjects from a callback result

@@ -292,4 +292,8 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
     fn pop_implication_premise(&mut self, count: usize) {
         self.bindings.pop_implication_premise(count)
     }
+
+    fn connective_supplies_premises(&self) -> bool {
+        self.bindings.connective_supplies_premises()
+    }
 }

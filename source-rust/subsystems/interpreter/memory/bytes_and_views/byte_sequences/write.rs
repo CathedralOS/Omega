@@ -243,12 +243,11 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn byte_sequence_read(
         &self,
-        source: PlaceId,
+        source: &StructuralArgument,
         index: u64,
         observed_length: u64,
     ) -> Result<u8, TerminalInterpretError> {
-        let source = StructuralArgument::whole(source, StructuralAccess::SharedBorrow);
-        let (selected, binding) = self.readable_byte_descriptor(&source)?;
+        let (selected, binding) = self.readable_byte_descriptor(source)?;
         if self.byte_descriptor_length(&binding, &selected)? != observed_length
             || index >= observed_length
         {
@@ -286,21 +285,47 @@ impl TerminalExecution<'_> {
             value,
             length,
             ..
-        } = operation.kind
+        } = &operation.kind
         else {
             return Err(malformed());
         };
         if operation.result != OperationResult::Unit {
             return Err(malformed());
         }
-        let (storage, current_length) = self.mutable_byte_sequence_storage(destination)?;
-        let byte_index = self.byte_sequence_unsigned_operand(index, 64)?;
-        let claimed_length = self.byte_sequence_unsigned_operand(length, 64)?;
-        let byte = self.byte_sequence_unsigned_operand(value, 8)?;
+        let byte_index = self.byte_sequence_unsigned_operand(*index, 64)?;
+        let claimed_length = self.byte_sequence_unsigned_operand(*length, 64)?;
+        let byte = u8::try_from(self.byte_sequence_unsigned_operand(*value, 8)?)
+            .map_err(|_| malformed())?;
+        if !destination.path.is_empty() {
+            self.validate_descriptor_borrow(destination, StructuralAccess::MutableBorrow)?;
+            let selected = self.resolve_live_projection(
+                destination.place,
+                &destination.path,
+                StructuralAccess::MutableBorrow,
+            )?;
+            if !self
+                .structural_types()
+                .get(&selected.structural_type)
+                .is_some_and(|declaration| declaration.shape.is_borrowed_byte_carrier())
+            {
+                return Err(malformed());
+            }
+            let binding = self.byte_descriptor_binding(destination, &selected)?;
+            binding.validate_mutable_referent(self, &selected)?;
+            let current_length = self.byte_descriptor_length(&binding, &selected)?;
+            if claimed_length != current_length || byte_index >= current_length {
+                return Err(malformed());
+            }
+            return self.write_retained_byte(
+                &binding,
+                usize::try_from(byte_index).map_err(|_| malformed())?,
+                byte,
+            );
+        }
+        let (storage, current_length) = self.mutable_byte_sequence_storage(destination.place)?;
         if claimed_length != current_length || byte_index >= current_length {
             return Err(malformed());
         }
-        let byte = u8::try_from(byte).map_err(|_| malformed())?;
         let changed_parent = match &storage {
             MutableByteSequenceStorage::Field(field) => Some(field.parent.clone()),
             _ => None,

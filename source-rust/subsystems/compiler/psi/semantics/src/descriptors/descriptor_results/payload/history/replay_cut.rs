@@ -258,7 +258,7 @@ pub(super) fn payload_contract_at_cut(
                                 }
                             }
                         }
-                        None if step.byte_write.is_some_and(|destination| {
+                        None if step.byte_write.as_ref().is_some_and(|destination| {
                             writes_incoming_bytes(types, machine, analysis, current, destination)
                         }) || query.as_ref().is_some_and(|query| {
                             writes_provider_referent(machine, analysis, current, query)

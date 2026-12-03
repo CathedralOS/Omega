@@ -735,8 +735,14 @@ where
             } => {
                 payload_writes.push(self.payload_query(*destination, path, *field));
             }
-            O::ByteSequenceWrite { destination, .. } | O::ByteSequenceStore { destination, .. } => {
-                step.byte_write = Some(*destination);
+            O::ByteSequenceWrite { destination, .. } => {
+                step.byte_write = self.payload_query(destination.place, &destination.path, None);
+                payload_writes.push(None);
+            }
+            O::ByteSequenceStore { destination, .. } => {
+                step.byte_write = Some(kernel::DescriptorContentsQuery::from_location(
+                    &DescriptorLocation::whole(*destination),
+                ));
                 payload_writes.push(None);
             }
             O::ElementViewWrite {

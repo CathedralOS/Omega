@@ -595,6 +595,11 @@ pub(crate) fn project_byte_access(
             facts, machine, operation, obligation,
         )
     };
+    let retained_indices = |indices: &[target_operations::TargetStructuralRuntimeIndex]| {
+        crate::preparation::legalization::runtime_indices::retained_operands(
+            facts, machine, operation, indices,
+        )
+    };
     match targeted {
         TargetUnitOperation::ScalarDefinition {
             result_home,
@@ -606,10 +611,10 @@ pub(crate) fn project_byte_access(
                             psi_operation,
                             source_value,
                             source,
+                            indices,
                             index,
                             length,
                             obligation,
-                            ..
                         },
                 },
         } if *psi_operation == operation
@@ -620,7 +625,8 @@ pub(crate) fn project_byte_access(
             && scalar_type.bits() == Some(8) =>
         {
             Ok(LegalizedScalarInstructionKind::ByteSequenceRead {
-                source: *source,
+                source: source.clone(),
+                indices: retained_indices(indices)?,
                 index: index.operand_value().ok_or(Error::custody())?,
                 length: *length,
                 obligation: *obligation,
@@ -630,13 +636,14 @@ pub(crate) fn project_byte_access(
         TargetUnitOperation::ByteSequenceWrite {
             psi_operation,
             destination,
+            indices,
             index,
             value,
             length,
             obligation,
-            ..
         } if *psi_operation == operation => Ok(LegalizedScalarInstructionKind::ByteSequenceWrite {
-            destination: *destination,
+            destination: destination.clone(),
+            indices: retained_indices(indices)?,
             index: index.source_value(),
             value: value.source_value(),
             length: *length,

@@ -249,7 +249,7 @@ fn access_coordinates(
         .find(|row| row.operation == operation)
         .ok_or(SelectedInstructionError::custody())?;
     let coordinates = match &row.kind {
-        I::ByteSequenceRead { source, .. } => vec![whole(*source)],
+        I::ByteSequenceRead { source, .. } => vec![source.clone()],
         I::ActivateTaskRegister {
             gdt,
             task_state,
