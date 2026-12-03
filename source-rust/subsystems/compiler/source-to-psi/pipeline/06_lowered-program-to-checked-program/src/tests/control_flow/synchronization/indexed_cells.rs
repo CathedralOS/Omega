@@ -205,3 +205,19 @@ fn borrowing_a_scalar_preserves_the_value_that_decides_a_wait() {
     super::execute_unit(&source);
     reject_deadlock(&source.replace("marker: u32 = 0", "marker: u32 = 1"));
 }
+
+#[test]
+fn an_unknown_checked_cast_returns_before_a_later_private_wait() {
+    let source = format!(
+        "{AWAIT_CHANGE}
+        machine narrow(value: u32) -> u8 {{ (value & 255u32) as u8 }}
+        machine build_entry(value: u32) terminates? {{
+            let _: u8 = narrow(value);
+            let mutable signal: Signal;
+            signal.word.store(0, Publish);
+            await_change(@signal);
+        }}"
+    );
+    execute_with_input(&source, 256);
+    reject_deadlock(&source.replace("store(0", "store(1"));
+}
