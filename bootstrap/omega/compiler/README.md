@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,686,695 bytes with SHA-256
-`0e344d8351215518cbac12b27819e40d32a969d6103e5c3c57e1e2802b1f6fc2`.
+The manifest materializes 1,691,255 bytes with SHA-256
+`dea3347590aa6abd748b066cbdc10eeaafb5372a19480e76049c3d98eef13fde`.
 The manifest itself is 3,249 bytes, SHA-256
-`50304e2af8907fd251c35edff127dc2600b3f383c8645fc4f3ad61c05be26f14`;
+`aa80263624c26ceb156a1a534b9b92b021c30e5d6a8ac84812275f03109f2dc9`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -404,6 +404,13 @@ with constant arguments, a branch guard, or the caller’s bound after argument
 substitution. A write to a participating parameter invalidates the evidence.
 [Literal term ceilings](checking/term_ceilings.epsilon) ·
 [Call and mutation tests](../../../tests/bootstrap/independent/term_ceilings.py)
+
+Callers can also pass the checked expression as one scalar argument or use it
+as a fixed-array index. If `nm <= 4` and `nc <= 8`, the upper bound of
+`nm + nc` is 12. The checker combines inclusive bounds only for exact sums
+and products over immutable inputs. It also accepts a matching compound
+entry requirement when individual parameter bounds are too loose.
+[Scalar argument and array index cases](../../../tests/bootstrap/independent/argument_ceilings.py)
 
 A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
 `limit` after the subtraction has passed its own check. The universe-level
