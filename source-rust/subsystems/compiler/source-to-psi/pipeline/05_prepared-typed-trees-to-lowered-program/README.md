@@ -845,6 +845,15 @@ are all of these kinds is read in two forms.
   implementation (`Selected::forward`) has its own copy of the requirement's
   binder; the requirement already reads that binder by name, so it is not a
   second input.
+  A named call to such a copy with its own static arguments targets the
+  closed copy stage 04 recorded (`captured_member_closure`), and its
+  selection carries the requirement's value arguments at those arguments.
+  In a closed machine, a computed length whose expression evaluates to an
+  unsigned integer of at most 64 bits is a literal extent
+  (`closed_integer_value_in`), so an array literal checks against it. A
+  literal whose length differs from that extent is a rejection, not a
+  refusal. Template contracts are gathered along the whole chain of copy
+  templates, so a closed copy of a copy finds its prepared contract.
 
 **A requirement with value parameters** (`trait Bounded { machine
 value<const Units: u64>(input: u64) -> u64 requires input <= Units ...; }`)
