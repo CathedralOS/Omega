@@ -30,8 +30,8 @@ machine update<'source, 'storage, const Marker: u64>(pointer: @'source |layout|:
 // Place: other_machine. Another machine relays the complete returned carrier, preserving its original backing.
 machine relay<'held, const Marker: u64>(result: Readback<'held, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > >) -> Readback<'held, |layout|::LayoutStorage<Payload, PayloadLayout<Marker> > > { result }
 machine observe<'source, 'storage>(pointer: @'source |layout|::LayoutStorage<Payload, PayloadLayout<7u64> >, storage: @'storage u64) -> bool {
-    let result: Readback<'source, |layout|::LayoutStorage<Payload, PayloadLayout<7u64> > > = update::<7u64>(pointer, storage);
-    let forwarded: Readback<'source, |layout|::LayoutStorage<Payload, PayloadLayout<7u64> > > = relay::<7u64>(result);
+    let result: Readback<'storage, |layout|::LayoutStorage<Payload, PayloadLayout<7u64> > > = update::<7u64>(pointer, storage);
+    let forwarded: Readback<'storage, |layout|::LayoutStorage<Payload, PayloadLayout<7u64> > > = relay::<7u64>(result);
     forwarded.value == 7u64 && forwarded.pointer.value == 43u64
 }
 machine main() crashes? Trap {
