@@ -10414,9 +10414,20 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine static_parameter_marker() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::Apostrophe -> incomplete_root()
+            OmegaPunctuationKind::Apostrophe -> lifetime_parameter_owner()
             _ -> missing_static_parameter()
         }
+    }
+    machine lifetime_parameter_owner() {
+        transition self.static_list_owner {
+            OmegaStaticParameterOwner::Machine -> after_lifetime_marker()
+            _ -> incomplete_root()
+        }
+    }
+    machine after_lifetime_marker() {
+        self.static_parameter_kind = OmegaStaticParameterKind::Lifetime;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(152) }
     }
     machine type_parameter_name() {
         self.static_parameter_kind = OmegaStaticParameterKind::Type;
@@ -10479,6 +10490,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.static_parameters[self.static_parameter_count].kind = self.static_parameter_kind;
         self.cursor = self.scan.next_cursor;
         transition self.static_parameter_kind {
+            OmegaStaticParameterKind::Lifetime -> scan_semantic(155)
             OmegaStaticParameterKind::Type -> scan_semantic(155)
             OmegaStaticParameterKind::Const -> scan_semantic(153)
         }
