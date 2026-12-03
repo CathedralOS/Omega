@@ -500,7 +500,11 @@ fn canonicalize_selected_data_const_expression_with_admission(
                 return Err(format!("expected a `{type_name}` case owner"));
             };
             let head = Identifier::new(owner.joined_path_in(syntax), first.source_span());
-            let selected = selected_data(syntax, &head, selection)?;
+            let selected = selected_data(syntax, &head, selection).or_else(|reason| {
+                selection
+                    .and_then(|selection| selection.data_through_aliases(syntax, &head).ok())
+                    .ok_or(reason)
+            })?;
             let same_carrier = std::ptr::eq(selected, definition)
                 || definition
                     .generic_instance

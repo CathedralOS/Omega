@@ -170,6 +170,9 @@ Constant initializers stay detached roots in the resolved base, not runtime
 constant storage or decoded review strings. Only new initializers are
 name-resolved; later imports cannot reinterpret existing constructors. Typing
 drops the initializer link but keeps the declaration and use records.
+A constant's authored and materialized initializers both land at its declared
+type, so a payloadless generic case such as `Choice::Empty` names its
+`Choice<u64>` application before the lowered reader rejoins the value.
 
 When typing a suffixed integer operator in a contract, the expression retains
 both fixed operand carriers. A structural callable can therefore distinguish
