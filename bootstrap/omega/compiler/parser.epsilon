@@ -682,6 +682,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             16 -> case_end_token(0)
             17 -> type_domain_token()
             18 -> type_domain_end_token()
+            240 -> type_domain_member_token()
+            241 -> finish_type_domain()
             19 -> requirement_token()
             23 -> type_constraint_end_token()
             24 -> array_element_token()
@@ -943,6 +945,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
                 source.len
             )
             18 -> type_end_at_view_end()
+            240 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTypeDomain, source.len, source.len)
+            241 -> type_end_at_view_end()
             19 -> requirement_failure(source.len, source.len)
             23 -> type_end_at_view_end()
             24 -> syntax_failure(
@@ -12705,6 +12709,42 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine type_domain_end_token() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> type_domain_separator()
+            _ -> finish_type_domain()
+        }
+    }
+    machine type_domain_separator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::ColonColon -> begin_domain_member()
+            _ -> finish_type_domain()
+        }
+    }
+    machine begin_domain_member() {
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(240) }
+    }
+    machine type_domain_member_token() {
+        transition self.ordinary_name_token() {
+            1 -> retain_domain_member()
+            _ -> domain_member_failure()
+        }
+    }
+    machine domain_member_failure() {
+        // D::<N> is a domain application outside this construction profile.
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "<") {
+            1 -> incomplete_root()
+            _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTypeDomain,
+                self.scan.token_start, self.scan.token_end)
+        }
+    }
+    machine retain_domain_member() {
+        self.type_domain_name_end = self.scan.token_end;
+        self.type_end = self.scan.token_end;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(241) }
+    }
+    machine finish_type_domain() {
         transition self.type_array_depth > 0 {
             true -> array_domain_end()
             _ -> outer_domain_end()
