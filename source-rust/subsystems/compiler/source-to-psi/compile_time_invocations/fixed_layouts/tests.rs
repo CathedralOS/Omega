@@ -495,7 +495,10 @@ machine unused() -> u64 {{ inspect::<11u64>() }}
     };
     let [target] = plan.target_layouts(prepared).as_array().unwrap();
     assert_eq!(target.target_facts.profile, "linux_x86_64");
-    assert_eq!(target.geometry.validated_layout.size, Some(16));
+    assert_eq!(
+        target.geometry.validated_layout.record().unwrap().size,
+        Some(16)
+    );
     assert_eq!(frozen.accounting.receipts().len(), 1);
 }
 

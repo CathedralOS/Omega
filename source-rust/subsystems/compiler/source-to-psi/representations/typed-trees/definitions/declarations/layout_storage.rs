@@ -13,7 +13,7 @@ pub struct EvaluatedLayoutTables {
     targets: arena::RootedArena<crate::PlanLaidTargetLayout>,
     fields: arena::RootedArena<crate::PlanLaidSchemaField>,
     cases: arena::RootedArena<crate::PlanLaidSchemaCase>,
-    retired: arena::RootedArena<crate::PlanLaidRetiredFieldIdentity>,
+    retired: arena::RootedArena<crate::PlanLaidRetiredIdentity>,
     requests: Vec<(SymbolHandle, source_text::SourceSpan)>,
 }
 
@@ -25,7 +25,7 @@ impl EvaluatedLayoutTables {
             targets: program.plan_laid_target_layouts,
             fields: program.plan_laid_schema_fields,
             cases: program.plan_laid_schema_cases,
-            retired: program.plan_laid_retired_field_identities,
+            retired: program.plan_laid_retired_identities,
             requests: program
                 .deferred_refusals
                 .iter()
@@ -45,7 +45,7 @@ impl EvaluatedLayoutTables {
         program.plan_laid_target_layouts = self.targets;
         program.plan_laid_schema_fields = self.fields;
         program.plan_laid_schema_cases = self.cases;
-        program.plan_laid_retired_field_identities = self.retired;
+        program.plan_laid_retired_identities = self.retired;
         let request = crate::deferred_refusals::DeferredRequest::LayoutPolicyStorage;
         program
             .deferred_refusals
