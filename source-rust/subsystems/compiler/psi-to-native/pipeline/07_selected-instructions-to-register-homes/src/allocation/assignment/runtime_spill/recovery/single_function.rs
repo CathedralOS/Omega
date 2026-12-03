@@ -82,6 +82,11 @@ fn recover_single_function_pass(
         std::collections::BTreeMap::new();
     let mut rosters: std::collections::BTreeMap<usize, FunctionRoster> =
         std::collections::BTreeMap::new();
+    // Spill, split, and rematerialization rewrites only change instructions
+    // inside existing blocks, never blocks or CFG edges, so block dominance
+    // stays invariant across every iteration of this function's recovery loop.
+    let mut dominance = None;
+    let mut round_had_single_failure = pending_pressure.is_empty();
     let finish = |rewrite: RuntimeSpillStepRewrite,
                   unsealed: UnsealedRecoveryFacts,
                   home_reuse: &mut FunctionHomeReuse,
@@ -155,7 +160,6 @@ fn recover_single_function_pass(
         let roster: &mut FunctionRoster = rosters.entry(pressured).or_insert_with(|| {
             FunctionRoster::new(pressured, candidates(selected.plan(), pressured))
         });
-        let mut dominance = None;
         let split = admissible_split_indexed(
             domain.as_ref(),
             roster,
@@ -242,6 +246,7 @@ fn recover_single_function_pass(
                             pending_pressure = home_reuse.take_pressure();
                             pending_pressure.reverse();
                             pending_pressure.pop();
+                            round_had_single_failure = pending_pressure.is_empty();
                             continue;
                         }
                         Err(error) => {
@@ -268,7 +273,7 @@ fn recover_single_function_pass(
                 Ok(rewrite) => RuntimeSpillStepRewrite::Rematerialization(rewrite),
                 Err(_) => {
                     let mut bounded_already = None;
-                    if allow_shared && pending_pressure.is_empty() {
+                    if allow_shared && pending_pressure.is_empty() && round_had_single_failure {
                         match spill_selected_runtime_value_with_crossing_status(
                             &selected,
                             function,
@@ -406,6 +411,7 @@ fn recover_single_function_pass(
                 pending_pressure = home_reuse.take_pressure();
                 pending_pressure.reverse();
                 pending_pressure.pop();
+                round_had_single_failure = pending_pressure.is_empty();
             }
             Err(error) => {
                 return Err(RuntimeSpillAllocationError::Homes(
