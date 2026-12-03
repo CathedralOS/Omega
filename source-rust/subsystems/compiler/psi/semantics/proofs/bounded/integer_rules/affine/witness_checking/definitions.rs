@@ -237,7 +237,6 @@ pub(super) fn apply_shift_definition(
 > {
     if !matches!(target, ScalarTerm::Value { .. })
         || target.scalar_type() != ScalarType::Integer(integer_type)
-        || !crate::integer_rules::fixed_integer::has_native_width(integer_type)
     {
         return None;
     }

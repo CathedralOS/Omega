@@ -364,31 +364,28 @@ impl Prover<'_> {
                     (Proposition::LessOrEqual(left, right), Direction::Upper)
                         if left == subject =>
                     {
-                        right.integer_value()
+                        BoundLiteral::from_scalar(right)
                     }
                     (Proposition::LessOrEqual(left, right), Direction::Lower)
                         if right == subject =>
                     {
-                        left.integer_value()
+                        BoundLiteral::from_scalar(left)
                     }
                     _ => None,
                 };
-                let Some((_, literal)) = literal else {
+                let Some(literal) = literal else {
                     continue;
                 };
                 let better = best.as_ref().is_none_or(|best| {
                     matches!(
-                        (
-                            BoundLiteral::from(literal).compare(integer, &best.literal),
-                            direction
-                        ),
+                        (literal.compare(integer, &best.literal), direction),
                         (Some(Ordering::Less), Direction::Upper)
                             | (Some(Ordering::Greater), Direction::Lower)
                     )
                 });
                 if better {
                     best = Some(Bound {
-                        literal: literal.into(),
+                        literal,
                         proof: node(
                             image,
                             ProofRule::IntegerAffineBound {
