@@ -20,7 +20,7 @@ requires direct == false
 machine main() crashes? Trap {
     let value: f64 in Marked =  1.0 as +Marked;
     let copy: f64 in Marked = value;
-    let direct: bool = (copy as f64) == (copy as f64);
+    let direct: bool = (copy as -Marked as f64) == (copy as -Marked as f64);
     let matched: u64 = choose(value, copy);
     transition hold(direct) && matched == 11 {
         true -> done(),
