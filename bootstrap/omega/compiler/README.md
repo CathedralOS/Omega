@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,563,888 bytes with SHA-256
-`4f60b53c906ea5bd0ebf480ff21c1cc6bb81938e07993d5c54fd9e7ba0f9cd4c`.
+The manifest materializes 1,569,117 bytes with SHA-256
+`5d5dd42cd333968dfcd9c64b1c7a6471582ee00fa367d3bdf57213dfd549bf5c`.
 The manifest itself is 3,249 bytes, SHA-256
-`7ae096bb6d2d573b88b51d98ba285a1ebe8ef5d2ce23c82990675281824f7a4e`;
+`d029fe0b52753d16f1074edaf042a8ac27f514bf0af84195a7f79da22ee1c0b6`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -767,8 +767,7 @@ original incoming reference as a bare matching parameter; its whole referent
 loan remains live while later arguments evaluate. Transfers borrowing local
 records or arrays retain their caller's backing under the frame rules above.
 Ordinary calls also accept a bare matching incoming reference and
-retain the same argument-order loan and mutation range. Escaping/stored references, implicit
-shared lending and lifetime syntax decline. Mutation through a shared reference rejects. All these checks finish before
+retain the same argument-order loan and mutation range. Escaping local references, stored references and implicit shared lending decline. Mutation through a shared reference rejects. All these checks finish before
 any executable bytes are published.
 
 The `--omega-storage` customer takes exact SourceId, SourceUnit, ModulePath,
@@ -910,6 +909,14 @@ The parser retains each binder and argument in source order. The checker
 rejects duplicate binders, unbound field lifetimes and applications with the
 wrong lifetime arity. A valid declaration with explicit data lifetimes still
 reports incomplete until the compiler checks loans carried through storage.
+Free and nested machines can use a named lifetime on a direct reference.
+For a shared slice result, its lifetime selects the matching input. A call
+retains the loan on that argument alone. A result lifetime carried by no
+input can use immutable image bytes. Multiple possible input backings still
+require a broader return relation. The [machine lifetime
+regression](../../../tests/bootstrap/independent/machine_lifetimes.py)
+checks selection of the second argument, mutation of the other backing, and refusal
+when a body returns the wrong input.
 A boundary requirement binds lifetimes separately for its own parameters and
 result. The Linux `ProcessArguments::argument` signature retains the same
 binder on its borrowed input and returned byte slice. Duplicate or unbound

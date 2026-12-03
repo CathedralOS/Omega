@@ -282,7 +282,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine referent(unit: i32, index: i32, type_index: i32, row: OmegaTypeReferenceSyntax) {
-        transition (row.payload2 == 0) && (row.payload1 < 2) {
+        transition row.payload1 < 2 {
             true -> referent_kind(unit, index, type_index, self.parser.type_references[row.payload0])
             _ -> mark_ineligible(unit, self.parser.machine_parameters[index].name.start)
         }
@@ -291,7 +291,7 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         transition inner.kind {
             OmegaTypeReferenceKind::Named -> parameter(unit, index + 1)
             OmegaTypeReferenceKind::FixedArray -> array_shape(unit, index, inner)
-            _ -> reference_parameter(unit, index, self.scalar_type(source, type_index))
+            _ -> reference_parameter(unit, index, self.signature_type(source, type_index))
         }
     }
     machine array_shape(unit: i32, index: i32, array: OmegaTypeReferenceSyntax) {
@@ -313,14 +313,15 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
-        transition row.static_parameter_count == 0 {
+        let remaining: i32 = self.first_specialization_parameter(row);
+        transition remaining < 0 {
             true -> result_signature(unit, index, row)
-            _ -> mark_ineligible(unit, self.parser.static_parameters[row.first_static_parameter].name.start)
+            _ -> mark_ineligible(unit, self.parser.static_parameters[remaining].name.start)
         }
     }
     machine result_signature(unit: i32, index: i32, row: OmegaMachineStateSyntax) {
         transition (row.has_return_type == 0) || (self.construction_value_type(source, row.return_type) == 1) ||
-            (omega_slice_element(self.scalar_type(source, row.return_type)) > 0) {
+            (omega_slice_element(self.signature_type(source, row.return_type)) > 0) {
             true -> retain_state(unit, index, self.construction.total.state_count + index, row)
             _ -> mark_ineligible(unit, row.name.start)
         }

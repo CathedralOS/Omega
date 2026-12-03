@@ -362,6 +362,7 @@ data OmegaStaticParameterOwner {
 }
 
 data OmegaStaticParameterKind {
+    case Lifetime;
     case Type;
     case Const;
 }

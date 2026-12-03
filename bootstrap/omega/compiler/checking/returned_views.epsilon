@@ -30,6 +30,27 @@ machine OmegaScalarCompiler::view_input_offset(@mutable self, source: @[u8], sta
         }
     }
     machine reference(offset: i32, selected: i32, kind: i32) {
+        transition (kind / 100000 == 4) || (kind / 100000 == 5) {
+            true -> direct(offset, selected, kind, self.parser.type_references[
+                self.parser.machine_parameters[self.parameter_syntax_row(self.state_first_parameter(state) + offset)].type_reference])
+            _ -> return -2
+        }
+    }
+    machine direct(offset: i32, selected: i32, kind: i32, input: OmegaTypeReferenceSyntax) {
+        let out: OmegaTypeReferenceSyntax = self.parser.type_references[self.parser.machine_states[self.local_state_row(state)].return_type];
+        transition out.payload2 == 1 {
+            true -> named(offset, selected, kind, input, out)
+            _ -> matching(offset, selected, kind)
+        }
+    }
+    machine named(offset: i32, selected: i32, kind: i32, input: OmegaTypeReferenceSyntax, out: OmegaTypeReferenceSyntax) {
+        transition (input.payload2 == 1) && (self.span_equals(source, input.payload3, input.payload4,
+            source[out.payload3..out.payload4]) == 1) {
+            true -> matching(offset, selected, kind)
+            _ -> parameter(offset + 1, selected)
+        }
+    }
+    machine matching(offset: i32, selected: i32, kind: i32) {
         transition (selected < 0) && (kind / 100000 == 4) &&
             ((omega_slice_element(kind) > 0) || (omega_reference_target(kind) > 0)) {
             true -> parameter(offset + 1, offset)
@@ -174,4 +195,54 @@ machine OmegaScalarCompiler::check_local_initial_value(@mutable self, source: @[
         }
     }
     machine unsupported() { self.record_incomplete(4, local.start); return 0; }
+}
+
+// Region binders describe input and output backing and take no executable argument.
+machine OmegaScalarCompiler::first_specialization_parameter(@mutable self, row: OmegaMachineStateSyntax) -> i32 {
+    transition true { true -> binder(row.first_static_parameter) }
+    machine binder(slot: i32) {
+        transition slot < row.first_static_parameter + row.static_parameter_count {
+            true -> kind(slot)
+            _ -> return -1
+        }
+    }
+    machine kind(slot: i32) {
+        transition self.parser.static_parameters[slot].kind {
+            OmegaStaticParameterKind::Lifetime -> binder(slot + 1)
+            _ -> return slot
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_signature_region(@mutable self, source: @[u8], state: i32, index: i32) -> i32 {
+    let ty: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition ty.kind {
+        OmegaTypeReferenceKind::Reference -> tag(ty)
+        _ -> return 1
+    }
+    machine tag(ty: OmegaTypeReferenceSyntax) { transition ty.payload2 { 1 -> scope(state) _ -> return 1 } }
+    machine scope(owner: i32) {
+        transition owner >= 0 { true -> header(self.parser.machine_states[self.local_state_row(owner)]) _ -> invalid() }
+    }
+    machine header(row: OmegaMachineStateSyntax) { transition true { true -> binder(row, 0) } }
+    machine binder(row: OmegaMachineStateSyntax, offset: i32) {
+        transition offset < row.static_parameter_count {
+            true -> candidate(row, offset, self.parser.static_parameters[row.first_static_parameter + offset])
+            _ -> scope(row.lexical_parent)
+        }
+    }
+    machine candidate(row: OmegaMachineStateSyntax, offset: i32, param: OmegaStaticParameterSyntax) {
+        transition param.kind {
+            OmegaStaticParameterKind::Lifetime -> name(row, offset, param.name)
+            _ -> binder(row, offset + 1)
+        }
+    }
+    machine name(row: OmegaMachineStateSyntax, offset: i32, name: OmegaRelativeSpan) {
+        let ty: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+        transition self.span_equals(source, ty.payload3, ty.payload4, source[name.start..name.end]) {
+            1 -> return 1
+            _ -> binder(row, offset + 1)
+        }
+    }
+    machine invalid() { self.record_reject(-1, 4, self.parser.type_references[index].payload3); return 0; }
 }

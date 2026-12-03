@@ -1082,7 +1082,7 @@ machine OmegaScalarCompiler::parameter_type(
 ) -> i32 {
     let parameter: OmegaMachineParameterSyntax =
         self.parser.machine_parameters[self.parameter_syntax_row(parameter_index)];
-    let kind: i32 = self.scalar_type(source, parameter.type_reference);
+    let kind: i32 = self.signature_type(source, parameter.type_reference);
     // The parser's legacy mutable flag also marks exclusive reference access.
     // Referent authority comes from the Reference type, not carrier mutability;
     // rebinding a reference carrier remains unsupported by place checking.
@@ -3963,9 +3963,10 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         }
     }
     machine signature(index: i32, row: OmegaMachineStateSyntax) {
-        transition row.static_parameter_count == 0 {
-            true -> clause(index, row.first_header_clause, row.first_header_clause + row.header_clause_count)
-            _ -> unsupported(self.parser.static_parameters[row.first_static_parameter].name.start)
+        let remaining: i32 = self.first_specialization_parameter(row);
+        transition remaining >= 0 {
+            true -> unsupported(self.parser.static_parameters[remaining].name.start)
+            _ -> clause(index, row.first_header_clause, row.first_header_clause + row.header_clause_count)
         }
     }
     machine clause(index: i32, cursor: i32, end: i32) {
@@ -4002,8 +4003,14 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     machine result(index: i32) {
         self.state_owners[index] = owner;
         transition self.parser.machine_states[self.local_state_row(index)].has_return_type {
-            1 -> explicit_result(index, self.scalar_type(source, self.parser.machine_states[self.local_state_row(index)].return_type))
+            1 -> return_tag(index, self.parser.machine_states[self.local_state_row(index)].return_type)
             _ -> retain_result(index, 2)
+        }
+    }
+    machine return_tag(index: i32, ty: i32) {
+        transition self.check_signature_region(source, index, ty) {
+            1 -> explicit_result(index, self.signature_type(source, ty))
+            _ -> return 0
         }
     }
     machine explicit_result(index: i32, kind: i32) {
@@ -4047,6 +4054,12 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
         }
     }
     machine parameter_type(index: i32, offset: i32, slot: i32) {
+        transition self.check_signature_region(source, index, self.parser.machine_parameters[self.parameter_syntax_row(slot)].type_reference) {
+            1 -> parameter_carrier(index, offset, slot)
+            _ -> return 0
+        }
+    }
+    machine parameter_carrier(index: i32, offset: i32, slot: i32) {
         let kind: i32 = self.parameter_type(source, slot);
         self.parameter_types[slot] = kind;
         transition ((kind > 0) && (kind != 2) && (kind < 400000) &&
@@ -6403,10 +6416,27 @@ machine OmegaScalarCompiler::scalar_type(
         }
     }
     machine reference(row: OmegaTypeReferenceSyntax) {
-        transition (row.payload2 == 0) && (row.payload1 < 2) {
-            true -> referent(row, self.parser.type_references[row.payload0])
+        transition row.payload2 == 0 { 1 -> return self.reference_carrier(source, row) _ -> return 0 }
+    }
+    machine qualified(row: OmegaTypeReferenceSyntax) {
+        transition self.span_equals(source, row.payload1, row.payload2, "Trapping") {
+            1 -> array_base(row)
             _ -> return 0
         }
+    }
+    machine array_base(row: OmegaTypeReferenceSyntax) {
+        transition self.parser.type_references[row.payload0].kind {
+            OmegaTypeReferenceKind::FixedArray -> return omega_fixed_array_type(row.payload0, 1)
+            _ -> return 0
+        }
+    }
+}
+
+// The caller checks the lifetime wherever a named signature permits one.
+machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], view: OmegaTypeReferenceSyntax) -> i32 {
+    transition view.payload1 < 2 {
+        true -> referent(view, self.parser.type_references[view.payload0])
+        _ -> return 0
     }
     machine referent(row: OmegaTypeReferenceSyntax, target: OmegaTypeReferenceSyntax) {
         transition target.kind {
@@ -6436,17 +6466,13 @@ machine OmegaScalarCompiler::scalar_type(
             _ -> return 0
         }
     }
-    machine qualified(row: OmegaTypeReferenceSyntax) {
-        transition self.span_equals(source, row.payload1, row.payload2, "Trapping") {
-            1 -> array_base(row)
-            _ -> return 0
-        }
-    }
-    machine array_base(row: OmegaTypeReferenceSyntax) {
-        transition self.parser.type_references[row.payload0].kind {
-            OmegaTypeReferenceKind::FixedArray -> return omega_fixed_array_type(row.payload0, 1)
-            _ -> return 0
-        }
+}
+
+machine OmegaScalarCompiler::signature_type(@mutable self, source: @[u8], index: i32) -> i32 {
+    let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
+    transition row.kind {
+        OmegaTypeReferenceKind::Reference -> return self.reference_carrier(source, row)
+        _ -> return self.scalar_type(source, index)
     }
 }
 
