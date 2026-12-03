@@ -505,7 +505,13 @@ data OmegaRequirementOwner {
     case Domain;
 }
 
+data OmegaPredicateDirection {
+    case Entry;
+    case Exit;
+}
+
 data OmegaRequirementSyntax {
+    direction: OmegaPredicateDirection;
     expression: i32;
     start: i32;
     end: i32;
@@ -1329,6 +1335,7 @@ data OmegaParser {
     data_first_requirement: i32;
     requirement_start: i32;
     requirement_owner: OmegaRequirementOwner;
+    predicate_direction: OmegaPredicateDirection;
     data_is_public: i32;
     data_multiplicity: OmegaDataMultiplicity;
     type_subject_start: i32;

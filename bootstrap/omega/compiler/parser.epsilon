@@ -2279,9 +2279,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine machine_header_identifier() {
-        transition self.scan.span_equals(source, self.scan.token_start,
-            self.scan.token_end, "requires") {
-            1 -> begin_machine_requirement()
+        transition self.machine_predicate_keyword(source) {
+            1 -> begin_machine_predicate(OmegaPredicateDirection::Entry)
+            2 -> begin_machine_predicate(OmegaPredicateDirection::Exit)
             _ -> machine_header_satisfies_identifier()
         }
     }
@@ -2654,9 +2654,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine machine_clause_continuation_identifier() {
-        transition self.scan.span_equals(source, self.scan.token_start,
-            self.scan.token_end, "requires") {
-            1 -> begin_machine_requirement()
+        transition self.machine_predicate_keyword(source) {
+            1 -> begin_machine_predicate(OmegaPredicateDirection::Entry)
+            2 -> begin_machine_predicate(OmegaPredicateDirection::Exit)
             _ -> machine_clause_continuation_via_identifier()
         }
     }
@@ -3635,9 +3635,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine explicit_state_header_identifier() {
-        transition self.scan.span_equals(source, self.scan.token_start,
-            self.scan.token_end, "requires") {
-            1 -> begin_machine_requirement()
+        transition self.machine_predicate_keyword(source) {
+            1 -> begin_machine_predicate(OmegaPredicateDirection::Entry)
+            2 -> begin_machine_predicate(OmegaPredicateDirection::Exit)
             _ -> explicit_state_block_identifier()
         }
     }
@@ -4159,7 +4159,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine requirement_machine_clause_identifier() {
-        transition (self.scan.span_equals(source, self.scan.token_start,
+        transition (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "ensures") == 1) ||
+            (self.scan.span_equals(source, self.scan.token_start,
             self.scan.token_end, "satisfies") == 1) ||
             (self.scan.span_equals(source, self.scan.token_start,
             self.scan.token_end, "crashes") == 1) ||
@@ -4314,6 +4315,12 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
 
+    machine finish_bodyless_predicate() {
+        transition (self.in_trait == 1) || (self.machine_is_boundary == 1) {
+            true -> finish_framed_expression()
+            _ -> finish_domain_predicate()
+        }
+    }
     machine finish_domain_predicate() {
         transition self.requirement_owner {
             OmegaRequirementOwner::Domain -> finish_framed_expression()
@@ -4322,7 +4329,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine finish_root_semicolon_expression() {
         transition self.expression_consumer {
-            OmegaExpressionConsumer::Requirement -> finish_domain_predicate()
+            OmegaExpressionConsumer::Requirement -> finish_bodyless_predicate()
             OmegaExpressionConsumer::AssignmentValue ->
                 finish_framed_expression()
             OmegaExpressionConsumer::LocalDataInitialValue ->
@@ -9993,6 +10000,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
     machine begin_domain_requirement() {
+        self.predicate_direction = OmegaPredicateDirection::Entry;
         self.requirement_owner = OmegaRequirementOwner::Domain;
         transition true { true -> begin_requirement() }
     }
@@ -10146,11 +10154,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine begin_data_requirement() {
+        self.predicate_direction = OmegaPredicateDirection::Entry;
         self.requirement_owner = OmegaRequirementOwner::Data;
         transition true { true -> begin_requirement() }
     }
 
-    machine begin_machine_requirement() {
+    machine begin_machine_predicate(direction: OmegaPredicateDirection) {
+        self.predicate_direction = direction;
         self.requirement_owner = OmegaRequirementOwner::Machine;
         transition true { true -> begin_requirement() }
     }
@@ -10225,6 +10235,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine retain_requirement_bounded() {
+        self.requirements[self.requirement_count].direction = self.predicate_direction;
         self.requirements[self.requirement_count].expression =
             self.expression_result;
         self.requirements[self.requirement_count].start =
@@ -12707,6 +12718,20 @@ machine omega_integer_suffix(spelling: @[u8], maximum_width: @[u8]) -> i32 {
         transition (byte >= '0') && (byte <= '9') &&
             ((at_limit == 0) || (byte <= maximum_width[index - 1])) {
             true -> digit(index + 1, at_limit && (byte == maximum_width[index - 1]))
+            _ -> return 0
+        }
+    }
+}
+
+
+machine OmegaParser::machine_predicate_keyword(@mutable self, source: @[u8]) -> i32 {
+    transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "requires") {
+        1 -> return 1
+        _ -> postcondition()
+    }
+    machine postcondition() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "ensures") {
+            1 -> return 2
             _ -> return 0
         }
     }

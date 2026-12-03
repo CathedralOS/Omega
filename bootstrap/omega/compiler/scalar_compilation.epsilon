@@ -5105,6 +5105,13 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition self.check_value(source, index, state_index,
             self.parser.machine_states[self.local_state_row(state_index)].statement_count - 1, expression,
             self.state_types[state_index]) {
+            1 -> check_postconditions(index, state_index, expression)
+            _ -> return
+        }
+    }
+
+    machine check_postconditions(index: i32, state_index: i32, expression: i32) {
+        transition self.check_result_contract(source, state_index, expression) {
             1 -> retain_value_terminal(index, state_index, expression)
             _ -> return
         }
@@ -8340,11 +8347,33 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
     transition true { true -> next(0) }
     machine next(offset: i32) {
         transition offset < self.parser.machine_states[self.local_state_row(state_index)].requirement_count {
-            true -> predicate(offset, self.parser.requirements[
-                self.parser.machine_states[self.local_state_row(state_index)].first_requirement + offset].expression)
+            true -> contract_row(offset, self.parser.requirements[
+                self.parser.machine_states[self.local_state_row(state_index)].first_requirement + offset])
             _ -> complete()
         }
     }
+    machine contract_row(offset: i32, row: OmegaRequirementSyntax) {
+        transition row.direction {
+            OmegaPredicateDirection::Entry -> predicate(offset, row.expression)
+            OmegaPredicateDirection::Exit -> postcondition(offset, row.start,
+                self.parser.machine_states[self.local_state_row(state_index)])
+        }
+    }
+    // A tail expression has one checked normal return. Transition exits need
+    // their own proof on every successor before they can publish a promise.
+    machine postcondition(offset: i32, start: i32, body: OmegaMachineStateSyntax) {
+        transition body.statement_count > 0 {
+            true -> exit_kind(offset, start, self.parser.statements[body.first_statement + body.statement_count - 1].kind)
+            _ -> unsupported_exit(start)
+        }
+    }
+    machine exit_kind(offset: i32, start: i32, kind: OmegaStatementKind) {
+        transition kind {
+            OmegaStatementKind::Expression -> next(offset + 1)
+            _ -> unsupported_exit(start)
+        }
+    }
+    machine unsupported_exit(start: i32) { self.record_incomplete(4, start); return 0; }
     machine predicate(offset: i32, expression: i32) {
         transition self.decode_entry_predicate(source, state_index, expression) {
             1 -> next(offset + 1)
