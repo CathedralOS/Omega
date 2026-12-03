@@ -182,17 +182,28 @@ fn check_prepared_machine(
         analyses,
         tables,
         borrow_ends,
-        &mut |point, left, right| {
-            let Some(a) = super::goals::captured_index_term(tables, graph, left)? else {
-                return Ok(false);
+        &mut |point, relation, left, right| {
+            let statement = match relation {
+                places::IndexRelation::Distinct => {
+                    let Some(a) = super::goals::captured_index_term(tables, graph, left)? else {
+                        return Ok(false);
+                    };
+                    let Some(b) = super::goals::captured_index_term(tables, graph, right)? else {
+                        return Ok(false);
+                    };
+                    Proposition::Disjunction(vec![
+                        Proposition::LessThan(a.clone(), b.clone()),
+                        Proposition::LessThan(b, a),
+                    ])
+                }
+                places::IndexRelation::Equal => {
+                    let Some(equal) = super::goals::equal_index_proposition(tables, left, right)
+                    else {
+                        return Ok(false);
+                    };
+                    equal
+                }
             };
-            let Some(b) = super::goals::captured_index_term(tables, graph, right)? else {
-                return Ok(false);
-            };
-            let apart = Proposition::Disjunction(vec![
-                Proposition::LessThan(a.clone(), b.clone()),
-                Proposition::LessThan(b, a),
-            ]);
             super::goals::decide_storage_predicate(
                 context,
                 graph,
@@ -201,7 +212,7 @@ fn check_prepared_machine(
                 id,
                 Construct::Machine,
                 point,
-                &apart,
+                &statement,
                 activity,
             )
         },
