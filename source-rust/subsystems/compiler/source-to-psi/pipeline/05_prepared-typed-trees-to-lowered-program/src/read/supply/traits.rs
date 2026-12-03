@@ -812,6 +812,20 @@ impl<'program> Program<'program> {
                 "static implementation family needs its general binder or region proof",
             ));
         };
+        // The header's trait arguments are open types under this
+        // implementation's own binders, such as `Padded<Count>` with its
+        // computed length `Count + Bias`. Form them here, where those binders
+        // are declared; each closed use forms its own application.
+        let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, declaration.symbol);
+        let formed = typed
+            .type_reference_table
+            .type_reference_handles(declaration.arguments)
+            .iter()
+            .try_for_each(|argument| {
+                self.template_type(context, declaration.symbol, parameters, *argument, 0)
+            });
+        self.lifetime_owner = outer_lifetime_owner;
+        formed?;
         for member in implementation_members(typed, context, declaration, application)? {
             let row = member.row;
             let implemented = member.receiver.declaration;

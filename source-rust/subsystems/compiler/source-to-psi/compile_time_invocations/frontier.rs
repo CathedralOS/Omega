@@ -279,46 +279,37 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
             }
             _ => None,
         };
-        for owner in declarations {
-            if let Some(argument) = open_extent {
-                // Each application supplies the values of this declaration's
-                // const parameters (and any enclosing conformance or trait
-                // const parameters). Other free inputs still need evaluation.
-                let mut parameters = Vec::new();
-                let mut current = owner;
-                while current.is_valid() {
-                    parameters.extend(
+        // An open extent such as `[u8; Count + Bias]` reads const binders
+        // and constants. Whichever application closes a binder supplies its
+        // value, wherever the binder is declared: a copied trait member reads
+        // its implementation's `Count`, not one of its own. Stage 05 forms
+        // the length symbolically in the generic check and evaluates it at
+        // each closed use. Any other free input still needs evaluation.
+        if let Some(argument) = open_extent {
+            let binders: Vec<_> = match typed.type_reference_table.type_reference(argument) {
+                TypeReferenceNode::ConstExpression(expression) => {
+                    typed_trees::source_state::references::collect_expression_references(
+                        typed,
+                        *expression,
+                    )
+                    .symbols
+                    .into_iter()
+                    .filter(|symbol| {
                         typed
-                            .declaration_type_parameters(current)
-                            .iter()
-                            .filter(|parameter| {
+                            .data_type_parameter_by_symbol(*symbol)
+                            .is_some_and(|parameter| {
                                 matches!(parameter.kind, TypeParameterKind::Const { .. })
                             })
-                            .map(|parameter| parameter.symbol),
-                    );
-                    if let Some(conformance) = typed.enclosing_source_conformance(current) {
-                        parameters.extend(
-                            typed
-                                .conformance_type_parameters(conformance)
-                                .iter()
-                                .filter(|parameter| {
-                                    matches!(parameter.kind, TypeParameterKind::Const { .. })
-                                })
-                                .map(|parameter| parameter.symbol),
-                        );
-                    }
-                    let parent = typed.symbols.get(current).parent;
-                    if parent == current {
-                        break;
-                    }
-                    current = parent;
+                    })
+                    .collect()
                 }
-                if index_argument_is_in_scope(typed, argument, &[], &[], &parameters) {
-                    continue;
-                }
+                _ => Vec::new(),
+            };
+            if index_argument_is_in_scope(typed, argument, &[], &[], &binders) {
+                continue;
             }
-            jobs.push((owner, request));
         }
+        jobs.extend(declarations.map(|owner| (owner, request)));
     }
     Ok(jobs)
 }
