@@ -32,7 +32,7 @@ data Main {
     pause: [u8; 256];
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     |console|::Console::write_line("run_length_encode: 20 bytes -> one line per run, exit = number of runs");
     main.record = "AAAABBBCCDDDDDEEEEEE" as +Utf8;
     main.prev = (@main.record as -Utf8)[0];
@@ -43,14 +43,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         _ -> blocks? step(main)
     }
 
-    machine step(main: @mutable Main) blocks? {
+    machine step(main: @mutable Main) terminates? blocks? crashes? Trap {
         transition main.i < 20 {
             true -> blocks? read(main),
             _ -> blocks? done(main)
         }
     }
 
-    machine read(main: @mutable Main) blocks? {
+    machine read(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.b = (@main.record as -Utf8)[main.i];
         transition main.b == main.prev {
             true -> blocks? bump(main),
@@ -58,7 +58,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine bump(main: @mutable Main) blocks? {
+    machine bump(main: @mutable Main) terminates? blocks? crashes? Trap {
         main.count = main.count + 1;
         main.i = main.i + 1;
         transition {
@@ -66,7 +66,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine emit_mid(main: @mutable Main) blocks? {
+    machine emit_mid(main: @mutable Main) terminates? blocks? crashes? Trap {
         |console|::Console::write("run: ");
         |console|::Console::write_byte(|numeric_conversion|::widen_u8_to_i32(main.prev));
         |console|::Console::write(" x");
@@ -82,7 +82,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine done(main: @mutable Main) blocks? {
+    machine done(main: @mutable Main) terminates? blocks? crashes? Trap {
         |console|::Console::write("run: ");
         |console|::Console::write_byte(|numeric_conversion|::widen_u8_to_i32(main.prev));
         |console|::Console::write(" x");
@@ -95,7 +95,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine finish(main: @mutable Main) blocks? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.runs as - |numeric_policy|::Wrapping);
@@ -103,7 +103,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
