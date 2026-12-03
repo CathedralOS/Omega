@@ -2,6 +2,7 @@
 
 mod custody;
 mod error;
+#[path = "passes/passes.rs"]
 mod passes;
 mod review_set;
 mod semantic_bindings;

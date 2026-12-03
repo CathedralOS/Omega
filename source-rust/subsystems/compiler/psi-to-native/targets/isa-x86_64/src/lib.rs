@@ -98,6 +98,7 @@ pub use register_model::{
     x86_64_microsoft_mixed_unit_call_keys, x86_64_system_v_mixed_unit_call_keys,
 };
 use target_x86_64::register_model;
+#[path = "selected_form_encoding/selected_form_encoding.rs"]
 mod selected_form_encoding;
 pub use register_model::{X86_64_RESTORE_FLOATING_CONTROL, X86_64_SAVE_FLOATING_CONTROL};
 pub use selected_form_encoding::system_call::{

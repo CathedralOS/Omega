@@ -806,7 +806,7 @@ A local worktree assignment reserves the checkout, while mbx manages its
 build storage under the workstation's disk budget. When mbx collects a target
 between commands, the worktree and its source are still usable. From that
 worktree root, run the build with mbx's default target placement, for example
-`CARGO_PROFILE_DEV_OPT_LEVEL=1 mbx build -p omega < /dev/null`. mbx 1.29.2
+`mbx build --release -p omega < /dev/null`. mbx 1.29.2
 recreates its collected view under the current target root. Setting
 `CARGO_TARGET_DIR=$PWD/target` or passing `--target-dir target` selects an
 explicit path even when it names the default location. mbx then leaves the

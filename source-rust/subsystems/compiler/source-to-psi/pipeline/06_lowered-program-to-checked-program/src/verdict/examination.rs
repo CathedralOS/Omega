@@ -590,7 +590,7 @@ pub(super) fn conclude(
         return fall_back_or_defect(Roster::of(&elaboration).locate(refused));
     }
     // Only a published closure carries operation evidence seals. Generic check
-    // forms and conformance witnesses are never published (`publication.rs`
+    // forms and conformance witnesses are never published (`publication/publication.rs`
     // retains only their elaboration and discharge for advisories).
     let seals = if matches!(subject, JudgmentSubject::SelectedClosure(_))
         && elaboration.generic_binders.is_empty()

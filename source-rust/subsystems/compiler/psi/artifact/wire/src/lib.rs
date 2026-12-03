@@ -32,10 +32,12 @@ decoding, structural validation and carried proof data.
 
 mod codecs;
 pub mod contract_forms;
+#[path = "foundation_validation/foundation_validation.rs"]
 mod foundation_validation;
 pub mod loading;
 mod observation_profile;
 mod sections;
+#[path = "semantic_module/semantic_module.rs"]
 mod semantic_module;
 #[cfg(test)]
 mod spec_tag_tables;

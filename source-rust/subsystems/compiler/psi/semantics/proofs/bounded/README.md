@@ -5,7 +5,7 @@ Contracts: [fact validity](../../../../../../../wiki/spec/terminal-psi/fact_vali
 and [mathematical proof values](../../../../../../../wiki/spec/terminal-psi/mathematical_values.md).
 
 [bounded.rs](bounded.rs) exposes kernel judgments, proof checking, recursion,
-normalization and witness checks a producer can call. [proof.rs](proof.rs)
+normalization and witness checks a producer can call. [proof.rs](proof/proof.rs)
 admits certificates, walking them with an explicit work list rather than the
 host call stack.
 

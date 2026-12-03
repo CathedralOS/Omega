@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "selection_questions/selection_questions.rs"]
 pub mod selection_questions;
 
 use std::sync::Arc;

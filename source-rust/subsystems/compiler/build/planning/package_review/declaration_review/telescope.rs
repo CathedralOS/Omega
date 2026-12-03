@@ -202,8 +202,7 @@ impl PolicySource<'_> {
                 )
             });
         let nested_reach = source.service_reach_rows.services(nested.service_reach_row);
-        if !nested.lifetime_parameters.is_empty()
-            || !nested.type_parameters.is_empty()
+        if !nested.type_parameters.is_empty()
             || !nested.conformance_bounds.is_empty()
             || !nested.invokes.is_empty()
             || !nested.native_callback_parameters.is_empty()
@@ -233,16 +232,51 @@ impl PolicySource<'_> {
                 ));
             }
         };
+        let lifetime_owner = source.lifetime_declaration_owner(nested.symbol);
+        let lifetimes: Vec<(LifetimeParameterIdentity, usize)> =
+            (0..nested.lifetime_parameters.len())
+                .map(|ordinal| {
+                    (
+                        LifetimeParameterIdentity {
+                            declaration: lifetime_owner,
+                            ordinal,
+                        },
+                        ordinal,
+                    )
+                })
+                .collect();
+        let nested_type_identity =
+            |reference: TypeReferenceHandle| -> Result<PackageReviewTypeIdentity, Vec<Diagnostic>> {
+                if lifetimes.is_empty() {
+                    return self.type_identity_for_private_contract(nested.symbol, reference);
+                }
+                self.require_type_dependencies(
+                nested.symbol,
+                reference,
+                review_evidence::record::PackageReviewSemanticDependencyExposure::PrivateImplementation,
+            )?;
+                let canonical = source
+                    .exact_owner_type_identity(ExactOwnerTypeIdentityRequest {
+                        type_reference: reference,
+                        lifetime_scope: Some((nested.symbol, lifetimes.as_slice())),
+                        binders: &[],
+                        substitutions: &[],
+                        exact_toolchain_sources: self.sources().exact_toolchain_sources(),
+                    })
+                    .and_then(|identity| source.type_identity_text(identity))
+                    .filter(|identity| !identity.is_empty())
+                    .ok_or_else(|| {
+                        unavailable("a callback parameter type in its lifetime scope")
+                    })?;
+                Ok(PackageReviewTypeIdentity { canonical })
+            };
         let nested_parameters = source
             .state_signature_parameters(nested)
             .iter()
             .map(|parameter| {
                 Ok(review_evidence::record::PackageReviewSignatureParameter {
                     name: parameter.name.as_str().to_owned(),
-                    type_identity: self.type_identity_for_private_contract(
-                        nested.symbol,
-                        parameter.type_reference,
-                    )?,
+                    type_identity: nested_type_identity(parameter.type_reference)?,
                     is_const: parameter.is_const,
                     is_mutable: parameter.is_mutable,
                 })
@@ -251,7 +285,7 @@ impl PolicySource<'_> {
         let nested_return_type = nested
             .return_type
             .is_valid()
-            .then(|| self.type_identity_for_private_contract(nested.symbol, nested.return_type))
+            .then(|| nested_type_identity(nested.return_type))
             .transpose()?;
         let nested_contracts = self.signature_contracts(
             source.state_signature_contracts(nested).iter(),
@@ -266,7 +300,7 @@ impl PolicySource<'_> {
         )?;
         Ok(PackagePolicyMachineParameterContract::Structural(
             review_evidence::record::PackagePolicyMachineParameterSignature {
-                lifetime_parameter_count: 0,
+                lifetime_parameter_count: nested.lifetime_parameters.len(),
                 type_parameters: Vec::new(),
                 conformance_bounds: Vec::new(),
                 parameters: nested_parameters,

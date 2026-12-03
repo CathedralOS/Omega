@@ -8,6 +8,7 @@
 */
 pub(crate) mod byte_views;
 pub(crate) mod descriptor_operands;
+#[path = "scalar/element_views/element_views.rs"]
 pub(crate) mod element_views;
 mod expressions;
 mod integer_binary;

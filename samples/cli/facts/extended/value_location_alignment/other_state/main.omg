@@ -11,7 +11,7 @@ machine main() crashes? Trap {
         true -> compute(alignment, tag_alignment),
         _ -> bad()
     }
-    machine compute(alignment: u64, tag_alignment: u64) {
+    machine compute(alignment: u64, tag_alignment: u64) crashes? Trap {
         let slack: u64 = alignment - 8u64;
         transition slack == 0u64 && alignment == 8u64 && tag_alignment == 1u64 {
             true -> done(),

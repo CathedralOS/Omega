@@ -113,6 +113,7 @@ fn added(first: bool) -> CastForm {
         kind: CastEntryKind::Add,
         first,
         after_carrier: false,
+        slice_element: false,
     })
 }
 

@@ -642,3 +642,99 @@ fn an_ordinary_policy_supply_checks_its_body_without_declaring_a_boundary() {
     let refused = supplied(&ordinary("value + 2"), "Service::go").unwrap_err();
     assert!(refused.contains("rejected"), "{refused}");
 }
+
+#[test]
+fn a_provider_method_callback_contract_is_checked_contravariantly() {
+    let source = |provider_limit: u64| {
+        format!(
+            r#"
+data CallbackPublic<Value> = machine(argument: @Value, count: u64) -> bool
+    requires count <= 512
+    reaches none;
+data CallbackProvider<Value> = machine(argument: @Value, count: u64) -> bool
+    requires count <= {provider_limit}
+    reaches none;
+machine accept_small(argument: @u64, count: u64) -> bool
+    requires count <= 512
+    reaches none
+{{ count <= $argument }}
+boundary trait Service {{
+    machine go<Value, const Callback: CallbackPublic<Value>>(value: @Value, limit: u64) -> bool
+        requires limit <= 64
+        reaches none;
+}}
+Native satisfies Service {{
+    machine go<Value, const Callback: CallbackProvider<Value>>(value: @Value, limit: u64) -> bool
+        requires limit <= 64
+        reaches none
+    {{ Callback(value, limit) }}
+}}
+machine entry() {{
+    let item: u64 = 7;
+    let _ok: bool = Service::go::<u64, accept_small>(@item, 12);
+}}
+"#
+        )
+    };
+    let accepted = supplied(&source(64), "Service").expect(
+        "a provider demanding a narrower callback precondition than the public requirement must pass",
+    );
+    assert!(
+        accepted.iter().any(|machine| machine == "accept_small"),
+        "{accepted:?}"
+    );
+
+    let refused = supplied(&source(1024), "Service").unwrap_err();
+    assert!(
+        refused.contains("Unproved") && refused.contains("the bounds do not decide the comparison"),
+        "a provider allowing a weaker callback precondition (wider call domain) than the public requirement must be refused: {refused}"
+    );
+}
+
+#[test]
+fn a_provider_method_callback_preserves_its_invocation_lifetime_across_alpha_renaming() {
+    let source = |provider_callback: &str| {
+        format!(
+            r#"
+data Holder<'held> [copy] {{ reference: @'held u64; }}
+machine pick<'call, Context [copy]>(context: Context, item: @'call u64) -> @'call u64 {{ item }}
+data ContextApply<Context [copy]> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'fresh u64 reaches none;
+data ContextApplyOuter<'outer, Context [copy]> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'outer u64 reaches none;
+boundary trait Service {{
+    machine go<'item, Context [copy], const Selected: ContextApply<Context>>(context: Context, item: @'item u64) -> @'item u64
+        reaches none;
+}}
+Native satisfies Service {{
+    machine go<'borrow, Environment [copy], const Callback: {provider_callback}>(environment: Environment, value: @'borrow u64) -> @'borrow u64
+    {{ Callback(environment, value) }}
+}}
+machine relay<'call>(context: Holder<'call>, item: @'call u64) -> @'call u64 {{
+    Service::go::<Holder<'call>, pick<Holder<'call>>>(context, item)
+}}
+machine entry() {{
+    let left: u64 = 17;
+    let right: u64 = 42;
+    let holder: Holder = Holder {{ reference: @left }};
+    let _picked: @u64 = relay(holder, @right);
+}}
+"#
+        )
+    };
+    let accepted = supplied(&source("ContextApply<Environment>"), "Service").expect(
+        "a provider callback with an invocation lifetime should pass across alpha renaming",
+    );
+    assert!(
+        accepted.iter().any(|machine| machine.starts_with("pick")),
+        "{accepted:?}"
+    );
+
+    let refused = supplied(
+        &source("ContextApplyOuter<'borrow, Environment>"),
+        "Service",
+    )
+    .unwrap_err();
+    assert!(
+        refused.contains("call that gives one lifetime two regions"),
+        "a provider callback tying its result to an outer method lifetime instead of its invocation lifetime must be refused: {refused}"
+    );
+}

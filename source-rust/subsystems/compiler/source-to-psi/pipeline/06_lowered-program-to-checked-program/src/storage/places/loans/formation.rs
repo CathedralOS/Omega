@@ -347,7 +347,7 @@ impl<'a> Storage<'a> {
         let mut exact = origin.exact && origin.sources.len() == 1;
         for (at, source) in origin.observed_sources() {
             exact &= terminal_semantics::runtime_structural_path_tip(
-                self.types.iter(),
+                self.type_index,
                 self.root_type(source.place, concerns)?,
                 &source.path,
             )

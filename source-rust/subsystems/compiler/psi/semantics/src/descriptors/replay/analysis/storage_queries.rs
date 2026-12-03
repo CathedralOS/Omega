@@ -429,6 +429,55 @@ impl<'a> DescriptorAnalysis<'a> {
             .checked_storage_family(machine, state, resolution)
     }
 
+    /// Resolve the storage family lent by a view descriptor held at `location`
+    /// (such as an `ElementView` or `ByteSequence` descriptor passed to a call
+    /// or written through).
+    pub fn descriptor_backing_storage_family(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+        location: &DescriptorLocation,
+    ) -> Result<Vec<DescriptorCallOrigin>, &'static str> {
+        self.replay
+            .prepare_states_checked(identity)
+            .map_err(|error| {
+                error
+                    .detail()
+                    .unwrap_or("descriptor backing snapshots cannot be reconstructed")
+            })?;
+        let machine = self
+            .replay
+            .machine(identity)
+            .ok_or("descriptor backing machine is absent or stale")?;
+        let state = self
+            .replay
+            .snapshots
+            .get(&identity)
+            .and_then(|entry| entry.ready())
+            .and_then(|ready| ready.state_at(&position))
+            .ok_or("descriptor backing has no reachable snapshot")?;
+        let depth = DescriptorReadDepth::at(machine, state, None);
+        let values = self
+            .replay
+            .read_with_depth(machine, state, location, &depth)
+            .ok_or("descriptor backing has no captured value")?;
+        let resolution = self
+            .replay
+            .captured_value_storage(
+                machine,
+                state,
+                location,
+                &values,
+                &depth,
+                None,
+                BTreeMap::new(),
+                None,
+            )
+            .ok_or("descriptor backing has missing or unresolved captured storage")?;
+        self.replay
+            .checked_storage_family(machine, state, resolution)
+    }
+
     // Actions at one flow position can have different genuine prestates.
     // Their queries stay outside the position-only storage query table.
     pub fn location_at(

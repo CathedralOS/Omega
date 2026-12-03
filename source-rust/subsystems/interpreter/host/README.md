@@ -1,6 +1,6 @@
 # Hosted Terminal execution
 
-Start at [execution.rs](src/execution.rs). This package runs an
+Start at [execution.rs](src/execution/execution.rs). This package runs an
 already-produced canonical Terminal artifact with exact runtime provisions and
 an explicit host request. It admits the requested target and bindings, sets up
 private entry storage, installs host adapters and runs it on the Psi

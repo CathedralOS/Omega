@@ -9,6 +9,7 @@ receipt-free typed policy without compiler replay.
 
 use super::PackagePolicyRecoveryLimits;
 
+#[path = "policy/policy.rs"]
 mod policy;
 
 pub(crate) use policy::{PackagePolicyRecoveryError, PackagePolicyRecoveryUsage};

@@ -9,20 +9,20 @@ and turns the result into output and an exit status:
 | --- | --- |
 | `omega <root.omg>` (build), `--check`, `omega psi inspect` | the compiler |
 | `omega run` | the interpreter runtime |
-| `omega source parse` | the [source subsystem](../subsystems/source/lib.rs) |
+| `omega source parse` | the [source subsystem](../subsystems/source/source.rs) |
 | `omega packages install`, `omega packages update`, `omega packages audit` | the package manager |
 
-[main.rs](src/main.rs) dispatches an invocation. [Arguments](src/arguments/mod.rs) owns command spelling. [Commands](src/commands/mod.rs) presents results and sets the shell exit status.
+[main.rs](src/main.rs) dispatches an invocation. [Arguments](src/arguments/arguments.rs) owns command spelling. [Commands](src/commands/mod.rs) presents results and sets the shell exit status.
 
-For source inputs, the CLI asks the package manager to prepare the project and resolve the dependencies its Build requests. Project planning opens the Product and hands its compiler request to the source pipeline. The saved-Psi reader decodes and authorizes an existing artifact for the native or interpreter entry. [Project preparation](../subsystems/package-manager/project/mod.rs) · [Build planning](../subsystems/compiler/build/project_build.rs) · [Saved Psi](src/saved_program.rs)
+For source inputs, the CLI asks the package manager to prepare the project and resolve the dependencies its Build requests. Project planning opens the Product and hands its compiler request to the source pipeline. The saved-Psi reader decodes and authorizes an existing artifact for the native or interpreter entry. [Project preparation](../subsystems/package-manager/project/project.rs) · [Build planning](../subsystems/compiler/build/project_build.rs) · [Saved Psi](src/saved_program/saved_program.rs)
 
 | Operation | Request and result |
 | --- | --- |
-| [Project build library](src/build/mod.rs) | `omega::build::build_project` and `execute_project_build`: shared project preparation, admission, checking, and staged publication for the CLI and Rust release callers |
+| [Project build library](src/build/build.rs) | `omega::build::build_project` and `execute_project_build`: shared project preparation, admission, checking, and staged publication for the CLI and Rust release callers |
 | [Compile](src/commands/compile.rs) | CLI adapter over `omega::build` for ordered reports, timings, and saved-Psi publication |
-| [Run](src/execution/mod.rs) | Run options to interpreted Psi termination and output |
-| [Inspect](src/inspection/mod.rs) | Source and machine, or a saved artifact, to a Psi inspection report |
-| [Package operations](src/commands/packages.rs) | Package selection and policy decisions to package-manager operations |
+| [Run](src/execution/execution.rs) | Run options to interpreted Psi termination and output |
+| [Inspect](src/inspection/inspection.rs) | Source and machine, or a saved artifact, to a Psi inspection report |
+| [Package operations](src/commands/packages/packages.rs) | Package selection and policy decisions to package-manager operations |
 
 A grant in the root's `build.omg` accepts that claim or provider plan; a
 dependency's claims are accepted through `omega.lock`. There is no second

@@ -11,4 +11,5 @@ pub(crate) mod machine_instances;
 pub(crate) mod machine_specializations;
 pub(crate) mod private_callback_slots;
 pub mod runtime_callable_identity;
+#[path = "static_operand_binding/static_operand_binding.rs"]
 pub mod static_operand_binding;

@@ -37,8 +37,8 @@
 
 (data EpsilonRuntimeFieldChildren
   (NoEpsilonRuntimeFieldChildren)
-  (MoreEpsilonRuntimeFieldChildren EpsilonRuntimeProjection EpsilonRuntimeValue
-    EpsilonRuntimeFieldChildren))
+  (EpsilonRuntimeFieldNode Int EpsilonRuntimeProjection EpsilonRuntimeValue
+    EpsilonRuntimeFieldChildren EpsilonRuntimeFieldChildren))
 
 ; Array branches partition [0, extent) at canonical interval midpoints.
 ; A leaf retains its exact index; untouched intervals have no allocated value.

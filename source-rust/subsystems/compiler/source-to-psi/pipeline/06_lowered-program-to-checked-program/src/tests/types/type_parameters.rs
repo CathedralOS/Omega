@@ -3827,3 +3827,69 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
         "selection row cannot grant requirement establishment authority to a plain machine"
     );
 }
+
+#[test]
+fn const_conformance_parameter_mismatch_rejects_with_selected_implementations() {
+    let base = r#"
+        trait Tag<T> {}
+        First<T> satisfies Tag<T> {}
+        Second satisfies Tag<u32> {}
+        data Boxed<T, const Policy: Tag<T>> [copy] { value: T; }
+        machine accept(item: Boxed<u32, First<u32>>) -> u32 { item.value }
+        machine entry() -> u32 {
+            let item: Boxed<u32, First<u32>> = Boxed::<u32, First<u32>> { value: 7u32 };
+            let copied: Boxed<u32, First<u32>> = item;
+            accept(copied)
+        }
+    "#;
+    let typed = crate::tests::boundary_calls::typed(base);
+    let form =
+        crate::lowering::elaborate_generic(&typed, crate::tests::boundary_calls::entry(&typed))
+            .expect("positive twin lowers");
+    let verdict = judge(Ok(form)).expect("positive twin judges");
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+
+    let mismatched_local = base.replace(
+        "let copied: Boxed<u32, First<u32>> = item;",
+        "let copied: Boxed<u32, Second> = item;",
+    );
+    let typed = crate::tests::boundary_calls::typed(&mismatched_local);
+    let refusal =
+        crate::lowering::elaborate_generic(&typed, crate::tests::boundary_calls::entry(&typed))
+            .expect_err("mismatched const conformance local must reject");
+    assert_eq!(
+        refusal.reason,
+        RefusalReason::Violation,
+        "must reject as a type mismatch rather than unsupported: {refusal:?}"
+    );
+    assert!(
+        refusal.detail.contains("Boxed<u32, Second>")
+            && refusal.detail.contains("Boxed<u32, First<u32>>")
+            && refusal
+                .detail
+                .contains("these types select different implementations"),
+        "{refusal:?}"
+    );
+
+    let mismatched_param = base.replace(
+        "machine accept(item: Boxed<u32, First<u32>>) -> u32 { item.value }",
+        "machine accept(item: Boxed<u32, Second>) -> u32 { item.value }",
+    );
+    let typed = crate::tests::boundary_calls::typed(&mismatched_param);
+    let refusal =
+        crate::lowering::elaborate_generic(&typed, crate::tests::boundary_calls::entry(&typed))
+            .expect_err("mismatched const conformance argument must reject");
+    assert_eq!(
+        refusal.reason,
+        RefusalReason::Violation,
+        "must reject as a type mismatch rather than unsupported: {refusal:?}"
+    );
+    assert!(
+        refusal.detail.contains("Boxed<u32, Second>")
+            && refusal.detail.contains("Boxed<u32, First<u32>>")
+            && refusal
+                .detail
+                .contains("these types select different implementations"),
+        "{refusal:?}"
+    );
+}

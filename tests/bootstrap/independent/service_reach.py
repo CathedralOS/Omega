@@ -15,7 +15,7 @@ from independent.byte_input_cases import byte_input_cases
 
 
 def cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
     app_import = b'use {dep}/read.omg;\n'
     core_import = b'use {omega}/language/core/process_authority.omg;\n'
@@ -32,6 +32,15 @@ def cases():
         unit, token = expected
         coordinate = units[unit][1] + rows[unit][1].rindex(token)
         return name, packet, b'\0' + struct.pack('<II', 1, coordinate)
+
+    # An imported parent denotes the exact declaration in the dependency.
+    parent_source = b'public boundary trait Device {}'
+    child_app = app_import + b'boundary trait LocalDevice: |read|::Device {}\n' + (
+        b'machine read()->u8 reaches |read|::Device {42}\n'
+        b'machine main()->u8 reaches LocalDevice {read()}')
+    yield trial('exported-boundary-parent', child_app, helper_source=parent_source)
+    yield trial('private-boundary-parent', app_import + b'boundary trait LocalDevice: |read|::Device {} machine main()->u8 {42}',
+                (0, b'|read|::Device'), helper_source=parent_source.replace(b'public ', b''))
 
     relay = b'machine relay()->u8 {|read|::read_value()}\n'
     main = b'machine main()->u8 reaches |process_authority|::StandardOutput + |process_authority|::StandardOutput {relay()}'
@@ -72,7 +81,7 @@ def cases():
 
 
 def terminal_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
     terminal = (core / 'process_exit.omg').read_bytes()
     bottom = (core / 'never.omg').read_bytes()
@@ -153,7 +162,7 @@ def terminal_cases():
 
 
 def provider_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
     service = (core / 'process_exit.omg').read_bytes()
     bottom = (core / 'never.omg').read_bytes()
@@ -225,7 +234,7 @@ def provider_cases():
 
 
 def byte_output_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = (ROOT / 'source/library/core/numeric_conversion.omg').read_bytes()
     signature = b'public machine narrow_i32_to_u8_wrapping('
     start = core.index(signature)
@@ -263,7 +272,7 @@ def byte_output_cases():
     yield trial('hex-carrier', b'machine main()->u8{0x2Au32}', (1, b'0x2A'))
 
 def build_scope_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     packages = [('application', 0), ('library', 0), ('toolchain', 1)]
     product = [(0, b'machine main()->u8{42}'), (1, b'public machine value()->u8{9}')]
     paths = ['main.omg', 'nested/value.omg']
@@ -311,7 +320,7 @@ def build_scope_cases():
 
 
 def rooted_application_cases():
-    encode = runpy.run_path(str(ROOT / 'source/application/construction/construct.py'))['encode']
+    encode = runpy.run_path(str(ROOT / 'tests/bootstrap/independent/construct.py'))['encode']
     core = ROOT / 'source/library/core'
     service = (core / 'process_exit.omg').read_bytes()
     wrapper = (ROOT / 'source/library/system/process_exit.omg').read_bytes()

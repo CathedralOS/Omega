@@ -58,10 +58,12 @@
 mod body_cpu;
 mod bridge_values;
 mod callable_entry;
+#[path = "fixed_activation/fixed_activation.rs"]
 mod fixed_activation;
 mod hosted_entry;
 mod hosted_program;
 mod imports;
+#[path = "installation_binding/installation_binding.rs"]
 mod installation_binding;
 mod native_entry_bridge;
 mod native_foreign_bridge;

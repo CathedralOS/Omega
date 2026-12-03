@@ -1,6 +1,7 @@
 //! Follow the machines, callbacks and provider boundaries reachable for a selected target entry.
 #![forbid(unsafe_code)]
 
+#[path = "assembly_returns/assembly_returns.rs"]
 mod assembly_returns;
 
 use native_execution_reach::{ExecutionReach, ReachedCallback};

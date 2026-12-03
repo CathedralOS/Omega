@@ -664,7 +664,7 @@ full size, both construction evaluators returned the same 40-byte
 `EEOUT` refusal as on a 52-byte input. This distinguishes a Delta input
 limit from an Epsilon header refusal. The actual product request returned exit 253 with empty output on both
 conformance targets. Its SHA-256 was `65852bc6f3bff86e6743fa264194a002f67c1b1a1f819ccb67daafb8e0daa2c6`.
-[Omega constructor](../../../source/application/construction/construct.py) ·
+[Construction input adapter](../../../tests/bootstrap/independent/construct.py) ·
 [Epsilon request format](../../../bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md)
 
 <details>

@@ -1,0 +1,121 @@
+// Tarjan's algorithm on the incoming invocation edges. Reversing all edges
+// preserves the strongly connected components. Ordinary and terminal entries
+// therefore share one graph, including edges between separately parsed files.
+data OmegaInvocationVertex {
+    discovery: i32;
+    low: i32;
+    component: i32;
+    has_total_member: i32;
+}
+
+data OmegaInvocationWalk {
+    state: i32;
+    next_edge: i32;
+}
+
+data OmegaInvocationCycles {
+    vertices: [OmegaInvocationVertex; 16384];
+    active: [i32; 16384];
+    walk: [OmegaInvocationWalk; 16384];
+    next_discovery: i32;
+    active_count: i32;
+}
+
+machine OmegaScalarCompiler::check_invocation_cycles(@mutable self) -> i32 {
+    self.cycles.next_discovery = 0;
+    self.cycles.active_count = 0;
+    transition true { true -> reset(0) }
+    machine reset(index: i32) {
+        transition index < self.program_state_count() { true -> clear(index) _ -> root(0) }
+    }
+    machine clear(index: i32) {
+        self.cycles.vertices[index].discovery = -1;
+        self.cycles.vertices[index].component = -1;
+        self.cycles.vertices[index].has_total_member = 0;
+        transition true { true -> reset(index + 1) }
+    }
+    machine root(index: i32) {
+        transition index < self.program_state_count() { true -> root_vertex(index) _ -> check(0) }
+    }
+    machine root_vertex(index: i32) {
+        transition self.cycles.vertices[index].discovery < 0 {
+            true -> enter(index, 0, index)
+            _ -> root(index + 1)
+        }
+    }
+    machine enter(origin: i32, depth: i32, state: i32) {
+        self.cycles.vertices[state].discovery = self.cycles.next_discovery;
+        self.cycles.vertices[state].low = self.cycles.next_discovery;
+        self.cycles.next_discovery = self.cycles.next_discovery + 1;
+        self.cycles.active[self.cycles.active_count] = state;
+        self.cycles.active_count = self.cycles.active_count + 1;
+        self.cycles.walk[depth].state = state;
+        self.cycles.walk[depth].next_edge = self.state_incoming[state];
+        transition true { true -> walk(origin, depth, state) }
+    }
+    machine walk(origin: i32, depth: i32, state: i32) {
+        let edge: i32 = self.cycles.walk[depth].next_edge;
+        transition edge >= 0 { true -> step(origin, depth, state, self.state_invocations[edge]) _ -> finish(origin, depth, state) }
+    }
+    machine step(origin: i32, depth: i32, state: i32, edge: OmegaStateInvocation) {
+        self.cycles.walk[depth].next_edge = edge.next;
+        transition self.cycles.vertices[edge.caller].discovery < 0 {
+            true -> enter(origin, depth + 1, edge.caller)
+            _ -> visited(origin, depth, state, self.cycles.vertices[edge.caller])
+        }
+    }
+    machine visited(origin: i32, depth: i32, state: i32, other: OmegaInvocationVertex) {
+        transition (other.component < 0) && (other.discovery < self.cycles.vertices[state].low) {
+            true -> lower(origin, depth, state, other.discovery)
+            _ -> walk(origin, depth, state)
+        }
+    }
+    machine lower(origin: i32, depth: i32, state: i32, value: i32) {
+        self.cycles.vertices[state].low = value;
+        transition true { true -> walk(origin, depth, state) }
+    }
+    machine finish(origin: i32, depth: i32, state: i32) {
+        transition self.cycles.vertices[state].low == self.cycles.vertices[state].discovery {
+            true -> pop(origin, depth, state)
+            _ -> resume(origin, depth, state)
+        }
+    }
+    machine pop(origin: i32, depth: i32, state: i32) {
+        self.cycles.active_count = self.cycles.active_count - 1;
+        transition true { true -> member(origin, depth, state, self.cycles.active[self.cycles.active_count]) }
+    }
+    machine member(origin: i32, depth: i32, state: i32, member_state: i32) {
+        self.cycles.vertices[member_state].component = state;
+        self.cycles.vertices[state].has_total_member = self.cycles.vertices[state].has_total_member |
+            (1 - self.state_may_diverge(member_state));
+        transition member_state == state { true -> resume(origin, depth, state) _ -> pop(origin, depth, state) }
+    }
+    machine resume(origin: i32, depth: i32, state: i32) {
+        transition depth == 0 { true -> root(origin + 1) _ -> parent(origin, depth - 1, state, self.cycles.walk[depth - 1].state) }
+    }
+    machine parent(origin: i32, depth: i32, child: i32, state: i32) {
+        transition self.cycles.vertices[child].low < self.cycles.vertices[state].low {
+            true -> lower(origin, depth, state, self.cycles.vertices[child].low)
+            _ -> walk(origin, depth, state)
+        }
+    }
+    machine check(index: i32) {
+        transition index < self.state_invocation_count {
+            true -> edge(index, self.state_invocations[index])
+            _ -> return 1
+        }
+    }
+    machine edge(index: i32, row: OmegaStateInvocation) {
+        transition (row.retains_caller == 1) || (row.ordinary_call == 1) || (self.state_owners[row.caller] != self.state_owners[row.target]) {
+            true -> component(index, row, self.cycles.vertices[row.caller].component)
+            _ -> check(index + 1)
+        }
+    }
+    machine component(index: i32, row: OmegaStateInvocation, owner: i32) {
+        transition (self.cycles.vertices[row.target].component == owner) && ((row.retains_caller == 1) || (self.cycles.vertices[owner].has_total_member == 1)) {
+            true -> unproved(row.coordinate)
+            _ -> check(index + 1)
+        }
+    }
+    machine unproved(at: i32) { self.record_incomplete(4, at); return 0; }
+}

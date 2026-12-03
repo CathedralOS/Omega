@@ -1,4 +1,4 @@
-use {omega}/language/core/matrix_layout.omg;
+use {matrix_layout}/main.omg as matrix_layout;
 use {omega}/language/core/process_exit.omg;
 // Expected exit: 41
 data Main { }
@@ -26,17 +26,17 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {
     let swapped: |matrix_layout|::Layout2 = |matrix_layout|::transpose(@layout);
     let huge: |matrix_layout|::Layout2 = |matrix_layout|::Layout2 { rows: 3, columns: 1, origin: 0, row_stride: 18446744073709551615, column_stride: 0 };
     let zero: [i32; 0] = [];
-    let checked_last: i32 = last_of_valid_layout(@backing, @layout);
+    let backing_view: @[i32] = @backing[..];
+    let checked_last: i32 = last_of_valid_layout(backing_view, @layout);
     let full_valid: bool = |matrix_layout|::valid_readonly(@layout, 6);
     let full_mutable: bool = |matrix_layout|::valid_mutable(@layout, 6);
     let empty_valid: bool = |matrix_layout|::valid_readonly(@empty, 0);
     let empty_mutable: bool = |matrix_layout|::valid_mutable(@empty, 0);
     let overflow_rejected: bool = !|matrix_layout|::valid_readonly(@huge, 6);
-    let invalid_layout_read: |matrix_layout|::ReadResult = |matrix_layout|::try_read(@backing, @huge, 0, 0);
+    let invalid_layout_read: |matrix_layout|::ReadResult = |matrix_layout|::try_read(backing_view, @huge, 0, 0);
     let invalid_layout_rejected: bool = is_invalid(invalid_layout_read);
-    let empty_read: |matrix_layout|::ReadResult = |matrix_layout|::try_read(@zero, @empty, 0, 0);
-    let outside: |matrix_layout|::ReadResult = |matrix_layout|::try_read(@backing, @layout, 2, 0);
-    let backing_view: @[i32] = @backing[..];
+    let empty_read: |matrix_layout|::ReadResult = |matrix_layout|::try_read(@zero[..], @empty, 0, 0);
+    let outside: |matrix_layout|::ReadResult = |matrix_layout|::try_read(backing_view, @layout, 2, 0);
     transition empty_read { |matrix_layout|::ReadResult::Invalid -> outside_check(context, backing_view, @layout, @swapped, outside, invalid_layout_rejected && checked_last == 6 && full_valid && full_mutable && empty_valid && empty_mutable && overflow_rejected), |matrix_layout|::ReadResult::Ok { value } -> bad(context) }
     machine outside_check(context: @mutable Main, backing: @[i32], layout: @|matrix_layout|::Layout2, swapped: @|matrix_layout|::Layout2, outside: |matrix_layout|::ReadResult, valid: bool) {
         transition outside { |matrix_layout|::ReadResult::Invalid -> entries(context, backing, layout, swapped, valid), |matrix_layout|::ReadResult::Ok { value } -> bad(context) }

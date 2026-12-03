@@ -146,13 +146,23 @@ impl PolicySource<'_> {
                 boundary,
             )
             .map_err(unavailable)?;
+            let private_owner = self
+                .typed()
+                .trait_machine_signature(declared_signature.symbol)
+                .and_then(|(owner, _)| {
+                    (!owner.is_public)
+                        .then(|| self.typed().symbols.symbol_package_identity(owner.symbol))
+                        .flatten()
+                });
             check_requirement_result_lifetimes(
-                module,
+                declarations.accepted,
+                signature,
                 boundary,
                 groups,
                 count,
                 &types,
                 signature.return_type.is_valid().then_some(result.as_str()),
+                private_owner,
             )?;
             let parameters = self.scoped_requirement_parameters(
                 signature, &types,
@@ -467,12 +477,14 @@ impl PolicySource<'_> {
         let (parameters, return_type, lifetime_parameter_count) = if scoped {
             let metadata = metadata.map_err(unavailable)?;
             check_requirement_result_lifetimes(
-                declarations.accepted.module(),
+                declarations.accepted,
+                review_signature,
                 boundary,
                 groups,
                 metadata.lifetime_parameter_count,
                 &metadata.parameter_types,
                 metadata.result_type.as_deref(),
+                private_owner,
             )?;
             let parameters = self.scoped_requirement_parameters(
                     signature, &metadata.parameter_types,

@@ -45,7 +45,9 @@ mod published_entry_bytes;
 pub use companion_images::NativeCompanionImage;
 pub use published_entry_bytes::verify_entry_bridge_bytes;
 
+#[path = "function_fragments/function_fragments.rs"]
 pub(crate) mod function_fragments;
+#[path = "image/image.rs"]
 mod image;
 mod object;
 pub(crate) mod object_artifact;

@@ -11,8 +11,8 @@ use std::fs;
 const SELECTIONS: &[&[&str]] = &[
     &[],
     &[
-        "SelectedAcyclicCallInliningV1",
-        "SelectedPackedVectorPromotionV1",
+        "SelectedAcyclicCallInlining",
+        "SelectedPackedVectorPromotion",
     ],
 ];
 

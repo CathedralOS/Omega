@@ -31,7 +31,7 @@ their declared ABI.
 
 ## Ordinary selected control flow
 
-The prepared plan and [selection](selection.rs) keep
+The prepared plan and [selection](selection/selection.rs) keep
 ordered instructions, block parameters, explicit jumps, branches and returns,
 virtual registers, fixed ABI constraints and machine effects. List order is
 not control-flow order. Arithmetic and calls use the same graph; physical
@@ -46,7 +46,7 @@ selection's function entry captures the incoming ABI, and call and storage
 instructions use the addresses, homes and placements the target stage kept.
 Instruction building does not rebuild reference custody. The independent
 source/target audit belongs to stage 04, which produced the plan:
-[`verify_execution_plan`](../../../04_abstract-operations-to-target-operations/src/preparation/legalization.rs) derives the plan a second
+[`verify_execution_plan`](../../../04_abstract-operations-to-target-operations/src/preparation/legalization/legalization.rs) derives the plan a second
 way and compares it with the one published. Focused native tests and
 `omega --validator TargetOperationCorrespondence` (or `--every-validator`) run
 it; the default compile path does not, and `check-boundary` rejects a call to
@@ -476,7 +476,7 @@ stack-slot spacing and alignment. Signed narrow stack loads are sign-extended
 after the raw load; unsigned and Boolean loads already zero-extend. Register
 parameters and ordinary scalar call results likewise normalize the whole GPR
 from their fixed-width type before comparisons or forwarding.
-[`selection/call_abi/mod.rs`](selection/call_abi/mod.rs) picks the width and
+[`selection/call_abi/call_abi.rs`](selection/call_abi/call_abi.rs) picks the width and
 signedness, and entry and call replay require that exact operation. This
 cleans up bits the ABI leaves unspecified; it changes neither the source type
 nor the value and charges no extra Psi work. Already-admitted exact casts normalize their destination carrier without changing proof or
@@ -567,7 +567,7 @@ rules means checking the whole producer-to-consumer path; adding ABI
 normalization alone admits no new conversion. Sign-changing casts keep the
 proof that their value is nonnegative.
 
-[Construction](selection.rs) and independent validation compute separate
+[Construction](selection/selection.rs) and independent validation compute separate
 projections. Replay checks the whole selected program against the
 semantic/optimized input, target plan and register catalog, including exact
 instruction order, ABI copies, call slots, memory accesses and settlements

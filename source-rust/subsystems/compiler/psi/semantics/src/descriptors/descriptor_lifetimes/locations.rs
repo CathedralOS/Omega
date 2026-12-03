@@ -263,12 +263,20 @@ impl<'a> StructuralTypeIndex<'a> {
         descriptor_location_with(&self, root, root_type, path, final_field)
     }
 
-    pub(crate) fn descriptor_location_type(
+    pub fn descriptor_location_type(
         &self,
         root_type: StructuralTypeId,
         path: &[DescriptorPathSegment],
     ) -> Option<StructuralTypeId> {
         resolved_tip_with(&self, root_type, path, |_, _, _| None)?
+    }
+
+    pub fn descriptor_path(
+        &self,
+        root_type: StructuralTypeId,
+        path: &[DescriptorPathSegment],
+    ) -> Option<Vec<StructuralPathSegment>> {
+        Some(resolved_path_with(&self, root_type, path, |_, _, _| None)?.0)
     }
 
     pub(crate) fn resolved_path(

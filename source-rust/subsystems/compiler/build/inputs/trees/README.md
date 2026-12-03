@@ -1,6 +1,6 @@
 # Captured build sources and outputs
 
-Start at [staged_output_tree.rs](staged_output_tree.rs) for the kept output
+Start at [staged_output_tree/staged_output_tree.rs](staged_output_tree/staged_output_tree.rs) for the kept output
 tree, its sealed entries and its canonical commitment.
 [capture](capture.rs) builds the tree from authorized filesystem access;
 [materialization](materialization.rs) writes and verifies it.

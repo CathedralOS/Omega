@@ -359,8 +359,9 @@ with `< /dev/null` on non-interactive `omega` invocations so
 background processes never hang on open stdin:
 
 ```bash
+# Default to release when building `omega` to compile or run Omega programs.
 # Let mbx place the worktree target so it can rebuild it after collection.
-CARGO_PROFILE_DEV_OPT_LEVEL=1 mbx build -p omega < /dev/null
+mbx build --release -p omega < /dev/null
 
 # Run the tests on the code you changed, then the small area around it:
 mbx test -p <crate> --test <test> < /dev/null
@@ -424,7 +425,7 @@ refuses a second build or test run while one is active.
 
 In each Rust compiler half, `pipeline/` contains the numbered transformations
 and `representations/` contains the forms they exchange. Follow source and
-native stage ordering from the source [driver](source-rust/subsystems/compiler/source-to-psi/driver.rs) and native [driver](source-rust/subsystems/compiler/psi-to-native/driver/mod.rs). Compile-time
+native stage ordering from the source [driver](source-rust/subsystems/compiler/source-to-psi/driver/driver.rs) and native [driver](source-rust/subsystems/compiler/psi-to-native/driver/driver.rs). Compile-time
 constant and call evaluation belongs to the source compiler. The native root
 entry and private callables use the shared body driver. The former component
 export scheduler is in the root archive. Restored exports also use the shared
@@ -433,6 +434,7 @@ body driver. Requested object verification consumes evidence from that emission.
 
 ## Conventions and workflow
 
+- **Subsystem entry files:** When a directory owns an operation, put the code that drives it in a file named for that directory, such as `driver/driver.rs` or `driver/driver.omg`. Collections of handlers, tests, or data can keep descriptive member names.
 - **Product and subsystem ownership:** Ship one `omega` binary with
   `omega <subsystem> <action>` routing. Folders and entry points expose those
   subsystem responsibilities; do not grow separate tools or hidden command

@@ -9,6 +9,7 @@
   and primitive/field stores.
 */
 pub(crate) mod argument_roots;
+#[path = "unit/boundary_call/boundary_call.rs"]
 pub(crate) mod boundary_call;
 pub(crate) mod known_integers;
 mod owned_store_home;

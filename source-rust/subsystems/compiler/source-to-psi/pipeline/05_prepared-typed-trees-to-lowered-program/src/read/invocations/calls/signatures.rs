@@ -299,33 +299,61 @@ impl<'t> Program<'t> {
         crate::read::regions::Substitution,
     )> {
         use crate::source_state::{SourceNode, statement::StatementNode};
-        let application = match source.node().map(|(_, node)| node) {
+        let (application, from_callback_parameter) = match source.node().map(|(_, node)| node) {
             Some(SourceNode::Expression(expression))
                 if self.typed.expression_table.expression_is_valid(expression) =>
             {
                 match self.typed.expression_table.expression(expression) {
-                    ExpressionNode::Call(call) => call.authored_machine_application,
-                    _ => StaticMachineApplicationHandle::invalid(),
+                    ExpressionNode::Call(call) => (
+                        call.authored_machine_application,
+                        call.static_machine_parameter.is_valid(),
+                    ),
+                    _ => (StaticMachineApplicationHandle::invalid(), false),
                 }
             }
             Some(SourceNode::Statement(statement))
                 if self.typed.statement_table.statement_is_valid(statement) =>
             {
                 match self.typed.statement_table.statement(statement) {
-                    StatementNode::Call(call) => call.authored_machine_application,
-                    _ => StaticMachineApplicationHandle::invalid(),
+                    StatementNode::Call(call) => (
+                        call.authored_machine_application,
+                        call.static_machine_parameter.is_valid(),
+                    ),
+                    StatementNode::Transition(transition) => (
+                        StaticMachineApplicationHandle::invalid(),
+                        transition.targets().into_iter().any(|target_handle| {
+                            matches!(
+                                self.typed.statement_table.transition_target(target_handle),
+                                crate::source_state::statement::TransitionTargetNode::Named {
+                                    static_machine_parameter,
+                                    ..
+                                } if static_machine_parameter.is_valid()
+                            )
+                        }),
+                    ),
+                    _ => (StaticMachineApplicationHandle::invalid(), false),
                 }
             }
-            _ => StaticMachineApplicationHandle::invalid(),
+            _ => (StaticMachineApplicationHandle::invalid(), false),
         };
         let mut free = self.machine_lifetimes(target);
-        let bound: crate::read::regions::Substitution = self
-            .typed
-            .specialization_type_argument_regions(target, application)
-            .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?
-            .into_iter()
-            .map(|(formal, actual)| (formal, crate::read::regions::Region::Parameter(actual)))
-            .collect();
+        // When a specialized callback was passed through a static callback
+        // parameter (e.g. `Selected(context, item)` rewritten to
+        // `pick$specialized(context, item)`), the call site carries no
+        // application of its own; leave the callback's type-argument regions
+        // free so they unify against the runtime arguments supplied at the call.
+        let bound: crate::read::regions::Substitution = if from_callback_parameter
+            && !application.is_valid()
+        {
+            Vec::new()
+        } else {
+            self.typed
+                .specialization_type_argument_regions(target, application)
+                .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?
+                .into_iter()
+                .map(|(formal, actual)| (formal, crate::read::regions::Region::Parameter(actual)))
+                .collect()
+        };
         // A static type argument has already fixed these formals. Runtime
         // operands must have that region, just as for a named parameter.
         free.retain(|parameter| !bound.iter().any(|(fixed, _)| fixed == parameter));
