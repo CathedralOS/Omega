@@ -255,6 +255,29 @@ def quoted_byte_cases(packet):
         source = b"machine main()->u8{first(" + literal + b")}" + first
         yield "quoted-image-" + name, packet([source], ["main.omg"])[0], expected
 
+    # The descriptor and bytes of a literal can outlive its producer. Select a
+    # different literal in each activation and consume both returned views.
+    pair = (b'machine choose(left:@[u8],right:@[u8])->u8{'
+            b'match first(left)==42 && first(right)==65 {true->42,_->7}}')
+    main = b'use api.omg;machine main()->u8{choose(|api|::label(0),|api|::label(1))}' + pair + first
+    label = b'public machine label(n:u8)->@[u8]{transition n {0->"*",_->"A"}}'
+    yield "returned-image-distinct", packet([main, label], ["main.omg", "api.omg"])[0], 42
+    nested = (b'machine main()->u8{first(label())}machine label()->@[u8]{transition true{'
+              b'true->choose(0),_->""} machine choose(n:u8)->@[u8]{match n==0 {true->"*",_->"A"}}}')
+    yield "returned-image-transfer", packet([nested + first], ["main.omg"])[0], 42
+
+    messages = (ROOT / "source/application/diagnostics.omg").read_bytes()
+    table = declaration(messages, b"public machine chk_message(")
+    diagnostic = b'use api.omg;machine main()->u8{first(|api|::chk_message(1))}' + first
+    yield "returned-image-diagnostic-table", packet([diagnostic, table], ["main.omg", "api.omg"])[0], ord("r")
+
+    for name, result in [("tail", b"@bytes[..]"), ("match", b'match true{true->"*",_->@bytes[..]}'),
+                         ("transition", b'transition true{true->"*",_->@bytes[..]}')]:
+        leaking = b'machine main()->u8{first(label())}' + first + b'machine label()->@[u8]{let bytes:[u8;1]=[42];' + result + b'}'
+        wire, rows = packet([leaking], ["main.omg"])
+        yield "returned-image-local-" + name, wire, struct.pack(
+            "<BII", 0, 1, rows[0][1] + leaking.index(b"machine label"))
+
     caller = b'use later.omg;machine main()->u8{|later|::read("A")}'
     later = first + b'machine read(s:@[u8])->u8{first("B")}'
     yield "quoted-image-cross-unit", packet([caller, later], ["main.omg", "later.omg"])[0], 66
