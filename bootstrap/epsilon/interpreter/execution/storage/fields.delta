@@ -37,14 +37,14 @@
           (epsilon_runtime_find_field_child projection (if (lt order 0) left right)))))))
 
 (def epsilon_runtime_read_field_child ((projection EpsilonRuntimeProjection)
-  (children EpsilonRuntimeChildren) (defaultValue EpsilonRuntimeValue))
+  (children EpsilonRuntimeChildren) (fieldType EpsilonType))
   EpsilonRuntimeValueLookup
   (match children
-    (NoEpsilonRuntimeChildren (SomeEpsilonRuntimeValue defaultValue))
+    (NoEpsilonRuntimeChildren (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value fieldType)))
     ((EpsilonRuntimeIndexedChildren extent tree) NoEpsilonRuntimeValue)
     ((EpsilonRuntimeRecordChildren fields)
       (match (epsilon_runtime_find_field_child projection fields)
-        (NoEpsilonRuntimeValue (SomeEpsilonRuntimeValue defaultValue))
+        (NoEpsilonRuntimeValue (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value fieldType)))
         ((SomeEpsilonRuntimeValue storedValue)
           (SomeEpsilonRuntimeValue storedValue))))))
 

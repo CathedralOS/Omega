@@ -15,19 +15,19 @@
 ; A compressed leaf can represent one live element in a wider sparse interval.
 ; A different in-range index is absent; an out-of-range retained leaf is corrupt.
 (def epsilon_runtime_array_lookup ((index Int) (lower Int) (upper Int)
-  (tree EpsilonRuntimeArrayTree) (defaultValue EpsilonRuntimeValue))
+  (tree EpsilonRuntimeArrayTree) (element EpsilonType))
   EpsilonRuntimeValueLookup
   (match tree
-    (EmptyEpsilonRuntimeArrayTree (SomeEpsilonRuntimeValue defaultValue))
+    (EmptyEpsilonRuntimeArrayTree (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value element)))
     ((LeafEpsilonRuntimeArrayTree storedIndex value)
       (if (epsilon_runtime_array_leaf_valid lower upper storedIndex)
         (if (eq index storedIndex)
           (SomeEpsilonRuntimeValue value)
-          (SomeEpsilonRuntimeValue defaultValue))
+          (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value element)))
         NoEpsilonRuntimeValue))
     ((BranchEpsilonRuntimeArrayTree split left right)
       (if (epsilon_runtime_array_split_valid lower upper split)
         (if (lt index split)
-          (epsilon_runtime_array_lookup index lower split left defaultValue)
-          (epsilon_runtime_array_lookup index split upper right defaultValue))
+          (epsilon_runtime_array_lookup index lower split left element)
+          (epsilon_runtime_array_lookup index split upper right element))
         NoEpsilonRuntimeValue))))
