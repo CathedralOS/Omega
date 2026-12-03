@@ -693,8 +693,7 @@ fn a_local_build_selection_owns_every_exact_boundary_operator_coordinate() {
         Build::select_provider::<|app|::Indexing::index, |app|::First>(builder, linux_x86_64);
     }";
     let first = "public boundary machine [] Indexing::index(items: @Buffer, index: u32) -> u8;";
-    let second =
-        "public boundary machine [] Indexing::index<'view>(items: @'view Buffer, index: u64) -> u8;";
+    let second = "public boundary machine [] Indexing::index<'view>(items: @'view Buffer, index: u64) -> u8;";
     let dependency = "public data Buffer {}
         public boundary machine [] Indexing::index(items: @Buffer, index: u16) -> u8;";
     let mut orders = Vec::new();
