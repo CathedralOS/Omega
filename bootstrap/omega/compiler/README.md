@@ -31,6 +31,9 @@ compiles the full product term and universe-level modules. Its [Omega
 driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/complete/main.omg) exercises sparse
 reset, hash collisions, constant storage exhaustion, structural equality on
 separately allocated trees, free-variable lookup and recursor arity.
+The [substitution regression](../../../tests/bootstrap/independent/kernel_substitution.py)
+adds the complete substitution module and executes capture-avoiding substitution
+under a lambda, including a free variable that must shift across the binder.
 
 ## Compiler stages
 
