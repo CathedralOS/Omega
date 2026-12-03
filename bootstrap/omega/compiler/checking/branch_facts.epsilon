@@ -53,3 +53,31 @@ machine OmegaScalarCompiler::check_guarded_transition(
         return self.check_transition_target(source, owner, state_index, before, index);
     }
 }
+
+// Only the selected RHS can observe the left operand's outcome. Keep an
+// enclosing arm's fact available for checks that refer to it by identity.
+machine OmegaScalarCompiler::check_short_circuit_operand(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, row: OmegaBinaryExpressionSyntax, truth: i32) -> i32 {
+    transition (self.pure_value(row.left) == 1) && (self.pure_value(row.right) == 1) {
+        true -> outer(self.value_guard)
+        _ -> ordinary()
+    }
+    machine outer(previous: OmegaBranchFact) {
+        transition previous.condition < 0 {
+            true -> return self.check_match_value(source, owner, state, before, row.right, 1, row.left, truth)
+            _ -> nested(self.operand_fact_count)
+        }
+    }
+    machine nested(depth: i32) {
+        transition depth < 128 { true -> push(depth) _ -> ordinary() }
+    }
+    machine push(depth: i32) {
+        self.operand_facts[depth].condition = row.left;
+        self.operand_facts[depth].truth = truth;
+        self.operand_fact_count = depth + 1;
+        let checked: i32 = self.check_value(source, owner, state, before, row.right, 1);
+        self.operand_fact_count = depth;
+        return checked;
+    }
+    machine ordinary() { return self.check_value(source, owner, state, before, row.right, 1); }
+}

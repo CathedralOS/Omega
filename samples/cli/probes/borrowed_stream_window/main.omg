@@ -8,7 +8,7 @@ data StreamView<'owner> { identity: @'owner u64; }
 domain StreamView::Borrowed access |layout|::IssuedBy<|reflect|::callable(borrow_stream)>;
 
 machine borrow_stream<'owner>(stream: @'owner Stream) -> StreamView<'owner> in Borrowed {
-    StreamView { identity: @stream.identity }
+    StreamView { identity: @stream.identity } as +StreamView::Borrowed
 }
 
 machine receive<'owner>(stream: StreamView<'owner> in Borrowed, buffer: @mutable [u8], count: u64) -> u64 {
@@ -34,12 +34,12 @@ machine receive<'owner>(stream: StreamView<'owner> in Borrowed, buffer: @mutable
 machine main() crashes? Trap {
     let stream: Stream = Stream { identity: 41 };
     let mutable bytes: [u8; 8];
-    let short_count: u64 = receive(borrow_stream(@stream), @mutable bytes, 3);
-    let clamped_count: u64 = receive(borrow_stream(@stream), @mutable bytes, 9);
+    let short_count: u64 = receive(borrow_stream(@stream), @mutable bytes[..], 3);
+    let clamped_count: u64 = receive(borrow_stream(@stream), @mutable bytes[..], 9);
     transition short_count == 3 && clamped_count == 4 && stream.identity == 41 {
         true -> done(),
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

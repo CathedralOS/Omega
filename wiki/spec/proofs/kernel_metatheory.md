@@ -541,7 +541,7 @@ change that needed them, not one per pull request as the admission rule
 asks.
 
 Every law in this table is tested against computed arithmetic by
-`bounded_denotation/law_arithmetic.rs`. The test declares each law through
+`bounded_denotation/tests/law_arithmetic.rs`. The test declares each law through
 the same builder the proofs use and evaluates the declared kernel statement,
 not the formula text, in a model that gives every integer declaration its
 computed meaning: the integers with their own order, `+`, `−` and `·`,

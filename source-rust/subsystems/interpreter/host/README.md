@@ -32,7 +32,7 @@ locator, application commitment and image digest before passing the product's
 export and bytes to the worker. The worker checks the digest again before
 loading it. This publication witness is the sponsor’s production dependency on
 image emission. The worker’s emitter dependency builds fixtures for its tests.
-[Publisher](../../compiler/psi-to-native/pipeline/15_objects-to-image/image-emission/src/entries.rs)
+[Publisher](../../compiler/psi-to-native/pipeline/15_objects-to-image/image-emission/src/entries/mod.rs)
 and [sponsor](native-sponsor/native_sponsor.rs).
 
 The language engine lives in `psi/interpreter`. Its low-level embedding API

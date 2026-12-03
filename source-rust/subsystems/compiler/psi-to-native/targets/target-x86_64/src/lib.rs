@@ -1,8 +1,11 @@
 //! Register identities, ABI constraints and physical frame plans for x86_64.
 
 mod constraint_keys;
+#[path = "abi/frame_protocol.rs"]
 pub mod frame_protocol;
+#[path = "abi/import_thunk.rs"]
 pub mod import_thunk;
+#[path = "abi/preservation_storage.rs"]
 mod preservation_storage;
 #[path = "register_model/register_model.rs"]
 pub mod register_model;
@@ -15,6 +18,7 @@ pub use preservation_storage::*;
 pub use register_model::*;
 pub mod hosted_kernel;
 pub use hosted_kernel::hosted_syscall_target;
+#[path = "abi/callback_geometry.rs"]
 pub mod callback_geometry;
 pub mod inspection;
 pub mod instruction_bytes;

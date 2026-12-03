@@ -16,7 +16,7 @@ machine original<'storage>(incoming: @'storage mutable [u64; 2]) -> @'storage mu
 
 machine original_child<'storage>(first: @'storage mutable [u64; 2], second: @'storage mutable [u64; 2]) -> @'storage mutable [u64; 2] {
     let mutable buffer: Buffer = Buffer { values: first };
-    let child: @mutable [u64; 2] = @mutable buffer.values;
+    let child: @mutable [u64; 2] = buffer.values;
     buffer.values = second;
     child
 }
@@ -40,7 +40,7 @@ machine retained_child() crashes? Trap {
     let mutable first: [u64; 2] = [11, 12];
     let mutable second: [u64; 2] = [21, 22];
     let mutable buffer: Buffer = Buffer { values: @mutable first };
-    let child: @mutable [u64; 2] = @mutable buffer.values;
+    let child: @mutable [u64; 2] = buffer.values;
     buffer.values = @mutable second;
     child[0] = 65;
     transition first[0] == 65 && second[0] == 21 {
@@ -48,7 +48,7 @@ machine retained_child() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {
@@ -76,5 +76,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -27,8 +27,9 @@ public boundary trait Scheduler {
     machine park() reaches none suspends?;
 }
 
-data InlineScheduler {}
-machine inline_scheduler_park() satisfies Scheduler::park { }
+InlineScheduler satisfies Scheduler {
+    machine park() reaches none { }
+}
 
 data Main {
     cell: Cell;
@@ -45,10 +46,10 @@ machine main(main: @mutable Main) suspends? reaches Scheduler {
     let message: Message = Message { body: @main.cell };
     let value: i32 = read(message.body);
     transition value == 5 {
-        true -> park_last(main),
+        true -> suspends? park_last(main),
         _ -> fail(main)
     }
-    machine park_last(main: @mutable Main) suspends? {
+    machine park_last(main: @mutable Main) suspends? reaches Scheduler {
         suspends? Scheduler::park();
     }
     machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }

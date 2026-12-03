@@ -1,3 +1,4 @@
+#[path = "batch/batch.rs"]
 mod batch;
 pub use batch::{MathematicalCertificateBatchError, verify_mathematical_certificates};
 

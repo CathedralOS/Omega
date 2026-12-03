@@ -12,13 +12,13 @@ machine scale(amount: i32) -> i32 requires 0 <= amount && amount <= 10 {
 }
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
-    let cmd: Command = Command::Lit { amount: 7 };
+    let cmd: Command = Command::Lit { amount: 7i32 as +Ten };
     transition cmd {
         Command::Lit { amount } -> apply(main, amount),
         Command::Off -> bad(main)
     }
     machine apply(main: @mutable Main, amount: i32 in Ten) {
-        main.hits = main.hits + (scale(amount) as i32 + |numeric_policy|::Wrapping);
+        main.hits = main.hits + (scale(amount as -Ten) as + |numeric_policy|::Wrapping);
     }
     machine bad(main: @mutable Main) { }
 }

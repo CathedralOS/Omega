@@ -518,9 +518,7 @@ impl Program<'_> {
             let mut values = Vec::new();
             let mut arg_indices = Vec::with_capacity(actuals.len());
             for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
-                let operand = if req_sig.borrowed(position).is_some()
-                    && matches!(ty, ValueType::Scalar(..))
-                {
+                let operand = if req_sig.borrowed(position).is_some() {
                     let (_, (root, path)) =
                         self.bind_shared_borrowed_clause_argument(id, scope, target, ty, actual)?;
                     let ValueType::Record(record, ..) =
@@ -600,7 +598,7 @@ impl Program<'_> {
         let mut scalar_values = Vec::new();
         let mut structural_values = Vec::new();
         for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
-            if selected_sig.borrowed(position).is_some() && matches!(ty, ValueType::Scalar(..)) {
+            if selected_sig.borrowed(position).is_some() {
                 let (_, (root, path)) =
                     self.bind_shared_borrowed_clause_argument(id, scope, target, ty, actual)?;
                 structural_values.push(semantic_vocabulary::StructuralCaseSubject::new(root, path));

@@ -8,13 +8,32 @@ data OmegaGuardGoal {
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
+    transition self.predicate_implies(goal, expression, truth) {
+        1 -> return 1
+        _ -> active()
+    }
+    machine active() {
+        transition (expression >= 0) && (expression == self.value_guard.condition) && (truth == self.value_guard.truth) {
+            true -> next(self.operand_fact_count)
+            _ -> return 0
+        }
+    }
+    machine next(count: i32) {
+        transition count > 0 { true -> fact(count - 1, self.operand_facts[count - 1]) _ -> return 0 }
+    }
+    machine fact(index: i32, row: OmegaBranchFact) {
+        transition self.predicate_implies(goal, row.condition, row.truth) { 1 -> return 1 _ -> next(index) }
+    }
+}
+
+machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
     transition expression >= 0 {
         true -> value()
         _ -> return 0
     }
     machine value() {
         transition self.value_kinds[expression] {
-            OmegaCheckedValueKind::LogicalNot -> return self.guard_implies(goal, self.value_payloads[expression], 1 - truth)
+            OmegaCheckedValueKind::LogicalNot -> return self.predicate_implies(goal, self.value_payloads[expression], 1 - truth)
             OmegaCheckedValueKind::SignedComparison -> signed()
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             _ -> return 0
@@ -46,14 +65,14 @@ machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, 
         transition truth { 1 -> both(row, 1) _ -> either(row, 0) }
     }
     machine either(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (self.guard_implies(goal, row.left, value) == 1) ||
-            (self.guard_implies(goal, row.right, value) == 1) {
+        transition (self.predicate_implies(goal, row.left, value) == 1) ||
+            (self.predicate_implies(goal, row.right, value) == 1) {
             true -> return 1 _ -> return 0
         }
     }
     machine both(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (self.guard_implies(goal, row.left, value) == 1) &&
-            (self.guard_implies(goal, row.right, value) == 1) {
+        transition (self.predicate_implies(goal, row.left, value) == 1) &&
+            (self.predicate_implies(goal, row.right, value) == 1) {
             true -> return 1 _ -> return 0
         }
     }
@@ -107,14 +126,15 @@ machine OmegaScalarCompiler::prove_sum_from_difference(
     machine difference(row: OmegaBinaryExpressionSyntax) {
         let bits: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
         transition (bits > 0) && (bits <= width) {
-            true -> operands(row.right)
+            true -> return self.same_sum_places(left, right, subject, row.right)
             _ -> return 0
         }
     }
-    machine operands(subtrahend: i32) {
-        return ((self.same_scalar_place(subject, left) == 1) && (self.same_scalar_place(subtrahend, right) == 1)) ||
-            ((self.same_scalar_place(subject, right) == 1) && (self.same_scalar_place(subtrahend, left) == 1));
-    }
+}
+
+machine OmegaScalarCompiler::same_sum_places(@mutable self, left: i32, right: i32, first: i32, second: i32) -> i32 {
+    return ((self.same_scalar_place(first, left) == 1) && (self.same_scalar_place(second, right) == 1)) ||
+        ((self.same_scalar_place(first, right) == 1) && (self.same_scalar_place(second, left) == 1));
 }
 
 machine OmegaScalarCompiler::same_scalar_place(@mutable self, left: i32, right: i32) -> i32 {

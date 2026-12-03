@@ -297,11 +297,14 @@ fn re_decide_in_mathematical_core(
     .map_err(|error| ProofError::MathematicalCore(Box::new(error)))
 }
 
+#[path = "integer_order/add.rs"]
 pub(crate) mod add_order;
 pub(crate) mod equality_rules;
 pub(crate) mod integer_bound_rules;
 pub(crate) mod integer_math_normalization;
+#[path = "integer_order/integer_order.rs"]
 pub(crate) mod integer_order_rules;
+#[path = "integer_order/discreteness.rs"]
 pub(crate) mod order_discreteness;
 mod propositional_rules;
 /*
@@ -317,9 +320,13 @@ mathematical reading.
 The mathematical core does not derive this row; it is admitted provisionally
 (`AcceptedProofRule::is_provisional`), tested against computed powers.
 */
+#[path = "integer_order/power_of_two.rs"]
 pub(crate) mod power_of_two_order;
+#[path = "integer_order/strict_transitivity.rs"]
 pub(crate) mod strict_order_transitivity;
+#[path = "integer_order/subtract_antitone.rs"]
 pub(crate) mod subtract_antitone;
+#[path = "integer_order/subtract.rs"]
 pub(crate) mod subtract_order;
 /// The caller validates every premise before adding it to these rosters.
 /// Reusing that formation check does not establish the premise: the citation
@@ -655,6 +662,7 @@ pub(crate) fn mathematical_order(
 mod disjunction_elimination;
 
 #[cfg(test)]
+#[path = "integer_order/substitution_tests.rs"]
 mod order_substitution_tests;
 
 #[cfg(test)]

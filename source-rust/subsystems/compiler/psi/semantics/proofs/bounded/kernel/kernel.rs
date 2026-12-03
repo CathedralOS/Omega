@@ -15,9 +15,11 @@ use semantic_vocabulary::{IntegerMathTerm, Proposition, PropositionContext, Scal
 use std::cmp::Ordering;
 pub use terminal_psi::PrimitiveJudgment;
 
+#[path = "additive_comparison/additive_comparison.rs"]
 mod additive_comparison;
 mod quotient_remainder;
 pub use additive_comparison::{MAX_GUARDED_WORD_GUARDS, MAX_GUARDED_WORD_INPUTS};
+#[path = "bitwise_relation/bitwise_relation.rs"]
 mod bitwise_relation;
 
 pub fn decide_primitive(

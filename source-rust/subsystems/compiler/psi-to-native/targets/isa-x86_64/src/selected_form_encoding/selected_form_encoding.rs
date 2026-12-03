@@ -1,3 +1,4 @@
+#[path = "byte_loops/byte_loops.rs"]
 mod byte_loops;
 mod calls;
 mod control;
@@ -147,6 +148,7 @@ pub(crate) mod request_validation;
 
 mod scalar_forms;
 
+#[path = "materialization/materialization.rs"]
 pub(crate) mod materialization;
 
 const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
@@ -203,6 +205,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedBitAndU8x16
             | SelectedInstructionKind::PackedMovemaskU8x16
             | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
+            | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
             | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
             | SelectedInstructionKind::PackedBitAndU32x4
             | SelectedInstructionKind::PackedBitAndNotU32x4
@@ -236,6 +239,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedCmpGtI8x16Reg
             | SelectedInstructionKind::PackedBitAndU8x16Reg
             | SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. }
+            | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
             | SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. }
             | SelectedInstructionKind::PackedBitAndU32x4Reg
             | SelectedInstructionKind::PackedBitAndNotU32x4Reg

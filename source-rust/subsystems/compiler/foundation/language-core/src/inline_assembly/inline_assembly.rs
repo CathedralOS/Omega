@@ -14,6 +14,7 @@ pub use scratch_registers::{
     is_unmodeled_aarch64_scratch_view, is_unmodeled_x86_scratch_view, scratch_register,
 };
 
+#[path = "register_operations/register_operations.rs"]
 mod register_operations;
 
 /// A complete general-purpose register view the source instruction catalog models.

@@ -98,6 +98,7 @@ machine OmegaScalarCompiler::wide_bits(@mutable self, expression: i32) -> i32 {
         transition row.operator {
             OmegaBinaryOperatorKind::BitwiseAnd -> both(self.wide_bits(row.left), self.wide_bits(row.right))
             OmegaBinaryOperatorKind::BitwiseOr -> either(self.wide_bits(row.left), self.wide_bits(row.right))
+            OmegaBinaryOperatorKind::BitwiseXor -> either(self.wide_bits(row.left), self.wide_bits(row.right))
             OmegaBinaryOperatorKind::ShiftRight -> return self.wide_bits(row.left)
             _ -> return 64
         }
