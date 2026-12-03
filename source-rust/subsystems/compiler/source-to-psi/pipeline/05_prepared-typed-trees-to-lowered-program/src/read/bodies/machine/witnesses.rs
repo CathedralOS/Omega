@@ -374,6 +374,20 @@ impl<'t> Program<'t> {
         target: SymbolHandle,
         scope: &crate::source_state::trait_definition::AppliedTraitScope<'t>,
     ) -> Checked<MachineId> {
+        self.applied_service_requirement_at(caller, target, scope, Vec::new(), Vec::new())
+    }
+
+    /// The applied public contract of a requirement with its own type
+    /// binders: the call's method arguments bind them (`types`, in declared
+    /// order) while the owner's application selects the receiving header.
+    pub(in crate::read) fn applied_service_requirement_at(
+        &mut self,
+        caller: MachineId,
+        target: SymbolHandle,
+        scope: &crate::source_state::trait_definition::AppliedTraitScope<'t>,
+        types: Vec<ValueType>,
+        type_sources: Vec<(SymbolHandle, TypeReferenceHandle)>,
+    ) -> Checked<MachineId> {
         let refused = |what| refuse_at(caller, Unserved::Call(what));
         let (owner, declared) = self
             .typed
@@ -381,7 +395,14 @@ impl<'t> Program<'t> {
             .filter(|(owner, signature)| {
                 owner.is_boundary
                     && signature.symbol == target
-                    && signature.type_parameters.is_empty()
+                    && self
+                        .typed
+                        .state_signature_type_parameters(signature)
+                        .iter()
+                        .all(|parameter| {
+                            parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                        })
+                    && self.typed.state_signature_type_parameters(signature).len() == types.len()
                     && signature.lifetime_parameters.is_empty()
             })
             .ok_or_else(|| refused("open service call needs its exact declared method"))?;
@@ -413,6 +434,37 @@ impl<'t> Program<'t> {
             .ok()
             .or(self.signature_view_owner);
         let outer_view = std::mem::replace(&mut self.signature_view_owner, view_owner);
+        // The applied header owns its binders: bind the method arguments to
+        // them, not to the declaration's, in the same declared order.
+        let binders = self
+            .typed
+            .state_signature_type_parameters(header)
+            .iter()
+            .map(|parameter| parameter.symbol)
+            .collect::<Vec<_>>();
+        if binders.len() != types.len() {
+            self.signature_view_owner = outer_view;
+            return Err(refused("open service call lost its method binder tuple"));
+        }
+        let bound = !types.is_empty();
+        let (outer_scope, outer_source) = if bound {
+            let source = self.extended_source_scope(
+                binders
+                    .iter()
+                    .zip(type_sources)
+                    .map(|(binder, (_, reference))| (*binder, reference))
+                    .collect(),
+            );
+            (
+                Some(std::mem::replace(
+                    &mut self.scope,
+                    binders.into_iter().zip(types).collect(),
+                )),
+                Some(std::mem::replace(&mut self.source_scope, source)),
+            )
+        } else {
+            (None, None)
+        };
         let applied = self.requirement_form(
             RequirementHeaderOrigin::AppliedService {
                 requirement: target,
@@ -421,6 +473,12 @@ impl<'t> Program<'t> {
             header,
             RequirementValues::Rigid,
         );
+        if let Some(scope) = outer_scope {
+            self.scope = scope;
+        }
+        if let Some(source) = outer_source {
+            self.source_scope = source;
+        }
         self.signature_view_owner = outer_view;
         applied
     }

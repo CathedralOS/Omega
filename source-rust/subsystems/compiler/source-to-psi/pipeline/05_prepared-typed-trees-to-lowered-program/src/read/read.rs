@@ -53,7 +53,9 @@ use typing::{
 
 use crate::source_state::TypedTrees;
 use arena::IdTable;
-use semantic_vocabulary::{CrashCause, MachineId, PackageKeyIdentity, StructuralTypeId};
+use semantic_vocabulary::{
+    CrashCause, MachineId, PackageKeyIdentity, ServiceId, ServiceReachId, StructuralTypeId,
+};
 use symbols::{SymbolHandle, SymbolKind};
 use terminal_check_tables::{Checked, Construct};
 
@@ -308,6 +310,10 @@ pub(crate) struct Program<'t> {
         ),
     >,
     resolving_services: Vec<SymbolHandle>,
+    /// A generic machine read at a call's type arguments resolves its
+    /// authored reach rows at those arguments. Each row names the read
+    /// machine, the template's source service and the applied service.
+    applied_reach: Vec<(MachineId, ServiceReachId, ServiceId)>,
     /// The machines whose bodies a contract clause is unfolding, innermost
     /// last (`clause_calls`): a recursive predicate is refused.
     unfolding_calls: Vec<clause_calls::Unfolding>,
@@ -771,6 +777,7 @@ impl<'t> Program<'t> {
             implementation_body: None,
             services: IdTable::default(),
             resolving_services: Vec::new(),
+            applied_reach: Vec::new(),
             unfolding_calls: Vec::new(),
             applied_propositions: Vec::new(),
             universal_binders: Vec::new(),

@@ -134,9 +134,8 @@ The sources follow the ratified rules: reach rows name the applied service
 (`reaches Identity<Value>`, per
 [applied boundary service reach](../../../../../wiki/spec/language/effects.md#boundary-services-with-parameters)),
 payloads enter `Tagged`/`Pair` only through `as +Domain<...>` casts, and each
-Build accepts the providers it selects. The checker still refuses every place
-for two compiler gaps: a generic call does not substitute its type arguments
-into the callee's applied reach row (`field` sees `forward`'s
-`Identity<forward::Value>` instead of `Identity<field::Value>`), and stage 05
-does not read a requirement call with its own static machine arguments
-(`Identity::<Outer>::paired::<Inner>`).
+Build accepts the providers it selects. The lowered-form checker now accepts the positive programs. They still fail
+package review: `paired` is called at two method type arguments (`Other` and
+`Word`), so its provider has two checked installations, and package review
+expects exactly one per method. The `other_machine` and `target_body` places
+also still report a reach mismatch for a generic helper reached another way.
