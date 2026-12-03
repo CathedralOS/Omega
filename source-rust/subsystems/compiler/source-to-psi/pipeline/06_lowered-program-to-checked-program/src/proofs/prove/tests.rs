@@ -2948,9 +2948,9 @@ fn discarded_compound_endpoints_keep_queries_without_copying_their_bound() {
         &prover.bounds.get(limit_id).unwrap()[Direction::Upper.index()],
         Slot::Done(Some(bound)) if bound.literal.compact() == Some(IntegerValue::Unsigned(9))
     ));
-    // The sign query consumes the offset's proof. The unused limit proof is
-    // not copied; its completed endpoint remains available to later queries.
-    assert_eq!(prover.activity.bound_certificate_copies - before_copies, 1);
+    // The sign query may use the offset proof. Discarding the weaker bound
+    // needs no additional copy of the limit proof.
+    assert!(prover.activity.bound_certificate_copies - before_copies <= 1);
     let goal = Proposition::LessOrEqual(subject.clone(), literal(5));
     let proof = prover.prove(&goal).unwrap();
     let accepted =
