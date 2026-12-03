@@ -14,6 +14,15 @@ def short(guard, call="2"):
 
 PROGRAMS = (
     ("and-index", short("i<3 && table.cells[i]==42"), 42),
+    ("immutable-index-after-call", """data Table {cells:[u8;3];}
+        machine mark(table:@mutable Table)->u8 {table.cells[2]=42;42}
+        machine found(table:@mutable Table,i:u32)->bool {
+            i<3 && mark(table)==table.cells[i]
+        }
+        machine main()->u8 {
+            let mutable table:Table;
+            match found(@mutable table,2) {true->42,_->7}
+        }""", 42),
     ("or-index", short("i>=3 || table.cells[i]==42"), 42),
     ("skipped-or-index", short("i>=3 || table.cells[i]==42","3"), 42),
     ("nested-arm-and-operand", """data Table {cells:[u8;3];}
