@@ -649,21 +649,27 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 | Terminator::Conditional { .. }
                 | Terminator::StructuralCase { .. } => {
                     for edge in crate::control_graph::feasible_bindings(block, conditions[b_idx]) {
-                        let mut edge_held = held.clone();
-                        let mut edge_stores = def_stores.clone();
-                        self.apply_cleanups(
-                            edge.cleanup_actions,
-                            &places,
-                            &mut edge_held,
-                            &mut edge_stores,
-                        );
+                        let (mut cleaned_held, mut cleaned_stores);
+                        let (edge_held, edge_stores) = if edge.cleanup_actions.is_empty() {
+                            (&held, &def_stores)
+                        } else {
+                            cleaned_held = held.clone();
+                            cleaned_stores = def_stores.clone();
+                            self.apply_cleanups(
+                                edge.cleanup_actions,
+                                &places,
+                                &mut cleaned_held,
+                                &mut cleaned_stores,
+                            );
+                            (&cleaned_held, &cleaned_stores)
+                        };
                         propagate_edge(
                             machine,
                             edge.target,
                             edge.structural_arguments,
                             &places,
-                            &edge_held,
-                            &edge_stores,
+                            edge_held,
+                            edge_stores,
                             mask,
                             &block_indices,
                             &mut reachable,
