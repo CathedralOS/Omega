@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,429,324 bytes with SHA-256
-`5323c201369c49d8016fddaccdacfa0d94d08048c613fb2b0aeb9f57950939fc`.
+The manifest materializes 1,431,723 bytes with SHA-256
+`0be03f9e6ac5027d6470147562868aa383a3cca567fc776a60a93c16a6021e84`.
 The manifest itself is 3,249 bytes, SHA-256
-`2645278e136a7c4aa19f377c57cddc6bdf570cb4303034318bbcf64889a384c0`;
+`662c992542949fa4cc882fdc0903ee23debcb229dbbe7d0f855bc63fddadacb0`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -485,9 +485,10 @@ anonymous landing within the supported literal range, and exact widening
 between these carriers. On `u32` or `u64`, `value as T +Trapping` checks
 the carrier conversion and then the destination domain, evaluating the
 operand once. A value already qualified by Trapping must first remove it.
-An unsigned cast to a subword keeps the original value when checked width or a
-current bound proves it fits. For example, a `u16` handle widens to `u32` and
-a `u32` index bounded below 512 narrows to `u16`. Word masks participate in width
+An unsigned cast to a narrower carrier through `u32` preserves the value when
+its checked width or a current bound proves it fits. For example, a `u64` below
+4,294,967,296 narrows to `u32`. A Boolean transition can carry the complementary
+bound into its default arm after handling the other Boolean value. Word masks participate in width
 reasoning. Exact shifts require a count below 64 and left shifts also require
 a representable result. Alpha word helpers are emitted when referenced.
 Remaining unsupported conversions and domain establishment produce coverage refusals.
