@@ -31,7 +31,7 @@ use terminal_psi::{
 use terminal_semantics::borrowed_storage::Projection;
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, DescriptorFlowStep,
-    DescriptorLocation, canonical_descriptor_location, descriptor_location,
+    DescriptorLocation, StructuralTypeIndex, canonical_descriptor_location, descriptor_location,
 };
 use terminal_semantics::descriptor_results::{
     self as kernel, DescriptorDefinition, DescriptorInvocationOwner, DescriptorMachine,
@@ -226,6 +226,7 @@ fn catalog_graph<'function, 'boundary>(
             .block_nodes()
             .any(|node| matches!(node.operation, O::BorrowAt { .. }))
     });
+    let type_index = StructuralTypeIndex::new(types);
     let parallel = worker_budget::current_workers() > 1 && functions.len() >= 2;
     let initial = if parallel {
         use rayon::prelude::*;
@@ -234,6 +235,7 @@ fn catalog_graph<'function, 'boundary>(
             .map(|function| {
                 adapt(
                     types,
+                    &type_index,
                     &boundaries,
                     callables,
                     &functions,
@@ -251,6 +253,7 @@ fn catalog_graph<'function, 'boundary>(
             .map(|function| {
                 adapt(
                     types,
+                    &type_index,
                     &boundaries,
                     callables,
                     &functions,
@@ -268,6 +271,7 @@ fn catalog_graph<'function, 'boundary>(
 
 struct UnitFlowAdapter<'a, F, P> {
     types: &'a [StructuralTypeDeclaration],
+    type_index: &'a StructuralTypeIndex<'a>,
     boundaries: &'a [&'a BoundaryMachineDeclaration],
     callables: &'a terminal_psi::TerminalCallableCatalog,
     functions: &'a [&'a PsiOptimizationFunction],
@@ -304,8 +308,9 @@ impl<F, P> UnitFlowAdapter<'_, F, P> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn adapt(
-    types: &[StructuralTypeDeclaration],
+fn adapt<'a>(
+    types: &'a [StructuralTypeDeclaration],
+    type_index: &'a StructuralTypeIndex<'a>,
     boundaries: &[&BoundaryMachineDeclaration],
     callables: &terminal_psi::TerminalCallableCatalog,
     functions: &[&PsiOptimizationFunction],
@@ -326,7 +331,11 @@ fn adapt(
             .result
             .structural()
             .filter(|result| {
-                slot_kind.tracks_returned_value(types, result.place, result.structural_type)
+                slot_kind.tracks_returned_value_indexed(
+                    type_index,
+                    result.place,
+                    result.structural_type,
+                )
             })
             .map(|_| Vec::new()),
         places: Vec::new(),
@@ -492,7 +501,7 @@ fn adapt(
             structural_type, ..
         } = place.kind
         {
-            types.iter().find(|row| row.id == structural_type)?;
+            type_index.find(structural_type)?;
             graph.place_types.insert(place.id, structural_type);
             graph.places.push(DescriptorPlace {
                 producer: None,
@@ -504,6 +513,7 @@ fn adapt(
     graph.places.sort_unstable_by_key(|row| row.place);
     let mut adapter = UnitFlowAdapter {
         types,
+        type_index,
         boundaries,
         callables,
         functions,

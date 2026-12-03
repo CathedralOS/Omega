@@ -245,7 +245,7 @@ impl<'a> StructuralTypeIndex<'a> {
         }
     }
 
-    pub(crate) fn find(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
+    pub fn find(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
         self.slot(id).first().map(|index| &self.types[index])
     }
 

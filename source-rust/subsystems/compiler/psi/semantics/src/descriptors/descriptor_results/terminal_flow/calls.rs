@@ -244,8 +244,8 @@ impl FlowAdapter<'_> {
                     let all_lifetime_dependencies = if inventory.unknown_contents.is_empty() {
                         Vec::new()
                     } else {
-                        replay::retained_input_debts(
-                            &self.module.types.structural_types,
+                        replay::retained_input_debts_indexed(
+                            self.zeroed_cases.types(),
                             &public.contract().structural_parameters,
                         )?
                     };

@@ -103,7 +103,7 @@ where
             O::EstablishZeroedStructural { result, .. } => {
                 for slot in self
                     .slot_kind
-                    .inventory(self.types, result.place, result.structural_type)?
+                    .inventory_indexed(self.type_index, result.place, result.structural_type)?
                     .slots
                 {
                     self.graph
@@ -770,7 +770,11 @@ where
                     );
                     let mutation = selected
                         .map(|selected| {
-                            terminal_semantics::shared_mutation(self.types.iter(), selected.id, &[])
+                            terminal_semantics::shared_mutation_indexed(
+                                self.type_index,
+                                selected.id,
+                                &[],
+                            )
                         })
                         .unwrap_or(terminal_semantics::SharedMutation::Unbounded);
                     if mutation == terminal_semantics::SharedMutation::Unbounded {
@@ -1082,7 +1086,7 @@ where
             }
             for slot in self
                 .slot_kind
-                .inventory(self.types, result.place, result.structural_type)?
+                .inventory_indexed(self.type_index, result.place, result.structural_type)?
                 .slots
             {
                 if matches!(
