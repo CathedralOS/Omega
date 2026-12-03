@@ -4,6 +4,7 @@
 
 pub mod arrival;
 mod authority;
+#[path = "../admit_installation_guards.rs"]
 mod resources;
 
 pub use authority::BoundInstallationAuthority;

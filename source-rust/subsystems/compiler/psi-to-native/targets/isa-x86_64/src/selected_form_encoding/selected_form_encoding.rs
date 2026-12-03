@@ -1,3 +1,4 @@
+#[path = "byte_loops/byte_loops.rs"]
 mod byte_loops;
 mod calls;
 mod control;
@@ -147,6 +148,7 @@ pub(crate) mod request_validation;
 
 mod scalar_forms;
 
+#[path = "materialization/materialization.rs"]
 pub(crate) mod materialization;
 
 const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {

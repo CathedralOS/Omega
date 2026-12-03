@@ -42,5 +42,5 @@ machine entry_start() crashes? Trap {
     exercise(@mutable entry_storage);
     transition (entry_storage.hits as - |numeric_policy|::Wrapping) == 1 { true -> passed(), _ -> failed() }
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

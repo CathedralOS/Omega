@@ -6,7 +6,7 @@ version.workspace = true
 
 [lib]
 name = "register_environment"
-path = "src/lib.rs"
+path = "src/register_environment.rs"
 
 [dependencies]
 calling-conventions = { path = "../calling-conventions" }

@@ -434,7 +434,7 @@ body driver. Requested object verification consumes evidence from that emission.
 
 ## Conventions and workflow
 
-- **Subsystem entry files:** When a directory owns an operation, put the code that drives it in a file named for that directory, such as `driver/driver.rs` or `driver/driver.omg`. Collections of handlers, tests, or data can keep descriptive member names.
+- **Subsystem entry files:** When a directory owns an operation, put the code that drives it in a file named for that directory, such as `driver/driver.rs` or `driver/driver.omg`. Collections of handlers, tests, or data can keep descriptive member names. When several responsibilities share a crowded directory, group files by the operation or subject a reader would look for. Keep each group’s entry beside the helpers it coordinates.
 - **Product and subsystem ownership:** Ship one `omega` binary with
   `omega <subsystem> <action>` routing. Folders and entry points expose those
   subsystem responsibilities; do not grow separate tools or hidden command

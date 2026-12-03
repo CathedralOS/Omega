@@ -2,7 +2,7 @@
 Mechanism (Notes Last Updated: 2026-12-01)
 
 IEEE binary32 / binary64 bit transport preserving NaN sign and payload,
-matching `source-rust/foundation/bignum/src/float_bits.rs`.
+matching `source-rust/foundation/bignum/float_bits.rs`.
 */
 
 use bignum.omg as bn;

@@ -5,7 +5,7 @@
 use super::super::{
     CanonicalDependencySourceSelection, CanonicalSourceClosureSubjectError as Error, usage::Budget,
 };
-use super::closure::selected_edges;
+use super::selected_edges;
 use crate::resolution::graph::ResolvedSourceIdentity;
 
 pub(super) fn validate(

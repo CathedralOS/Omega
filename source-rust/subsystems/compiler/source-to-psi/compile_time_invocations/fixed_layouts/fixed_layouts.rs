@@ -576,7 +576,8 @@ fn evaluate_application(
         },
         accounting,
     )?;
-    let validated_layout = validation::record_plan(typed, data, &fields, &result.value)?;
+    let validated_layout =
+        validation::record_plan(typed, data, &fields, &result.value, facts.little_endian)?;
     let data_symbol = data.symbol;
     let data_name = data.name.to_string();
     let geometry = PlanLaidGeometry {
@@ -591,7 +592,7 @@ fn evaluate_application(
             program.exact_toolchain_sources(),
         )?,
     };
-    placements::validate(&geometry, &fields, facts)?;
+    placements::validate(typed, &geometry, &fields, facts)?;
     let retired = retired
         .into_iter()
         .map(|identity| PlanLaidRetiredFieldIdentity { identity })

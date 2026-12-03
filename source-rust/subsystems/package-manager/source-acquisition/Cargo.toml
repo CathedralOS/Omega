@@ -5,7 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [lib]
-path = "lib.rs"
+path = "source_acquisition.rs"
 
 [features]
 test-fixtures = []

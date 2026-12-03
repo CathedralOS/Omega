@@ -10,6 +10,38 @@ use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{ConstDefinition, DataDefinition, Item};
 
 impl<'base> ConstantSelection<'base> {
+    /// Keep an uninvoked applied declaration available when its receiver is a
+    /// bundled reflection query. An ordinary machine with that spelling still
+    /// receives the value its argument constructs.
+    pub(in crate::declarations) fn describes_declaration(
+        &self,
+        syntax: &SyntaxTrees,
+        callee: syntax_trees::expression::ExpressionHandle,
+    ) -> bool {
+        use language_core::core_vocabulary::CoreVocabulary;
+        use syntax_trees::expression::ExpressionNode;
+        use syntax_trees::identifier::JoinedSyntaxPath;
+
+        if !callee.is_valid() {
+            return false;
+        }
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = syntax.expressions.expression(callee)
+        else {
+            return false;
+        };
+        let path = syntax.expressions.identifier_path_members(*members);
+        let selected = self.symbols.find_top_level_by_name_and_kinds_from_source(
+            &path.joined_path_in(syntax),
+            &[SymbolKind::Machine],
+            syntax.expressions.source_span(callee),
+        );
+        matches!(selected.and_then(|symbol| self.symbols.core_vocabulary(symbol)),
+            Some(CoreVocabulary::Reflection(query)) if query.is_declaration_query())
+    }
+
     pub(crate) fn qualified_payload_free_case<'syntax>(
         &self,
         syntax: &'syntax SyntaxTrees,

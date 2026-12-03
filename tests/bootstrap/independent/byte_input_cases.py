@@ -9,24 +9,24 @@ def byte_input_cases(root):
     start = system.index(b'public data ByteRead')
     declaration = system[start:system.index(b'\n}', start) + 2] + b'\n'
     decoder = b'''
-machine decode(word:i32)->ByteRead crashes Trap {
+machine decode(word:i32)->ByteRead crashes? Trap {
     transition word == -1 {true -> eof(), _ -> check(word)}
     machine eof()->ByteRead {ByteRead::Eof}
-    machine check(word:i32)->ByteRead {
+    machine check(word:i32)->ByteRead crashes? Trap {
         transition word >= 0 && word <= 255 {true -> byte(word), _ -> invalid()}
     }
     machine byte(word:i32)->ByteRead requires word >= 0 && word <= 255 {
         ByteRead::Byte {value:word}
     }
-    machine invalid()->ByteRead {crash Trap;}
+    machine invalid()->ByteRead crashes Trap {crash Trap;}
 }
 '''
     entry = b'''
-public machine main()->u8 crashes Trap {
+public machine main()->u8 crashes? Trap {
     let result:ByteRead=decode(INPUT);
     transition result {ByteRead::Eof -> eof(), ByteRead::Byte {value} -> byte(value), ByteRead::Error -> failed()}
     machine eof()->u8 {EOF}
-    machine failed()->u8 {crash Trap;}
+    machine failed()->u8 crashes Trap {crash Trap;}
     machine byte(word:i32)->u8 requires word >= 0 && word <= 255 {
         transition word == EXPECT {true -> 42, _ -> 0}
     }
@@ -90,7 +90,7 @@ public machine main()->u8 crashes Trap {
          (1, b'public data', 2)),
         ('bad-guard', caller.replace(b'word >= 0 && word <= 255 {true', b'word <= 255 {true'), declaration,
          (0, b'machine decode', 2)),
-        ('forbidden-crash', caller.replace(b'public machine main()->u8 crashes Trap', b'public machine main()->u8 crashes none'),
+        ('forbidden-crash', caller.replace(b'public machine main()->u8 crashes? Trap', b'public machine main()->u8'),
          declaration, (0, b'public machine main', 2)),
     ]:
         inputs = [(0, app), (1, broad), (2, tighter)]

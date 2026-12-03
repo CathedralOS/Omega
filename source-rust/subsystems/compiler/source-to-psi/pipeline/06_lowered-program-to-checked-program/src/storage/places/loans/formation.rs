@@ -10,7 +10,7 @@ pub(super) struct Formation {
     pub(super) lineage: LoanRegion,
     pub(super) expected_lender: Option<Lender>,
     pub(super) parent: Option<ReferenceAccess>,
-    pub(super) from: Option<DescriptorLocation>,
+    pub(super) from: Option<terminal_semantics::descriptor_results::DescriptorContentsQuery>,
     pub(super) permitted: bool,
 }
 

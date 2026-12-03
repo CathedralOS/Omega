@@ -84,17 +84,15 @@ impl StagedSelectedLoweringOptimizationRun {
 
 impl StagedSelectedLoweringOptimizationRun {
     /// The program the run ended with and the analyses it validated for it.
-    pub(crate) fn current(
-        &self,
-    ) -> crate::selected_rewrites::selected_optimization::RewrittenProgram<'_> {
+    pub(crate) fn current(&self) -> crate::RewrittenProgram<'_> {
         match self.steps.last() {
-            Some(step) => crate::selected_rewrites::selected_optimization::RewrittenProgram {
+            Some(step) => crate::RewrittenProgram {
                 selected: crate::selected_rewrites::SelectedProgramRef::new(&step.fold),
                 liveness: &step.liveness,
                 ranges: &step.ranges,
                 legality: &step.legality,
             },
-            None => crate::selected_rewrites::selected_optimization::RewrittenProgram {
+            None => crate::RewrittenProgram {
                 selected: crate::selected_rewrites::SelectedProgramRef::new(self.source.selected()),
                 liveness: self.source.liveness(),
                 ranges: self.source.ranges(),

@@ -14,6 +14,7 @@ pub(crate) use crate::descriptors::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLocation, DescriptorPosition,
 };
 pub(crate) use crate::storage::borrowed_storage::Projection;
+#[path = "invocation/boundary.rs"]
 pub(crate) mod boundary_calls;
 pub(crate) use crate::descriptors::descriptor_lifetimes;
 pub(crate) use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
@@ -27,20 +28,26 @@ pub(crate) use semantic_vocabulary::ScalarTerm;
 pub(crate) use semantic_vocabulary::ValueId;
 #[path = "contents/contents.rs"]
 pub(crate) mod contents;
-#[path = "payload_entry/payload_entry.rs"]
+#[path = "payload/entry/entry.rs"]
 pub(crate) mod payload_entry;
+#[path = "invocation/prepared_owner.rs"]
 mod prepared_owner;
 pub(crate) use payload_entry::prove as prove_payload_predicate;
-#[path = "payload_history/payload_history.rs"]
+#[path = "payload/history/history.rs"]
 pub(crate) mod payload_history;
 pub(crate) use payload_history::completed_payload_contract;
+#[path = "payload/predicates.rs"]
 pub(crate) mod payload_predicates;
+#[path = "payload/reachability.rs"]
 pub(crate) mod payload_reachability;
+#[path = "payload/versions.rs"]
 pub(crate) mod payload_versions;
+#[path = "payload/scalar_captures.rs"]
 pub(crate) mod scalar_captures;
 #[path = "value_identity/value_identity.rs"]
 pub(crate) mod value_identity;
 pub use value_identity::{ValueIdentityAnalysis, ValueIdentitySeed};
+#[path = "payload/scalar_contracts.rs"]
 pub(crate) mod scalar_contracts;
 pub(crate) use contents::payload_memberships;
 pub use contents::{
@@ -84,9 +91,12 @@ pub(crate) mod owned_shape;
 pub(crate) use owned_shape::{
     owned_shared_byte_descriptor_shape, plain_owned_shape, plain_owned_shape_indexed,
 };
+#[path = "invocation/invocation.rs"]
 pub(crate) mod invocation;
+#[path = "invocation/private_parameters.rs"]
 mod private_parameters;
 pub use private_parameters::PrivateStorage;
+#[path = "invocation/provider.rs"]
 pub(crate) mod provider_invocation;
 pub use provider_invocation::{owned_activation_prepare_invocation, provider_invocation};
 pub(crate) use provider_invocation::{

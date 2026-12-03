@@ -909,7 +909,7 @@ const PLAN_VALIDATOR_ENTRIES: &[&str] = &[
 /// explicit stage-validator request (`omega --validator ...`).
 const PLAN_VALIDATOR_CALLERS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/preparation/",
-    "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/lib.rs",
+    "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
 ];
 
 /// The target-operation accessor for its working program.
@@ -924,7 +924,7 @@ const RETIRED_INSTALLATION_SETTERS: &[&str] = &[
 /// Stage 04 and the published-object validator.
 const WORKING_PROGRAM_READERS: &[&str] = &[
     "source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/target_lowering/",
-    "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/lib.rs",
+    "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
 ];
 
 /// Both replay gateways were deleted. Naming either, including declaring its
@@ -1013,27 +1013,27 @@ fn call_violations_in(
 /// parameters past the first are configuration.
 const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/lib.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/select_instructions.rs",
         "select_instructions",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine/src/lib.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine/src/plan_frame.rs",
         "plan_function_frame",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding/src/lib.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/11_bound-framed-machine-to-selected-form-encoding/src/encode.rs",
         "encode",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/lib.rs",
+        "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/validate_encoding.rs",
         "validate_optimized_layout_independent_selected_form_encoding",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout/src/lib.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/12_selected-form-encoding-to-resolved-layout/src/resolve_layout.rs",
         "resolve",
         1,
     ),
@@ -1043,12 +1043,12 @@ const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions/src/lib.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/13_resolved-layout-to-placed-functions/src/place_function_text.rs",
         "place_function_text",
         2,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects/src/lib.rs",
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/14_placed-functions-to-objects/src/publish_object.rs",
         "publish",
         1,
     ),
@@ -1177,7 +1177,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         &[],
         "only the accepted source judgment can issue target provider demand for its published artifact",
     ));
-    errors.extend(call_violations(root, &["retain_selected_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/lib.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn retain_selected_body_facts(")], "only instruction selection may issue the joined body facts"));
+    errors.extend(call_violations(root, &["retain_selected_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/05_target-operations-to-selected-instructions/src/select_instructions.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn retain_selected_body_facts(")], "only instruction selection may issue the joined body facts"));
     errors.extend(call_violations(root, &["into_framed_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/09_post-allocation-machine-to-framed-machine/entry-planning/src/imports.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn into_framed_body_facts(")], "only frame publication may open the carried body facts"));
     errors.extend(call_violations(
         root,
@@ -1205,7 +1205,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         ],
         &[
             "source-rust/subsystems/compiler/psi-to-native/tests/physical_publication/mod.rs",
-            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/lib.rs",
+            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
         ],
         &[
             (TARGET_REPLAY_RECORD, "pub fn target_for_correspondence(&self) -> &TargetOperationsForReplay {"),
@@ -1234,7 +1234,7 @@ pub fn backend_execution_plan_read_violations(root: &Path) -> Vec<String> {
         "source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image",
         &["execution_plan"],
         &[
-            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/lib.rs",
+            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
         ],
         &[],
         "backend production reads an earlier execution plan; read current execution contracts",
@@ -1333,7 +1333,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(call_violations(
             &root,
             &["bind_target_reach"],
-            &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program/execution-scope/src/lib.rs"],
+            &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program/execution-scope/src/execution_scope.rs"],
             &[(
                 "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/native_execution_scope.rs",
                 "pub fn bind_target_reach(",
@@ -2100,7 +2100,7 @@ mod tests {
                  let retained = ObjectArtifact::retained_target_operations;\n",
             ),
             (
-                "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/lib.rs".to_owned(),
+                "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs".to_owned(),
                 "current.working_program_for_validation();\ncurrent.execution_plan();\n",
             ),
             (

@@ -33,8 +33,10 @@ mod ipc;
 #[path = "private_filesystem/private_filesystem.rs"]
 mod private_filesystem;
 mod runtime;
+#[path = "../native_worker.rs"]
+mod worker;
 
-pub(crate) use ipc::{channel, shared_backing, wire, worker};
+pub(crate) use ipc::{channel, shared_backing, wire};
 pub(crate) use runtime::{
     native_code, native_provider_runtime, pointer_links, provider_references,
 };
@@ -65,5 +67,5 @@ mod physical_tests;
 pub mod transport {
     pub use crate::ipc::channel::prepare;
     pub use crate::ipc::wire::{Duplex, Packet, exchange};
-    pub use crate::ipc::worker::{CHANNEL_ENV, PARENT_ENV, ROOT_ENV, TIMEOUT_ENV};
+    pub use crate::worker::{CHANNEL_ENV, PARENT_ENV, ROOT_ENV, TIMEOUT_ENV};
 }

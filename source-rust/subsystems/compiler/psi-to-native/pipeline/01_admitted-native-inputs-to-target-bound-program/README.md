@@ -6,8 +6,8 @@ issues target-selected execution reach before native lowering.
 
 ## Single Production Entry
 
-All production callers enter through [`bind`](src/lib.rs) with one of five
-sealed [`BindingRequest`](src/lib.rs) types:
+All production callers enter through [`bind`](src/bind_target_program.rs) with one of five
+sealed [`BindingRequest`](src/bind_target_program.rs) types:
 
 - `PublishedProviderSelection`: select target providers and review inventory for
   an admitted program or package demand.

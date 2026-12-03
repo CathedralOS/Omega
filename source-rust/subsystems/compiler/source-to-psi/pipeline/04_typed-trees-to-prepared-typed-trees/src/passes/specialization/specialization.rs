@@ -69,21 +69,31 @@ use symbols::SymbolHandle;
 use typed_trees::data_applications;
 use typed_trees::static_operand_binding::{Identity, Served, Stop, unserved};
 
+#[path = "applications/application.rs"]
 mod application;
+#[path = "conformances/applied_conformances.rs"]
 mod applied_conformances;
+#[path = "conformances/callable_binder.rs"]
 mod callable_binder;
+#[path = "applications/copy.rs"]
 mod copy;
 mod finite_families;
 mod installed_interrupts;
+#[path = "conformances/named_conformances.rs"]
 mod named_conformances;
 mod propositions;
+#[path = "conformances/provider_methods.rs"]
 mod provider_methods;
 mod quotients;
 #[path = "reflected_fields/reflected_fields.rs"]
 mod reflected_fields;
+#[path = "conformances/requirements.rs"]
 mod requirements;
+#[path = "applications/sites.rs"]
 mod sites;
+#[path = "applications/substitution.rs"]
 mod substitution;
+#[path = "applications/type_expressions.rs"]
 mod type_expressions;
 
 use application::{serve, specialize_application};
@@ -442,10 +452,13 @@ fn symbol_order(symbol: SymbolHandle) -> (u32, u32) {
 }
 
 #[cfg(test)]
+#[path = "tests/tests.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "tests/implementation_tests.rs"]
 mod implementation_tests;
 
 #[cfg(test)]
+#[path = "tests/lifetime_tests.rs"]
 mod lifetime_tests;

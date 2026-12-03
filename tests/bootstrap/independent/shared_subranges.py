@@ -85,7 +85,7 @@ def product_helpers():
                               ('traversal', 'alpha/../build.omg', False),
                               ('empty-component', 'alpha//build.omg', False)):
         arms = 'true -> 42, _ -> 7' if valid else 'true -> 7, _ -> 42'
-        entry = 'machine main() -> u8 crashes Trap { transition build_path_valid("' + path + '") { ' + arms + ' } }\n'
+        entry = 'machine main() -> u8 crashes? Trap { transition build_path_valid("' + path + '") { ' + arms + ' } }\n'
         yield 'product-' + name, declarations + entry, 42
 
 

@@ -6,7 +6,7 @@ version.workspace = true
 
 [lib]
 name = "encoding_admission"
-path = "src/lib.rs"
+path = "src/validate_encoding.rs"
 
 [dependencies]
 frame-admission = { path = "../frame-admission" }

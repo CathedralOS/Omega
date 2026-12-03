@@ -7,7 +7,8 @@ use crate::source_state::{
     PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
 };
 
-const FIELD_CAPACITY: usize = 32;
+const FIELD_CAPACITY: usize = 64;
+const CASE_PAYLOAD_CAPACITY: usize = 32;
 const CASE_CAPACITY: usize = 32;
 
 fn record(name: &str, fields: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
@@ -81,12 +82,12 @@ fn vacant_case(placeholder: &Value) -> Value {
             ("identity", optional_identity(None)),
             (
                 "payload_fields",
-                Value::Array(vec![placeholder.clone(); FIELD_CAPACITY]),
+                Value::Array(vec![placeholder.clone(); CASE_PAYLOAD_CAPACITY]),
             ),
             ("payload_field_count", count(0)),
             (
                 "retired_payload_identities",
-                Value::Array(vec![count(0); FIELD_CAPACITY]),
+                Value::Array(vec![count(0); CASE_PAYLOAD_CAPACITY]),
             ),
             ("retired_payload_identity_count", count(0)),
         ],

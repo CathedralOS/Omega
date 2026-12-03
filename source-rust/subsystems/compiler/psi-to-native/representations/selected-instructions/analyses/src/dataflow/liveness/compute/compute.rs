@@ -187,24 +187,23 @@ fn compute_function_inner(
 ) -> Result<FunctionLiveness, LivenessError> {
     reject_unsupported_constraints(function_index, function)?;
     super::edge_values::validate_transports(function_index, function)?;
-    let flow = flow::FunctionFlow::compute(function_index, function)?;
+    let mut flow = flow::FunctionFlow::compute(function_index, function)?;
 
-    let max_inst_id = function
-        .blocks
-        .maximum_instruction_id()
-        .map_or(0, |id| id.0 as usize);
-    let mut positions = vec![u32::MAX; max_inst_id + 1];
+    let mut block_first_pos = Vec::with_capacity(function.blocks.len());
     let mut next_position = 0_u32;
     for block in &function.blocks {
-        for instruction in block_instructions(block) {
-            positions[instruction.id.0 as usize] = next_position;
-            next_position =
-                next_position
-                    .checked_add(1)
-                    .ok_or(LivenessError::NonDensePositions {
-                        function: function_index,
-                    })?;
-        }
+        block_first_pos.push(next_position);
+        let count = u32::try_from(block.instructions.len() + 1).map_err(|_| {
+            LivenessError::NonDensePositions {
+                function: function_index,
+            }
+        })?;
+        next_position =
+            next_position
+                .checked_add(count)
+                .ok_or(LivenessError::NonDensePositions {
+                    function: function_index,
+                })?;
     }
 
     let entry_definitions = function
@@ -220,9 +219,11 @@ fn compute_function_inner(
     let total_operands = function.blocks.total_operand_count().unwrap_or(0);
     let mut operand_positions = arena::Arena::with_capacity(total_operands);
     let mut operand_spans = Vec::with_capacity(next_position as usize);
+    let mut pos_cursor = 0_u32;
     for block in &function.blocks {
         for instruction in block_instructions(block) {
-            let instruction_position = LivenessPosition(positions[instruction.id.0 as usize]);
+            let instruction_position = LivenessPosition(pos_cursor);
+            pos_cursor += 1;
             operand_spans.push(
                 operand_positions.insert_many(instruction.operands.iter().map(|operand| {
                     OperandPosition {
@@ -248,9 +249,9 @@ fn compute_function_inner(
             materialize_block(
                 function_index,
                 block,
-                &positions,
+                block_first_pos[block_index],
                 &operand_spans,
-                &flow,
+                &mut flow,
                 block_index,
                 materialize_instruction_live_sets,
             )
@@ -470,61 +471,103 @@ pub(super) fn reject_unsupported_constraints(
 fn materialize_block(
     function_index: usize,
     block: &SelectedBlock,
-    positions: &[u32],
+    block_first_pos: u32,
     operand_spans: &[arena::HandleSpan<OperandPosition>],
-    flow: &flow::FunctionFlow,
+    flow: &mut flow::FunctionFlow,
     block_index: usize,
     materialize_instruction_live_sets: bool,
 ) -> Result<BlockLiveness, LivenessError> {
-    let state = &flow.blocks[block_index];
+    let inst_count = block.instructions.len() + 1;
     let instructions = if materialize_instruction_live_sets {
-        let mut unit_live: BTreeSet<_> = state.unit_exit.iter().copied().collect();
-        let mut current_unit_live = state.unit_exit.clone();
-        let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
-        for instruction in block_instructions(block).rev() {
-            let unit_live_out = current_unit_live.clone();
-            let (uses, defs) = virtual_uses_defs_vec(instruction);
-            if !instruction.implicit_defs.is_empty()
-                || !instruction.clobbers.is_empty()
-                || !instruction.implicit_uses.is_empty()
-            {
-                transfer_units(&mut unit_live, instruction);
-                current_unit_live = sorted(&unit_live);
+        let state = &flow.blocks[block_index];
+        let mut instructions = Vec::with_capacity(inst_count);
+        if flow.can_use_unit_masks {
+            let mut live_mask = state.unit_exit_mask;
+            let mut current_unit_live = state.unit_exit.clone();
+            for (rev_idx, instruction) in block_instructions(block).rev().enumerate() {
+                let unit_live_out = current_unit_live.clone();
+                let (uses, defs) = virtual_uses_defs_vec(instruction);
+                if !instruction.implicit_defs.is_empty()
+                    || !instruction.clobbers.is_empty()
+                    || !instruction.implicit_uses.is_empty()
+                {
+                    let prev_mask = live_mask;
+                    for killed in instruction
+                        .implicit_defs
+                        .iter()
+                        .chain(&instruction.clobbers)
+                    {
+                        live_mask &= !(1u64 << killed.0);
+                    }
+                    for used in &instruction.implicit_uses {
+                        live_mask |= 1u64 << used.0;
+                    }
+                    if live_mask != prev_mask {
+                        current_unit_live = flow::mask_to_units(live_mask);
+                    }
+                }
+                let pos = block_first_pos + (inst_count - 1 - rev_idx) as u32;
+                instructions.push(InstructionLiveness {
+                    position: LivenessPosition(pos),
+                    instruction: instruction.id,
+                    operands: operand_spans[pos as usize],
+                    virtual_uses: uses,
+                    virtual_defs: defs,
+                    unit_uses: instruction.implicit_uses.clone(),
+                    unit_defs: instruction.implicit_defs.clone(),
+                    unit_clobbers: instruction.clobbers.clone(),
+                    unit_live_in: current_unit_live.clone(),
+                    unit_live_out,
+                });
             }
-            let pos = positions[instruction.id.0 as usize];
-            instructions.push(InstructionLiveness {
-                position: LivenessPosition(pos),
-                instruction: instruction.id,
-                operands: operand_spans[pos as usize],
-                virtual_uses: uses,
-                virtual_defs: defs,
-                unit_uses: instruction.implicit_uses.clone(),
-                unit_defs: instruction.implicit_defs.clone(),
-                unit_clobbers: instruction.clobbers.clone(),
-                unit_live_in: current_unit_live.clone(),
-                unit_live_out,
-            });
+        } else {
+            let mut unit_live: BTreeSet<_> = state.unit_exit.iter().copied().collect();
+            let mut current_unit_live = state.unit_exit.clone();
+            for (rev_idx, instruction) in block_instructions(block).rev().enumerate() {
+                let unit_live_out = current_unit_live.clone();
+                let (uses, defs) = virtual_uses_defs_vec(instruction);
+                if !instruction.implicit_defs.is_empty()
+                    || !instruction.clobbers.is_empty()
+                    || !instruction.implicit_uses.is_empty()
+                {
+                    transfer_units(&mut unit_live, instruction);
+                    current_unit_live = sorted(&unit_live);
+                }
+                let pos = block_first_pos + (inst_count - 1 - rev_idx) as u32;
+                instructions.push(InstructionLiveness {
+                    position: LivenessPosition(pos),
+                    instruction: instruction.id,
+                    operands: operand_spans[pos as usize],
+                    virtual_uses: uses,
+                    virtual_defs: defs,
+                    unit_uses: instruction.implicit_uses.clone(),
+                    unit_defs: instruction.implicit_defs.clone(),
+                    unit_clobbers: instruction.clobbers.clone(),
+                    unit_live_in: current_unit_live.clone(),
+                    unit_live_out,
+                });
+            }
         }
         instructions.reverse();
         instructions
     } else {
-        block_instructions(block)
-            .map(|instruction| {
-                let pos = positions[instruction.id.0 as usize];
-                InstructionLiveness {
-                    position: LivenessPosition(pos),
-                    instruction: instruction.id,
-                    operands: operand_spans[pos as usize],
-                    virtual_uses: Vec::new(),
-                    virtual_defs: Vec::new(),
-                    unit_uses: instruction.implicit_uses.clone(),
-                    unit_defs: instruction.implicit_defs.clone(),
-                    unit_clobbers: instruction.clobbers.clone(),
-                    unit_live_in: Vec::new(),
-                    unit_live_out: Vec::new(),
-                }
-            })
-            .collect()
+        let mut instructions = Vec::with_capacity(inst_count);
+        for (idx, instruction) in block_instructions(block).enumerate() {
+            let pos = block_first_pos + idx as u32;
+            instructions.push(InstructionLiveness {
+                position: LivenessPosition(pos),
+                instruction: instruction.id,
+                operands: operand_spans[pos as usize],
+                virtual_uses: Vec::new(),
+                virtual_defs: Vec::new(),
+                unit_uses: instruction.implicit_uses.clone(),
+                unit_defs: instruction.implicit_defs.clone(),
+                unit_clobbers: instruction.clobbers.clone(),
+                unit_live_in: Vec::new(),
+                unit_live_out: Vec::new(),
+            });
+        }
+        instructions
     };
     let terminator = selected_instructions::terminator_instruction(&block.terminator);
     let successors = control::successors(&block.terminator)
@@ -532,9 +575,7 @@ fn materialize_block(
         .map(|(ordinal, successor)| {
             let edge = &flow.edges[block_index][ordinal];
             let target_entry = &flow.blocks[edge.target].virtual_entry;
-            let virtual_live = if edge.substitutions.is_empty()
-                && target_entry.iter().all(|&reg| flow.is_valid_register(reg))
-            {
+            let virtual_live = if edge.substitutions.is_empty() {
                 target_entry.clone()
             } else {
                 let mut virtual_live = target_entry
@@ -555,13 +596,14 @@ fn materialize_block(
             })
         })
         .collect::<Result<Vec<_>, LivenessError>>()?;
+    let state = &mut flow.blocks[block_index];
     Ok(BlockLiveness {
         block: block.id,
         source_block: block.source_block(),
         virtual_live_in: state.virtual_entry.clone(),
-        virtual_live_out: state.virtual_exit.clone(),
+        virtual_live_out: std::mem::take(&mut state.virtual_exit),
         unit_live_in: state.unit_entry.clone(),
-        unit_live_out: state.unit_exit.clone(),
+        unit_live_out: std::mem::take(&mut state.unit_exit),
         instructions,
         successors,
     })

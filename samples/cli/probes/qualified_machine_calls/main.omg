@@ -23,11 +23,11 @@ machine main() crashes? Trap {
         true -> another_state(),
         false -> wrong()
     }
-    machine another_state() {
+    machine another_state() crashes? Trap {
         let mutable observed: u64;
         forwarded(@mutable observed);
         transition observed == 17 { true -> done(), false -> wrong() }
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

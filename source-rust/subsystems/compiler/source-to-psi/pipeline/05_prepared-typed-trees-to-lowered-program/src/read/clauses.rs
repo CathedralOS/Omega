@@ -2,6 +2,7 @@
 
 pub(in crate::read) mod clause_terms;
 pub(in crate::read) mod content_contracts;
+#[path = "clauses/contracts/contracts.rs"]
 pub(in crate::read) mod contracts;
 pub(in crate::read) mod domain_predicate_forms;
 pub(crate) mod logical;

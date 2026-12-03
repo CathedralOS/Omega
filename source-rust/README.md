@@ -30,8 +30,16 @@ The [source driver](subsystems/compiler/source-to-psi/driver/driver.rs) and [nat
 
 The [Build scalar evaluator](subsystems/compiler/build/build-time/scalars/) runs the calculations requested by a published Psi program. [Psi's execution inputs](subsystems/compiler/psi/execution-inputs/) check the supplied scalar results against the program, its providers and its target layout. The interpreter and native compiler both use those checks.
 
-[Compiler foundations](subsystems/compiler/foundation) hold compiler identities and vocabulary used across these boundaries. The [Rust foundation](foundation) provides cross-subsystem facilities, including arenas, exact arithmetic, record storage, byte encoding and [host filesystem operations](foundation/filesystem/src/lib.rs).
+[Compiler foundations](subsystems/compiler/foundation) hold compiler identities and vocabulary used across these boundaries. The [Rust foundation](foundation) provides cross-subsystem facilities, including arenas, exact arithmetic, record storage, byte encoding and [host filesystem operations](foundation/filesystem/filesystem.rs).
 
 The [repository archive](../_recycling/) retains material for reference or rewrite. A returning implementation gets an active owner and is compiled there. The [admission check](../tools/ci/check_recycling.py) rejects active Cargo or Rust paths into the drawer.
 
-Cargo's CLI package is `omega` in [application](application/Cargo.toml). Compiler integration tests live in [subsystems/compiler/tests](subsystems/compiler/tests/README.md), with shared programs under [tests/fixtures](../tests/fixtures). Repository commands and validation policy are in [AGENTS.md](../AGENTS.md).
+Cargo's CLI package is `omega` in [application](application/Cargo.toml). Repository commands and validation policy are in [AGENTS.md](../AGENTS.md).
+
+## Finding test programs
+
+| What the test exercises | Where to look |
+| --- | --- |
+| The `omega` command line | [CLI integration tests](application/tests/) and [their fixture programs](application/tests/fixtures/) |
+| The public compiler API | [Compiler test guide](subsystems/compiler/tests/README.md) and [fixtures by feature](subsystems/compiler/tests/fixtures/) |
+| Behavior tested by several crates using the same program | [Shared fixture programs](../tests/fixtures/) |

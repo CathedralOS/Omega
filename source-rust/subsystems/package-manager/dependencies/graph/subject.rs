@@ -21,6 +21,7 @@ mod construction;
 pub(crate) mod encoding;
 mod text;
 mod usage;
+#[path = "subject/validation/validation.rs"]
 mod validation;
 
 pub(crate) use usage::CanonicalSourceClosureSubjectRecoveryUsage;

@@ -9,7 +9,9 @@
     boundary (`review/mod.rs`).
 */
 
+#[path = "audit/audit.rs"]
 mod audit;
+#[path = "candidate/candidate.rs"]
 mod candidate;
 #[path = "compare/compare.rs"]
 mod compare;
@@ -46,6 +48,7 @@ pub use restricted_build_grants::UngrantedRestrictedBuildRequest;
 pub(crate) mod build_session;
 #[path = "inspect_packages/inspect_packages.rs"]
 mod inspect_packages;
+#[path = "inspect_source/inspect_source.rs"]
 pub mod inspect_source;
 #[path = "package_change/package_change.rs"]
 mod package_change;

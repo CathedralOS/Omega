@@ -80,6 +80,16 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine subject(row: OmegaBinaryExpressionSyntax) {
         transition self.parser.expressions[row.left].kind {
             OmegaExpressionKind::Path -> place(row)
+            OmegaExpressionKind::Cast -> widened_index(row)
+            OmegaExpressionKind::Binary -> return self.decode_sum_bound(source, state_index, row)
+            _ -> unsupported()
+        }
+    }
+    // A lossless cast preserves an index's mathematical value. The right
+    // endpoint here is specifically the u64 length of the named slice.
+    machine widened_index(row: OmegaBinaryExpressionSyntax) {
+        transition self.slice_length_parameter(source, state_index, 0, row.right) >= 0 {
+            true -> ordered(row)
             _ -> unsupported()
         }
     }
@@ -301,8 +311,17 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition bound.kind {
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
+            OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)
             OmegaEntryBoundKind::StrictOrder -> pair(index, bound, argument, 1)
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)
+        }
+    }
+    machine sum(index: i32, bound: OmegaEntryBound, argument: i32) {
+        let other: i32 = bound.right - self.state_first_parameter(target);
+        transition (other >= 0) && (other < count) {
+            true -> proved_order(index, self.prove_sum_ceiling(source, state_index, before, argument,
+                self.parser.call_arguments[first_argument + other], bound.maximum, guard, truth))
+            _ -> unsupported()
         }
     }
     machine upper(index: i32, bound: OmegaEntryBound, argument: i32) {
