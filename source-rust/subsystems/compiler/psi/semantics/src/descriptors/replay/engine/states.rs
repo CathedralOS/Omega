@@ -51,7 +51,7 @@ impl<'a> Replay<'a> {
             None,
             "descriptor case graph or invocation owners are incomplete",
         );
-        let order = super::super::case_flow::validate_graph(self, machine)?;
+        let order = self.validate_graph_cached(machine)?;
         let normal_exit_positions = machine
             .normal_exits
             .iter()
