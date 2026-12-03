@@ -52,6 +52,7 @@ data OmegaStateInvocation {
     caller: i32;
     target: i32;
     ordinary_call: i32;
+    rank_change: OmegaRankChange;
     retains_caller: i32;
     // Exact checked operands are retained for deferred private-entry obligations.
     before: i32;
@@ -299,6 +300,7 @@ data OmegaScalarCompiler {
     cycles: OmegaInvocationCycles;
     // Blocks uses bit 1 in state_effects. Trap and Abort use bits 2 and 4.
     state_crash_ceilings: [i32; 16384];
+    rank_slots: [i32; 16384];
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
     // bound infers. The published envelope is distinct from its call marker.
     block_bounds: [i32; 4096];
@@ -1262,6 +1264,7 @@ machine OmegaScalarCompiler::retain_state_invocation(
         self.state_invocations[edge].caller = caller;
         self.state_invocations[edge].target = target;
         self.state_invocations[edge].ordinary_call = 0;
+        self.state_invocations[edge].rank_change = OmegaRankChange::Unknown;
         self.state_invocations[edge].retains_caller = 0;
         self.state_invocations[edge].before = -1;
         self.state_invocations[edge].first_argument = -1;
@@ -3045,12 +3048,14 @@ machine OmegaScalarCompiler::check_transition_target(
         self.transition_targets[row_index] = target;
         self.transition_retains_caller[row_index] = retain;
         transition self.retain_state_invocation(state_index, target, row.target.start, row.acknowledgements) {
-            1 -> context(row, guard, truth, retain)
+            1 -> context(row, target, guard, truth, retain)
             _ -> return 0
         }
     }
-    machine context(row: OmegaTransitionStatementSyntax, guard: i32, truth: i32, retain: i32) {
+    machine context(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32, retain: i32) {
         self.state_invocations[self.state_invocation_count - 1].retains_caller = retain;
+        self.state_invocations[self.state_invocation_count - 1].rank_change =
+            self.terminal_rank_change(state_index, target, before, row.first_argument, row.argument_count);
         self.retain_arrival_context(before, row.first_argument, row.argument_count, guard, truth);
         return 1;
     }
@@ -3787,11 +3792,18 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     }
     machine nested_bound(index: i32, cursor: i32, end: i32) {
         transition self.parser.machine_clauses[cursor].kind {
+            OmegaMachineClauseKind::Terminates -> ranked(index, cursor, end)
             OmegaMachineClauseKind::MayCrash -> nested_crash(index, cursor, end)
             OmegaMachineClauseKind::MustCrash -> nested_crash(index, cursor, end)
             OmegaMachineClauseKind::Reaches -> nested_reach(index, cursor, end)
             OmegaMachineClauseKind::EventualTermination -> clause(index, cursor + 1, end)
             _ -> unsupported(self.parser.machine_clauses[cursor].start)
+        }
+    }
+    machine ranked(index: i32, cursor: i32, end: i32) {
+        transition self.retain_natural_rank(source, index, cursor) {
+            1 -> clause(index, cursor + 1, end)
+            _ -> return 0
         }
     }
     machine nested_crash(index: i32, cursor: i32, end: i32) {
@@ -4202,6 +4214,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.inferred_index_bound[index] = 0;
         self.invocation_seen[index] = 0;
         self.state_crash_ceilings[index] = 0;
+        self.rank_slots[index] = -1;
         self.state_effects[index] = 0;
         transition self.state_block_bound(index) {
             1 -> seed_nested_block(index)
@@ -4368,10 +4381,17 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaMachineClauseKind::Reaches -> reach_ceiling(index, cursor, end)
             OmegaMachineClauseKind::Blocks -> block_ceiling(index, cursor, end, 1)
             OmegaMachineClauseKind::BlocksFalse -> block_ceiling(index, cursor, end, 0)
+            OmegaMachineClauseKind::Terminates -> ranked(index, cursor, end)
             OmegaMachineClauseKind::MayCrash -> declared_crash(index, cursor, end)
             OmegaMachineClauseKind::MustCrash -> declared_crash(index, cursor, end)
             OmegaMachineClauseKind::EventualTermination -> machine_clauses(index, cursor + 1, end)
             _ -> incomplete(4, clause.start)
+        }
+    }
+    machine ranked(index: i32, cursor: i32, end: i32) {
+        transition self.retain_natural_rank(source, self.parser.machine_items[index].first_state, cursor) {
+            1 -> machine_clauses(index, cursor + 1, end)
+            _ -> return
         }
     }
     machine declared_crash(index: i32, cursor: i32, end: i32) {

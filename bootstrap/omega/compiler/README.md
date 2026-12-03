@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,417,368 bytes with SHA-256
-`37952a2182c63ac5cc4f6844e4ff794b136ec73f65ab83fa1bda1f5868688963`.
+The manifest materializes 1,427,715 bytes with SHA-256
+`da4e12fd6a1b692e9eb00de198042afc086889c1fa3d88f40e648b5f8f065dc6`.
 The manifest itself is 3,249 bytes, SHA-256
-`8da8a432b78cfa309f2ec7eb8e22e9995544b812a95ee37b423d103d159fd8e3`;
+`5ed247381ec69a2ea7e19c2a714e4c331b526d8d9693b6576ab59d94b5ede3d8`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -402,14 +402,22 @@ edge lies on a cycle, where preserving another caller on each turn could
 accumulate frames. [Terminal backing](checking/terminal_backing.epsilon) ·
 [Execution and refusal tests](../../../tests/bootstrap/independent/terminal_backing.py)
 
-The [invocation checker](checking/invocation_cycles.epsilon) groups states
-that can call or transfer back to each other. In this bootstrap profile a cycle
-containing an ordinary call or a transfer between machine owners needs
-`terminates?` on each participating state. An unrelated machine's annotation
-cannot discharge that obligation. Same-owner cycles consisting entirely of
-terminal transitions keep their existing admission rule. The bounded checker
-returns `Incomplete` for ordinary recursion whose termination would require a
-separate proof. [Cycle tests](../../../tests/bootstrap/independent/invocation_cycles.py)
+The [invocation checker](checking/invocation_cycles.epsilon) groups states that
+can call or transfer back to each other. A machine with `terminates by n` can
+use the canonical natural order of a plain unsigned parameter. Within the same
+package, a terminal transfer can pass its original entry value or subtract a
+positive literal after proving the subtraction cannot underflow. Every cycle
+must contain a strict decrease. The checker detects cycles made entirely of
+equal transfers, including a smaller cycle within a larger component. A
+transfer that needs to retain its caller's frame cannot close a ranked cycle.
+
+Other ranking views and ranked ordinary calls currently return `Incomplete`.
+For unranked cycles containing an ordinary call or a cross-owner transfer the
+existing bootstrap rule requires every member to declare `terminates?`.
+Unranked same-owner terminal cycles retain their previous treatment.
+[Natural ranking](checking/natural_ranking.epsilon) ·
+[Ranked cycles](../../../tests/bootstrap/independent/natural_rank_cycles.py) ·
+[Invocation tests](../../../tests/bootstrap/independent/invocation_cycles.py)
 
 The acyclic emission profile uses fixed addresses. The
 [activation frame tests](../../../tests/bootstrap/independent/activation_frames.py)
@@ -823,9 +831,8 @@ errors. Executable construction reports incomplete at a machine's first
 static binder until it can check and instantiate its arguments.
 [Typed static parameters](../../../wiki/spec/language/generics.md#typed-static-parameters)
 
-A nested state's `terminates by` clause retains its subject and view through the
-same parser as a top-level machine. Executable construction reports incomplete
-at a nested ranking witness until the checker can verify the decrease.
+Free and nested machines use the same parser for a ranking subject and its
+optional view. The clause ends before the next header clause or body.
 
 An ordinary `trait` retains each bodyless machine signature in
 its declaring trait's range. `ConsoleByteOperations` and
@@ -902,11 +909,9 @@ the modality and single named cause of each unguarded crash clause. A satisfying
 may additionally own the exact `via`, `Binding`, and `CompilerIntrinsic` spans
 for the payload-free closed external binding. That form terminates one bodyless
 external-leaf machine with its canonical empty implicit entry. The ledger also
-retains the private ranking witness `terminates by <path> -> <View::Path>;` as
-separate source-ordered subject and view paths plus exact `by` and arrow spans;
-it does not confuse that form with bare `terminates;`, which authors the public
-eventual-terminal guarantee. Tuple or non-path subjects, an omitted or
-argumented view, ranking ranges, the bare guarantee on ordinary machines,
+retains the private ranking witness `terminates by <path>` with its authored
+subject and exact `by` span. An explicit `-> View::Path` adds the view's
+members and arrow span. Tuple and non-path subjects, argumented views, rank ranges,
 generic satisfies arguments, aliases, other external binding cases, and empty or
 installation-bound reach rows remain incomplete. The parameter list
 retains optional `const`, leading `mutable`, and shared/mutable/write-only

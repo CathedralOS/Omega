@@ -197,6 +197,16 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("machine p() reaches Console terminates by n -> Ordinal::Down {}");
     self.check_header_rows(1, 0, 60, 27);
 
+    // Reuse an explicit-view row. An inferred view has no source path or arrow.
+    self.parser.parse_view("machine p(n:u64) terminates by n reaches Console {}");
+    self.check_complete();
+    assert self.parser.machine_clause_count == 2;
+    assert self.parser.machine_clauses[0].member_count == 1;
+    assert self.parser.machine_clauses[0].view_member_count == 0;
+    assert self.parser.machine_clauses[0].arrow.start == 0;
+    assert self.parser.machine_clauses[0].arrow.end == 0;
+    assert self.parser.machine_clauses[0].end == 32;
+
     self.parser.parse_view("machine p() terminates by n -> Ordinal::Down; {}");
     self.check_incomplete(44, 45);
 
