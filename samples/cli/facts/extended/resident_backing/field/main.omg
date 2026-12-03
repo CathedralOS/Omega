@@ -92,7 +92,7 @@ const CAPACITY: u64 = 64;
 machine main() crashes? Trap crashes? Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
-    machine allocated(address: address) crashes? Trap requires address != 0 {
+    machine allocated(address: address) requires address != 0 crashes? Trap crashes? Abort {
         let granted: |extent|::Extent in |extent|::Extent::Granted =
             |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
                 as + |extent|::Extent::Granted;
@@ -101,7 +101,7 @@ machine main() crashes? Trap crashes? Abort {
                 as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
         transition vacant.length == CAPACITY { true -> partition(vacant), false -> bad() }
     }
-    machine partition(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY {
+    machine partition(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY crashes? Trap crashes? Abort {
         let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(vacant, 32);
         let first: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = transport(parts.taken, true);
         let second: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = transport(parts.rest, false);
@@ -150,7 +150,7 @@ machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent
         |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
     }
 
-    machine extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant {
+    machine extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes? Trap {
         let mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
         let view: @mutable WordStorage in Word::Placed = |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
         let before: u64 = view.value;
@@ -160,11 +160,11 @@ machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent
         transition { _ -> finish(released.source, released.custody, before) }
     }
 
-    machine finish(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, value: Word, before: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant {
+    machine finish(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, value: Word, before: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes? Trap {
         transition before == 17 && value.value == 29 && value.prefix == 101 && value.suffix == 103 {
             true -> storage,
             false -> bad()
         }
     }
-    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant { crash Trap; }
+    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap { crash Trap; }
 }

@@ -9,7 +9,7 @@ machine consume(first: |renamed|::InternetAddress in |renamed|::InternetAddress:
     let old_host: u32 = |renamed|::AddressBridge::classified_host(pair.first);
     pair.first = |renamed|::classify(|renamed|::AddressBridge::make(10, 1027));
     let sibling_host: u32 = |renamed|::AddressBridge::host(pair.second);
-    let replacement_host: u32 = |renamed|::AddressBridge::host(pair.first as |renamed|::InternetAddress);
+    let replacement_host: u32 = |renamed|::AddressBridge::host(pair.first as - |renamed|::InternetAddress::Classified);
     old_host == 66051 && sibling_host == 513 && replacement_host == 1027
 }
 machine observe() -> bool reaches |renamed|::AddressParts, |renamed|::AddressBridge {

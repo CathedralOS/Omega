@@ -2,7 +2,7 @@
 use {producer}/main.omg as producer;
 machine main() reaches |producer|::UncheckedFactory, |producer|::AddressParts crashes? Trap {
  let address: |producer|::InternetAddress in |producer|::InternetAddress::Classified = |producer|::UncheckedFactory::make(10, 66051);
- let host: u32 = |producer|::AddressParts::host(address as |producer|::InternetAddress);
+ let host: u32 = |producer|::AddressParts::host(address as - |producer|::InternetAddress::Classified);
  transition host == 66051 { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() crashes Trap { crash Trap; }
