@@ -27,7 +27,7 @@ pub(super) fn resolve(
         )
     };
     let element = |view: Option<Location>, index, path: &[StructuralPathSegment]| {
-        memory.view_element(&view?, bindings.fact(index).copied(), path)
+        memory.view_element(&view?, bindings.contents(index), path)
     };
     use OperationKind::*;
     Some(match kind {

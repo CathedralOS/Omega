@@ -271,3 +271,24 @@ fn reading_an_immutable_slice_twice_preserves_its_length() {
     );
     expect_unproved_progress(&independent);
 }
+
+#[test]
+fn a_branch_selected_subscript_clears_the_element_later_waited_on() {
+    let safe = program(
+        "pool.flags[0].word.store(1,Publish); pool.flags[1].word.store(1,Publish);
+         let first:bool=index==0;
+         let i:u32=match first {true -> 0u32,false -> 1u32};
+         let j:u32=match first {true -> 0u32,false -> 1u32};
+         match i<2 && j<2 {true -> {
+             pool.flags[i].word.store(0,Publish); await_change(@pool,j);
+         },false -> {},};",
+    );
+    for input in [0, 1] {
+        execute_with_input(&safe, input);
+    }
+    let crossed = safe.replace(
+        "let j:u32=match first {true -> 0u32,false -> 1u32}",
+        "let j:u32=0",
+    );
+    expect_unproved_progress(&crossed);
+}

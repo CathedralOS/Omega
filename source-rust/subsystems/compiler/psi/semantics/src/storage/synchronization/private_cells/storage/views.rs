@@ -1,7 +1,7 @@
 //! Each possible slice carries its own backing allocation and half-open window.
 //! A length check or projection must hold for every slice reaching the join.
 
-use super::super::super::progress::ScalarFact;
+use super::contents::Resident;
 use super::{Location, Storage};
 use std::{ops::Range, rc::Rc};
 
@@ -109,7 +109,7 @@ impl Views {
         })
     }
 
-    pub(super) fn element(&self, index: Option<ScalarFact>) -> Option<Location> {
+    pub(super) fn element(&self, index: Option<Resident>) -> Option<Location> {
         self.project(|w| Storage::index_in(w.backing.clone(), index, w.range.clone()))
     }
 
