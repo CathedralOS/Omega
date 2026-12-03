@@ -8,7 +8,7 @@ use super::super::spin::{
 };
 use super::activation::Bindings;
 use super::storage::{Storage, Stored};
-use semantic_vocabulary::Proposition;
+use semantic_vocabulary::{Proposition, ValueId};
 use terminal_psi::{StructuralArgument, StructuralPathSegment};
 
 pub(super) fn apply(
@@ -16,11 +16,38 @@ pub(super) fn apply(
     bindings: &Bindings,
     memory: &mut Storage,
     arguments: &[StructuralArgument],
-    scalar: impl Fn(usize) -> Option<ScalarFact>,
+    argument: impl Fn(usize) -> Option<ValueId>,
     requirements: &[Proposition],
     scope: ProgressScope,
 ) -> Result<(), ProgressFailure> {
-    let resolve = |operand: Operand| operand.binding(&scalar);
+    let read_only = matches!(&wait.0, WaitRule::Observations(_))
+        || wait
+            .single_cell()
+            .is_some_and(|cell| cell.update == CellUpdate::Observe);
+    arguments::check(bindings, memory, argument, read_only, |memory, resolve| {
+        apply_resolved(
+            wait,
+            bindings,
+            memory,
+            arguments,
+            resolve,
+            requirements,
+            scope,
+        )
+    })
+}
+
+mod arguments;
+
+fn apply_resolved(
+    wait: &SpinWait,
+    bindings: &Bindings,
+    memory: &mut Storage,
+    arguments: &[StructuralArgument],
+    resolve: &dyn Fn(Operand) -> Option<ScalarFact>,
+    requirements: &[Proposition],
+    scope: ProgressScope,
+) -> Result<(), ProgressFailure> {
     let locate = |subject: &Subject| {
         let actual = arguments.get(subject.parameter)?;
         if !matches!(actual.access, terminal_psi::reading_borrow_pair_pattern!()) {

@@ -227,3 +227,26 @@ fn wait_checks_each_word_returned_by_a_branch() {
     let blocked = source.replace("false -> 2u32", "false -> 1u32");
     expect_unproved_progress_at(&blocked, "await_clear");
 }
+
+#[test]
+fn wait_checks_each_possible_comparison_argument() {
+    let source = format!(
+        "{CELL}
+        machine wait(cell: @Cell, pivot: u32) terminates? {{
+            transition cell.word.load(Receive) == pivot {{
+                true -> wait(cell, pivot), _ -> done()
+            }}
+            machine done() {{}}
+        }}
+        machine build_entry(input: u32) terminates? {{
+            let mutable cell: Cell;
+            cell.word.store(1u32, Publish);
+            let pivot: u32 = match input == 0 {{ true -> 0u32, false -> 2u32 }};
+            wait(@cell, pivot);
+        }}"
+    );
+    super::execute_with_input(&source, 0);
+    super::execute_with_input(&source, 1);
+    let blocked = source.replace("false -> 2u32", "false -> 1u32");
+    expect_unproved_progress_at(&blocked, "wait");
+}
