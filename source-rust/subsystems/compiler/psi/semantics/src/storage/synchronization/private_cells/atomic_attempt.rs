@@ -1,16 +1,21 @@
 //! A single comparison can report a mismatch, commit the proposal, or match
 //! without committing. Each case constrains both the payload and the resident.
 
-use super::storage::{Location, Storage, Stored};
-use crate::synchronization::{progress::ScalarFact, spin::CellUpdate};
+use super::activation::Bindings;
+use super::operands;
+use super::storage::{Arrivals, Location, Storage, Stored};
+use crate::synchronization::{
+    progress::{ProgressFailure, ScalarFact},
+    spin::CellUpdate,
+};
 use language_core::atomic::{
     AtomicCompareExchangeOnceResultCustody, AtomicCompareExchangeOutcomeCase as Outcome,
     AtomicCompareExchangeOutcomePayload as Payload,
 };
-use semantic_vocabulary::ScalarType;
+use semantic_vocabulary::{ScalarType, StructuralCaseId, ValueId};
 use terminal_psi::{
-    StructuralFieldType, StructuralOperationResult, StructuralPathSegment as Segment,
-    StructuralTypeDeclaration,
+    StructuralCaseDeclaration, StructuralFieldType, StructuralOperationResult,
+    StructuralPathSegment as Segment,
     types::{atomic_once_outcome_cases, atomic_once_result_is_plain},
 };
 
@@ -64,61 +69,123 @@ fn compare(
 }
 
 pub(super) fn evaluate(
+    bindings: &Bindings,
     storage: &mut Storage,
     target: Location,
-    declaration: &StructuralTypeDeclaration,
     result: &StructuralOperationResult,
     custody: AtomicCompareExchangeOnceResultCustody,
-    expected: Option<ScalarFact>,
-    proposal: Option<ScalarFact>,
+    expected: ValueId,
+    proposal: ValueId,
 ) -> Option<Location> {
     if !atomic_once_result_is_plain(result, custody) {
         return None;
     }
+    let declaration = bindings.module.structural_type(result.structural_type)?;
     let field = declaration.shape.cases().first()?.fields.first()?;
     let StructuralFieldType::Scalar(ty) = field.field_type else {
         return None;
     };
     let cases = atomic_once_outcome_cases(declaration, ty, custody)?;
-    let (matched, mismatched) = compare(&storage.get(&target), ty, expected);
-    let committed = matched
-        .as_ref()
-        .zip(proposal)
-        .map_or(Stored::Unknown, |(prior, value)| {
-            prior.after_update(CellUpdate::Replace(value))
-        });
-    let proposal = Stored::from(proposal);
-    let mut result = None;
-    let mut next = None;
-    let mut effects = Vec::new();
-    for (case, schema) in cases.iter().zip(custody.outcome_identity.cases()) {
-        let prior = match schema.case {
-            Outcome::Mismatched => &mismatched,
-            Outcome::Exchanged | Outcome::Uncommitted => &matched,
-        };
-        let Some(prior) = prior else { continue };
-        let resident = if schema.case == Outcome::Exchanged {
-            &committed
-        } else {
-            prior
-        };
-        let mut variant = Stored::variant(case.id);
-        if let Some(payload) = schema.payload {
-            let [field] = case.fields.as_slice() else {
-                return None;
-            };
-            let value = match payload {
-                Payload::Proposed => &proposal,
-                Payload::Observed | Payload::Displaced => prior,
-            };
-            *variant.project_mut(&[Segment::Case(case.id), Segment::Field(field.identity)]) =
-                value.clone();
+    let evaluate = |prior: &Stored, expected, proposal| {
+        Attempt::from_operands(cases, custody, ty, prior, expected, proposal)
+    };
+    let attempt = if let (Some(expected), Some(proposal)) =
+        (bindings.fact(&expected), bindings.fact(&proposal))
+    {
+        evaluate(&storage.get(&target), Some(*expected), Some(*proposal))?
+    } else {
+        operands::evaluate(
+            bindings,
+            storage,
+            false,
+            |branch, lookup| {
+                evaluate(
+                    &branch.get(&target),
+                    lookup(expected, ty),
+                    lookup(proposal, ty),
+                )
+                .ok_or(ProgressFailure::Unproved)
+            },
+            Attempt::join,
+        )
+        .ok()?
+    };
+    Some(storage.allocate_outcome(attempt.result, target, attempt.resident, attempt.effects))
+}
+
+/// All alternatives of one instruction share an observation identity. Join the
+/// payloads and case-specific effects before the caller receives that identity.
+struct Attempt {
+    result: Stored,
+    resident: Stored,
+    effects: Vec<(StructuralCaseId, Stored)>,
+}
+
+impl Attempt {
+    fn join(&mut self, other: Self, arrivals: &mut Arrivals<'_>) {
+        arrivals.value(&mut self.result, &other.result);
+        arrivals.value(&mut self.resident, &other.resident);
+        for (tag, incoming) in other.effects {
+            if let Some((_, resident)) = self.effects.iter_mut().find(|(case, _)| *case == tag) {
+                arrivals.value(resident, &incoming);
+            } else {
+                self.effects.push((tag, incoming));
+            }
         }
-        include(&mut result, variant);
-        include(&mut next, resident.clone());
-        effects.push((case.id, resident.clone()));
     }
-    Some(storage.allocate_outcome(result?, target, next?, effects))
+
+    fn from_operands(
+        cases: &[StructuralCaseDeclaration],
+        custody: AtomicCompareExchangeOnceResultCustody,
+        ty: ScalarType,
+        prior: &Stored,
+        expected: Option<ScalarFact>,
+        proposal: Option<ScalarFact>,
+    ) -> Option<Self> {
+        let (matched, mismatched) = compare(prior, ty, expected);
+        let committed = matched
+            .as_ref()
+            .zip(proposal)
+            .map_or(Stored::Unknown, |(prior, value)| {
+                prior.after_update(CellUpdate::Replace(value))
+            });
+        let proposal = Stored::from(proposal);
+        let mut result = None;
+        let mut next = None;
+        let mut effects = Vec::new();
+        for (case, schema) in cases.iter().zip(custody.outcome_identity.cases()) {
+            let prior = match schema.case {
+                Outcome::Mismatched => &mismatched,
+                Outcome::Exchanged | Outcome::Uncommitted => &matched,
+            };
+            let Some(prior) = prior else { continue };
+            let resident = if schema.case == Outcome::Exchanged {
+                &committed
+            } else {
+                prior
+            };
+            let mut variant = Stored::variant(case.id);
+            if let Some(payload) = schema.payload {
+                let [field] = case.fields.as_slice() else {
+                    return None;
+                };
+                let value = match payload {
+                    Payload::Proposed => &proposal,
+                    Payload::Observed | Payload::Displaced => prior,
+                };
+                *variant.project_mut(&[Segment::Case(case.id), Segment::Field(field.identity)]) =
+                    value.clone();
+            }
+            include(&mut result, variant);
+            include(&mut next, resident.clone());
+            effects.push((case.id, resident.clone()));
+        }
+        Some(Self {
+            result: result?,
+            resident: next?,
+            effects,
+        })
+    }
 }
 
 #[cfg(test)]

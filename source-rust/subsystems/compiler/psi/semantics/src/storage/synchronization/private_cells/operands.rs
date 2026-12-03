@@ -24,9 +24,19 @@ pub(super) fn apply(
     read_only: bool,
     assess: impl Fn(&mut Storage, &Lookup<'_>) -> Result<(), ProgressFailure>,
 ) -> Result<(), ProgressFailure> {
+    evaluate(bindings, memory, read_only, assess, |(), (), _| {})
+}
+
+pub(super) fn evaluate<T>(
+    bindings: &Bindings,
+    memory: &mut Storage,
+    read_only: bool,
+    assess: impl Fn(&mut Storage, &Lookup<'_>) -> Result<T, ProgressFailure>,
+    join: impl Fn(&mut T, T, &mut Arrivals<'_>),
+) -> Result<T, ProgressFailure> {
     let mut pending = Vec::new();
     let mut current = (memory.clone(), Vec::<(ValueId, ScalarFact)>::new());
-    let mut returned: Option<Storage> = None;
+    let mut returned: Option<(Storage, T)> = None;
     let mut blocked = false;
     loop {
         let (before, choices) = current;
@@ -75,12 +85,14 @@ pub(super) fn apply(
             }
         } else {
             match result {
-                Ok(()) => {
-                    if let Some(prior) = &mut returned {
+                Ok(value) => {
+                    if let Some((prior, previous_value)) = &mut returned {
                         let left = prior.clone();
-                        prior.join(&branch, Arrivals::new(&left, &branch));
+                        let mut arrivals = Arrivals::new(&left, &branch);
+                        join(previous_value, value, &mut arrivals);
+                        prior.join(&branch, arrivals);
                     } else {
-                        returned = Some(branch);
+                        returned = Some((branch, value));
                     }
                 }
                 Err(ProgressFailure::Deadlock) => blocked = true,
@@ -96,10 +108,11 @@ pub(super) fn apply(
     if blocked {
         return Err(ProgressFailure::Deadlock);
     }
+    let (state, value) = returned.ok_or(ProgressFailure::Unproved)?;
     if !read_only {
-        *memory = returned.ok_or(ProgressFailure::Unproved)?;
+        *memory = state;
     }
-    Ok(())
+    Ok(value)
 }
 
 /// Each possible operand updates the word present on the path that supplied it.

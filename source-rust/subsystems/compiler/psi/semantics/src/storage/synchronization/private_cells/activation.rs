@@ -458,15 +458,14 @@ impl<'m> Frame<'m> {
                 } = event
                 {
                     let result = op.result.structural()?;
-                    let declared = module.structural_type(result.structural_type)?;
                     let home = super::atomic_attempt::evaluate(
+                        bindings,
                         memory,
                         location,
-                        declared,
                         result,
                         *custody,
-                        bindings.fact(expected).copied(),
-                        bindings.fact(replacement).copied(),
+                        *expected,
+                        *replacement,
                     )?;
                     bindings.places.insert(result.place, home);
                     return Some(());
