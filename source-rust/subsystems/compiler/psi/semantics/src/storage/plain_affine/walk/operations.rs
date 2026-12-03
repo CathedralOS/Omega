@@ -1048,25 +1048,30 @@ impl<'a> Analysis<'a> {
         {
             return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
         }
-        let copyable_parameter = matches!(declaration.shape, StructuralTypeShape::TypeParameter)
-            && info.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted;
-        if !copyable_parameter
+        let disposable_parameter = matches!(declaration.shape, StructuralTypeShape::TypeParameter)
+            && info.multiplicity != terminal_psi::StructuralMultiplicity::Linear;
+        if !disposable_parameter
             && (region.contains_partition(&[])
                 || declaration.nominal_cleanup.is_some()
                 || !declaration.no_code_affine_cleanup
                 || !declaration.descriptor_cleanup)
         {
             let mut actions = Vec::new();
+            let whole_nominal_cleanup = region.whole && declaration.nominal_cleanup.is_some();
             // Components mode can only be reached by the checked consuming
             // operation on this exact root. Its content obligations survive
             // retirement of the storage that held the opened wrapper.
+            // Whole-value nominal cleanup transfers the intact root to its
+            // declared `dropped by` machine rather than decomposing components.
             match &info.decomposition {
-                Decomposition::QualifiedRoot if region.mode != Mode::Components => {
+                Decomposition::QualifiedRoot
+                    if region.mode != Mode::Components && !whole_nominal_cleanup =>
+                {
                     return Err(Error::unsupported(
                         "component cleanup cannot settle qualifications or independent content custody",
                     ));
                 }
-                Decomposition::QualifiedFields(fields) => {
+                Decomposition::QualifiedFields(fields) if !whole_nominal_cleanup => {
                     for field in fields.iter() {
                         let survives = region.qualification_survives(field, |prefix| {
                             let mut path = Vec::with_capacity(prefix.len());

@@ -597,6 +597,7 @@ pub(super) struct Flow<'types> {
     mode: Mode,
     catalogues: Catalogues<'types>,
     fresh_results: Vec<OperationClaims>,
+    disposable_type_parameters: Vec<PlaceId>,
     pub plan: ClaimsPlan,
 }
 impl<'types> Flow<'types> {
@@ -832,11 +833,45 @@ impl<'types> Flow<'types> {
         {
             return Err(Error::malformed("claim returns repeat an edge"));
         }
+        let is_disposable_param = |ty: StructuralTypeId| {
+            types.iter().any(|decl| {
+                decl.id == ty
+                    && matches!(decl.shape, terminal_psi::StructuralTypeShape::TypeParameter)
+                    && decl.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+            })
+        };
+        let mut disposable_type_parameters = Vec::new();
+        for formal in &contract.structural_parameters {
+            if formal.access == StructuralAccess::Owned
+                && is_disposable_param(formal.structural_type)
+            {
+                disposable_type_parameters.push(formal.place);
+            }
+        }
+        for block in &machine.blocks {
+            for formal in &block.structural_parameters {
+                if formal.access == StructuralAccess::Owned
+                    && is_disposable_param(formal.structural_type)
+                {
+                    disposable_type_parameters.push(formal.place);
+                }
+            }
+        }
+        for operation in machine.operations() {
+            if let Some(result) = operation.result.as_structural()
+                && is_disposable_param(result.structural_type)
+            {
+                disposable_type_parameters.push(result.place);
+            }
+        }
+        disposable_type_parameters.sort_unstable();
+        disposable_type_parameters.dedup();
         Ok((
             Self {
                 mode,
                 catalogues: cache,
                 fresh_results,
+                disposable_type_parameters,
                 plan: ClaimsPlan {
                     loan_completions,
                     entry_claims: contract.entry_claims,
@@ -1497,6 +1532,12 @@ impl<'types> Flow<'types> {
         settled: bool,
     ) -> Result<(), Error> {
         for (ordinal, action) in actions.iter().enumerate() {
+            if let TerminalAffineCleanupAction::DiscardRoot(place) = action {
+                if self.disposable_type_parameters.binary_search(place).is_ok() {
+                    let _ = state.take_at(*place, |claim| claim.path.is_empty());
+                }
+                continue;
+            }
             let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action else {
                 continue;
             };
