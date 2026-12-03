@@ -357,7 +357,7 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
             module.types.structural_types.iter(),
             &StructuralFieldType::BoundedInteger(bounded)
         ),
-        Some(3),
+        Some(32),
     );
     assert_eq!(source(2), Ok(Source::Scalar));
     assert_eq!(source(3), Ok(Source::Default));
