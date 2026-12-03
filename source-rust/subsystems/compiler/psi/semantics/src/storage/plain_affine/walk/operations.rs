@@ -668,7 +668,12 @@ impl<'a> Analysis<'a> {
                 actions.push(TerminalAffineCleanupAction::InvokeOwned(cleanup));
                 return Ok(());
             }
-            if declaration.no_code_affine_cleanup && declaration.descriptor_cleanup {
+            let disposable_parameter =
+                matches!(declaration.shape, StructuralTypeShape::TypeParameter)
+                    && declaration.multiplicity != terminal_psi::StructuralMultiplicity::Linear;
+            if disposable_parameter
+                || (declaration.no_code_affine_cleanup && declaration.descriptor_cleanup)
+            {
                 if actions.len() >= max_residuals {
                     return Err(Error::malformed(
                         "component cleanup exceeds its supplied action bound",
