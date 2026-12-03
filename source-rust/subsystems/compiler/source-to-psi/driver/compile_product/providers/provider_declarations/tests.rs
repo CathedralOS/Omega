@@ -702,6 +702,18 @@ fn a_local_build_selection_owns_every_exact_boundary_operator_coordinate() {
             "{PRODUCT}\npublic data Buffer {{}}\npublic boundary trait BufferAccess {{ {left}\n{right} }}"
         );
         let fixture = Fixture::new(build, &product, Some(dependency));
+        let operand = &fixture.declared[0].operands[0];
+        let root_grant = crate::declaration_selection::ProductOperandRole::RootGrantSubject;
+        let grants = typed_trees::product_operand::ProductDeclarationLookup::new(
+            &fixture.typed,
+            &[root_grant],
+        );
+        assert!(
+            grants
+                .resolve(&operand.path, operand.source_span, root_grant)
+                .is_none(),
+            "a trust grant must select one declaration"
+        );
         let events = fixture.events(&[(ProductTarget::LinuxX86_64, CompositionMode::Fused)]);
         let selected = fixture.collect(&events).unwrap();
         let super::ProviderSelectionSubject::BoundaryOperatorFamily(family) = &selected[0].subject
