@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,412,075 bytes with SHA-256
-`d70a43ddf6cc980a8f2260f17a3ca0a374d9ff9e6d6a1cf9015a1978ab99b31b`.
+The manifest materializes 1,411,919 bytes with SHA-256
+`b94856694702bb16b73c934f8ff1086beffa2435730b9899bdafb11080c973b0`.
 The manifest itself is 3,249 bytes, SHA-256
-`8ffe8c00510823f0264af6e98f67702076d072134ed3b2846a2e1283bbb9dd93`;
+`f575766c237be8e3466c81536c6d9de2fe8e6a4fac8d70e045e174498a2c0887`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -169,8 +169,8 @@ call can lend a local fixed array to a shared or exclusive scalar-array
 parameter. The callee indexes the caller's storage. Separately written types
 must agree on element type and extent, including across source files. Calls
 can forward an incoming loan, and a terminal state transfer can carry one of
-its owner's incoming loans. A fresh loan of a local at that transfer still
-receives an incomplete outcome.
+its owner's incoming loans. A transfer lending a local retains its backing for
+the callee's complete terminal chain.
 
 Each file's imports resolve before signature or body checking. Record and case
 payload fields retain the scalar type or nominal declaration resolved in their
@@ -386,10 +386,15 @@ cell before evaluating the next. With reentrant emission enabled by
 `terminates?`, ordinary calls get a fresh frame for their parameters, locals
 and expression temporaries. A borrowed parameter holds its caller's address,
 so a write through a mutable loan is visible when the caller resumes. A
-terminal transition reuses the current frame after staging all arguments. On
-a transfer to another machine the emitter first assembles the target parameters
-above that frame, then copies them down before jumping. Only an incoming loan can be forwarded by such a transition.
-An ordinary nested call can borrow an owned local while its caller is suspended.
+terminal transition forwarding incoming loans reuses the current frame after
+staging all arguments. On a transfer to another machine the emitter first
+assembles the target parameters above that frame, then copies them down before
+jumping. When the transfer borrows a caller place, the emitter uses a returning
+call and forwards its result. The caller's backing survives the callee's
+terminal chain. The invocation checker refuses this lowering if the lending
+edge lies on a cycle, where preserving another caller on each turn could
+accumulate frames. [Terminal backing](checking/terminal_backing.epsilon) ·
+[Execution and refusal tests](../../../tests/bootstrap/independent/terminal_backing.py)
 
 The [invocation checker](checking/invocation_cycles.epsilon) groups states
 that can call or transfer back to each other. In this bootstrap profile a cycle
@@ -652,9 +657,9 @@ either argument order, including when a nested transfer forwards one
 exclusive parameter twice. The referenced
 root cannot be rebound. Nested transfers may forward the enclosing invocation's
 original incoming reference as a bare matching parameter; its whole referent
-loan remains live while later arguments evaluate. A local-backed reference
-cannot enter this path, so repeated tail transfers cannot outlive reused local
-storage. Ordinary calls also accept a bare matching incoming reference and
+loan remains live while later arguments evaluate. Transfers borrowing local
+records or arrays retain their caller's backing under the frame rules above.
+Ordinary calls also accept a bare matching incoming reference and
 retain the same argument-order loan and mutation range. Escaping/stored references, implicit
 shared lending and lifetime syntax decline. Mutation through a shared reference rejects. All these checks finish before
 any executable bytes are published.

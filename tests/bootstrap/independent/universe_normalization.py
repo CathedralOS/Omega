@@ -1,5 +1,34 @@
 """Run the universe normalizer and check Exact arithmetic against available capacity."""
 from compiler_cases import ROOT, run_cases
+from independent.construct import encode
+
+
+def whole_kernel_packet():
+    main = b"""use {kernel}/levels.omg;
+machine main()->u8 terminates? {
+    let mutable arena:|levels|::LevelArena;
+    let p:u16=|levels|::level_param(@mutable arena,0);
+    let q:u16=|levels|::level_param(@mutable arena,1);
+    let low:u16=|levels|::level_const(@mutable arena,2);
+    let high:u16=|levels|::level_const(@mutable arena,5);
+    let sx:|levels|::LevelRes=|levels|::level_succ(@mutable arena,p);
+    let pair:u16=|levels|::level_max(@mutable arena,sx.handle,q);
+    let rev:u16=|levels|::level_max(@mutable arena,q,sx.handle);
+    let mutable args:[u16;2];args[0]=low;args[1]=high;
+    let result:|levels|::LevelRes=|levels|::level_instantiate(@mutable arena,pair,@args[..]);
+    let missing:|levels|::LevelRes=|levels|::level_instantiate(@mutable arena,pair,@args[0..1]);
+    let match_max:bool=|levels|::levels_equal(@arena,pair,rev);
+    let proper:bool=|levels|::level_leq(@arena,low,high);
+    let inverse:bool=|levels|::level_leq(@arena,high,low);
+    match result.err==|levels|::ERR_OK && result.handle==high &&
+        missing.err==|levels|::ERR_UNBOUND_LEVEL_PARAM && match_max && proper && !inverse
+        {true->42,_->7}
+}"""
+    levels = (ROOT / "source/subsystems/compiler/math-kernel/levels.omg").read_bytes()
+    return encode(
+        [("app", 0), ("kernel", 1)], [(0, 1, "kernel")],
+        [(0, main), (1, levels)], 0, b"main", paths=["main.omg", "levels.omg"],
+    )[0]
 
 
 def normal_form():
@@ -30,6 +59,7 @@ def sum_source(width, guard, result):
 
 
 PROGRAMS = (
+    ("complete-kernel-package", whole_kernel_packet(), 42),
     ("production-normalizer", normal_form(), 42),
     ("word-limit", sum_source(32, "a<=4294967295-b", "a+b"), 42),
     ("wide-limit", sum_source(64, "a<=18446744073709551615-b", "a+b"), 42),

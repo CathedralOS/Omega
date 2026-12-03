@@ -167,27 +167,6 @@ machine OmegaScalarCompiler::check_slice_range(
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
-// A terminal transfer may narrow its incoming shared slice. It still cannot
-// borrow fresh local array backing whose cells that transfer could reuse.
-machine OmegaScalarCompiler::check_forward_slice_subrange(
-    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, indexed: i32, expected: i32
-) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[indexed];
-    transition row.kind {
-        OmegaExpressionKind::Indexed -> selector(self.parser.indexed_expressions[row.payload0])
-        _ -> unsupported()
-    }
-    machine selector(row: OmegaIndexedExpressionSyntax) {
-        let index: OmegaExpressionSyntax = self.parser.expressions[row.index];
-        transition index.kind {
-            OmegaExpressionKind::Range -> return self.check_slice_subrange(source, state_index, before,
-                expression, row.base, self.parser.range_expressions[index.payload0], expected)
-            _ -> unsupported()
-        }
-    }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
-}
-
 // This subset accepts pure u64 endpoints and proves both independent orders.
 // A relation about another slice, or an endpoint call that may change storage,
 // supplies no permission to form this view. Empty and one-past-end ranges use <=.
