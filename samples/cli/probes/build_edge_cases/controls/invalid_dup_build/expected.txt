@@ -1,1 +1,1 @@
-two build machines exist (`build` and `build`); a program declares at most one
+multiple free build machines
