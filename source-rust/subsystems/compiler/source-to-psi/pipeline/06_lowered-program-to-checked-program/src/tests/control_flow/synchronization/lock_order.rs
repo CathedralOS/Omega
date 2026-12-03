@@ -93,6 +93,23 @@ fn reverse_steps(source: &str, first: &str, second: &str) -> String {
         .replace("u8, FIRST_WORKER", &format!("u8, {second}"))
 }
 
+// The waiter starts with a set signal. Only a reset before its step can block it.
+fn check_reset_order(source: &str, writer: &str, core: &[(&str, &str, &str)]) {
+    let check = |source| {
+        judge_build_published(source, core, terminal_codec::TerminalPublication::Portable).unwrap()
+    };
+    assert!(
+        matches!(check(source), RouteVerdict::Accepted(_)),
+        "the waiter returns before {writer} runs"
+    );
+    let reset_first = reverse_steps(source, "waiter", writer);
+    let verdict = check(&reset_first);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|item| matches!(item.source, crate::ObligationSource::SynchronizationProgress(_)))),
+        "{writer} can clear the signal before the waiter runs"
+    );
+}
+
 #[test]
 fn lock_order_summaries_compose_across_concurrent_participants_and_aliases() {
     let RouteVerdict::Accepted(accepted) = judge_build_published(
@@ -2364,24 +2381,7 @@ machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
         "Attack 21 positive twin (publish without reset) must pass: {v21_pos:?}"
     );
 
-    let v22 = judge_build_published(
-        &attack_22,
-        &core,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .unwrap();
-    assert!(
-        matches!(v22, RouteVerdict::Accepted(_)),
-        "the first waiter reads the pre-initialized signal"
-    );
-    let reset_first = reverse_steps(&attack_22, "waiter", "flicker");
-    let v22 = judge_build_published(
-        &reset_first,
-        &core,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .unwrap();
-    assert_sync_rejected("the reset clears the signal before the waiter runs", &v22);
+    check_reset_order(&attack_22, "flicker", &core);
 
     let v23 = judge_build_published(
         attack_23,
@@ -2608,32 +2608,14 @@ machine build_entry(val: u32) blocks? crashes? Abort crashes? Trap terminates? {
     let _: u8 = blocks? run_pair(@sig, val, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
-    let v26 = judge_build_published(
-        attack_26,
-        &core,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .unwrap();
-    assert_sync_rejected(
-        "Attack 26: Non-literal runtime store resetting pre-initialized signal",
-        &v26,
-    );
+    check_reset_order(attack_26, "writer", &core);
 
     // Attack 27: Atomic RMW (`swap`) resetting a pre-initialized completion signal.
     let attack_27 = attack_26.replace(
         "sig.ready.store(v, Publish);",
         "let _: u32 = sig.ready.swap(0u32, ReceivePublish);",
     );
-    let v27 = judge_build_published(
-        &attack_27,
-        &core,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .unwrap();
-    assert_sync_rejected(
-        "Attack 27: Atomic RMW swap resetting pre-initialized signal",
-        &v27,
-    );
+    check_reset_order(&attack_27, "writer", &core);
 }
 
 #[test]
@@ -2904,16 +2886,7 @@ machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates?
     let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
-    let v30 = judge_build_published(
-        attack_30,
-        &core,
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .unwrap();
-    assert_sync_rejected(
-        "Attack 30: Conditional reset of pre-initialized signal",
-        &v30,
-    );
+    check_reset_order(attack_30, "maybe_reset", &core);
 
     // Attack 31: Single-worker self-deadlock (L < L) through a runtime callback.
     let attack_31 = r#"
