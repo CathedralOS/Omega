@@ -4338,14 +4338,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine data_lifetimes() {
-        transition self.parser.first_data_lifetime < 0 {
+        transition self.parser.first_scoped_data_type < 0 {
             true -> layouts(0)
             _ -> check_lifetime_fields()
         }
     }
     machine check_lifetime_fields() {
         transition self.check_data_lifetimes(source) {
-            1 -> incomplete(4, self.parser.first_data_lifetime)
+            1 -> incomplete(4, self.parser.first_scoped_data_type)
             _ -> return
         }
     }
