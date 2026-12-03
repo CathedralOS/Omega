@@ -74,7 +74,7 @@ data OmegaEntryBoundKind {
     case InclusiveOrder;
     case UnsignedCeiling;
     case SumCeiling;
-    case VariableSum(limit: i32, relation: OmegaSumRelation);
+    case VariableSum(limit: i32, projection: OmegaSumProjection, relation: OmegaSumRelation);
 }
 
 data OmegaEntryBound {
@@ -2268,7 +2268,7 @@ machine OmegaScalarCompiler::check_value(
     machine word_proof(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> word_sum(row)
-            _ -> return self.check_exact_word(expression, row)
+            _ -> return self.check_exact_word(source, state_index, before, expression, row)
         }
     }
     machine word_sum(row: OmegaBinaryExpressionSyntax) {
@@ -2300,7 +2300,7 @@ machine OmegaScalarCompiler::check_value(
     machine check_wide(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> wide_sum(row)
-            _ -> return self.check_exact_wide(source, state_index, before, expression, row)
+            _ -> return self.check_exact_width(source, state_index, before, expression, row, 64)
         }
     }
     machine wide_sum(row: OmegaBinaryExpressionSyntax) {
@@ -2362,8 +2362,8 @@ machine OmegaScalarCompiler::check_value(
     }
     machine sum_by_width(row: OmegaBinaryExpressionSyntax, width: i32) {
         transition width {
-            32 -> return self.check_exact_word(expression, row)
-            _ -> return self.check_exact_wide(source, state_index, before, expression, row)
+            32 -> return self.check_exact_word(source, state_index, before, expression, row)
+            _ -> return self.check_exact_width(source, state_index, before, expression, row, 64)
         }
     }
     machine exact_operator_strict(row: OmegaBinaryExpressionSyntax) {
@@ -2976,7 +2976,7 @@ machine OmegaScalarCompiler::emit_low_bits(@mutable self, expression: i32) -> i3
 // with just one possible bit is zero or a power of two; its product fits
 // only if every possible source bit survives the corresponding left shift.
 machine OmegaScalarCompiler::check_exact_word(
-    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
+    @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, row: OmegaBinaryExpressionSyntax
 ) -> i32 {
     let left: i32 = self.possible_word_bits(row.left);
     let right: i32 = self.possible_word_bits(row.right);
@@ -3040,7 +3040,13 @@ machine OmegaScalarCompiler::check_exact_word(
         self.value_payloads[expression] = bits;
         return 1;
     }
-    machine unsupported() { self.record_incomplete(4, row.operator_start); return 0; }
+    machine unsupported() {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Multiply -> return self.check_exact_width(source, state_index, before, expression, row, 32)
+            _ -> incomplete()
+        }
+    }
+    machine incomplete() { self.record_incomplete(4, row.operator_start); return 0; }
 }
 
 // The anonymous folder has a deliberately smaller implementation range.

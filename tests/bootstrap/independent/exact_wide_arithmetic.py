@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that u64 arithmetic requires the same evidence in every termination mode."""
+"""Check width proofs for exact u32 and u64 arithmetic across termination modes."""
 from compiler_cases import run_cases
 
 
@@ -14,6 +14,14 @@ def unknown(operator, subject="", other=""):
 
 
 PROGRAMS = (
+    ("bounded-product", program("(n:u32,m:u32)->u32 requires n<=4,m<=8",
+        "(2*n)+m", "calculate(1,2)==4"), 42),
+    ("two-widths", program("(n:u32,m:u32)->u32 requires n<=65535,m<=65535",
+        "n*m", "calculate(65535,65535)==4294836225u32"), 42),
+    ("bounded-left-scale", program("(n:u32)->u32 requires n<=21", "2*n", "calculate(21)==42"), 42),
+    ("bounded-right-scale", program("(n:u32)->u32 requires n<=21", "n*2", "calculate(21)==42"), 42),
+    ("bounded-zero", program("(n:u32,m:u32)->u32 requires n<=0", "n*m",
+        "calculate(0,4294967295u32)==0"), 42),
     ("declared-upper-bound", program("(x:u64)->u64 requires x < 131072 terminates?",
         "x + 1", "calculate(41) == 42"), 42),
     ("declared-lower-bound", program("(x:u64)->u64 requires x >= 2",
@@ -38,6 +46,12 @@ REFUSALS = tuple(
         ("unrelated", "", "machine other() terminates? {}"),
     )
 ) + (
+    ("overflowing-word-product", program("(n:u32,m:u32)->u32 requires n<=65536,m<=65536",
+        "n*m", "calculate(65536,65536)==0"), 2),
+    ("unbounded-word-factor", program("(n:u32,m:u32)->u32 requires n<=65535",
+        "n*m", "calculate(2,21)==42"), 2),
+    ("stale-word-upper-bound", program("(mutable n:u32)->u32 requires n<=21",
+        "n=4294967295u32;n*2", "calculate(21)==42"), 2),
     ("wide-high-word-overflow", program("()->u64 terminates?",
         "9223372036854775808u64 + 9223372036854775808u64", "calculate() == 0"), 2),
     ("zero-minus-one", program("()->u64 terminates?", "0u64 - 1", "calculate() == 0"), 2),

@@ -1,0 +1,124 @@
+// A widened sum in an entry predicate retains the three formal identities.
+// Both unsigned addends have the same carrier. The cast preserves their exact
+// sum; dropping a narrowing or policy conversion would change the predicate.
+machine OmegaScalarCompiler::decode_slice_sum(@mutable self, source: @[u8], state: i32,
+    cast: OmegaCastExpressionSyntax, comparison: OmegaBinaryExpressionSyntax) -> i32 {
+    transition cast.kind { OmegaCastKind::Carrier -> target() _ -> unsupported() }
+    machine target() {
+        transition self.scalar_type(source, cast.target_type) == 64 {
+            true -> operation(self.parser.binary_expressions[self.parser.expressions[cast.value].payload0])
+            _ -> unsupported()
+        }
+    }
+    machine operation(sum: OmegaBinaryExpressionSyntax) {
+        transition sum.operator { OmegaBinaryOperatorKind::Add -> addends(sum) _ -> unsupported() }
+    }
+    machine addends(sum: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[sum.left].kind {
+            OmegaExpressionKind::Path -> right(sum)
+            _ -> unsupported()
+        }
+    }
+    machine right(sum: OmegaBinaryExpressionSyntax) {
+        transition self.parser.expressions[sum.right].kind {
+            OmegaExpressionKind::Path -> cells(self.unsigned_formal(source, state, 0, sum.left, 1),
+                self.unsigned_formal(source, state, 0, sum.right, 1), self.slice_length_cell(source, state, 0, comparison.right))
+            _ -> unsupported()
+        }
+    }
+    machine cells(a: i32, b: i32, slice: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (a >= 0) && (b >= 0) && (slice >= first) && (slice - first < self.state_parameter_count(state)) &&
+            (self.parameter_types[a] == self.parameter_types[b]) && (self.parameter_types[a] == 32) &&
+            (self.bound_total < 16384) {
+            true -> order(a, b, slice)
+            _ -> unsupported()
+        }
+    }
+    machine order(a: i32, b: i32, slice: i32) {
+        transition comparison.operator {
+            OmegaBinaryOperatorKind::Less -> retain(a, b, slice, OmegaSumRelation::Strict)
+            OmegaBinaryOperatorKind::LessEqual -> retain(a, b, slice, OmegaSumRelation::AtMost)
+            _ -> unsupported()
+        }
+    }
+    machine retain(a: i32, b: i32, slice: i32, relation: OmegaSumRelation) {
+        self.entry_bounds[self.bound_total].root = a;
+        self.entry_bounds[self.bound_total].right = b;
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::VariableSum(slice, OmegaSumProjection::SliceLength, relation);
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, comparison.operator_start); return 0; }
+}
+
+machine OmegaScalarCompiler::prove_slice_sum(@mutable self, source: @[u8], state: i32, before: i32,
+    a: i32, b: i32, slice: i32, relation: OmegaSumRelation, guard: i32, truth: i32) -> i32 {
+    transition relation {
+        OmegaSumRelation::Strict -> endpoint(1)
+        OmegaSumRelation::AtMost -> endpoint(0)
+        _ -> return 0
+    }
+    machine endpoint(strict: i32) {
+        transition self.value_kinds[slice] {
+            OmegaCheckedValueKind::QuotedBytes -> length(strict, self.parser.expressions[slice].payload2)
+            OmegaCheckedValueKind::SharedSliceRange -> length(strict, self.slice_ranges[slice].length)
+            OmegaCheckedValueKind::ForwardedReference -> forward(strict, self.value_payloads[slice])
+            _ -> return 0
+        }
+    }
+    machine length(strict: i32, length: i32) {
+        transition length >= strict {
+            true -> return self.prove_sum_ceiling(source, state, before, a, b, length - strict, guard, truth)
+            _ -> return 0
+        }
+    }
+    machine forward(strict: i32, slot: i32) {
+        transition (self.preserve_entry_place(state, before, slot, 8) == 1) &&
+            (self.variable_sum_fact(state, OmegaSumQuery::SliceBound(self.sum_operand(state, a), self.sum_operand(state, b), slot, relation)) == 1) {
+            true -> return 1
+            _ -> return self.guard_implies(OmegaGuardGoal::SliceSum(state, a, b, slot, strict), guard, truth)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_slice_sum(@mutable self, state: i32, a: i32, b: i32,
+    slot: i32, subject: i32, other: i32) -> i32 {
+    transition self.value_kinds[other] {
+        OmegaCheckedValueKind::Place -> length()
+        _ -> return 0
+    }
+    machine length() {
+        transition (self.place_roots[other] == slot) && (self.place_offsets[other] == 8) &&
+            (self.place_fields[other] < 0) && (self.place_types[other] == 64) {
+            true -> widen()
+            _ -> return 0
+        }
+    }
+    machine widen() {
+        transition self.value_kinds[subject] {
+            OmegaCheckedValueKind::RepresentationCast -> carrier(self.value_payloads[subject])
+            _ -> return 0
+        }
+    }
+    machine carrier(value: i32) {
+        transition (self.cell_types[49152 + subject] == 64) && (self.cell_types[49152 + value] == 32) {
+            true -> checked(self.immutable_value_source(value))
+            _ -> return 0
+        }
+    }
+    machine checked(value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::ExactAddition -> sum(self.parser.binary_expressions[self.parser.expressions[value].payload0])
+            OmegaCheckedValueKind::ExactWordArithmetic -> sum(self.parser.binary_expressions[self.parser.expressions[value].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> sum(self.parser.binary_expressions[self.parser.expressions[value].payload0])
+            _ -> return 0
+        }
+    }
+    machine sum(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> return self.same_variable_addends(state, a, b, row.left, row.right)
+            _ -> return 0
+        }
+    }
+}
