@@ -125,10 +125,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,510,051 bytes with SHA-256
-`a9a156dfa885ed2cc71b40ce83c9c5124052a686492e831fa41c87589f07c343`.
+The manifest materializes 1,523,537 bytes with SHA-256
+`6afdb5f19abe3df1d90ec1d9c3b69e6c559057a45d87eaeacd5e38b9f49dbb15`.
 The manifest itself is 3,249 bytes, SHA-256
-`f46d02bbb28ff8f2123745425b5e965578ef142ebd2c929cde178e46ba8fd25d`;
+`cc71a6480dcef5d200ad8b044aaf38e08fc9daa561a1b3a46f7b5ad08b4dbc9d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -490,6 +490,10 @@ carrier mask. Both operands execute once in source order.
 Plain `u64` addition by a nonnegative literal is admitted when
 checked upper bounds prove the complete result at most 2147483647. The emitted
 word addition is then exact; unproved plain arithmetic remains unsupported.
+For plain `u32` and `u64`, a [three-operand bound](../../../tests/bootstrap/independent/variable_sum.py)
+such as `a + b <= limit` also proves the sum fits its carrier. Callers can
+supply the bound using the checked remaining capacity `limit - b`. Equality
+requires both directions or an exact subtraction with the same operands.
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
