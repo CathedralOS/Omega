@@ -58,8 +58,14 @@ fn layout_queries_observe_the_selected_c_layout_in_native_and_psi() {
         .expect("the saved schema reconstructs the target's address field geometry");
 }
 
-const TAGGED_READING: &str = include_str!("fixtures/layouts/run/tagged_reading/main.omg");
-const TAGGED_BUILD: &str = include_str!("fixtures/layouts/run/tagged_reading/build.omg");
+const TAGGED_READING: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/layouts/run/tagged_reading/main.omg"
+));
+const TAGGED_BUILD: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/layouts/run/tagged_reading/build.omg"
+));
 
 fn check_tagged_reading(source: &str) -> (Output, String) {
     let project = project::stage(
