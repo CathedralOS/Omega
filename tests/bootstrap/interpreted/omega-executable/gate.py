@@ -21,8 +21,8 @@ ENTRY_IDENTITIES = {
                            "17c38612a596bd23ec8bee9f48a43e9bf6591595ba7ec819122acd9692033fc2"),
     "controls_g.epsilon": (3175,
                            "c3fb524c98a52ad999832af0b7525e75f98900ec69b6f6ac965348a3a20da137"),
-    "controls_h.epsilon": (5951,
-                           "a03d1d97d24382f75ef113039b0a974ec026399c296cad9057fbb40bc49d19e7"),
+    "controls_h.epsilon": (6474,
+                           "5bf665a9c14a8f8cfb3925646fd9e19918302df98ea6920cc6713b91b864d178"),
     "controls_i.epsilon": (3754,
                            "5b1181c8e56caf2e1ff5ca4d1a7f4b61f0f16ba4488a645418985a73b8b9c6f4"),
     "controls_j.epsilon": (5585,
@@ -100,8 +100,8 @@ def main():
     require_identity("Delta compiler", delta_compiler, 152411,
                      "cfa4f2a6f75352d819a83486169bd517ab48ecf90246c561e47a809309ccc25f")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
-    require_identity("D", compiler, 1483510,
-                     "c1cc6e6b3686ad4f523a599be4919595f12fdd0f81915849a7d7a6566ae10cc6")
+    require_identity("D", compiler, 1484721,
+                     "02efeb08fda90617daaa76c4c07e00a4938ce6c7faeeb9ba47601eee52a64877")
     subject = epsilon + adapter
     support = (directory / "support.bin").read_bytes()
     request = (b"DCREQ\x01\x00\x00" + struct.pack("<II", 1, len(subject))

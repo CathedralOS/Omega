@@ -1165,8 +1165,33 @@ machine AlphaTapeBuffer::rebuild_instruction_partition(@mutable self) -> i32 {
 // have bytes outside that partition.
 machine AlphaTapeBuffer::validate_structure(@mutable self) -> i32 {
     transition self.rebuild_instruction_partition() {
-        1 -> second_scan(0)
+        1 -> return self.validate_partition_targets()
         _ -> return 0
+    }
+
+}
+
+// Fixups only replace the eight address bytes in a checked instruction. They
+// preserve its width and every instruction start. Check every address again,
+// including the jumps that guard literal spans, against the final bytes.
+machine AlphaTapeBuffer::validate_partition_targets(@mutable self) -> i32 {
+    transition (self.length > 0) && (self.length <= 16777212) &&
+        (self.literal_span_count >= 0) && (self.literal_span_count <= 512) {
+        true -> literal(0)
+        _ -> invalid_instruction(0, self.length)
+    }
+    machine literal(index: i32) {
+        transition index < self.literal_span_count {
+            true -> guard(index, self.literal_starts[index], self.literal_ends[index])
+            _ -> second_scan(0)
+        }
+    }
+    machine guard(index: i32, start: i32, end: i32) {
+        transition (start >= 9) && (end > start) && (end < self.length) &&
+            (self.decode_address(start - 8) == end) {
+            true -> literal(index + 1)
+            _ -> invalid_instruction(start, end)
+        }
     }
 
     machine second_scan(pc: i32) {
@@ -1184,8 +1209,12 @@ machine AlphaTapeBuffer::validate_structure(@mutable self) -> i32 {
 
     machine second_instruction(pc: i32) {
         let shape: i32 = alpha_instruction_shape(self.bytes[pc]);
-        let width: i32 = shape % 16;
-        let target_epsilon: i32 = shape / 16;
+        transition shape {
+            0 -> invalid_instruction(pc, self.bytes[pc])
+            _ -> operand(pc, shape % 16, shape / 16)
+        }
+    }
+    machine operand(pc: i32, width: i32, target_epsilon: i32) {
         transition target_epsilon {
             0 -> second_advance(pc, width)
             _ -> decode_target(pc, width, target_epsilon)
@@ -1249,7 +1278,7 @@ machine AlphaTapeBuffer::finalize(@mutable self) -> i32 {
     }
 
     machine replay_payload() {
-        transition self.validate_structure() {
+        transition self.validate_partition_targets() {
             1 -> seal()
             _ -> return 0
         }
