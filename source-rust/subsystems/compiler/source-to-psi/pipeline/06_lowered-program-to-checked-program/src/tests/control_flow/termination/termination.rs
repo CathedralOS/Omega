@@ -335,9 +335,13 @@ fn a_promise_holds_over_a_ranked_loop_and_not_over_an_unranked_one() {
         matches!(
             judged(&program("")),
             RouteVerdict::Rejected { violations, .. }
-                if violations.iter().any(|v| v.statement == "recursive machine-call cycle has no ordinary termination proof")
+                if violations.iter().any(|v| v.statement == "recursive machine-call cycle has no \
+                    ordinary termination proof: machine `count_down` lies on the cycle and \
+                    guarantees termination; give each machine on the cycle a `terminates by` \
+                    witness, or declare `terminates?` on the cycle and on every machine that \
+                    reaches it")
         ),
-        "an unranked cycle under a termination promise must be rejected"
+        "an unranked cycle under a termination promise is rejected at the cycle it names"
     );
     let ranked = program("\nterminates by remaining");
     assert_unchanged_measure_refuses(
@@ -348,7 +352,11 @@ fn a_promise_holds_over_a_ranked_loop_and_not_over_an_unranked_one() {
             "public machine non_terminating() -> u64 terminates? { 0 }\n\
              machine caller() -> u64 { non_terminating() }\n"
         )
-        .contains("termination promise invokes a callable without a termination guarantee"),
+        .contains(
+            "termination promise invokes a callable without a termination guarantee: machine \
+             `caller` guarantees termination but calls `non_terminating`, which does not; \
+             declare `terminates?` on `caller`"
+        ),
         "a terminating caller cannot invoke a `terminates?` callee"
     );
 }

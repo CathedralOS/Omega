@@ -81,6 +81,44 @@ struct CallSite<'body> {
     proof_arguments: &'body [crate::body::ProofSupply],
 }
 
+/// Refuses `machine`, which guarantees termination, because it reaches the
+/// unranked cycle through `cycle` (possibly itself). `wiki/spec/language/termination.md`:
+/// "A cyclic terminating body must supply its `terminates by` witness" and
+/// "An unranked cyclic body must declare `terminates?`". When `describe`
+/// names the machines, the refusal says which machine promised and which
+/// cycle it reaches, and points at the promising machine's declaration, so
+/// the author can tell where the witness or the opt-out belongs.
+fn unranked_cycle(
+    machine: MachineId,
+    cycle: MachineId,
+    describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
+) -> terminal_check_tables::Refusal {
+    const RULE: &str = "recursive machine-call cycle has no ordinary termination proof";
+    let Some((caller, at)) = describe(machine) else {
+        return crate::reject(
+            machine,
+            crate::SourceOrigin::of(source_text::SourceSpan::default()),
+            RULE,
+        );
+    };
+    let place = if cycle == machine {
+        format!("machine `{caller}` lies on the cycle and guarantees termination")
+    } else {
+        let member = describe(cycle).map_or_else(|| String::from("<unnamed>"), |(name, _)| name);
+        format!(
+            "machine `{caller}` guarantees termination and reaches the cycle through `{member}`"
+        )
+    };
+    crate::reject(
+        machine,
+        at,
+        format!(
+            "{RULE}: {place}; give each machine on the cycle a `terminates by` witness, \
+             or declare `terminates?` on the cycle and on every machine that reaches it"
+        ),
+    )
+}
+
 pub(crate) fn index(machine: MachineId) -> usize {
     usize::try_from(machine.get() - 1).unwrap_or(usize::MAX)
 }
@@ -139,6 +177,7 @@ pub(crate) fn components<'a>(
     const_scopes: impl Iterator<Item = (MachineId, &'a [crate::read::ConstBinding])>,
     allow_nontail_ranked: bool,
     runtime_entry: Option<MachineId>,
+    describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<Components> {
     let (calls, mut table) = call_graph(bodies)?;
     rankings::carry(&calls, &table, signatures)?;
@@ -181,11 +220,8 @@ pub(crate) fn components<'a>(
         // own measure. The graph propagates missing witnesses once; lowering
         // and the control judgment still prove their actual edge comparisons.
         if signature.termination == Termination::Promised && table.reaches_unranked_cycle(this) {
-            return Err(crate::reject(
-                machine,
-                crate::SourceOrigin::of(source_text::SourceSpan::default()),
-                "recursive machine-call cycle has no ordinary termination proof",
-            ));
+            let cycle = table.unranked_cycle_member(&calls, this).unwrap_or(machine);
+            return Err(unranked_cycle(machine, cycle, describe));
         }
         if !members.is_empty() {
             let has_non_tail = calls
