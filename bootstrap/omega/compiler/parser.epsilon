@@ -84,6 +84,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.transition_pattern_field_count = 0;
     self.static_machine_argument_count = 0;
     self.expression_count = 0;
+    self.match_arm_count = 0;
     self.binary_expression_count = 0;
     self.unary_expression_count = 0;
     self.indexed_expression_count = 0;
@@ -816,6 +817,8 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             180 -> after_statement_arm()
             181 -> match_statement_close()
             182 -> match_statement_semicolon()
+            183 -> match_head_token()
+            184 -> match_guard_token()
             _ -> internal_failure()
         }
     }
@@ -5734,6 +5737,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.match_frames[frame].enclosing_has_subject = self.transition_has_subject;
         self.match_frames[frame].start = self.scan.token_start;
         self.match_frames[frame].at_statement_start = at_statement_start;
+        self.match_frames[frame].guarded = 0;
+        self.match_frames[frame].first_arm = -1;
+        self.match_frames[frame].last_arm = -1;
         self.match_frames[frame].block_test = -1;
         self.match_frames[frame].enclosing_arm = self.active_arm_scope;
         self.match_frames[frame].reading_false_arm = 0;
@@ -5741,11 +5747,50 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         self.transition_has_subject = 1;
         self.expression_consumer = OmegaExpressionConsumer::TransitionHead;
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(48) }
+        transition true { true -> scan_semantic(183) }
+    }
+
+    machine match_head_token() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Punctuation -> match_head_punctuation()
+            _ -> assignment_value_token()
+        }
+    }
+    machine match_head_punctuation() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::LeftBrace -> begin_guarded_match()
+            _ -> assignment_value_token()
+        }
+    }
+    machine begin_guarded_match() {
+        self.match_frames[self.match_depth - 1].guarded = 1;
+        self.transition_has_subject = 0;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(184) }
+    }
+    machine match_guard_token() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "_") {
+            1 -> match_false_guard_ok()
+            _ -> begin_guard_condition()
+        }
+    }
+    machine begin_guard_condition() {
+        self.expression_consumer = OmegaExpressionConsumer::TransitionHead;
+        self.expression_frame_value_count = 0;
+        self.expression_frame_operator_count = 0;
+        self.expression_group_count = 0;
+        self.expression_prefix_count = 0;
+        transition true { true -> assignment_value_token() }
     }
 
     machine match_after_subject() {
         self.match_frames[self.match_depth - 1].subject = self.expression_result;
+        transition self.match_frames[self.match_depth - 1].guarded {
+            1 -> match_true_arrow()
+            _ -> match_subject_delimiter()
+        }
+    }
+    machine match_subject_delimiter() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> match_after_subject_punct()
             _ -> incomplete_root()
@@ -5827,7 +5872,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
     machine match_arm_block() {
         let frame: OmegaMatchExpressionFrame = self.match_frames[self.match_depth - 1];
-        transition (frame.at_statement_start == 1) &&
+        transition (frame.guarded == 0) && (frame.at_statement_start == 1) &&
             ((frame.reading_false_arm == 0) || (frame.block_test >= 0)) {
             true -> statement_arm_capacity(frame)
             _ -> incomplete_root()
@@ -5957,7 +6002,33 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     }
 
     machine match_after_true_arm() {
-        self.match_frames[self.match_depth - 1].true_arm = self.expression_result;
+        transition self.match_arm_count < 16384 {
+            true -> retain_match_value_arm()
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.match_arm_count + 1)
+        }
+    }
+    machine retain_match_value_arm() {
+        let frame: i32 = self.match_depth - 1;
+        let arm: i32 = self.match_arm_count;
+        self.match_arm_count = arm + 1;
+        self.match_arms[arm].condition = self.match_frames[frame].subject;
+        self.match_arms[arm].value = self.expression_result;
+        self.match_arms[arm].next_arm = -1;
+        transition self.match_frames[frame].last_arm < 0 {
+            true -> first_match_value_arm(frame, arm)
+            _ -> next_match_value_arm(frame, arm)
+        }
+    }
+    machine first_match_value_arm(frame: i32, arm: i32) {
+        self.match_frames[frame].first_arm = arm;
+        transition true { true -> match_value_arm_end(frame, arm) }
+    }
+    machine next_match_value_arm(frame: i32, arm: i32) {
+        self.match_arms[self.match_frames[frame].last_arm].next_arm = arm;
+        transition true { true -> match_value_arm_end(frame, arm) }
+    }
+    machine match_value_arm_end(frame: i32, arm: i32) {
+        self.match_frames[frame].last_arm = arm;
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> match_after_true_arm_punct()
             _ -> incomplete_root()
@@ -5973,7 +6044,10 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine match_after_comma() {
         self.cursor = self.scan.next_cursor;
-        transition true { true -> scan_semantic(170) }
+        transition self.match_frames[self.match_depth - 1].guarded {
+            1 -> scan_semantic(184)
+            _ -> scan_semantic(170)
+        }
     }
 
     machine match_false_guard() {
@@ -6075,9 +6149,9 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         let index: i32 = self.expression_count;
         self.expressions[index].kind = OmegaExpressionKind::Match;
         self.expressions[index].path_kind = OmegaPathExpressionKind::Name;
-        self.expressions[index].payload0 = frame.subject;
-        self.expressions[index].payload1 = frame.true_arm;
-        self.expressions[index].payload2 = false_expr;
+        self.expressions[index].payload0 = frame.first_arm;
+        self.expressions[index].payload1 = false_expr;
+        self.expressions[index].payload2 = 0;
         self.expressions[index].payload3 = frame.start;
         self.expressions[index].payload4 = self.scan.token_end;
         self.expressions[index].payload5 = 0;
