@@ -148,9 +148,9 @@ data OmegaScalarCompiler {
     // A nonempty site belongs to the independently supplied standalone
     // deployment. It is scoped to this compilation and cleared on return.
     process_entry: OmegaRelativeSpan;
-    terminal_calls: [i32; 4096];
-    stdin_calls: [i32; 4096];
-    stdout_calls: [i32; 4096];
+    terminal_calls: [i32; 16384];
+    stdin_calls: [i32; 16384];
+    stdout_calls: [i32; 16384];
     byte_ranges: [OmegaByteRange; 16384];
     byte_subranges: [OmegaByteSubrange; 16384];
     construction: OmegaConstructionDirectory;
@@ -312,17 +312,14 @@ data OmegaScalarCompiler {
     effect_work: [i32; 16384];
     invocation_seen: [i32; 16384];
     call_colors: [i32; 4096];
-    // Completed DFS order places every admitted callee before its callers.
-    call_order: [i32; 4096];
-    call_order_count: i32;
     // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
-    reach_clauses: [i32; 4096];
+    reach_clauses: [i32; 16384];
     service_parents: OmegaServiceParents;
-    reach_counts: [i32; 4096];
+    reach_counts: [i32; 16384];
     reach_members: [i32; 16384];
     reach_member_count: i32;
-    // Reused for one service identity at a time in call order.
-    published_reach: [i32; 4096];
+    // For the current service each state is inferred (-1), forbidden (0) or published (1).
+    published_reach: [i32; 16384];
     call_walk: [i32; 4096];
     call_cursors: [i32; 4096];
     // Expression folding scratch. eval_order collects one terminal
@@ -3026,8 +3023,6 @@ machine OmegaScalarCompiler::check_call_graph(@mutable self) -> i32 {
     }
     machine finish(root_index: i32, depth: i32) {
         self.call_colors[self.call_walk[depth]] = 2;
-        self.call_order[self.call_order_count] = self.call_walk[depth];
-        self.call_order_count = self.call_order_count + 1;
         transition depth {
             0 -> root(root_index + 1)
             _ -> walk(root_index, depth - 1)
@@ -4007,8 +4002,20 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     transition true { true -> next(self.parser.machine_items[owner].first_state) }
     machine next(index: i32) {
         transition index < self.parser.machine_items[owner].first_state + self.parser.machine_items[owner].state_count {
-            true -> result(index)
+            true -> reach(index, self.parser.machine_states[self.local_state_row(index)])
             _ -> return 1
+        }
+    }
+    machine reach(index: i32, row: OmegaMachineStateSyntax) {
+        transition true { true -> clause(index, row.first_reach_clause, row.first_reach_clause + row.reach_clause_count) }
+    }
+    machine clause(index: i32, cursor: i32, end: i32) {
+        transition cursor < end { true -> nested_bound(index, cursor, end) _ -> result(index) }
+    }
+    machine nested_bound(index: i32, cursor: i32, end: i32) {
+        transition self.check_reach_clause(source, index, 0, cursor) {
+            1 -> clause(index, cursor + 1, end)
+            _ -> return 0
         }
     }
     machine result(index: i32) {
@@ -4203,7 +4210,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.rt_bitor_label = -1;
     self.rt_shl_label = -1;
     self.rt_shr_label = -1;
-    self.call_order_count = 0;
     self.state_invocation_count = 0;
     self.reach_member_count = 0;
     self.loan_count = 0;
@@ -4396,11 +4402,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.call_edge_heads[index] = -1;
         self.call_colors[index] = 0;
         self.block_bounds[index] = -1;
-        self.reach_clauses[index] = -1;
-        self.reach_counts[index] = 0;
-        self.terminal_calls[index] = -1;
-        self.stdin_calls[index] = -1;
-        self.stdout_calls[index] = -1;
         transition true { true -> reset_call_graph(index + 1) }
     }
 
@@ -4411,6 +4412,11 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine reset_state_node(index: i32) {
+        self.reach_clauses[index] = -1;
+        self.reach_counts[index] = 0;
+        self.terminal_calls[index] = -1;
+        self.stdin_calls[index] = -1;
+        self.stdout_calls[index] = -1;
         self.state_incoming[index] = -1;
         self.inferred_index_bound[index] = 0;
         self.invocation_seen[index] = 0;
@@ -4593,7 +4599,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         transition true { true -> machine_clauses(index, cursor + 1, end, empty, trap) }
     }
     machine reach_ceiling(index: i32, cursor: i32, end: i32, empty: i32, trap: i32) {
-        transition self.check_reach_clause(source, index, cursor) {
+        transition self.check_reach_clause(source, self.parser.machine_items[index].first_state, self.parser.machine_items[index].is_public, cursor) {
             1 -> machine_clauses(index, cursor + 1, end, empty, trap)
             _ -> return
         }

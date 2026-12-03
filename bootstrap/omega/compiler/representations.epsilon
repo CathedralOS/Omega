@@ -951,6 +951,8 @@ data OmegaExpressionSyntax {
 }
 
 data OmegaMachineStateSyntax {
+    first_reach_clause: i32;
+    reach_clause_count: i32;
     // An explicit nested ceiling is independent of the enclosing machine.
     block_bound: i32;
     // 0 = omitted, 1 = crashes none, 2 = crashes Trap.
@@ -1380,6 +1382,8 @@ data OmegaParser {
     case_first_payload_field: i32;
     machine_first_state: i32;
     machine_first_clause: i32;
+    machine_clause_end: i32;
+    state_first_reach_clause: i32;
     state_first_parameter: i32;
     state_first_requirement: i32;
     state_block_bound: i32;
