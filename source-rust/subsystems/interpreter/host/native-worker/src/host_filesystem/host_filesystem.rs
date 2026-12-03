@@ -30,6 +30,10 @@ reused OS descriptor number.
 
 use platform_custody::directory_mappings::DirectoryMappings;
 use std::{ffi::CStr, io};
+#[cfg(target_os = "macos")]
+mod darwin_mapped;
+#[cfg(target_os = "macos")]
+pub use darwin_mapped::DarwinFilesystem;
 #[cfg(target_os = "linux")]
 mod mapped;
 #[cfg(windows)]

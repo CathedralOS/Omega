@@ -51,7 +51,7 @@ impl BoundDirectory {
         Ok((directory, leaf))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(crate) fn bound_parent<'a>(
         &self,
         relative: &'a [u8],

@@ -571,6 +571,13 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
+                bind_admitted!(filesystem::DarwinFilesystemImport::admit(
+                    &context.filesystem,
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
                 let filesystem =
                     context
                         .filesystem
