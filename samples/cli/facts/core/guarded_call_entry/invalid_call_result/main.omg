@@ -1,5 +1,5 @@
 // After an opaque callback, fresh count <= slots.length and preserved immutable remaining_steps > 0 admit the nested call's slots.length - count and remaining_steps - 1.
-// Expected exit: 0
+// Invalid: the producing invocation requires only `remaining_steps >= 0`, so the nested `parse` cannot prove positive work.
 public data CompactBinary {}
 public data Ctx<'view> { slots: @'view mutable [u64]; count: u64; valid: bool; }
 public data Observation [copy] { remaining: u64; remaining_steps: u64; }
