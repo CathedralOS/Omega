@@ -536,12 +536,36 @@ impl Stored {
         Some(next)
     }
 
+    pub(in super::super) fn scalar_when(value: ScalarFact, when: &[Assumption]) -> Self {
+        if when.is_empty() {
+            return Self::Scalar(value);
+        }
+        Self::Alternatives {
+            pending_provider: false,
+            values: vec![ScalarWitness {
+                value: Resident::Value(value),
+                when: when.to_vec(),
+            }],
+        }
+    }
+
     /// Apply the instruction's transfer independently to every admitted
     /// resident. A mismatch preserves the actual observed word.
     pub(in super::super::super) fn after_update(&self, update: CellUpdate<ScalarFact>) -> Self {
         let expected = match update {
             CellUpdate::Observe => return self.clone(),
-            CellUpdate::Replace(value) => return Self::Scalar(value),
+            CellUpdate::Replace(value) => {
+                // A selected compare-exchange case can exist on only one branch.
+                // Every possible prior in that case yields the proposed value.
+                return match self {
+                    Self::Observed { value: old, .. } => old.after_update(update),
+                    Self::Alternatives {
+                        pending_provider: false,
+                        ..
+                    } => self.map_scalars(value.ty(), |_| Some(value)),
+                    _ => Self::Scalar(value),
+                };
+            }
             CellUpdate::CompareExchange {
                 expected,
                 replacement,
@@ -560,24 +584,33 @@ impl Stored {
         ty: ScalarType,
         mut apply: impl FnMut(ScalarFact) -> Option<ScalarFact>,
     ) -> Self {
-        if let Self::Observed { value, .. } = self {
-            return value.map_scalars(ty, apply);
-        }
-        if matches!(self, Self::Uniform(FieldDefault::PendingProvider)) {
-            return Self::Uniform(FieldDefault::PendingProvider);
-        }
-        let mut result = self
-            .includes_pending_provider()
-            .then_some(Self::Uniform(FieldDefault::PendingProvider));
-        let mapped = self.visit_scalars(ty, |prior| {
-            let value = Self::from(apply(prior));
-            if let Some(existing) = &mut result {
-                existing.join(&value);
+        let pending_provider = match self {
+            Self::Observed { value, .. } => return value.map_scalars(ty, apply),
+            Self::Uniform(FieldDefault::PendingProvider) => return self.clone(),
+            Self::Uniform(FieldDefault::PendingOrZero) => true,
+            Self::Alternatives {
+                pending_provider, ..
+            } => *pending_provider,
+            _ => return self.scalar(ty).and_then(apply).into(),
+        };
+        let mut values = Vec::new();
+        let mut known = true;
+        let visited = self.visit_witnesses(ty, |prior, when| {
+            // Updating a word changes its bits on the path that supplied it.
+            if let Some(word) = apply(prior) {
+                ScalarWitness::record(&mut values, Resident::Value(word), when, &[], &[]);
             } else {
-                result = Some(value);
+                known = false;
             }
         });
-        mapped.and(result).unwrap_or_default()
+        if known && visited.is_some() {
+            Self::Alternatives {
+                pending_provider,
+                values,
+            }
+        } else {
+            Self::Unknown
+        }
     }
 
     pub(in super::super) fn includes_pending_provider(&self) -> bool {
@@ -597,6 +630,7 @@ impl Stored {
 
     /// Visit the locally established alternatives, with the unresolved provider alternative
     /// counted separately by the caller.
+    #[cfg(test)]
     pub(in super::super) fn visit_scalars(
         &self,
         ty: ScalarType,

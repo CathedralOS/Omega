@@ -2,7 +2,7 @@
 //! without committing. Each case constrains both the payload and the resident.
 
 use super::storage::{Location, Storage, Stored};
-use crate::synchronization::progress::ScalarFact;
+use crate::synchronization::{progress::ScalarFact, spin::CellUpdate};
 use language_core::atomic::{
     AtomicCompareExchangeOnceResultCustody, AtomicCompareExchangeOutcomeCase as Outcome,
     AtomicCompareExchangeOutcomePayload as Payload,
@@ -31,7 +31,7 @@ fn compare(
     let mut matched = None;
     let mut mismatched = None;
     if prior
-        .visit_scalars(ty, |observed| {
+        .visit_witnesses(ty, |observed, when| {
             let equal = match expected {
                 Some(expected) if expected == observed => Some(true),
                 Some(ScalarFact::Literal(_)) if matches!(observed, ScalarFact::Literal(_)) => {
@@ -46,10 +46,10 @@ fn compare(
                     Some(literal @ ScalarFact::Literal(_)) => literal,
                     _ => observed,
                 };
-                include(&mut matched, Stored::Scalar(value));
+                include(&mut matched, Stored::scalar_when(value, when));
             }
             if equal != Some(true) {
-                include(&mut mismatched, Stored::Scalar(observed));
+                include(&mut mismatched, Stored::scalar_when(observed, when));
             }
         })
         .is_none()
@@ -81,6 +81,12 @@ pub(super) fn evaluate(
     };
     let cases = atomic_once_outcome_cases(declaration, ty, custody)?;
     let (matched, mismatched) = compare(&storage.get(&target), ty, expected);
+    let committed = matched
+        .as_ref()
+        .zip(proposal)
+        .map_or(Stored::Unknown, |(prior, value)| {
+            prior.after_update(CellUpdate::Replace(value))
+        });
     let proposal = Stored::from(proposal);
     let mut result = None;
     let mut next = None;
@@ -92,7 +98,7 @@ pub(super) fn evaluate(
         };
         let Some(prior) = prior else { continue };
         let resident = if schema.case == Outcome::Exchanged {
-            &proposal
+            &committed
         } else {
             prior
         };
@@ -119,6 +125,26 @@ pub(super) fn evaluate(
 mod tests {
     use super::*;
     use crate::synchronization::Scalar;
+
+    #[test]
+    fn a_conditional_exchange_keeps_each_word_on_its_original_branch() {
+        use crate::synchronization::progress::condition::Assumption;
+        let ty = ScalarType::Boolean;
+        let branch = Assumption::boolean(Storage::default().observation(ty, false)).unwrap();
+        let clear = ScalarFact::Literal(Scalar::Boolean(false));
+        let set = ScalarFact::Literal(Scalar::Boolean(true));
+        let mut prior = Stored::scalar_when(clear, &[branch]);
+        prior.join(&Stored::scalar_when(set, &[branch.selected(false)]));
+
+        let (matching, different) = compare(&prior, ty, Some(set));
+        let mut resident = matching.unwrap().after_update(CellUpdate::Replace(set));
+        resident.join(&different.unwrap());
+        assert_eq!(resident.clone().under(&[branch]).scalar(ty), Some(clear));
+        assert_eq!(
+            resident.under(&[branch.selected(false)]).scalar(ty),
+            Some(set)
+        );
+    }
 
     #[test]
     fn a_selected_provider_can_supply_a_different_word_from_the_local_alternative() {
