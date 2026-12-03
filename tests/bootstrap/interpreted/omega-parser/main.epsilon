@@ -74,6 +74,11 @@ machine Main::main(@mutable self) {
     self.check_attached_name("machine | |flags|::or(a:u8,b:u8)->u8{a}", "|", "flags", "or");
     self.check_arm_condition("machine p(x:R) { transition { x.kind == 0 || x.ready -> pass(), _ -> fail() } }");
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
+    self.check_callable_types();
+    self.parser.parse_view("data Bad = machine(x: u8) { 42 }");
+    self.check_incomplete(26, 27);
+    self.parser.parse_view("data Bad = machine(x: u8); data Broken = machine(x: );");
+    self.check_syntax_refused(52, 53);
     self.check_qualified_invokes("machine f() reaches |effects|::Clock invokes |firmware|::Entry invokes |next|::Entry {}");
     self.parser.parse_view("machine f() invokes |file|:: {}");
     self.check_syntax_refused(20, 21);
@@ -1706,7 +1711,7 @@ machine Main::check_boundary_traits(@mutable self, source: @[u8]) {
     self.check_complete();
     assert self.parser.root_count == 3;
     assert self.parser.boundary_trait_count == 2;
-    assert self.parser.boundary_requirement_count == 2;
+    assert self.parser.callable_signature_count == 2;
     assert self.parser.machine_count == 1;
     assert self.parser.machine_state_count == 1;
     let service: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[0];
@@ -1720,7 +1725,7 @@ machine Main::check_boundary_traits(@mutable self, source: @[u8]) {
     assert other.first_requirement == 2;
     assert other.requirement_count == 0;
     self.check_span(source, other.name, "Other");
-    let stop: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
+    let stop: OmegaCallableSignatureSyntax = self.parser.callable_signatures[0];
     self.check_span(source, stop.name, "stop");
     assert stop.first_parameter == 0;
     assert stop.parameter_count == 1;
@@ -1730,7 +1735,7 @@ machine Main::check_boundary_traits(@mutable self, source: @[u8]) {
     self.check_type_name(source, stop.return_type, "Never");
     assert stop.first_clause == 0;
     assert stop.clause_count == 3;
-    let overload: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[1];
+    let overload: OmegaCallableSignatureSyntax = self.parser.callable_signatures[1];
     self.check_span(source, overload.name, "stop");
     assert overload.parameter_count == 0;
     assert overload.has_return_type == 1;
@@ -1782,7 +1787,7 @@ machine Main::check_trait_owners(@mutable self, source: @[u8]) {
     self.check_complete();
     assert self.parser.ordinary_trait_count == 2;
     assert self.parser.boundary_trait_count == 1;
-    assert self.parser.boundary_requirement_count == 2;
+    assert self.parser.callable_signature_count == 2;
     let ordinary: OmegaTraitSyntax = self.parser.ordinary_traits[0];
     let external: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[0];
     let empty: OmegaTraitSyntax = self.parser.ordinary_traits[1];
@@ -1798,8 +1803,8 @@ machine Main::check_trait_owners(@mutable self, source: @[u8]) {
     assert empty.is_public == 0;
     assert empty.first_requirement == 2;
     assert empty.requirement_count == 0;
-    assert self.parser.boundary_requirements[ordinary.first_requirement].parameter_count == 1;
-    assert self.parser.boundary_requirements[external.first_requirement].parameter_count == 0;
+    assert self.parser.callable_signatures[ordinary.first_requirement].parameter_count == 1;
+    assert self.parser.callable_signatures[external.first_requirement].parameter_count == 0;
     transition self.parser.roots[0].kind {
         OmegaRootKind::Trait -> return
         _ -> self.console.exit_process(1)
@@ -1963,12 +1968,12 @@ machine Main::check_retired_trait_binder(@mutable self) {
 machine Main::check_invokes_rows(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
-    let sleep: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
+    let sleep: OmegaCallableSignatureSyntax = self.parser.callable_signatures[0];
     assert sleep.first_clause == 0;
     assert sleep.clause_count == 5;
-    assert self.parser.boundary_requirements[1].clause_count == 0;
-    assert self.parser.boundary_requirements[2].first_clause == 5;
-    assert self.parser.boundary_requirements[2].clause_count == 1;
+    assert self.parser.callable_signatures[1].clause_count == 0;
+    assert self.parser.callable_signatures[2].first_clause == 5;
+    assert self.parser.callable_signatures[2].clause_count == 1;
     assert self.parser.machine_items[0].first_clause == 6;
     assert self.parser.machine_items[0].clause_count == 1;
     self.check_invokes_row(source, 1, "Raw");
@@ -1985,6 +1990,38 @@ machine Main::check_invokes_rows(@mutable self, source: @[u8]) {
     self.parser.member_count = 16383;
     self.parser.append_unit("machine f() invokes Entry {}", 0);
     self.check_full_path_arena(20, 25);
+}
+
+machine Main::check_callable_types(@mutable self) {
+    let source: @[u8] = "data Read<T> = machine(value: @T) -> u8 requires 1 == 1 reaches none; boundary trait Service { machine read(); } data Idle = machine();";
+    self.parser.parse_view("data Family<A> = machine<B>(first: A, second: B) -> B;");
+    self.check_complete();
+    assert self.parser.type_aliases[0].first_static_parameter == 0;
+    assert self.parser.type_aliases[0].static_parameter_count == 1;
+    assert self.parser.callable_signatures[0].first_static_parameter == 1;
+    assert self.parser.callable_signatures[0].static_parameter_count == 1;
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.root_count == 3;
+    assert self.parser.type_alias_count == 2;
+    assert self.parser.callable_signature_count == 3;
+    assert self.parser.type_aliases[0].static_parameter_count == 1;
+    assert self.parser.callable_signatures[0].static_parameter_count == 0;
+    assert self.parser.callable_signatures[0].parameter_count == 1;
+    assert self.parser.callable_signatures[0].has_return_type == 1;
+    assert self.parser.callable_signatures[0].predicate_count == 1;
+    assert self.parser.callable_signatures[0].clause_count == 1;
+    assert self.parser.boundary_traits[0].first_requirement == 1;
+    assert self.parser.boundary_traits[0].requirement_count == 1;
+    assert self.parser.callable_signatures[2].parameter_count == 0;
+    assert self.parser.callable_signatures[2].clause_count == 0;
+    let target: i32 = self.parser.type_aliases[1].target;
+    assert self.parser.type_references[target].payload0 == 2;
+    transition self.parser.type_references[target].kind {
+        OmegaTypeReferenceKind::Callable -> return
+        _ -> failed()
+    }
+    machine failed() { assert 0 == 1; }
 }
 
 machine Main::check_qualified_invokes(@mutable self, source: @[u8]) {
@@ -2026,10 +2063,10 @@ machine Main::check_predicate_directions(@mutable self) {
 machine Main::check_process_arguments(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
-    assert self.parser.boundary_requirement_count == 2;
-    let count: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
+    assert self.parser.callable_signature_count == 2;
+    let count: OmegaCallableSignatureSyntax = self.parser.callable_signatures[0];
     assert count.static_parameter_count == 0;
-    let argument: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[1];
+    let argument: OmegaCallableSignatureSyntax = self.parser.callable_signatures[1];
     assert argument.static_parameter_count == 1;
     assert argument.parameter_count == 2;
     assert argument.has_return_type == 1;
@@ -2181,9 +2218,9 @@ machine Main::check_type_aliases(@mutable self, source: @[u8]) {
 machine Main::check_operation_binders(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
-    assert self.parser.boundary_requirement_count == 2;
-    let first: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
-    let second: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[1];
+    assert self.parser.callable_signature_count == 2;
+    let first: OmegaCallableSignatureSyntax = self.parser.callable_signatures[0];
+    let second: OmegaCallableSignatureSyntax = self.parser.callable_signatures[1];
     assert first.first_static_parameter == 0;
     assert first.static_parameter_count == 3;
     assert second.first_static_parameter == 3;
@@ -2384,7 +2421,7 @@ machine Main::check_conformance_target(@mutable self, source: @[u8]) {
 machine Main::check_callback_destinations(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
     self.check_complete();
-    let op: OmegaBoundaryRequirementSyntax = self.parser.boundary_requirements[0];
+    let op: OmegaCallableSignatureSyntax = self.parser.callable_signatures[0];
     assert op.parameter_count == 1;
     assert op.callback_count == 2;
     assert self.parser.native_callback_count == 2;
@@ -2397,8 +2434,8 @@ machine Main::check_callback_destinations(@mutable self, source: @[u8]) {
     self.check_span(source, tail.binder, "Chosen");
     assert head.native_ordinal == 0;
     assert tail.native_ordinal == 2;
-    assert self.parser.boundary_requirements[1].callback_count == 0;
-    assert self.parser.boundary_requirements[1].parameter_count == 1;
+    assert self.parser.callable_signatures[1].callback_count == 0;
+    assert self.parser.callable_signatures[1].parameter_count == 1;
 }
 
 machine Main::check_transition_block(@mutable self, source: @[u8]) {

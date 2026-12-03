@@ -542,7 +542,7 @@ machine OmegaScalarCompiler::lifetime_in_scope(
     machine invalid() { self.record_reject(-1, 4, start); return 0; }
 }
 
-machine OmegaScalarCompiler::check_requirement_lifetimes(@mutable self, source: @[u8], req: OmegaBoundaryRequirementSyntax) -> i32 {
+machine OmegaScalarCompiler::check_requirement_lifetimes(@mutable self, source: @[u8], req: OmegaCallableSignatureSyntax) -> i32 {
     transition true { true -> binder(0) }
     machine binder(offset: i32) {
         transition offset < req.static_parameter_count {
