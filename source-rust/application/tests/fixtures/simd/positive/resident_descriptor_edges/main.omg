@@ -1,0 +1,190 @@
+// Blend two 16-byte rows through borrowed slice descriptors. A zero mask
+// takes the loop edge that retains the descriptor slots. A nonzero mask
+// takes the other edge and combines the overlay bytes in the first lane.
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as byte_lanes;
+
+machine blend_tile(left: @[u8; 16], right: @[u8; 16], out: @mutable [u8])
+requires out.length >= 16u64 terminates? {
+    let a: |simd|::Lanes<u8, 16> = |byte_lanes|::load(left);
+    let b: |simd|::Lanes<u8, 16> = |byte_lanes|::load(right);
+    let sum: |simd|::Lanes<u8, 16> = |byte_lanes|::wrapping_add(@a, @b);
+    let mutable packed: [u8; 16];
+    |byte_lanes|::store(@mutable packed, @sum);
+    out[0] = packed[0];
+    out[1] = packed[1];
+    out[2] = packed[2];
+    out[3] = packed[3];
+    out[4] = packed[4];
+    out[5] = packed[5];
+    out[6] = packed[6];
+    out[7] = packed[7];
+    out[8] = packed[8];
+    out[9] = packed[9];
+    out[10] = packed[10];
+    out[11] = packed[11];
+    out[12] = packed[12];
+    out[13] = packed[13];
+    out[14] = packed[14];
+    out[15] = packed[15];
+}
+
+machine blend_rows(left: @[u8], right: @[u8], mask: @[u8],
+                   overlay0: @[u8], overlay1: @[u8], overlay2: @[u8],
+                   overlay3: @[u8], overlay4: @[u8], overlay5: @[u8],
+                   a: @mutable [u8], b: @mutable [u8],
+                   width: u64, left_stride: u64, right_stride: u64, a_stride: u64, b_stride: u64,
+                   rows: u64, first_left: u64, first_right: u64, first_a: u64, first_b: u64)
+requires width <= 64u64 && left_stride <= 64u64 && right_stride <= 64u64
+    && a_stride <= 64u64 && b_stride <= 64u64 && rows <= 4u64
+    && first_left <= 64u64 && first_right <= 64u64 && first_a <= 64u64 && first_b <= 64u64
+    && left.length <= 1024u64 && right.length <= 1024u64 && mask.length <= 1024u64
+        && overlay0.length <= 1024u64 && overlay1.length <= 1024u64 && overlay2.length <= 1024u64
+        && overlay3.length <= 1024u64 && overlay4.length <= 1024u64 && overlay5.length <= 1024u64
+    && a.length <= 1024u64 && b.length <= 1024u64
+terminates? {
+    visit(left, right, mask, overlay0, overlay1, overlay2, overlay3, overlay4, overlay5, a, b, width, left_stride, right_stride, a_stride, b_stride,
+          rows, first_left, first_right, first_a, first_b, 0u64);
+
+    machine visit(left: @[u8], right: @[u8], mask: @[u8],
+                  overlay0: @[u8], overlay1: @[u8], overlay2: @[u8],
+                  overlay3: @[u8], overlay4: @[u8], overlay5: @[u8],
+                  a: @mutable [u8], b: @mutable [u8],
+                  width: u64, ls: u64, rs: u64, sa: u64, sb: u64,
+                  rows: u64, li: u64, ri: u64, ai: u64, bi: u64, row: u64)
+    requires width <= 64u64 && ls <= 64u64 && rs <= 64u64 && sa <= 64u64 && sb <= 64u64
+        && row <= rows && rows <= 4u64
+        && left.length <= 1024u64 && right.length <= 1024u64 && mask.length <= 1024u64
+        && overlay0.length <= 1024u64 && overlay1.length <= 1024u64 && overlay2.length <= 1024u64
+        && overlay3.length <= 1024u64 && overlay4.length <= 1024u64 && overlay5.length <= 1024u64
+        && a.length <= 1024u64 && b.length <= 1024u64
+    terminates? {
+        transition row < rows && row < mask.length
+        && row < overlay0.length && row < overlay1.length && row < overlay2.length
+        && row < overlay3.length && row < overlay4.length && row < overlay5.length && width >= 16u64
+            && left.length >= 16u64 && right.length >= 16u64 && a.length >= 16u64 && b.length >= 16u64
+            && li <= left.length - 16u64 && ri <= right.length - 16u64
+            && ai <= a.length - 16u64 && bi <= b.length - 16u64 {
+            true -> tile(left, right, mask, overlay0, overlay1, overlay2, overlay3, overlay4, overlay5, a, b, width, ls, rs, sa, sb, rows, li, ri, ai, bi, row),
+            false -> done()
+        }
+    }
+
+    machine tile(left: @[u8], right: @[u8], mask: @[u8],
+                  overlay0: @[u8], overlay1: @[u8], overlay2: @[u8],
+                  overlay3: @[u8], overlay4: @[u8], overlay5: @[u8],
+                  a: @mutable [u8], b: @mutable [u8],
+                  width: u64, ls: u64, rs: u64, sa: u64, sb: u64,
+                  rows: u64, li: u64, ri: u64, ai: u64, bi: u64, row: u64)
+    requires width >= 16u64 && width <= 64u64 && ls <= 64u64 && rs <= 64u64 && sa <= 64u64 && sb <= 64u64
+        && row < rows && rows <= 4u64 && row < mask.length
+        && row < overlay0.length && row < overlay1.length && row < overlay2.length
+        && row < overlay3.length && row < overlay4.length && row < overlay5.length
+        && left.length >= 16u64 && right.length >= 16u64 && a.length >= 16u64 && b.length >= 16u64
+        && li <= left.length - 16u64 && ri <= right.length - 16u64
+        && ai <= a.length - 16u64 && bi <= b.length - 16u64
+        && left.length <= 1024u64 && right.length <= 1024u64 && mask.length <= 1024u64
+        && overlay0.length <= 1024u64 && overlay1.length <= 1024u64 && overlay2.length <= 1024u64
+        && overlay3.length <= 1024u64 && overlay4.length <= 1024u64 && overlay5.length <= 1024u64
+        && a.length <= 1024u64 && b.length <= 1024u64
+    terminates? {
+        let ab: @[u8; 16] = @left[li..(li + 16u64)] as @[u8; 16];
+        let bb: @[u8; 16] = @right[ri..(ri + 16u64)] as @[u8; 16];
+        blend_tile(ab, bb, @mutable a[ai..(ai + 16u64)]);
+        blend_tile(ab, bb, @mutable b[bi..(bi + 16u64)]);
+        transition mask[row] != 0u8 {
+            true -> collect(left, right, mask, overlay0, overlay1, overlay2, overlay3, overlay4, overlay5, a, b, width, ls, rs, sa, sb, rows, li, ri, ai, bi, row),
+            false -> visit(left, right, mask, overlay0, overlay1, overlay2, overlay3, overlay4, overlay5, a, b, width, ls, rs, sa, sb, rows,
+                           li +% ls, ri +% rs, ai +% sa, bi +% sb, row + 1u64)
+        }
+    }
+
+    machine collect(left: @[u8], right: @[u8], mask: @[u8],
+                    overlay0: @[u8], overlay1: @[u8], overlay2: @[u8],
+                    overlay3: @[u8], overlay4: @[u8], overlay5: @[u8],
+                    a: @mutable [u8], b: @mutable [u8],
+                    width: u64, ls: u64, rs: u64, sa: u64, sb: u64,
+                    rows: u64, li: u64, ri: u64, ai: u64, bi: u64, row: u64)
+    requires width >= 16u64 && width <= 64u64 && ls <= 64u64 && rs <= 64u64 && sa <= 64u64 && sb <= 64u64
+        && row < rows && rows <= 4u64 && row < mask.length
+        && row < overlay0.length && row < overlay1.length && row < overlay2.length
+        && row < overlay3.length && row < overlay4.length && row < overlay5.length
+        && left.length >= 16u64 && right.length >= 16u64 && a.length >= 16u64 && b.length >= 16u64
+        && li <= left.length - 16u64 && ri <= right.length - 16u64
+        && ai <= a.length - 16u64 && bi <= b.length - 16u64
+        && left.length <= 1024u64 && right.length <= 1024u64 && mask.length <= 1024u64
+        && overlay0.length <= 1024u64 && overlay1.length <= 1024u64 && overlay2.length <= 1024u64
+        && overlay3.length <= 1024u64 && overlay4.length <= 1024u64 && overlay5.length <= 1024u64
+        && a.length <= 1024u64 && b.length <= 1024u64
+    terminates? {
+        a[ai] = left[li] ^ mask[row] ^ overlay0[row] ^ overlay1[row] ^ overlay2[row] ^ overlay3[row] ^ overlay4[row] ^ overlay5[row];
+        b[bi] = right[ri] ^ mask[row];
+        transition { _ -> visit(left, right, mask, overlay0, overlay1, overlay2, overlay3, overlay4, overlay5, a, b, width, ls, rs, sa, sb, rows,
+                                li +% ls, ri +% rs, ai +% sa, bi +% sb, row + 1u64) }
+    }
+
+    machine done() terminates? {}
+}
+
+public machine main() terminates? crashes? Trap {
+    let left: [u8; 33] = [
+        250u8, 242u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8,
+        15u8, 16u8, 200u8, 240u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8,
+        15u8, 16u8, 17u8, 18u8, 19u8, 91u8
+    ];
+    let right: [u8; 33] = [
+        17u8, 21u8, 15u8, 14u8, 13u8, 12u8, 11u8, 10u8, 9u8, 8u8, 7u8, 6u8, 5u8, 4u8,
+        3u8, 2u8, 17u8, 21u8, 15u8, 14u8, 13u8, 12u8, 11u8, 10u8, 9u8, 8u8, 7u8, 6u8,
+        5u8, 4u8, 3u8, 2u8, 92u8
+    ];
+    let expected_a: [u8; 33] = [
+        11u8, 7u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8,
+        18u8, 18u8, 18u8, 204u8, 5u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8,
+        21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 201u8
+    ];
+    let expected_b: [u8; 33] = [
+        11u8, 7u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8, 18u8,
+        18u8, 18u8, 18u8, 18u8, 5u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 21u8,
+        21u8, 21u8, 21u8, 21u8, 21u8, 21u8, 202u8
+    ];
+    let mask: [u8; 2] = [0u8, 3u8];
+    let overlay0: [u8; 2] = [0u8, 1u8];
+    let overlay1: [u8; 2] = [0u8, 2u8];
+    let overlay2: [u8; 2] = [0u8, 3u8];
+    let overlay3: [u8; 2] = [0u8, 4u8];
+    let overlay4: [u8; 2] = [0u8, 5u8];
+    let overlay5: [u8; 2] = [0u8, 6u8];
+    let mutable a: [u8; 33];
+    let mutable b: [u8; 33];
+    a[32] = 201u8;
+    b[32] = 202u8;
+    blend_rows(@left[..], @right[..], @mask[..], @overlay0[..], @overlay1[..], @overlay2[..],
+               @overlay3[..], @overlay4[..], @overlay5[..], @mutable a[..], @mutable b[..],
+               16u64, 16u64, 16u64, 16u64, 16u64, 2u64, 0u64, 0u64, 0u64, 0u64);
+    transition matches_output(@a, @expected_a) && matches_output(@b, @expected_b) {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+
+machine matches_output(actual: @[u8; 33], expected: @[u8; 33]) -> bool {
+    actual[0] == expected[0] && actual[1] == expected[1]
+        && actual[2] == expected[2] && actual[3] == expected[3]
+        && actual[4] == expected[4] && actual[5] == expected[5]
+        && actual[6] == expected[6] && actual[7] == expected[7]
+        && actual[8] == expected[8] && actual[9] == expected[9]
+        && actual[10] == expected[10] && actual[11] == expected[11]
+        && actual[12] == expected[12] && actual[13] == expected[13]
+        && actual[14] == expected[14] && actual[15] == expected[15]
+        && actual[16] == expected[16] && actual[17] == expected[17]
+        && actual[18] == expected[18] && actual[19] == expected[19]
+        && actual[20] == expected[20] && actual[21] == expected[21]
+        && actual[22] == expected[22] && actual[23] == expected[23]
+        && actual[24] == expected[24] && actual[25] == expected[25]
+        && actual[26] == expected[26] && actual[27] == expected[27]
+        && actual[28] == expected[28] && actual[29] == expected[29]
+        && actual[30] == expected[30] && actual[31] == expected[31]
+        && actual[32] == expected[32]
+}

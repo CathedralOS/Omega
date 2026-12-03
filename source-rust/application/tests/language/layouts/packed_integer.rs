@@ -74,6 +74,49 @@ fn project(short_input: bool) -> TemporaryDirectory {
     project_source(&fixture_source(short_input))
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn packed_rows_keep_resident_and_copied_slice_descriptors() {
+    const BUILD: &str =
+        include_str!("../../fixtures/simd/positive/resident_descriptor_edges/build.omg");
+    const SOURCE: &str =
+        include_str!("../../fixtures/simd/positive/resident_descriptor_edges/main.omg");
+    let stage = || {
+        observations::project::stage(
+            "resident-descriptor-edges",
+            &[("build.omg", BUILD), ("main.omg", SOURCE)],
+        )
+    };
+    let scratch = stage();
+    observations::assert_silent_return(stage, &["--target", "linux_x86_64", "build.omg"]);
+
+    let (emitted, report) = observations::run(
+        &scratch,
+        &[
+            "--target",
+            "linux_x86_64",
+            "--emit-psi",
+            "descriptor-edges.psi",
+        ],
+        &["build.omg"],
+    );
+    assert!(emitted.status.success(), "{report}");
+    let (replayed, report) = observations::run(
+        &scratch,
+        &["run", "--target", "linux_x86_64", "--outputs", "replayed"],
+        &["descriptor-edges.psi"],
+    );
+    assert!(replayed.status.success(), "{report}");
+    let replay = scratch.path().join("replayed");
+    assert_eq!(
+        fs::read_to_string(replay.join("termination.tsv")).unwrap(),
+        "psi\treturn\n"
+    );
+    for stream in ["stdout", "stderr"] {
+        assert!(fs::read(replay.join(stream)).unwrap().is_empty());
+    }
+}
+
 #[test]
 fn dependent_additions_wrap_each_lane() {
     assert_silent_return_under_each_selection(&fixture_source(false));
