@@ -2586,6 +2586,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition true { true -> scan_semantic(165) }
     }
     machine invokes_binding() {
+        // File selection yields one entry name, like the service in a reach row.
+        transition self.reference_token(source) {
+            OmegaTokenKind::Identifier -> admit_effect_member(166)
+            _ -> unqualified_invokes_binding()
+        }
+    }
+    machine unqualified_invokes_binding() {
         transition self.ordinary_name_token() {
             1 -> admit_effect_member(166)
             _ -> syntax_failure(OmegaParseDiagnosticCode::ExpectedInvokesBinding,

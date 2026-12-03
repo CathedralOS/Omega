@@ -135,10 +135,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,691,255 bytes with SHA-256
-`dea3347590aa6abd748b066cbdc10eeaafb5372a19480e76049c3d98eef13fde`.
+The manifest materializes 1,691,561 bytes with SHA-256
+`5266db8008571d355b6ae7b80fe99f603a375fba55ae31e1ce939cb579426009`.
 The manifest itself is 3,249 bytes, SHA-256
-`aa80263624c26ceb156a1a534b9b92b021c30e5d6a8ac84812275f03109f2dc9`;
+`3caf02edcbfc23d2908441984e9bb9437c8fbb06a64dd0eb2ff12be238c484ea`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -1045,8 +1045,8 @@ source span and ordered requirements. A requirement's name, parameters, return
 type, predicates and effect clauses retain their original spans and handles.
 Requirement names may repeat across overloads. Reach, invocation, crash and
 blocking clauses use the ordinary machine-header parser. Each `invokes Entry`
-on a free machine or trait requirement owns a distinct binding-name span. The
-rows preserve source order. Checking an entry ceiling needs the binding and
+on a free machine or trait requirement owns a distinct binding-name span, including the file qualifier in
+`invokes |firmware|::Entry`. The rows preserve source order. Checking an entry ceiling needs the binding and
 its direction, so this compiler currently returns `Incomplete` on such contracts. Bare `terminates` on a
 requirement retains the public eventual-termination guarantee. The checker resolves a memberless service to its exact declaration, including
 its package and module. A boundary can inherit marker services from its own file
