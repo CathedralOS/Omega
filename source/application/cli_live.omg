@@ -21,11 +21,13 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/emit_arm64.omg as emit_arm64;
 use {compiler_psi_to_native}/elf64.omg as elf64;
 use {compiler_psi_to_native}/elf64_arm64.omg as elf64_arm64;
 use {compiler_psi_to_native}/macho64_arm64.omg as macho64_arm64;
+use {compiler_psi_to_native}/obj_verify.omg as ov;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {compiler_psi_to_native}/pe64_arm64.omg as pe64_arm64;
 use {omega_interpreter}/psi_wire.omg as psi;
@@ -1664,6 +1666,56 @@ reaches |process_authority|::StandardOutput
     }
 }
 
+machine eff_disable_opt_mask(plan: @|cli_spec|::SpecCliPlan) -> u64 terminates? {
+    match plan.disable_optimization || plan.floor_only {
+        true -> |popt|::OPT_ALL_MASK,
+        _ -> plan.disable_opt_mask
+    }
+}
+
+machine emit_or_verify_obs_profile(plan: @|cli_spec|::SpecCliPlan, pm: @|psi|::PsiModule) -> i32
+reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+    transition plan.emit_obs_profile || plan.verify_obs_profile {
+        true -> run_prof(plan, pm),
+        _ -> 0
+    }
+    machine run_prof(plan: @|cli_spec|::SpecCliPlan, pm: @|psi|::PsiModule) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+        let mutable prof: |cli_spec|::TerminalTraceProfile;
+        let rc: u8 = |cli_spec|::psi_inspect_emit_profile(pm, @mutable prof);
+        let vrc: u8 = match rc == |cli_spec|::EXIT_COMPLETE && plan.verify_obs_profile {
+            true -> |cli_spec|::psi_inspect_verify_profile(pm, @prof),
+            _ -> rc
+        };
+        transition vrc == |cli_spec|::EXIT_COMPLETE {
+            true -> {
+                |console|::Console::write_line("observation_profile: TerminalTraceV1");
+                |console|::Console::write("profile_sha256: ");
+                write_hex_digest(prof.digest);
+                |console|::Console::write_line("");
+                |console|::Console::write("profile_rows: header=");
+                write_u64(prof.header_rows);
+                |console|::Console::write(" machines=");
+                write_u64(prof.machine_rows);
+                |console|::Console::write(" blocks=");
+                write_u64(prof.block_rows);
+                |console|::Console::write(" ops=");
+                write_u64(prof.op_rows);
+                |console|::Console::write_line("");
+                match plan.verify_obs_profile {
+                    true -> |console|::Console::write_line("profile_verify: ok"),
+                    _ -> {}
+                };
+                0
+            },
+            _ -> {
+                report_err_simple("psi inspect", "observation-profile", "observation profile verification failed");
+                1
+            }
+        }
+    }
+}
+
 machine os_handle_run_loaded(
     path: @[u8],
     av: @|cli_spec|::CliArgv,
@@ -1685,9 +1737,9 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemNamespaceMutation
       + |time_host|::TimeHost terminates? {
     let mutable pm: |psi|::PsiModule;
-    let disable_opt: bool = plan.disable_optimization || plan.floor_only;
+    let disable_opt_mask: u64 = eff_disable_opt_mask(plan);
     let compiled: bool = compile_to_psi_leaf(
-        path, src, entry_fid, entry_name_s, entry_name_l, disable_opt, ts, prog, @mutable pm
+        path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @mutable pm
     );
     transition compiled {
         true -> blocks? os_exec_psi_module_with_host(path, av, plan, budget, @pm),
@@ -1700,7 +1752,7 @@ reaches |process_authority|::StandardOutput
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
-        disable_opt: bool,
+        disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
         pm: @mutable |psi|::PsiModule
@@ -1714,8 +1766,8 @@ reaches |process_authority|::StandardOutput
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
-        let ok: bool = |cli|::cli_emit_loaded_prog_psi(
-            src, entry_fid, entry_name_s, entry_name_l, disable_opt,
+        let ok: bool = |cli|::cli_emit_loaded_prog_psi_mask(
+            src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask,
             ts, prog, @mutable ir, @mutable cs, pm, @mutable psi_buf
         ) && |psi|::decode_psi_module(@mutable psi_buf, |psi|::PSI_MAX_BYTES, pm);
         match ok {
@@ -1735,7 +1787,7 @@ machine os_handle_emit_psi_loaded(
     entry_fid: u64,
     entry_name_s: u64,
     entry_name_l: u64,
-    disable_opt: bool,
+    disable_opt_mask: u64,
     has_max_out: bool,
     max_out: u64,
     ts: @mutable |lex|::TokenStream,
@@ -1757,8 +1809,8 @@ reaches |process_authority|::StandardError
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let ok: bool = |cli|::cli_emit_loaded_prog_psi(
-        src, entry_fid, entry_name_s, entry_name_l, disable_opt,
+    let ok: bool = |cli|::cli_emit_loaded_prog_psi_mask(
+        src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask,
         ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable psi_buf
     );
     transition {
@@ -1813,6 +1865,7 @@ reaches |process_authority|::StandardError
 
 machine os_handle_psi_inspect_machine_loaded(
     path: @[u8],
+    plan: @|cli_spec|::SpecCliPlan,
     src: @[u8],
     want_name: @[u8],
     ts: @mutable |lex|::TokenStream,
@@ -1821,7 +1874,7 @@ machine os_handle_psi_inspect_machine_loaded(
 reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
     let did: u64 = find_machine_decl_by_name(src, prog, want_name);
     transition did > 0 {
-        true -> inspect_leaf(path, src, want_name, did, ts, prog),
+        true -> inspect_leaf(path, plan, src, want_name, did, ts, prog),
         _ -> {
             report_err_simple("psi inspect", want_name, "machine not found in program");
             1
@@ -1829,6 +1882,7 @@ reaches |process_authority|::StandardOutput + |process_authority|::StandardError
     }
     machine inspect_leaf(
         path: @[u8],
+        plan: @|cli_spec|::SpecCliPlan,
         src: @[u8],
         want_name: @[u8],
         did: u64,
@@ -1847,15 +1901,15 @@ reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         cs.err_pos = 0;
         let ok: bool = |cli|::cli_inspect_loaded_machine_psi(src, did, ts, prog, @mutable ir, @mutable cs, @mutable pm);
         transition ok {
-            true -> print_summary(want_name, did, @pm),
+            true -> print_summary(plan, want_name, did, @pm),
             _ -> {
                 report_err_compiler_fail("psi inspect", path, "psi", ts, prog, @ir, @cs);
                 1
             }
         }
     }
-    machine print_summary(want_name: @[u8], did: u64, pm: @|psi|::PsiModule) -> i32
-    reaches |process_authority|::StandardOutput terminates? {
+    machine print_summary(plan: @|cli_spec|::SpecCliPlan, want_name: @[u8], did: u64, pm: @|psi|::PsiModule) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         |console|::Console::write("machine: ");
         |console|::Console::write_line(want_name);
         |console|::Console::write("decl_id: ");
@@ -1870,7 +1924,7 @@ reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         |console|::Console::write("ops: ");
         write_u64(pm.op_count);
         |console|::Console::write_line("");
-        0
+        emit_or_verify_obs_profile(plan, pm)
     }
 }
 
@@ -1882,7 +1936,8 @@ machine os_handle_build_loaded(
     entry_name_s: u64,
     entry_name_l: u64,
     target: u8,
-    disable_opt: bool,
+    disable_opt_mask: u64,
+    validator_mask: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
 ) -> i32
@@ -1905,12 +1960,12 @@ reaches |process_authority|::StandardError
     cs.ok = true;
     cs.err_kind = 0;
     cs.err_pos = 0;
-    let main_id: u64 = |cli|::cli_build_loaded_prog_emit_opt(
+    let main_id: u64 = |cli|::cli_build_loaded_prog_emit_mask(
         src, entry_fid, entry_name_s, entry_name_l,
-        eff_target, disable_opt, ts, prog, @mutable ir, @mutable cs, @mutable out
+        eff_target, disable_opt_mask, ts, prog, @mutable ir, @mutable cs, @mutable out
     );
     transition main_id > 0 {
-        true -> blocks? dispatch_img(eff_target, path, out_path, main_id, @out),
+        true -> blocks? dispatch_img(eff_target, validator_mask, path, out_path, main_id, @out),
         _ -> {
             report_err_compiler_fail("build", path, "emit", ts, prog, @ir, @cs);
             1
@@ -1918,6 +1973,7 @@ reaches |process_authority|::StandardError
     }
     machine dispatch_img(
         eff_target: u8,
+        validator_mask: u64,
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
@@ -1930,12 +1986,12 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         transition eff_target {
-            1 -> blocks? emit_elf64_leaf(path, out_path, main_id, out),
-            2 -> blocks? emit_elf64_arm64_leaf(path, out_path, main_id, out),
-            3 -> blocks? emit_macho64_arm64_leaf(path, out_path, main_id, out),
-            4 -> blocks? emit_pe64_leaf(path, out_path, main_id, out),
-            5 -> blocks? emit_pe64_arm64_leaf(path, out_path, main_id, out),
-            6 -> blocks? emit_macho64_x86_64_leaf(path, out_path, main_id, out),
+            1 -> blocks? emit_elf64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
+            2 -> blocks? emit_elf64_arm64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
+            3 -> blocks? emit_macho64_arm64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
+            4 -> blocks? emit_pe64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
+            5 -> blocks? emit_pe64_arm64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
+            6 -> blocks? emit_macho64_x86_64_leaf(eff_target, validator_mask, path, out_path, main_id, out),
             _ -> {
                 report_err_simple("build", path, "unsupported target");
                 1
@@ -1943,6 +1999,8 @@ reaches |process_authority|::StandardError
         }
     }
     machine emit_elf64_leaf(
+        eff_target: u8,
+        validator_mask: u64,
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
@@ -1957,7 +2015,7 @@ reaches |process_authority|::StandardError
         let mutable img: |elf64|::Elf64Image;
         let ok: bool = |elf64|::emit_elf64(out, main_id, @mutable img);
         transition ok && img.ok && img.len <= 65792 {
-            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
             _ -> {
                 report_err_simple("build", path, "elf64 emission failed");
                 1
@@ -1965,6 +2023,8 @@ reaches |process_authority|::StandardError
         }
     }
     machine emit_elf64_arm64_leaf(
+        eff_target: u8,
+        validator_mask: u64,
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
@@ -1979,7 +2039,7 @@ reaches |process_authority|::StandardError
         let mutable img: |elf64_arm64|::Elf64Arm64Image;
         let ok: bool = |elf64_arm64|::emit_elf64_arm64(out, main_id, @mutable img);
         transition ok && img.ok && img.len <= 65792 {
-            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
             _ -> {
                 report_err_simple("build", path, "elf64_arm64 emission failed");
                 1
@@ -1987,6 +2047,8 @@ reaches |process_authority|::StandardError
         }
     }
     machine emit_macho64_arm64_leaf(
+        eff_target: u8,
+        validator_mask: u64,
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
@@ -2001,7 +2063,7 @@ reaches |process_authority|::StandardError
         let mutable img: |macho64_arm64|::MachO64Arm64Image;
         let ok: bool = |macho64_arm64|::emit_macho64_arm64(out, main_id, @mutable img);
         transition ok && img.ok && img.len <= 81920 {
-            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
             _ -> {
                 report_err_simple("build", path, "macho64_arm64 emission failed");
                 1
@@ -2009,6 +2071,8 @@ reaches |process_authority|::StandardError
         }
     }
     machine emit_macho64_x86_64_leaf(
+        eff_target: u8,
+        validator_mask: u64,
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
@@ -2023,7 +2087,7 @@ reaches |process_authority|::StandardError
         let mutable img: |macho64_arm64|::MachO64Arm64Image;
         let ok: bool = |macho64_arm64|::emit_macho64_x86_64(out, main_id, @mutable img);
         transition ok && img.ok && img.len <= 81920 {
-            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
             _ -> {
                 report_err_simple("build", path, "macho64_x86_64 emission failed");
                 1
@@ -2031,6 +2095,8 @@ reaches |process_authority|::StandardError
         }
     }
     machine emit_pe64_leaf(
+        eff_target: u8,
+        validator_mask: u64,
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
@@ -2044,10 +2110,12 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let mutable img: |pe64|::Pe64Image;
         transition out.has_dll_import != 0 {
-            true -> blocks? emit_pe64_multi_dll(path, out_path, main_id, out, @mutable img),
-            _ -> blocks? emit_pe64_classic(path, out_path, main_id, out, @mutable img)
+            true -> blocks? emit_pe64_multi_dll(eff_target, validator_mask, path, out_path, main_id, out, @mutable img),
+            _ -> blocks? emit_pe64_classic(eff_target, validator_mask, path, out_path, main_id, out, @mutable img)
         }
         machine emit_pe64_classic(
+            eff_target: u8,
+            validator_mask: u64,
             path: @[u8],
             out_path: @[u8],
             main_id: u64,
@@ -2062,7 +2130,7 @@ reaches |process_authority|::StandardError
               + |fsauth|::FilesystemNamespaceMutation terminates? {
             let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
             transition pe_ok && img.ok && img.len <= 66560 {
-                true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
                 _ -> {
                     report_err_simple("build", path, "pe64 emission failed");
                     1
@@ -2070,6 +2138,8 @@ reaches |process_authority|::StandardError
             }
         }
         machine emit_pe64_multi_dll(
+            eff_target: u8,
+            validator_mask: u64,
             path: @[u8],
             out_path: @[u8],
             main_id: u64,
@@ -2085,7 +2155,7 @@ reaches |process_authority|::StandardError
             let mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 66560, 0);
             let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable img.bytes[..]);
             transition lay.ok && view.ok && view.len <= 66560 {
-                true -> blocks? check_out_path(path, out_path, @img.bytes[0..view.len]),
+                true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..view.len]),
                 _ -> {
                     report_err_simple("build", path, "pe64 multi-dll emission failed");
                     1
@@ -2094,6 +2164,8 @@ reaches |process_authority|::StandardError
         }
     }
     machine emit_pe64_arm64_leaf(
+        eff_target: u8,
+        validator_mask: u64,
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
@@ -2108,11 +2180,36 @@ reaches |process_authority|::StandardError
         let mutable img: |pe64_arm64|::Pe64Arm64Image;
         let pe_ok: bool = |pe64_arm64|::emit_pe64_arm64(out, main_id, @mutable img);
         transition pe_ok && img.ok && img.len <= 66560 {
-            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+            true -> blocks? validate_and_write(eff_target, validator_mask, path, out_path, @img.bytes[0..img.len]),
             _ -> {
                 report_err_simple("build", path, "pe64_arm64 emission failed");
                 1
             }
+        }
+    }
+    machine validate_and_write(
+        eff_target: u8,
+        validator_mask: u64,
+        path: @[u8],
+        out_path: @[u8],
+        data: @[u8]
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let v_err: u8 = match validator_mask != 0 {
+            true -> |ov|::run_backend_validators(eff_target, data, validator_mask),
+            _ -> 0
+        };
+        transition v_err != 0 {
+            true -> {
+                report_err_simple("build", out_path, "backend validator failed");
+                1
+            },
+            _ -> blocks? check_out_path(path, out_path, data)
         }
     }
     machine check_out_path(
@@ -2152,6 +2249,152 @@ reaches |process_authority|::StandardError
             _ -> {
                 report_err_simple("build", out_path, "cannot write output file");
                 1
+            }
+        }
+    }
+}
+
+machine os_handle_build_multi_target(
+    av: @|cli_spec|::CliArgv,
+    plan: @|cli_spec|::SpecCliPlan,
+    path: @[u8],
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    disable_opt_mask: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> i32
+blocks?
+reaches |process_authority|::StandardError
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, 1, ts, prog)
+
+    machine walk_targets(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        path: @[u8],
+        src: @[u8],
+        entry_fid: u64,
+        entry_name_s: u64,
+        entry_name_l: u64,
+        disable_opt_mask: u64,
+        tgt: u8,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        transition tgt <= 6 {
+            true -> blocks? step_target(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, ts, prog),
+            _ -> 0
+        }
+    }
+
+    machine step_target(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        path: @[u8],
+        src: @[u8],
+        entry_fid: u64,
+        entry_name_s: u64,
+        entry_name_l: u64,
+        disable_opt_mask: u64,
+        tgt: u8,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> i32
+    requires tgt <= 6
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let want: bool = (plan.target_mask & (|cli|::target_bit(tgt) as u64)) != 0;
+        transition want {
+            true -> blocks? emit_one(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt, ts, prog),
+            _ -> blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, ts, prog)
+        }
+    }
+
+    machine emit_one(
+        av: @|cli_spec|::CliArgv,
+        plan: @|cli_spec|::SpecCliPlan,
+        path: @[u8],
+        src: @[u8],
+        entry_fid: u64,
+        entry_name_s: u64,
+        entry_name_l: u64,
+        disable_opt_mask: u64,
+        tgt: u8,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> i32
+    requires tgt <= 6
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let fname: @[u8] = match tgt {
+            1 -> "omega-out-linux_x86_64",
+            2 -> "omega-out-linux_arm64",
+            3 -> "omega-out-macos_arm64",
+            4 -> "omega-out-windows_x86_64.exe",
+            5 -> "omega-out-windows_arm64.exe",
+            6 -> "omega-out-macos_x86_64",
+            _ -> "omega-out"
+        };
+        let bd_s: u64 = plan.build_dir_start as u64;
+        let bd_l: u64 = plan.build_dir_len as u64;
+        let bd_e: u64 = match bd_s <= 2048 && bd_l <= 2048 - bd_s { true -> bd_s + bd_l, _ -> 0 };
+        let rc: i32 = match bd_l > 0 && bd_s <= bd_e && bd_e <= 2048 {
+            true -> blocks? emit_in_dir(@av.buf[bd_s..bd_e], fname, path, src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, plan.validator_mask, ts, prog),
+            _ -> blocks? os_handle_build_loaded(path, fname, src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, plan.validator_mask, ts, prog)
+        };
+        transition rc == 0 {
+            true -> blocks? walk_targets(av, plan, path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, tgt + 1, ts, prog),
+            _ -> rc
+        }
+    }
+
+    machine emit_in_dir(
+        build_dir: @[u8],
+        fname: @[u8],
+        path: @[u8],
+        src: @[u8],
+        entry_fid: u64,
+        entry_name_s: u64,
+        entry_name_l: u64,
+        tgt: u8,
+        disable_opt_mask: u64,
+        validator_mask: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> i32
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let mutable out_buf: [u8; 512];
+        let olen: u64 = join_dir_file(build_dir, fname, @mutable out_buf);
+        transition olen > 0 && olen <= 512 {
+            true -> blocks? os_handle_build_loaded(path, @out_buf[0..olen], src, entry_fid, entry_name_s, entry_name_l, tgt, disable_opt_mask, validator_mask, ts, prog),
+            _ -> {
+                report_err_simple("build", build_dir, "--build-dir path too long");
+                64
             }
         }
     }
@@ -2244,7 +2487,7 @@ machine os_handle_build_compare_tests(
     entry_name_s: u64,
     entry_name_l: u64,
     target: u8,
-    disable_opt: bool,
+    disable_opt_mask: u64,
     budget: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
@@ -2258,14 +2501,14 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     // Leaf 1: compile & emit native executable, then verify on-disk executable header magic.
     let native_rc: i32 = blocks? os_handle_build_loaded(
-        path, out_path, src, entry_fid, entry_name_s, entry_name_l, target, disable_opt, ts, prog
+        path, out_path, src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, plan.validator_mask, ts, prog
     );
     let native_ok: bool = match native_rc == 0 {
         true -> blocks? verify_emitted_native_header(out_path, target),
         _ -> false
     };
     transition native_ok {
-        true -> run_psi_and_compare(path, plan, src, entry_fid, entry_name_s, entry_name_l, disable_opt, budget, ts, prog),
+        true -> run_psi_and_compare(path, plan, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog),
         _ -> {
             match native_rc == 0 {
                 true -> report_err_simple("build --compare-tests", out_path, "emitted native executable failed header verification"),
@@ -2280,7 +2523,7 @@ reaches |process_authority|::StandardOutput
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
-        disable_opt: bool,
+        disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
         pm: @mutable |psi|::PsiModule
@@ -2294,8 +2537,8 @@ reaches |process_authority|::StandardOutput
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
-        |cli|::cli_emit_loaded_prog_psi(
-            src, entry_fid, entry_name_s, entry_name_l, disable_opt,
+        |cli|::cli_emit_loaded_prog_psi_mask(
+            src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask,
             ts, prog, @mutable ir, @mutable cs, pm, @mutable psi_buf
         ) && |psi|::decode_psi_module(@mutable psi_buf, |psi|::PSI_MAX_BYTES, pm)
     }
@@ -2342,13 +2585,13 @@ reaches |process_authority|::StandardOutput
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
-        disable_opt: bool,
+        disable_opt_mask: u64,
         budget: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
     ) -> ComparePsiOutcome terminates? {
         let mutable pm: |psi|::PsiModule;
-        let compiled: bool = compile_psi_leaf(src, entry_fid, entry_name_s, entry_name_l, disable_opt, ts, prog, @mutable pm);
+        let compiled: bool = compile_psi_leaf(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, @mutable pm);
         transition compiled {
             true -> exec_host_psi_leaf(plan, budget, @pm),
             _ -> ComparePsiOutcome { completed: false, exit_code: 0, stdout_hash: 0, stderr_hash: 0, stdout_len: 0, stderr_len: 0 }
@@ -2362,7 +2605,7 @@ reaches |process_authority|::StandardOutput
         entry_fid: u64,
         entry_name_s: u64,
         entry_name_l: u64,
-        disable_opt: bool,
+        disable_opt_mask: u64,
         budget: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena
@@ -2370,13 +2613,13 @@ reaches |process_authority|::StandardOutput
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         // Leaf 2: encode + run host-bridged .psi (with current optimization setting).
         let psi_res: ComparePsiOutcome = run_one_psi_mode(
-            plan, src, entry_fid, entry_name_s, entry_name_l, disable_opt, budget, ts, prog
+            plan, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, budget, ts, prog
         );
         // Leaf 3: baseline unoptimized host-bridged .psi run to verify optimization/native agreement
         // across exit code, captured stdout FNV-1a digest, and captured stderr FNV-1a digest.
-        let base_res: ComparePsiOutcome = match disable_opt {
+        let base_res: ComparePsiOutcome = match disable_opt_mask == |popt|::OPT_ALL_MASK {
             true -> psi_res,
-            _ -> run_one_psi_mode(plan, src, entry_fid, entry_name_s, entry_name_l, true, budget, ts, prog)
+            _ -> run_one_psi_mode(plan, src, entry_fid, entry_name_s, entry_name_l, |popt|::OPT_ALL_MASK, budget, ts, prog)
         };
         let native_run: |cli|::TestEngineRun = |cli|::TestEngineRun {
             completed: base_res.completed,
@@ -2605,15 +2848,15 @@ reaches |process_authority|::StandardOutput
         psi_buf.ok = true;
         let max_in: u64 = match plan.has_max_psi_in { true -> plan.max_psi_input_bytes, _ -> |psi|::PSI_MAX_BYTES };
         transition |psi|::decode_psi_module(psi_buf, max_in, pm) {
-            true -> print_art(art_path, count, pm, dig),
+            true -> print_art(art_path, plan, count, pm, dig),
             _ -> {
                 report_err_simple("psi inspect", art_path, "invalid .psi artifact");
                 1
             }
         }
     }
-    machine print_art(art_path: @[u8], count: u64, pm: @|psi|::PsiModule, dig: |pkey|::Digest32) -> i32
-    reaches |process_authority|::StandardOutput terminates? {
+    machine print_art(art_path: @[u8], plan: @|cli_spec|::SpecCliPlan, count: u64, pm: @|psi|::PsiModule, dig: |pkey|::Digest32) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         |console|::Console::write("artifact: ");
         |console|::Console::write_line(art_path);
         |console|::Console::write("bytes: ");
@@ -2634,7 +2877,7 @@ reaches |process_authority|::StandardOutput
         |console|::Console::write("sha256: ");
         write_hex_digest(dig);
         |console|::Console::write_line("");
-        0
+        emit_or_verify_obs_profile(plan, pm)
     }
 }
 
@@ -4456,6 +4699,14 @@ reaches |process_authority|::StandardOutput
         match plan.floor_only { true -> |stderr_svc|::ErrorConsole::write(" floor_only=true"), _ -> {} };
         match plan.verify { true -> |stderr_svc|::ErrorConsole::write(" verify=true"), _ -> {} };
         match plan.disable_optimization { true -> |stderr_svc|::ErrorConsole::write(" opt=off"), _ -> {} };
+        match plan.disable_opt_mask != 0 {
+            true -> { |stderr_svc|::ErrorConsole::write(" disable_opt_mask="); write_err_u64(plan.disable_opt_mask); },
+            _ -> {}
+        };
+        match plan.validator_mask != 0 {
+            true -> { |stderr_svc|::ErrorConsole::write(" validator_mask="); write_err_u64(plan.validator_mask); },
+            _ -> {}
+        };
         |stderr_svc|::ErrorConsole::write_line("");
     }
 
@@ -4689,11 +4940,12 @@ reaches |process_authority|::StandardOutput
         let ms: u64 = plan.inspect_machine_start as u64;
         let ml: u64 = plan.inspect_machine_len as u64;
         let me: u64 = match ms <= 2048 && ml <= 2048 - ms { true -> ms + ml, _ -> 0 };
-        let eff_disable_opt: bool = plan.disable_optimization || plan.floor_only;
+        let eff_dmask: u64 = eff_disable_opt_mask(plan);
+        let multi_tgt: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
         transition {
             plan.emit_psi -> blocks? os_handle_emit_psi_loaded(
                 path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                eff_disable_opt, plan.has_max_psi_out, plan.max_psi_output_bytes, ts, prog
+                eff_dmask, plan.has_max_psi_out, plan.max_psi_output_bytes, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_CHECK -> os_handle_check_loaded(path, src, ts, prog),
             plan.cmd == |cli_spec|::SCMD_RUN -> blocks? os_handle_run_loaded(
@@ -4701,14 +4953,18 @@ reaches |process_authority|::StandardOutput
             ),
             plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests -> blocks? os_handle_build_compare_tests(
                 path, out_path, plan, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                plan.target, eff_disable_opt, budget, ts, prog
+                plan.target, eff_dmask, budget, ts, prog
+            ),
+            plan.cmd == |cli_spec|::SCMD_BUILD && multi_tgt -> blocks? os_handle_build_multi_target(
+                av, plan, path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
+                eff_dmask, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_BUILD -> blocks? os_handle_build_loaded(
                 path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
-                plan.target, eff_disable_opt, ts, prog
+                plan.target, eff_dmask, plan.validator_mask, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_PSI_INSPECT && ml > 0 && ms <= me && me <= 2048 ->
-                os_handle_psi_inspect_machine_loaded(path, src, @av.buf[ms..me], ts, prog),
+                os_handle_psi_inspect_machine_loaded(path, plan, src, @av.buf[ms..me], ts, prog),
             _ -> 64
         }
     }
@@ -5296,6 +5552,9 @@ reaches |process_exit|::ProcessExit
         |console|::Console::write_line("  --entry-ram POS=HEX        Seed initial entry RAM byte/word for Psi run");
         |console|::Console::write_line("  --psi-work-budget <N>      Maximum Psi interpreter step budget");
         |console|::Console::write_line("  --floor-only               Disable optimizations beyond proof floor");
+        |console|::Console::write_line("  --disable-optimization [P] Disable all passes or one named pass (repeatable)");
+        |console|::Console::write_line("  --validator <name>         Run backend validator on emitted image (repeatable)");
+        |console|::Console::write_line("  --every-validator          Run all backend validators on emitted image");
         |console|::Console::write_line("  --verify                   Run post-build verification check");
         |console|::Console::write_line("  --timings                  Print per-stage telemetry on stderr");
         |console|::Console::write_line("  -v, --verbose              Print verbose driver diagnostics on stderr");
