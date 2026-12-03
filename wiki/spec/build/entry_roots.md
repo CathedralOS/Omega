@@ -129,6 +129,11 @@ A permitted issuer receiving a byte-for-byte copy of a firmware table still
 needs evidence that the platform delegated operations on that particular table.
 [Access plans](../resources/access.md#access-rule-subjects) · [Mutable recasts](../layouts/recasts.md#shared-and-mutable-views) · [UEFI handoff](uefi_entry.md#firmware-api-authority-and-storage-grants)
 
+For a function table supplied at entry, the admitted ABI contract can also
+establish which callable a field supplies on this invocation. The receiver
+may use that correspondence while the borrow is valid.
+[Function-table bindings](foreign_bindings.md#function-table-bindings)
+
 An entry shape names distinct physical and semantic arrival requirements, the
 boundary schema and physical contract package that own its generated arrival
 bridge and physical result map, visible parameters and semantic result. Named
