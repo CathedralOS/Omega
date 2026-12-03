@@ -92,6 +92,17 @@ FILE *fopen(const char *path, const char *mode) {
             .code()
     };
     assert_eq!(query(), Some(2));
+    // Three threads share a core whose first sibling is offline; the fourth
+    // thread is the only online member of the other core.
+    for cpu in [1, 2, 8] {
+        fs::write(
+            dir.join(format!("cpu{cpu}/topology/thread_siblings_list")),
+            "0-2,8\n",
+        )
+        .unwrap();
+    }
+    fs::write(dir.join("cpu12/topology/thread_siblings_list"), "12\n").unwrap();
+    assert_eq!(query(), Some(2));
     fs::remove_file(dir.join("cpu8/topology/thread_siblings_list")).unwrap();
     assert_eq!(
         query(),

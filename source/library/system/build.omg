@@ -1897,6 +1897,30 @@ machine configure_cpu_topology(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
             object: "libc.so.6", symbol: "sysconf", version: "GLIBC_2.17"
         } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fopen>(builder, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "fopen", version: "GLIBC_2.2.5"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fopen>(builder, linux_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "fopen", version: "GLIBC_2.17"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fread>(builder, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "fread", version: "GLIBC_2.2.5"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fread>(builder, linux_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "fread", version: "GLIBC_2.17"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fclose>(builder, linux_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "fclose", version: "GLIBC_2.2.5"
+        } });
+    Build::bind_native::<|linux_cpu_topology_impl|::LinuxCpuTopologyIo::fclose>(builder, linux_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
+            object: "libc.so.6", symbol: "fclose", version: "GLIBC_2.17"
+        } });
 
     // macOS (ARM64 and x86-64): /usr/lib/libSystem.B.dylib
     Build::select_provider::<|cpu_topology|::CpuTopologyHost, |macos_cpu_topology_impl|::DarwinCpuTopologyHost>(builder, macos_arm64);
