@@ -229,11 +229,23 @@ machine Main::main(@mutable self) {
     assert self.parser.machine_clauses[0].arrow.end == 0;
     assert self.parser.machine_clauses[0].end == 32;
 
+    // Syntax records a declaration. Supply is checked against toolchain custody later.
+    self.parser.parse_view("public machine probe<'a>(input:@'a [u8])->bool reaches none;");
+    self.check_complete();
+    assert self.parser.machine_count == 1;
+    assert self.parser.machine_items[0].is_bodyless == 1;
+    assert self.parser.machine_states[0].has_return_type == 1;
+    assert self.parser.machine_states[0].statement_count == 0;
+    self.parser.parse_view("machine probe()->bool;");
+    self.check_complete();
+    assert self.parser.machine_items[0].is_bodyless == 1;
+
+    // A second, unattached body starts at the brace after the semicolon.
     self.parser.parse_view("machine p() terminates by n -> Ordinal::Down; {}");
-    self.check_incomplete(44, 45);
+    self.check_incomplete(46, 47);
 
     self.parser.parse_view("machine p() reaches Console; {}");
-    self.check_incomplete(27, 28);
+    self.check_incomplete(29, 30);
 
     // A previous complete clause must not satisfy this invocation's count guard.
     self.parser.parse_view("machine p() via Binding::CompilerIntrinsic;");

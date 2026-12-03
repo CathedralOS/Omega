@@ -2762,7 +2762,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     machine machine_clause_continuation_punctuation() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftBrace -> machine_body_or_requirement()
-            OmegaPunctuationKind::Semicolon -> requirement_end_or_incomplete()
+            OmegaPunctuationKind::Semicolon -> finish_machine_declaration()
             OmegaPunctuationKind::Comma -> begin_additional_satisfies_clause()
             _ -> incomplete_root()
         }
@@ -2963,12 +2963,12 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 
     machine external_leaf_end_punctuation() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::Semicolon -> retain_bodyless_external_machine()
+            OmegaPunctuationKind::Semicolon -> retain_bodyless_machine()
             _ -> incomplete_root()
         }
     }
 
-    machine retain_bodyless_external_machine() {
+    machine retain_bodyless_machine() {
         self.machine_clause_end = self.machine_clause_count;
         self.machine_is_bodyless = 1;
         transition true { true -> begin_retain_implicit_state(0) }
@@ -3357,7 +3357,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftBrace -> machine_body_or_requirement()
             OmegaPunctuationKind::Arrow -> check_machine_return_position()
-            OmegaPunctuationKind::Semicolon -> requirement_end_or_incomplete()
+            OmegaPunctuationKind::Semicolon -> finish_machine_declaration()
             _ -> syntax_failure(
                 OmegaParseDiagnosticCode::ExpectedMachineBody,
                 self.scan.token_start,
@@ -3373,15 +3373,15 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
             _ -> enter_current_state_body()
         }
     }
-    machine requirement_end_or_incomplete() {
+    machine finish_machine_declaration() {
         transition self.in_trait {
             1 -> retain_boundary_requirement()
-            _ -> boundary_machine_end()
+            _ -> bodyless_declaration()
         }
     }
-    machine boundary_machine_end() {
-        transition self.machine_is_boundary {
-            1 -> retain_bodyless_external_machine()
+    machine bodyless_declaration() {
+        transition (self.state_is_explicit == 0) && ((self.in_implementation == 0) || (self.machine_is_boundary == 1)) {
+            true -> retain_bodyless_machine()
             _ -> incomplete_root()
         }
     }
@@ -12710,19 +12710,13 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
         }
     }
 
-    machine requirement_return_end() {
-        transition (self.in_trait == 1) || (self.machine_is_boundary == 1) {
-            true -> retain_type_for_consumer(self.type_end, self.scan.token_start)
-            _ -> incomplete_root()
-        }
-    }
     machine machine_return_end() {
         transition self.scan.punctuation {
             OmegaPunctuationKind::LeftBrace -> retain_type_for_consumer(
                 self.type_end,
                 self.scan.token_start
             )
-            OmegaPunctuationKind::Semicolon -> requirement_return_end()
+            OmegaPunctuationKind::Semicolon -> retain_type_for_consumer(self.type_end, self.scan.token_start)
             OmegaPunctuationKind::ColonColon -> incomplete_root()
             OmegaPunctuationKind::Less -> incomplete_root()
             OmegaPunctuationKind::LeftBracket -> incomplete_root()

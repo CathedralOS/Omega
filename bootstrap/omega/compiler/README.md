@@ -131,10 +131,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,569,117 bytes with SHA-256
-`5d5dd42cd333968dfcd9c64b1c7a6471582ee00fa367d3bdf57213dfd549bf5c`.
+The manifest materializes 1,580,346 bytes with SHA-256
+`444b23930f75cdba8d984f0084038089244fea60aeb8ab5f85e324a75dd9a6cd`.
 The manifest itself is 3,249 bytes, SHA-256
-`d029fe0b52753d16f1074edaf042a8ac27f514bf0af84195a7f79da22ee1c0b6`;
+`e0f9cbc3eb4df45c233ac0a8d44b6cc617a4863c66cee98478e5969a4b9b634d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -646,6 +646,13 @@ mutable views. A mutable incoming record or fixed array can also be forwarded to
 use zero-initialized storage and the same checked selectors and element stride
 as a record field. Shared and mutable array parameters retain the declaring
 identity of a record element across package boundaries.
+
+The toolchain's `byte_observation/byte_observation.omg` supplies four bodyless
+machines over a shared byte slice. `valid_utf8`, `no_nul`, `ascii_only` and
+`non_empty` inspect the selected range. Resolution verifies the toolchain
+package role, logical file path and complete source contents before selecting
+an implementation. An authored machine with a body and the same name follows
+ordinary resolution. [Byte observation cases](../../../tests/bootstrap/independent/byte_observations.py)
 
 A machine taking `@[u8]` can read the live length of a shared byte slice.
 A literal index needs a proved lower bound on that length. A scalar index

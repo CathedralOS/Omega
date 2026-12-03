@@ -1,0 +1,112 @@
+// The ordinary parameter cell contains the shared descriptor (address, length).
+// No byte is read until the remaining length has been checked.
+machine OmegaScalarCompiler::emit_byte_observation(@mutable self, kind: OmegaByteObservation, parameter: i32) -> i32 {
+    let good: i32 = self.tape.new_label();
+    let bad: i32 = self.tape.new_label();
+    transition (good >= 0) && (bad >= 0) && (self.emit_value_load(parameter) == 1) &&
+        (self.tape.emit_rr(10, 2, 0) == 1) && (self.tape.emit_imm(1, 8, 0) == 1) &&
+        (self.tape.emit_rr(3, 0, 1) == 1) && (self.tape.emit_rr(10, 3, 0) == 1) {
+        true -> select(good, bad)
+        _ -> return 0
+    }
+    machine select(good: i32, bad: i32) {
+        transition kind {
+            OmegaByteObservation::NonEmpty -> size(good, bad)
+            OmegaByteObservation::Absent -> return 0
+            _ -> scan(good, bad, self.tape.new_label())
+        }
+    }
+    machine size(good: i32, bad: i32) {
+        transition self.tape.emit_rx_label(13, 3, bad) { 1 -> finish(good, bad) _ -> return 0 }
+    }
+    machine scan(good: i32, bad: i32, loop_label: i32) {
+        transition (loop_label >= 0) && (self.tape.emit_imm(5, 1, 0) == 1) &&
+            (self.tape.emit_imm(6, 0, 0) == 1) && (self.tape.define_label(loop_label) == 1) &&
+            (self.tape.emit_rx_label(13, 3, good) == 1) && (self.tape.emit_rr(8, 4, 2) == 1) &&
+            (self.tape.emit_rr(3, 2, 5) == 1) && (self.tape.emit_rr(4, 3, 5) == 1) {
+            true -> test(good, bad, loop_label)
+            _ -> return 0
+        }
+    }
+    machine test(good: i32, bad: i32, loop_label: i32) {
+        transition kind {
+            OmegaByteObservation::NoNul -> no_nul(good, bad, loop_label)
+            OmegaByteObservation::AsciiOnly -> ascii(good, bad, loop_label)
+            OmegaByteObservation::ValidUtf8 -> utf8(good, bad, loop_label)
+            _ -> return 0
+        }
+    }
+    machine no_nul(good: i32, bad: i32, loop_label: i32) {
+        transition (self.tape.emit_rx_label(14, 4, loop_label) == 1) && (self.tape.emit_jump_label(12, bad) == 1) {
+            true -> finish(good, bad) _ -> return 0
+        }
+    }
+    machine ascii(good: i32, bad: i32, loop_label: i32) {
+        transition (self.byte_branch(15, 128, loop_label) == 1) && (self.tape.emit_jump_label(12, bad) == 1) {
+            true -> finish(good, bad) _ -> return 0
+        }
+    }
+    machine utf8(good: i32, bad: i32, loop_label: i32) {
+        transition self.emit_utf8_step(loop_label, bad) {
+            1 -> finish(good, bad) _ -> return 0
+        }
+    }
+    machine finish(good: i32, bad: i32) {
+        transition self.tape.define_label(good) { 1 -> complete(bad) _ -> return 0 }
+    }
+    machine complete(bad: i32) {
+        transition kind {
+            OmegaByteObservation::ValidUtf8 -> tails(bad)
+            _ -> results(bad)
+        }
+    }
+    machine tails(bad: i32) {
+        transition self.tape.emit_rx_label(14, 6, bad) { 1 -> results(bad) _ -> return 0 }
+    }
+    machine results(bad: i32) {
+        return (self.tape.emit_imm(0, 1, 0) == 1) && (self.tape.emit_ret() == 1) &&
+            (self.tape.define_label(bad) == 1) && (self.tape.emit_imm(0, 0, 0) == 1) && (self.tape.emit_ret() == 1);
+    }
+}
+
+machine OmegaScalarCompiler::byte_branch(@mutable self, opcode: i32, bound: i32, target: i32) -> i32 {
+    return (self.tape.emit_imm(9, bound, 0) == 1) && (self.tape.emit_rrx_label(opcode, 4, 9, target) == 1);
+}
+
+// r6 counts pending continuation bytes. r7 and r8 bound the next byte,
+// excluding overlong encodings, surrogates and values above U+10FFFF.
+machine OmegaScalarCompiler::emit_utf8_step(@mutable self, loop_label: i32, bad: i32) -> i32 {
+    let lead: i32 = self.tape.new_label();
+    let two: i32 = self.tape.new_label();
+    let three: i32 = self.tape.new_label();
+    let four: i32 = self.tape.new_label();
+    let e0: i32 = self.tape.new_label();
+    let ed: i32 = self.tape.new_label();
+    let f0: i32 = self.tape.new_label();
+    let f4: i32 = self.tape.new_label();
+    return (self.tape.emit_rx_label(13, 6, lead) == 1) &&
+        (self.tape.emit_rrx_label(15, 4, 7, bad) == 1) &&
+        (self.tape.emit_rrx_label(15, 8, 4, bad) == 1) &&
+        (self.tape.emit_rr(4, 6, 5) == 1) &&
+        (self.tape.emit_imm(7, 128, 0) == 1) && (self.tape.emit_imm(8, 191, 0) == 1) &&
+        (self.tape.emit_jump_label(12, loop_label) == 1) &&
+        (self.tape.define_label(lead) == 1) &&
+        (self.byte_branch(15, 128, loop_label) == 1) && (self.byte_branch(15, 194, bad) == 1) &&
+        (self.byte_branch(15, 224, two) == 1) && (self.byte_branch(16, 224, e0) == 1) &&
+        (self.byte_branch(16, 237, ed) == 1) && (self.byte_branch(15, 240, three) == 1) &&
+        (self.byte_branch(16, 240, f0) == 1) && (self.byte_branch(15, 244, four) == 1) &&
+        (self.byte_branch(16, 244, f4) == 1) && (self.tape.emit_jump_label(12, bad) == 1) &&
+        (self.utf8_lead(two, 1, 128, 191, loop_label) == 1) &&
+        (self.utf8_lead(three, 2, 128, 191, loop_label) == 1) &&
+        (self.utf8_lead(four, 3, 128, 191, loop_label) == 1) &&
+        (self.utf8_lead(e0, 2, 160, 191, loop_label) == 1) &&
+        (self.utf8_lead(ed, 2, 128, 159, loop_label) == 1) &&
+        (self.utf8_lead(f0, 3, 144, 191, loop_label) == 1) &&
+        (self.utf8_lead(f4, 3, 128, 143, loop_label) == 1);
+}
+
+machine OmegaScalarCompiler::utf8_lead(@mutable self, label: i32, tails: i32, low: i32, high: i32, loop_label: i32) -> i32 {
+    return (self.tape.define_label(label) == 1) && (self.tape.emit_imm(6, tails, 0) == 1) &&
+        (self.tape.emit_imm(7, low, 0) == 1) && (self.tape.emit_imm(8, high, 0) == 1) &&
+        (self.tape.emit_jump_label(12, loop_label) == 1);
+}

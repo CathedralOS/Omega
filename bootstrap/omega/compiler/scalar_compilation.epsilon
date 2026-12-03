@@ -173,6 +173,7 @@ data OmegaScalarCompiler {
     construction: OmegaConstructionDirectory;
     names: OmegaDeclarationIndex;
     entry_unit: i32;
+    byte_observations: [OmegaByteObservation; 4096];
     exit_service: i32;
     exit_result: i32;
     exit_primitive: i32;
@@ -4583,11 +4584,50 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine machine_shape(index: i32) {
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
         self.diagnostic_offset = item.start;
-        transition (item.bound_operator.end == 0) && (item.file_qualifier.end == 0) && (item.path_member_count == 1) && (item.state_count >= 1) &&
-            (item.is_bodyless == 0) &&
-            (item.has_target == 0) {
+        self.byte_observations[index] = OmegaByteObservation::Absent;
+        transition item.is_bodyless {
+            1 -> supplied_body(index, item)
+            _ -> executable_header(index, item)
+        }
+    }
+    machine supplied_body(index: i32, item: OmegaMachineSyntax) {
+        self.byte_observations[index] = self.byte_observation(source, item);
+        transition self.byte_observations[index] {
+            OmegaByteObservation::Absent -> absent_supply(item)
+            _ -> executable_header(index, item)
+        }
+    }
+    machine absent_supply(item: OmegaMachineSyntax) {
+        let unit: i32 = self.parser.sources.unit_at(item.start);
+        transition (unit >= 0) && (item.is_boundary == 0) && (item.has_target == 0) {
+            true -> supply_clauses(item, unit, 0)
+            _ -> incomplete(4, item.start)
+        }
+    }
+    machine supply_clauses(item: OmegaMachineSyntax, unit: i32, offset: i32) {
+        transition offset < item.clause_count {
+            true -> supply_clause(item, unit, offset, self.parser.machine_clauses[item.first_clause + offset])
+            _ -> missing_catalog(item, self.parser.sources.units[unit])
+        }
+    }
+    machine supply_clause(item: OmegaMachineSyntax, unit: i32, offset: i32, clause: OmegaMachineClauseSyntax) {
+        transition clause.kind {
+            OmegaMachineClauseKind::Satisfies -> incomplete(4, item.start)
+            _ -> supply_clauses(item, unit, offset + 1)
+        }
+    }
+    machine missing_catalog(item: OmegaMachineSyntax, unit: OmegaSourceUnit) {
+        transition (self.parser.sources.packages[unit.package].role == 0) ||
+            (self.byte_observation_path(source, unit) == 1) || (self.byte_observation_file(source, unit) == 1) {
+            true -> reject(-1, 4, item.start)
+            _ -> incomplete(4, item.start)
+        }
+    }
+    machine executable_header(index: i32, item: OmegaMachineSyntax) {
+        transition (item.bound_operator.end == 0) && (item.file_qualifier.end == 0) &&
+            (item.path_member_count == 1) && (item.state_count >= 1) && (item.has_target == 0) {
             true -> machine_clauses(index, item.first_clause, item.first_clause + item.clause_count)
-            _ -> incomplete(4, self.diagnostic_offset)
+            _ -> incomplete(4, item.start)
         }
     }
 
@@ -4718,6 +4758,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
 
     machine state_body(index: i32, state_index: i32) {
         self.clear_terminal_loan_uses(state_index);
+        transition self.byte_observations[index] {
+            OmegaByteObservation::Absent -> authored_body(index, state_index)
+            _ -> check_states(index, state_index + 1)
+        }
+    }
+    machine authored_body(index: i32, state_index: i32) {
         transition self.parser.machine_states[self.local_state_row(state_index)].statement_count {
             0 -> missing_terminal(index, state_index)
             _ -> with_match_edges(index, state_index)
@@ -5917,7 +5963,20 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.emission_resource = 12;
         self.emit_current_state = state_index;
         transition self.tape.define_label(self.state_labels[state_index]) {
-            1 -> emit_statements(index, state_index, 0)
+            1 -> emit_checked_body(index, state_index)
+            _ -> emission_failure()
+        }
+    }
+
+    machine emit_checked_body(index: i32, state_index: i32) {
+        transition self.byte_observations[index] {
+            OmegaByteObservation::Absent -> emit_statements(index, state_index, 0)
+            _ -> emit_observation(index, state_index)
+        }
+    }
+    machine emit_observation(index: i32, state_index: i32) {
+        transition self.emit_byte_observation(self.byte_observations[index], self.state_first_parameter(state_index)) {
+            1 -> emit_state(index, state_index + 1)
             _ -> emission_failure()
         }
     }
