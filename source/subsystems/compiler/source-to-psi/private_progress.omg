@@ -282,19 +282,98 @@ machine same_args(a: @Frame, b: @Frame, i: u64, n: u64) -> bool terminates? {
     }
 }
 
-data Frames {
-    rows: [Frame; 12];
-    caller: [u64; 12];
-    resume: [u64; 12];
+data SavedCall [copy] {
+    caller: u16;
+    resume: u16;
+    first: u16;
+    at_entry: u64;
+    wait_branch: bool;
+}
+
+// A suspended caller keeps just the slots for which it established a value.
+// Every pending call consumed an instruction from the 8192-step allowance.
+// On an acyclic chain each saved binding comes from a retained instruction
+// or a parameter (saved as an input and a place). The program contains at
+// most 2047 instructions and 1023 arguments. Extra slots accommodate recursion.
+data SuspendedCalls {
+    calls: [SavedCall; 8192];
+    slots: [u16; 16384];
+    values: [Value; 16384];
+    count: u64;
+}
+data Frames { current: Frame; saved: SuspendedCalls; }
+
+machine save_slots(src: @[Value], base: u64, saved: @mutable SuspendedCalls, i: u64) -> bool terminates? {
+    transition {
+        i >= src.length -> true,
+        i < 1024 && base <= 256 -> slot(src, base, saved, i, src[i]),
+        _ -> false
+    }
+    machine slot(src: @[Value], base: u64, saved: @mutable SuspendedCalls, i: u64, v: Value) -> bool
+    requires i < 1024, base <= 256 terminates? {
+        let end: u64 = saved.count;
+        transition {
+            v.kind == 0 -> save_slots(src, base, saved, i + 1),
+            end < 16384 -> {
+                saved.values[end] = v;
+                saved.slots[end] = (base + i) as u16;
+                saved.count = end + 1;
+                save_slots(src, base, saved, i + 1)
+            },
+            _ -> false
+        }
+    }
+}
+
+machine suspend(f: @Frame, saved: @mutable SuspendedCalls, depth: u64, did: u64, pc: u64) -> bool
+requires depth < 8192, did < 512, pc < 2048 terminates? {
+    let first: u64 = saved.count;
+    transition first <= 16384 {
+        true -> {
+            saved.calls[depth] = SavedCall { caller: did as u16, resume: (pc + 1) as u16, first: first as u16,
+                at_entry: f.at_entry, wait_branch: f.wait_branch };
+            save_slots(@f.places[..], 0, saved, 1) && save_slots(@f.inputs[..], 128, saved, 1)
+                && save_slots(@f.vals[..], 256, saved, 1)
+        },
+        _ -> false
+    }
+}
+
+machine restore(stack: @mutable Frames, call: SavedCall) -> bool terminates? {
+    let mutable caller: Frame;
+    caller.at_entry = call.at_entry;
+    caller.wait_branch = call.wait_branch;
+    let first: u64 = call.first as u64;
+    let ok: bool = first <= stack.saved.count && slots(@stack.saved, @mutable caller, first);
+    transition ok {
+        true -> { stack.saved.count = first; stack.current = caller; true },
+        _ -> false
+    }
+    machine slots(saved: @SuspendedCalls, f: @mutable Frame, i: u64) -> bool terminates? {
+        transition {
+            i == saved.count -> true,
+            i < saved.count && i < 16384 -> slot(saved, f, i, saved.slots[i] as u64, saved.values[i]),
+            _ -> false
+        }
+    }
+    machine slot(saved: @SuspendedCalls, f: @mutable Frame, i: u64, key: u64, v: Value) -> bool
+    requires i < 16384 terminates? {
+        transition {
+            key < 128 -> { f.places[key] = v; slots(saved, f, i + 1) },
+            key < 256 -> { f.inputs[key - 128] = v; slots(saved, f, i + 1) },
+            key < 1280 -> { f.vals[key - 256] = v; slots(saved, f, i + 1) },
+            _ -> false
+        }
+    }
 }
 
 machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool terminates? {
     let pos: u64 = mem.pos;
-    transition did < 512 && pc > 0 && pc < 2048 && pc >= b.entry[did] && pc <= b.end[did] && mem.steps < 8192 && depth < 12 {
+    transition did < 512 && pc > 0 && pc < 2048 && pc >= b.entry[did] && pc <= b.end[did] && mem.steps < 8192 && depth <= 8192 {
         true -> step(b, did, pc, stack, mem, depth), _ -> fail(mem, UNPROVED, pos)
     }
     machine step(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
-    requires pc < 2048, depth < 12, mem.steps < 8192 terminates? {
+    requires pc < 2048, depth <= 8192, mem.steps < 8192 terminates? {
         let op: |fir|::Inst = b.code[pc];
         mem.steps = mem.steps + 1;
         mem.pos = op.src_tok;
@@ -308,61 +387,62 @@ machine path(b: @Bodies, did: u64, pc: u64, stack: @mutable Frames, mem: @mutabl
         }
     }
     machine resume(b: @Bodies, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
-    requires depth > 0, depth < 12 terminates? {
-        let did: u64 = stack.caller[depth];
-        let pc: u64 = stack.resume[depth];
-        transition { _ -> path(b, did, pc, stack, mem, depth - 1) }
+    requires depth > 0, depth <= 8192 terminates? {
+        let caller: SavedCall = stack.saved.calls[depth - 1];
+        let pos: u64 = mem.pos;
+        transition restore(stack, caller) {
+            true -> path(b, caller.caller as u64, caller.resume as u64, stack, mem, depth - 1),
+            _ -> fail(mem, UNPROVED, pos)
+        }
     }
     machine ordinary(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
-    requires pc < 2048, depth < 12 terminates? {
+    requires pc < 2048 terminates? {
         let ok: bool = match {
             op.op == |fir|::OP_NOP -> true,
-            op.op == |fir|::OP_STORE -> store(op, @mutable stack.rows[depth], mem),
-            op.op == |fir|::OP_ATOMIC_LOAD || op.op == |fir|::OP_ATOMIC_SWAP || op.op == |fir|::OP_ATOMIC_STORE -> step_atom(op, @mutable stack.rows[depth], mem),
-            _ -> value_op(op, @mutable stack.rows[depth])
+            op.op == |fir|::OP_STORE -> store(op, @mutable stack.current, mem),
+            op.op == |fir|::OP_ATOMIC_LOAD || op.op == |fir|::OP_ATOMIC_SWAP || op.op == |fir|::OP_ATOMIC_STORE -> step_atom(op, @mutable stack.current, mem),
+            _ -> value_op(op, @mutable stack.current)
         };
         transition ok { true -> path(b, did, pc + 1, stack, mem, depth), _ -> fail(mem, UNPROVED, op.src_tok) }
     }
     machine branch(b: @Bodies, did: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
-    requires depth < 12, op.arg0 < 1024 terminates? {
-        let cond: Value = stack.rows[depth].vals[op.arg0];
+    requires op.arg0 < 1024 terminates? {
+        let cond: Value = stack.current.vals[op.arg0];
         let yes: bool = cond.word != 0;
         let taken: u64 = match yes { true -> op.arg1, _ -> op.imm };
         let other: u64 = match yes { true -> op.imm, _ -> op.arg1 };
-        match cond.observed && other != taken && returns_directly(b, did, other, 32) { true -> { stack.rows[depth].wait_branch = true; }, _ -> {} };
+        match cond.observed && other != taken && returns_directly(b, did, other, 32) { true -> { stack.current.wait_branch = true; }, _ -> {} };
         transition cond.kind == 1 { true -> path(b, did, taken, stack, mem, depth), _ -> fail(mem, UNPROVED, op.src_tok) }
     }
     machine call(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64) -> bool
-    requires pc < 2048, depth < 12 terminates? {
+    requires pc < 2048 terminates? {
         // When only a unit return follows, the caller has no more work. Keep its
         // return address and run the callee in the same frame.
         let tail: bool = did < 512 && pc < b.end[did] && pc < 2047 && b.code[pc + 1].op == |fir|::OP_RETURN && b.code[pc + 1].arg0 == 0;
-        let next: u64 = match tail { true -> depth, _ -> depth + 1 };
-        transition op.arg0 > 0 && op.arg0 < 512 && b.entry[op.arg0] > 0 && op.imm == b.params[op.arg0] && op.imm < 128 && next < 12 {
-            true -> invoke(b, did, pc, op, stack, mem, depth, next), _ -> fail(mem, UNPROVED, op.src_tok)
+
+        transition did < 512 && depth < 8192 && op.arg0 > 0 && op.arg0 < 512 && b.entry[op.arg0] > 0 && op.imm == b.params[op.arg0] && op.imm < 128 {
+            true -> invoke(b, did, pc, op, stack, mem, depth, tail), _ -> fail(mem, UNPROVED, op.src_tok)
         }
     }
-    machine invoke(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64, next: u64) -> bool
-    requires pc < 2048, op.arg0 < 512, depth < 12, next < 12 terminates? {
-        let entered: bool = enter(b, did, pc, op, stack, mem, depth, next);
+    machine invoke(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64, tail: bool) -> bool
+    requires pc < 2048, did < 512, op.arg0 < 512, depth < 8192 terminates? {
+        let next: u64 = match tail { true -> depth, _ -> depth + 1 };
+        let entered: bool = enter(b, did, pc, op, stack, mem, depth, tail);
         transition entered { true -> path(b, op.arg0, b.entry[op.arg0], stack, mem, next), _ -> false }
     }
-    machine enter(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64, next: u64) -> bool
-    requires pc < 2048, depth < 12, next < 12 terminates? {
+    machine enter(b: @Bodies, did: u64, pc: u64, op: |fir|::Inst, stack: @mutable Frames, mem: @mutable Memory, depth: u64, tail: bool) -> bool
+    requires pc < 2048, did < 512, depth < 8192 terminates? {
         let mutable child: Frame;
         child.at_entry = mem.changed;
-        let bound: bool = bind_args(b, op, @stack.rows[depth], @mutable child, 0);
+        let bound: bool = bind_args(b, op, @stack.current, @mutable child, 0);
         // Compare the new arguments and observation before replacing the caller.
-        let stuck: bool = bound && op.arg0 == did && stack.rows[depth].wait_branch && stack.rows[depth].at_entry == mem.changed
-            && same_args(@stack.rows[depth], @child, 1, op.imm);
+        let stuck: bool = bound && op.arg0 == did && stack.current.wait_branch && stack.current.at_entry == mem.changed
+            && same_args(@stack.current, @child, 1, op.imm);
         transition {
             !bound -> fail(mem, UNPROVED, op.src_tok),
             stuck -> fail(mem, STUCK, op.src_tok),
-            _ -> {
-                stack.rows[next] = child;
-                match next != depth { true -> { stack.caller[next] = did; stack.resume[next] = pc + 1; }, _ -> {} };
-                true
-            }
+            tail || suspend(@stack.current, @mutable stack.saved, depth, did, pc) -> { stack.current = child; true },
+            _ -> fail(mem, UNPROVED, op.src_tok)
         }
     }
 }
