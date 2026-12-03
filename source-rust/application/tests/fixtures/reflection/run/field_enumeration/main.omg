@@ -90,8 +90,26 @@ machine optional_value<Payload>() -> |reflect|::FieldInfo crashes? Trap {
     |reflect|::field(|option|::Optional::<Payload>::Some::value)
 }
 
+machine case_of(value: |option|::Optional<u32>) -> bool {
+    value in |option|::Optional::None
+}
+
+machine optional_some<Payload>() -> |reflect|::CaseInfo crashes? Trap {
+    |reflect|::case_of(|option|::Optional::<Payload>::Some)
+}
+
 machine ledger_fields<Balance>() -> |reflect|::FieldCollection crashes? Trap {
     |reflect|::fields(Ledger::<Balance>)
+}
+
+machine check_cases(some: @|reflect|::CaseInfo, none: @|reflect|::CaseInfo, other: @|reflect|::CaseInfo, payload: @|reflect|::FieldInfo) crashes? Trap {
+    require_true(equal_bytes(some.member_identity, payload.case_identity));
+    require_true(equal_bytes(some.owner_application, payload.owner_application));
+    require_true(equal_bytes(some.owner_identity, payload.owner_identity));
+    require_true(equal_bytes(some.name, "Some") && some.has_stable_number && some.stable_number == 1u64);
+    require_true(none.declaration_position == 0u64 && some.declaration_position == 1u64);
+    require_true(!equal_bytes(none.member_identity, some.member_identity));
+    require_true(!equal_bytes(other.owner_application, some.owner_application));
 }
 
 machine main() crashes? Trap {
@@ -118,6 +136,11 @@ machine main() crashes? Trap {
     let payload: |reflect|::FieldInfo = optional_value::<u32>();
     let concrete_payload: |reflect|::FieldInfo = |reflect|::field(|option|::Optional::<u32>::Some::value);
     require_true(payload.case_identity.length > 0u64 && same_field(@payload, @concrete_payload));
+    let some: |reflect|::CaseInfo = optional_some::<u32>();
+    let none: |reflect|::CaseInfo = |reflect|::case_of(|option|::Optional::<u32>::None);
+    require_true(case_of(|option|::Optional::<u32>::None));
+    let other: |reflect|::CaseInfo = optional_some::<bool>();
+    check_cases(@some, @none, @other, @payload);
     let direct_flags: |reflect|::FieldCollection = ledger_fields::<bool>();
     check_account(@direct_flags, @flag_balance);
     require_true(!equal_bytes(flag_balance.owner_application, selected.owner_application));

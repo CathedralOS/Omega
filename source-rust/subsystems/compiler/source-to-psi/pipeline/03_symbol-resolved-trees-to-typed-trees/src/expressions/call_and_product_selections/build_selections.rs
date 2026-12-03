@@ -141,7 +141,7 @@ pub(crate) fn lower(
     };
     let describes = matches!(
         operation,
-        Protocol::DescribeParameter | Protocol::DescribeField
+        Protocol::DescribeParameter | Protocol::DescribeField | Protocol::DescribeCase
     );
     let preparation = (!describes).then(|| find(preparing)).transpose()?;
     let commit = find(operation)?;

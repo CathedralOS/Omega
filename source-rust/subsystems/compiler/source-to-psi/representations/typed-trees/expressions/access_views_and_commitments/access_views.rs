@@ -921,6 +921,66 @@ pub struct PlanLaidSchemaField {
     pub layout_source: PlanLaidFieldLayoutSource,
 }
 
+impl PlanLaidSchemaField {
+    /// A member has one whole-field placement or a complete set of fragments.
+    /// A fragmented member has no single addressable byte offset.
+    pub fn record_storage(
+        &self,
+        report: &layout_plans::LayoutPlanReport,
+        name: &str,
+    ) -> Result<semantic_vocabulary::AuthoredFieldStorage, &'static str> {
+        use layout_plans::LayoutPlacementReport;
+        use semantic_vocabulary::{
+            AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage,
+        };
+        let mut placements = report
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.member_identity == self.identity
+                    && (self.identity.is_some() || entry.field == name)
+            })
+            .map(|entry| entry.placement)
+            .peekable();
+        match placements.peek() {
+            None => return Err("layout omits a field from its exact schema"),
+            Some(LayoutPlacementReport::At { offset }) => {
+                let storage = AuthoredFieldStorage::Direct {
+                    byte_offset: *offset,
+                };
+                placements.next();
+                return if placements.next().is_none() {
+                    Ok(storage)
+                } else {
+                    Err("layout mixes or repeats whole-field placements")
+                };
+            }
+            _ => {}
+        }
+        let fragments = placements
+            .map(|placement| match placement {
+                LayoutPlacementReport::Bits {
+                    container,
+                    container_width,
+                    destination_lsb,
+                    source_lsb,
+                    width,
+                } => Ok(AuthoredBitFragment {
+                    container_byte_offset: container,
+                    container_width_bits: container_width,
+                    destination_lsb,
+                    source_lsb,
+                    width,
+                }),
+                _ => Err("layout mixes or repeats whole-field placements"),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new(
+            fragments,
+        )))
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
 pub enum PlanLaidFieldLayoutSource {
     #[default]

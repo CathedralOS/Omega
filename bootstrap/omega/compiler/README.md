@@ -113,10 +113,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,427,715 bytes with SHA-256
-`da4e12fd6a1b692e9eb00de198042afc086889c1fa3d88f40e648b5f8f065dc6`.
+The manifest materializes 1,444,632 bytes with SHA-256
+`64597be5b4b680261f163befd5da395f8ba0444d8a31249a928d4b93bd7b73f4`.
 The manifest itself is 3,249 bytes, SHA-256
-`5ed247381ec69a2ea7e19c2a714e4c331b526d8d9693b6576ab59d94b5ede3d8`;
+`c7d8627b2fd3aea6407008244ac3ed31b4edf1af574bef64124adea0a8ceb0b3`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -141,8 +141,10 @@ rejects the retired `module` header. Types and calls retain
 their exact declaration identity across units. Source-order changes do not
 select a different imported declaration.
 
-For multi-unit construction the compiler parses each whole file in a fresh
-syntax arena. Free machines may take or return by-value scalars, records or sums,
+The compiler parses a source set once and retains its syntax for resolution,
+checking, and Alpha emission. If a multi-file set fills a syntax arena, it
+retries with file-local arenas and a shared declaration directory. A single
+file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A machine without a result completes with Unit.
 The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
@@ -159,6 +161,15 @@ bounds survive the release of the file.
 A state body, its lexical scope, and its checked terminal instructions belong
 to the current file. Calls across files resolve a machine root; nested states
 remain visible through their lexical owner.
+
+A bodiless `boundary data` declaration supplies an opaque nominal type.
+Its shared and exclusive borrows can pass through checked calls without a
+selected representation. An affine record containing an unbound opaque field
+can also travel by reference. Accessing its fields or placing an owned value
+requires a layout. This bootstrap request does not yet select opaque carriers.
+Two loans of one opaque root overlap for exclusive-access checks even when
+the referent's byte extent is unknown.
+[Opaque representation selection](../../../wiki/spec/build/opaque_representations.md)
 
 A fixed-array literal uses the declared element type and count. Each initializer
 runs once in increasing index order. Byte elements occupy one byte, while word
@@ -318,6 +329,12 @@ requires its predicate and operands to preserve the compared values.
 [Branch checking](checking/branch_facts.epsilon) ·
 [Production universe-level walk](../../../tests/bootstrap/independent/branch_facts.py)
 
+A requirement such as `start + count <= 4096` binds both unsigned parameters
+to one ceiling. Callers can supply a checked sum guard, forward the same bound,
+or substitute a smaller operand with a proved order. Reassigning either upper
+bound invalidates its entry evidence. The sum and both comparison operands use
+plain Exact arithmetic.
+
 A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
 `limit` after the subtraction has passed its own check. The universe-level
 normalizer uses this condition before adding a parameter offset to its
@@ -474,9 +491,10 @@ anonymous landing within the supported literal range, and exact widening
 between these carriers. On `u32` or `u64`, `value as T +Trapping` checks
 the carrier conversion and then the destination domain, evaluating the
 operand once. A value already qualified by Trapping must first remove it.
-An unsigned cast to a subword keeps the original value when checked width or a
-current bound proves it fits. For example, a `u16` handle widens to `u32` and
-a `u32` index bounded below 512 narrows to `u16`. Word masks participate in width
+An unsigned cast to a narrower carrier through `u32` preserves the value when
+its checked width or a current bound proves it fits. For example, a `u64` below
+4,294,967,296 narrows to `u32`. A Boolean transition can carry the complementary
+bound into its default arm after handling the other Boolean value. Word masks participate in width
 reasoning. Exact shifts require a count below 64 and left shifts also require
 a representable result. Alpha word helpers are emitted when referenced.
 Remaining unsupported conversions and domain establishment produce coverage refusals.
@@ -810,6 +828,12 @@ The parser retains each binder and argument in source order. The checker
 rejects duplicate binders, unbound field lifetimes and applications with the
 wrong lifetime arity. A valid declaration with explicit data lifetimes still
 reports incomplete until the compiler checks loans carried through storage.
+A boundary requirement binds lifetimes separately for its own parameters and
+result. The Linux `ProcessArguments::argument` signature retains the same
+binder on its borrowed input and returned byte slice. Duplicate or unbound
+names reject. Calling a lifetime-generic host operation still needs a checked
+provider signature.
+
 See [lifetimes and carried borrows](../../../wiki/spec/language/lifetimes.md).
 
 A nongeneric domain declaration retains its visibility, name, carrier type,

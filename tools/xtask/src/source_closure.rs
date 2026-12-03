@@ -724,14 +724,14 @@ mod tests {
             ),
             (
                 "bootstrap/omega/compiler/omega_compiler.epsilon.sources",
-                1427715,
-                "da4e12fd6a1b692e9eb00de198042afc086889c1fa3d88f40e648b5f8f065dc6",
+                1444632,
+                "64597be5b4b680261f163befd5da395f8ba0444d8a31249a928d4b93bd7b73f4",
                 None,
             ),
             (
                 "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
-                619276,
-                "602151e1598255c199addcd502736f046fe76bf99adff5820659d27f03d28032",
+                620203,
+                "22361da56e31d6169df6af5136c81d7dae2dd8cd9d7e78aa4a3400bc5350e2b4",
                 None,
             ),
             (

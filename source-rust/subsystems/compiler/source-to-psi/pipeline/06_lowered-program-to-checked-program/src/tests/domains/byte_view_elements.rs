@@ -2206,3 +2206,108 @@ machine entry() -> u32 {
         "a shared view cannot give away its affine element: {verdict:?}"
     );
 }
+
+#[test]
+fn element_indexed_view_payload_loans_enforce_conflicts_and_access() {
+    let source = r#"
+data Cell [copy] { value: u32; }
+data Window<'input> { values: @'input mutable [Cell]; }
+machine inspect(values: @[Cell]) -> u32 {
+    transition values.length == 1 {
+        true -> read(values),
+        false -> 0u32
+    }
+    machine read(values: @[Cell]) -> u32 requires values.length == 1 {
+        values[0].value
+    }
+}
+machine check(windows: @mutable [Window], original: @mutable [Cell; 1]) -> bool
+requires windows.length == 2
+{
+    original[0].value = 9u32;
+    let first: u32 = inspect(windows[0].values);
+    let second: u32 = inspect(windows[1].values);
+    first == 3u32 && second == 2u32 && original[0].value == 9u32
+}
+machine entry() -> bool {
+    let mutable original: [Cell; 1] = [Cell { value: 1u32 }];
+    let mutable neighbor: [Cell; 1] = [Cell { value: 2u32 }];
+    let mutable replacement: [Cell; 1] = [Cell { value: 3u32 }];
+    let mutable windows: [Window; 2] = [Window { values: @mutable original[..] }, Window { values: @mutable neighbor[..] }];
+    windows[0].values = @mutable replacement[..];
+    check(@mutable windows[..], @mutable original)
+}
+"#;
+    let check = |text: &str| {
+        crate::tests::entryless::judged_typed_result(
+            &crate::tests::boundary_calls::typed(text),
+            false,
+        )
+    };
+    let verdict = check(source);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "element-indexed view payload calls should be accepted: {verdict:?}"
+    );
+    // Positive twin: reborrowing an element-indexed view and passing that
+    // reborrow to a callee descends cleanly from the reborrow's loan.
+    let reborrowed = source.replace(
+        "let first: u32 = inspect(windows[0].values);",
+        "let held: @mutable [Cell] = @mutable windows[0].values[..];\n    let first: u32 = inspect(held);",
+    );
+    let verdict = check(&reborrowed);
+    assert!(
+        matches!(verdict, Ok(RouteVerdict::Accepted(_))),
+        "reborrowing an element-indexed view should be accepted: {verdict:?}"
+    );
+    // Negative twin 1: reading an element-indexed view payload while an
+    // exclusive reborrow of that same element-view payload is still live.
+    let overlapping = source.replace(
+        "let first: u32 = inspect(windows[0].values);",
+        "let held: @mutable [Cell] = @mutable windows[0].values[..];\n    let first: u32 = inspect(windows[0].values);\n    let kept: u32 = inspect(held);",
+    );
+    let verdict = check(&overlapping);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. })
+                if conflicts.iter().any(|conflict| matches!(
+                    conflict.conflict,
+                    crate::LoanConflict::ObserveWhileExclusive
+                        | crate::LoanConflict::TwiceExclusive
+                ))
+        ),
+        "live exclusive reborrow of element-indexed view must conflict with sibling read: {verdict:?}"
+    );
+    // Negative twin 2: a shared outer view cannot lend a mutable view payload.
+    let escalate = r#"
+data Cell [copy] { value: u32; }
+data Window<'input> { values: @'input mutable [Cell]; }
+machine entry(windows: @[Window]) -> u64 requires windows.length == 2 {
+    let bad: @mutable [Cell] = @mutable windows[0].values[..];
+    bad.length
+}
+"#;
+    let verdict = check(escalate);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { violations, .. })
+                if violations
+                    .iter()
+                    .any(|violation| violation.statement.contains("grants shared access only"))
+        ),
+        "shared outer element view must refuse mutable payload borrow: {verdict:?}"
+    );
+    // Negative twin 3: omitting slot replacement keeps `original` borrowed.
+    let unretired = source.replace("    windows[0].values = @mutable replacement[..];\n", "");
+    let verdict = check(&unretired);
+    assert!(
+        matches!(
+            &verdict,
+            Ok(RouteVerdict::Rejected { conflicts, .. })
+                if !conflicts.is_empty()
+        ),
+        "unretired element slot must keep original backing borrowed: {verdict:?}"
+    );
+}

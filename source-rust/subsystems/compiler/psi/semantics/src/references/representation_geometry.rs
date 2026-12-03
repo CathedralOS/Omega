@@ -167,15 +167,23 @@ pub fn reference_view_compatible(
             .with_target_carriers(Some(carriers))
             .with_record_storage(records);
         if !geometry.view_source_compatible(source, path, reference, stored) {
-            if *access == terminal_psi::StructuralAccess::SharedBorrow
-                && let Some(tip) = crate::runtime_structural_path_tip(
-                    module.types.structural_types.iter(),
-                    source,
-                    path,
-                )
-                && geometry.sum_bytes_are_initialized(tip.id) == Some(false)
-            {
-                return Err("shared storage view contains bytes not initialized in every case");
+            if let Some(tip) = crate::runtime_structural_path_tip(
+                module.types.structural_types.iter(),
+                source,
+                path,
+            ) {
+                if *access == terminal_psi::StructuralAccess::SharedBorrow
+                    && geometry.sum_bytes_are_initialized(tip.id) == Some(false)
+                {
+                    return Err("shared storage view contains bytes not initialized in every case");
+                }
+                if matches!(access, terminal_psi::reading_borrow_pair_pattern!())
+                    && geometry.fragmented_record_bytes_are_initialized(tip.id) == Some(false)
+                {
+                    return Err(
+                        "byte view lacks complete readable bit coverage in the fragmented record",
+                    );
+                }
             }
             return Ok(false);
         }

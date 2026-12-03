@@ -3,10 +3,12 @@
 
 use crate::compile_time_invocations::BuildTimeValue as Value;
 use crate::source_state::data::DataDefinition;
+use crate::source_state::types::PrimitiveType;
 use crate::source_state::{PlanLaidSchemaField, TypedTrees};
-use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
+use layout_plans::{LayoutFieldEntryReport, LayoutPlanReport};
+use semantic_vocabulary::AuthoredFieldStorage;
 
-pub(super) fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
+fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
     let Value::Struct { fields, .. } = value else {
         return Err(format!("layout result `{name}` requires a record"));
     };
@@ -72,6 +74,7 @@ pub(super) fn record_plan(
     data: &DataDefinition,
     schema: &[PlanLaidSchemaField],
     plan: ReturnedPlan<'_>,
+    little_endian: bool,
 ) -> Result<LayoutPlanReport, String> {
     let ReturnedPlan {
         entries: cells,
@@ -79,66 +82,92 @@ pub(super) fn record_plan(
         align,
     } = plan;
     let entry_count = cells.len();
-    let mut offsets = vec![None; schema.len()];
-    let mut entries = Vec::with_capacity(entry_count);
-    let mut spans = Vec::with_capacity(entry_count);
+    let mut by_field = vec![Vec::new(); schema.len()];
     for cell in cells {
         let key = count(field(cell, "key")?, "field key")?;
         let index = schema
             .iter()
-            .position(|field| field.key == key)
+            .position(|row| row.key == key)
             .ok_or_else(|| format!("layout refers to unknown field key {key}"))?;
-        let source = &schema[index];
-        let Value::Case { variant, payload } = field(cell, "representation")? else {
-            return Err("layout field representation is not a FieldPlan case".into());
-        };
-        let variant = variant.rsplit("::").next().unwrap_or(variant);
-        let offset = match (variant, payload.as_slice()) {
-            ("At", [(name, value)]) if name == "offset" => count(value, "offset")?,
-            _ => {
-                return Err(format!(
-                    "layout representation `{variant}` has no established fixed-field validation"
-                ));
-            }
-        };
-        if offsets[index].replace(offset).is_some() {
-            return Err(format!("layout places field key {key} more than once"));
-        }
-        if !source.byte_alignment.is_power_of_two()
-            || source.byte_alignment > align
-            || !offset.is_multiple_of(source.byte_alignment)
-        {
-            return Err(format!(
-                "layout placement of field key {key} violates its alignment"
-            ));
-        }
-        let end = offset
-            .checked_add(source.byte_size)
-            .ok_or_else(|| format!("layout placement of field key {key} overflows"))?;
-        if end > size {
-            return Err(format!(
-                "layout field key {key} extends past the fixed storage size"
-            ));
-        }
-        if source.byte_size != 0 {
-            spans.push((offset, end, key));
-        }
+        by_field[index].push(super::placements::field_plan(field(
+            cell,
+            "representation",
+        )?)?);
+    }
+    let mut report = LayoutPlanReport {
+        schema_report_fingerprint:
+            crate::source_state::identity::normalized_schema_report_fingerprint(typed, data),
+        entries: Vec::with_capacity(entry_count),
+        offsets: None,
+        size: Some(size),
+        align,
+    };
+    let mut offsets = Vec::with_capacity(schema.len());
+    let mut spans = Vec::with_capacity(entry_count);
+    for (source, mut entries) in schema.iter().zip(by_field) {
         let declared = typed
             .data_members(data)
             .iter()
             .filter_map(|member| member.as_field())
             .find(|field| field.symbol == source.schema_field)
             .ok_or("layout field no longer belongs to its semantic schema")?;
-        entries.push(LayoutFieldEntryReport {
-            field: declared.name.to_string(),
-            member_identity: source.identity,
-            placement: LayoutPlacementReport::At { offset },
-        });
+        let name = declared.name.as_str();
+        entries.sort_unstable_by_key(layout_plans::layout_placement_sort_key);
+        report
+            .entries
+            .extend(entries.into_iter().map(|placement| LayoutFieldEntryReport {
+                field: name.to_owned(),
+                member_identity: source.identity,
+                placement,
+            }));
+        let storage = source.record_storage(&report, name)?;
+        let key = source.key;
+        match &storage {
+            AuthoredFieldStorage::Direct {
+                byte_offset: offset,
+            } => {
+                if !source.byte_alignment.is_power_of_two()
+                    || source.byte_alignment > align
+                    || !offset.is_multiple_of(source.byte_alignment)
+                {
+                    return Err(format!(
+                        "layout placement of field key {key} violates its alignment"
+                    ));
+                }
+                if offset
+                    .checked_add(source.byte_size)
+                    .is_none_or(|end| end > size)
+                {
+                    return Err(format!(
+                        "layout field key {key} extends past the fixed storage size"
+                    ));
+                }
+                offsets.push(*offset);
+            }
+            AuthoredFieldStorage::Fragmented(recipe) => {
+                let width = match typed.primitive_type_reference(declared.type_reference) {
+                    Some(PrimitiveType::Bool) => 1,
+                    Some(PrimitiveType::Integer(carrier)) => carrier.width(),
+                    Some(PrimitiveType::F32) => 32,
+                    Some(PrimitiveType::F64) => 64,
+                    _ => {
+                        return Err(format!(
+                            "field key {key} cannot be placed as numeric bit fragments"
+                        ));
+                    }
+                };
+                recipe
+                    .validate(width, size)
+                    .map_err(|reason| format!("layout field key {key}: {reason}"))?;
+            }
+            _ => return Err("layout field does not have a public fixed placement".into()),
+        }
+        spans.extend(
+            occupied_bits(&storage, source.byte_size, little_endian)?
+                .into_iter()
+                .map(|(start, end)| (start, end, key)),
+        );
     }
-    let offsets = offsets
-        .into_iter()
-        .collect::<Option<Vec<_>>>()
-        .ok_or("layout omits a field from its exact schema")?;
     spans.sort_unstable();
     for pair in spans.windows(2) {
         if pair[1].0 < pair[0].1 {
@@ -148,22 +177,34 @@ pub(super) fn record_plan(
             ));
         }
     }
-    // Reports use semantic member order, independent of policy entry order.
-    entries.sort_unstable_by_key(|entry| {
-        schema.iter().position(|field| {
-            if let Some(identity) = entry.member_identity {
-                field.identity == Some(identity)
-            } else {
-                typed.symbols.name(field.schema_field) == entry.field
-            }
-        })
-    });
-    Ok(LayoutPlanReport {
-        schema_report_fingerprint:
-            crate::source_state::identity::normalized_schema_report_fingerprint(typed, data),
-        entries,
-        offsets: Some(offsets),
-        size: Some(size),
-        align,
-    })
+    report.offsets = (offsets.len() == schema.len()).then_some(offsets);
+    Ok(report)
+}
+
+/// Public fields and private slots may occupy disjoint bits of the same byte.
+pub(super) fn occupied_bits(
+    storage: &AuthoredFieldStorage,
+    byte_size: u64,
+    little_endian: bool,
+) -> Result<Vec<(u128, u128)>, &'static str> {
+    if let AuthoredFieldStorage::Fragmented(recipe) = storage {
+        let mut occupied = Vec::new();
+        for fragment in recipe.fragments() {
+            occupied.extend(
+                fragment
+                    .destination_intervals(little_endian)
+                    .ok_or("fragment extends past its transfer container")?,
+            );
+        }
+        return Ok(occupied);
+    }
+    let start = u128::from(
+        storage
+            .byte_offset()
+            .ok_or("contiguous field has no byte offset")?,
+    ) * 8;
+    Ok((byte_size != 0)
+        .then_some((start, start + u128::from(byte_size) * 8))
+        .into_iter()
+        .collect())
 }

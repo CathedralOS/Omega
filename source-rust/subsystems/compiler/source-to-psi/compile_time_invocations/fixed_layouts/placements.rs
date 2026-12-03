@@ -192,39 +192,41 @@ pub(super) fn decode(
 }
 
 fn placement(value: &BuildTimeValue) -> Result<LayoutPlacementReport, String> {
-    fn count(value: &BuildTimeValue) -> Result<u64, String> {
-        match value {
-            BuildTimeValue::Int(n) => Ok(*n as u64),
-            _ => Err("private callback placement needs a u64".into()),
-        }
-    }
     if let BuildTimeValue::Int(_) = value {
         return Ok(LayoutPlacementReport::At {
-            offset: count(value)?,
+            offset: super::validation::count(value, "offset")?,
         });
     }
+    field_plan(value)
+}
+
+/// Decode the placement value returned by an executed public or private policy entry.
+pub(super) fn field_plan(value: &BuildTimeValue) -> Result<LayoutPlacementReport, String> {
     let BuildTimeValue::Case { variant, payload } = value else {
-        return Err("private placement needs a FieldPlan".into());
+        return Err("layout field representation is not a FieldPlan case".into());
     };
     let field = |name| {
         payload
             .iter()
             .find(|(label, _)| label == name)
-            .ok_or_else(|| format!("private FieldPlan lacks {name}"))
-            .and_then(|(_, value)| count(value))
+            .ok_or_else(|| format!("layout FieldPlan lacks {name}"))
+            .and_then(|(_, value)| super::validation::count(value, name))
     };
-    match variant.as_str() {
-        "At" => Ok(LayoutPlacementReport::At {
+    let variant = variant.rsplit("::").next().unwrap_or(variant);
+    match variant {
+        "At" if payload.len() == 1 => Ok(LayoutPlacementReport::At {
             offset: field("offset")?,
         }),
-        "Bits" => Ok(LayoutPlacementReport::Bits {
+        "Bits" if payload.len() == 5 => Ok(LayoutPlacementReport::Bits {
             container: field("container")?,
             container_width: field("container_width")?,
             destination_lsb: field("destination_lsb")?,
             source_lsb: field("source_lsb")?,
             width: field("width")?,
         }),
-        _ => Err("private callback placement needs a pointer offset or bit fragment".into()),
+        _ => Err(format!(
+            "layout representation `{variant}` has no established fixed-field validation"
+        )),
     }
 }
 
@@ -303,6 +305,7 @@ pub(super) fn close(
 }
 
 pub(super) fn validate(
+    typed: &crate::source_state::TypedTrees,
     geometry: &PlanLaidGeometry,
     fields: &[PlanLaidSchemaField],
     target: &layout_plans::LayoutTargetFacts,
@@ -314,35 +317,77 @@ pub(super) fn validate(
     let size = layout
         .size
         .ok_or("private callback slots require fixed storage")?;
-    let offsets = layout
-        .offsets
-        .as_deref()
-        .ok_or("private layout lost its public field offsets")?;
-    if offsets.len() != fields.len() {
-        return Err("private layout public offsets differ from its schema".into());
-    }
     let mut occupied = Vec::new();
-    for (field, offset) in fields.iter().zip(offsets) {
-        if field.byte_size == 0 {
-            continue;
-        }
-        let start = offset
-            .checked_mul(8)
-            .ok_or("private layout field start overflows")?;
-        let end = offset
-            .checked_add(field.byte_size)
-            .and_then(|end| end.checked_mul(8))
-            .ok_or("private layout field end overflows")?;
-        occupied.push((start, end));
+    for field in fields {
+        let storage = field.record_storage(layout, typed.symbols.name(field.schema_field))?;
+        occupied.extend(super::validation::occupied_bits(
+            &storage,
+            field.byte_size,
+            target.little_endian,
+        )?);
     }
     for demand in &geometry.private_callback_demands {
-        occupied.extend(layout_plans::validate_private_callback_placements(
-            &demand.placements,
-            target.pointer_size,
-            target.pointer_alignment,
-            size,
-            layout.align,
-        )?);
+        let mut physical = Vec::new();
+        let placements = if target.little_endian {
+            demand.placements.as_slice()
+        } else {
+            for placement in &demand.placements {
+                let LayoutPlacementReport::Bits {
+                    container,
+                    container_width,
+                    destination_lsb,
+                    source_lsb,
+                    width,
+                } = *placement
+                else {
+                    physical.push(*placement);
+                    continue;
+                };
+                // Validate the original transfer as well as its physical bytes;
+                // splitting it must not hide an out-of-bounds container.
+                if container_width > 64
+                    || width > 64
+                    || container
+                        .checked_add(container_width / 8)
+                        .is_none_or(|end| end > size)
+                {
+                    return Err(
+                        "private callback bit fragment exceeds its transfer container".into(),
+                    );
+                }
+                let fragment = semantic_vocabulary::AuthoredBitFragment {
+                    container_byte_offset: container,
+                    container_width_bits: container_width,
+                    destination_lsb,
+                    source_lsb,
+                    width,
+                };
+                for part in fragment
+                    .physical_byte_fragments()
+                    .ok_or("invalid private callback bit fragment")?
+                {
+                    physical.push(LayoutPlacementReport::Bits {
+                        container: part.container_byte_offset,
+                        container_width: part.container_width_bits,
+                        destination_lsb: part.destination_lsb,
+                        source_lsb: part.source_lsb,
+                        width: part.width,
+                    });
+                }
+            }
+            &physical
+        };
+        occupied.extend(
+            layout_plans::validate_private_callback_placements(
+                placements,
+                target.pointer_size,
+                target.pointer_alignment,
+                size,
+                layout.align,
+            )?
+            .into_iter()
+            .map(|(start, end)| (u128::from(start), u128::from(end))),
+        );
     }
     occupied.sort_unstable();
     if occupied.windows(2).any(|pair| pair[0].1 > pair[1].0) {

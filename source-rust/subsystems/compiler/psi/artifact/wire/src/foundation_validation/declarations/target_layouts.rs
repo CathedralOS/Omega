@@ -1,5 +1,5 @@
 use super::super::super::wire::strictly_increasing;
-use super::super::structural_type_foundations::validate_type_shape;
+use super::super::structural_type_foundations::{StructuralCatalog, validate_catalog_type_shape};
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::StructuralTypeId;
 use std::collections::BTreeSet;
@@ -244,7 +244,12 @@ pub(crate) fn validate(
                     .find(|stored| stored.field == field.id)
                     .map(|stored| stored.storage.clone());
             }
-            validate_type_shape(module, &resolved, attachments)?;
+            validate_catalog_type_shape(
+                &StructuralCatalog::from(module),
+                &resolved,
+                attachments,
+                realization.little_endian,
+            )?;
         }
     }
     for declaration in &module.types.structural_types {
