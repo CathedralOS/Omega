@@ -744,6 +744,7 @@ mod tests {
         target: SymbolHandle,
     ) -> TableCallExpression {
         TableCallExpression {
+            authored_operator: None,
             runtime_call: None,
             authored_call_selection: None,
             authored_call_binding: None,

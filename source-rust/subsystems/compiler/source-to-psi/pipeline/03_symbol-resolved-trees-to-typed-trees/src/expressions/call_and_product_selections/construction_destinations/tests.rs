@@ -814,6 +814,7 @@ fn a_call_typing_cannot_build_an_argument_for_refuses_its_own_machine() {
         let call = program
             .expression_table
             .insert(ExpressionNode::Call(TableCallExpression {
+                authored_operator: None,
                 runtime_call: None,
                 authored_call_selection: None,
                 authored_call_binding: None,

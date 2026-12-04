@@ -354,6 +354,8 @@ pub struct TableMemberExpression {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct TableCallExpression {
+    /// The source operator retained when typing selects its implementing machine.
+    pub authored_operator: Option<language_core::operator_spelling::OperatorSpelling>,
     pub runtime_call: Option<crate::source_state::callable_values::RuntimeCallBinding>,
     pub authored_call_selection:
         Option<crate::source_selections::AuthoredDeclarationSelectionOccurrenceId>,
