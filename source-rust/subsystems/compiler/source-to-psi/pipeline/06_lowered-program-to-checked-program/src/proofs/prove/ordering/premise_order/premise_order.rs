@@ -212,68 +212,37 @@ impl Prover<'_> {
     }
 
     // A path through zero can leave any value at its maximum and enter a value
-    // at its minimum. Toward a goal, the entered value must already have a
-    // comparison path to that goal: leaving any other value returns to zero,
-    // and a path that returns to zero is no stronger than one that left it
-    // once unless the premises contradict, which `inconsistent_orders` finds.
-    // A contradiction search has no goal and enters every compared value.
-    fn carrier_premises<'s>(
-        &'s self,
+    // at its minimum. Only values mentioned by comparisons or by the goal
+    // can continue a path to that goal.
+    fn carrier_premises(
+        &self,
         at: Subject,
-        entered: Option<&'s [Subject]>,
-    ) -> impl Iterator<Item = Premise> + 's {
+        target: Option<Subject>,
+    ) -> impl Iterator<Item = Premise> {
         let lower = (at == Subject::Zero)
             .then_some(())
             .into_iter()
             .flat_map(move |_| {
-                let compared = entered.is_none().then_some(()).into_iter().flat_map(|_| {
-                    self.bound_facts
-                        .by_value
-                        .members()
-                        .filter_map(|(id, facts)| {
-                            if facts.is_empty() {
-                                return None;
-                            }
-                            let ty = self.values.scalar_type(id)?.as_integer()?;
-                            ty.is_computational().then_some(Subject::Value(id, ty))
-                        })
-                });
-                compared
-                    .chain(entered.into_iter().flatten().copied())
+                let named = self
+                    .bound_facts
+                    .by_value
+                    .members()
+                    .filter_map(|(id, facts)| {
+                        if facts.is_empty() {
+                            return None;
+                        }
+                        let ty = self.values.scalar_type(id)?.as_integer()?;
+                        ty.is_computational().then_some(Subject::Value(id, ty))
+                    });
+                named
+                    .filter(move |subject| Some(*subject) != target)
+                    .chain(target.filter(|subject| *subject != Subject::Zero))
                     .map(|subject| Premise::Carrier(subject, Direction::Lower))
             });
         (at != Subject::Zero)
             .then_some(Premise::Carrier(at, Direction::Upper))
             .into_iter()
             .chain(lower)
-    }
-
-    /// The values with a comparison path to `target`, and `target` itself.
-    fn order_sources(&self, target: Subject) -> Vec<Subject> {
-        let mut sources = std::collections::BTreeSet::from([target]);
-        let mut pending = vec![target];
-        while let Some(at) = pending.pop() {
-            let Subject::Value(value, _) = at else {
-                continue;
-            };
-            let mut cursor = BoundFactCursor::default();
-            while let Some(fact) = self.bound_facts.next(value, &mut cursor) {
-                let Some(edge) = self.order_edge(self.facts[fact].proposition()) else {
-                    continue;
-                };
-                for from in [edge.left.subject, edge.right.subject] {
-                    if from != Subject::Zero
-                        && !sources.contains(&from)
-                        && edge.outgoing(from).any(|(to, ..)| to == at)
-                    {
-                        sources.insert(from);
-                        pending.push(from);
-                    }
-                }
-            }
-        }
-        sources.remove(&Subject::Zero);
-        sources.into_iter().collect()
     }
 
     fn premise_edge(&self, premise: Premise) -> Option<Edge> {
@@ -336,10 +305,6 @@ impl Prover<'_> {
                 None
             }
         };
-        let entered = required
-            .as_ref()
-            .filter(|_| carriers)
-            .map(|(target, _)| self.order_sources(*target));
         let mut reached = frontier.len();
         let mut steps = Vec::new();
         let mut depth = 0;
@@ -351,10 +316,9 @@ impl Prover<'_> {
                 let mut cursor = BoundFactCursor::default();
                 let facts =
                     std::iter::from_fn(|| self.next_order_fact(at, &mut cursor)).map(Premise::Fact);
-                let bounds = carriers
-                    .then_some(())
-                    .into_iter()
-                    .flat_map(|_| self.carrier_premises(at, entered.as_deref()));
+                let bounds = carriers.then_some(()).into_iter().flat_map(|_| {
+                    self.carrier_premises(at, required.as_ref().map(|(subject, _)| *subject))
+                });
                 for premise in facts.chain(bounds) {
                     let Some(edge) = self.premise_edge(premise) else {
                         continue;
