@@ -277,6 +277,7 @@ struct ReadClosure<'source> {
     specializations: arena::IdTable<semantic_vocabulary::MachineId, Option<SymbolHandle>>,
     selection_witnesses: Vec<(usize, usize)>,
     callee_summaries: crate::CalleeSummaries,
+    selected_boundary_providers: std::collections::BTreeMap<(u32, u32), Option<SymbolHandle>>,
 }
 
 impl<'source> PreparedClosure<'source> {
@@ -318,6 +319,7 @@ impl<'source> PreparedClosure<'source> {
             specializations,
             selection_witnesses,
             mut callee_summaries,
+            selected_boundary_providers,
         } = read;
         callee_summaries.mutable_stubs = allow_mutable_stubs.then(Default::default);
         let typed = self.typed;
@@ -332,6 +334,7 @@ impl<'source> PreparedClosure<'source> {
                         &mut rows,
                         &template_contracts,
                         &callee_summaries,
+                        &selected_boundary_providers,
                         &captures,
                         *purpose,
                         subjects,
@@ -347,6 +350,7 @@ impl<'source> PreparedClosure<'source> {
                     &mut rows,
                     &template_contracts,
                     &callee_summaries,
+                    &selected_boundary_providers,
                     &captures,
                     *purpose,
                     subjects,
@@ -513,6 +517,7 @@ pub(crate) fn prepare_closure<'source>(
         signatures,
         prepared_applications,
         callback_witnesses,
+        selected_boundary_providers,
         pending_publication,
     ) = match elaborated_primary {
         Ok(prepared) => {
@@ -523,13 +528,22 @@ pub(crate) fn prepare_closure<'source>(
                 prepared.selected_calls,
                 prepared.prepared_applications,
                 prepared.callback_witnesses,
+                prepared.selected_boundary_providers,
                 prepared.pending_publication,
             )
         }
         Err(mut refused) => {
             let first = refused.remove(0);
             further = refused;
-            (Err(first), None, Vec::new(), Vec::new(), Vec::new(), None)
+            (
+                Err(first),
+                None,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Default::default(),
+                None,
+            )
         }
     };
     let mut source = crate::SourceCorrespondence {
@@ -643,6 +657,9 @@ pub(crate) fn prepare_closure<'source>(
                                         purpose: compilation.purpose,
                                         outcome_subjects: Some(compilation.subjects),
                                         callee_summaries: None,
+                                        selected_boundary_providers: Some(
+                                            &selected_boundary_providers,
+                                        ),
                                         parallel_machines: false,
                                     },
                                 )
@@ -751,17 +768,20 @@ pub(crate) fn prepare_closure<'source>(
             specializations,
             selection_witnesses,
             callee_summaries,
+            selected_boundary_providers,
         })),
     })
 }
 
 /// Prepares conformance proofs for every row and any rows they discover, in
 /// parallel waves, appending each source form to `source`.
+#[allow(clippy::too_many_arguments)]
 fn prepare_witnesses<'source>(
     typed: &'source TypedTrees,
     rows: &mut Vec<WitnessRow<'source>>,
     template_contracts: &crate::declare::TemplateCommitments,
     callee_summaries: &crate::CalleeSummaries,
+    selected_boundary_providers: &std::collections::BTreeMap<(u32, u32), Option<SymbolHandle>>,
     captures: &crate::SharedReading,
     purpose: source_provenance::DependencyScope,
     subjects: &[Option<semantic_vocabulary::PackageKeyIdentity>],
@@ -791,6 +811,7 @@ fn prepare_witnesses<'source>(
                         purpose,
                         outcome_subjects: Some(subjects),
                         callee_summaries: Some(callee_summaries),
+                        selected_boundary_providers: Some(selected_boundary_providers),
                         parallel_machines: false,
                     },
                 )?;
