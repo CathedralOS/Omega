@@ -703,6 +703,20 @@ impl Program<'_> {
             if let Some(result) = req_sig.result {
                 expected.push(result);
             }
+            // A binder sized by its owner's `const` binder reads that binder
+            // as an input after its formals (`callable_signature`). Its
+            // relation's structural subjects would need the owner's storage
+            // rows mapped to the binder's own.
+            let formal_count = self
+                .typed
+                .state_parameters
+                .span_or_empty(bound.parameters)
+                .len();
+            if req_sig.parameters.len() > formal_count {
+                return Err(unavailable(
+                    "callback result relation of a binder sized by its owner's const binder",
+                ));
+            }
             if actuals.len() != expected.len() {
                 return Err(unavailable(
                     "callback result relation arity differs from its signature",

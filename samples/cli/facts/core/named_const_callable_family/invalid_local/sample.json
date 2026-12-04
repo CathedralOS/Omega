@@ -2,8 +2,7 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "Const slot",
-    "named(integer-const(5))",
-    "named(integer-const(4))"
+    "expects an array with 5 elements",
+    "the supplied array has 4"
   ]
 }

@@ -1580,6 +1580,44 @@ impl Program<'_> {
         )?;
         self.lifetime_owner = alias.symbol;
         self.scope = crate::read::type_parameters::rigid_type_scope(parameters);
+        // Each `const` binder is an abstract input, as for generic data, so
+        // an expansion sized by it (`machine(value: @[u8; Count])`) reads
+        // for every value; a callable expansion takes them as its inputs.
+        let callable_expansion = self.typed.contains_type_reference(alias.expansion)
+            && matches!(
+                self.typed
+                    .type_reference_table
+                    .type_reference(alias.expansion),
+                crate::source_state::types::TypeReferenceNode::Callable { .. }
+            );
+        let mut inputs = Vec::new();
+        for parameter in parameters.iter().filter(|_| callable_expansion) {
+            if let TypeParameterKind::Const { type_reference } = parameter.kind
+                && crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
+            {
+                let value = semantic_vocabulary::ValueId::new(inputs.len() as u64 + 1).ok_or_else(
+                    || {
+                        refuse_at(
+                            diagnostic,
+                            Unserved::Parameter("value binder identity overflow"),
+                        )
+                    },
+                )?;
+                inputs.push(crate::read::ConstBinding {
+                    symbol: parameter.symbol,
+                    owner: diagnostic,
+                    value,
+                    scalar_type: self.scalar_type(diagnostic, type_reference)?,
+                });
+            }
+        }
+        if !inputs.is_empty() {
+            inputs.sort_unstable_by_key(|binding| {
+                (binding.symbol.arena_index(), binding.symbol.generation())
+            });
+            self.const_scope = inputs;
+            self.signature_view_owner = Some(alias.symbol);
+        }
         self.generic_binders
             .extend(parameters.iter().map(|parameter| parameter.symbol));
         std::sync::Arc::make_mut(&mut self.source_scope)

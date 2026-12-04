@@ -252,6 +252,7 @@ impl<'t> Program<'t> {
                 values: value_arguments,
             }
         };
+        let evidence_free = evidence.is_none();
         let callee = if let Some((receiver, position, _)) = record.as_ref() {
             // A body may spell the member through its closed application,
             // which `record_requirement_signature` has matched to the same
@@ -334,6 +335,45 @@ impl<'t> Program<'t> {
                     .iter()
                     .position(|slot| slot.symbol == parameter.symbol)
                     .ok_or_else(|| unserved("const record call lost its enclosing const slot"))?;
+                operands.push(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(slot),
+                    result: Some(slots[slot].value_type),
+                    source,
+                });
+            }
+            operands
+        } else if record.is_none()
+            && evidence_free
+            && self
+                .typed
+                .retained_static_machine_contract(target)
+                .is_some()
+        {
+            // A callback binder sized by its owner's `const` binder
+            // (`CountedCallback<Count>`) reads that binder as an input after
+            // its own (`callable_signature`), so the call forwards it.
+            let view_owner = self.typed.symbols.get(target).parent;
+            let mut operands = Vec::new();
+            for parameter in self.typed.declaration_type_parameters(view_owner) {
+                let (crate::source_state::data::TypeParameterKind::Const { .. }
+                | crate::source_state::data::TypeParameterKind::Value { .. }) = parameter.kind
+                else {
+                    continue;
+                };
+                if !self
+                    .const_scope
+                    .iter()
+                    .any(|binding| binding.symbol == parameter.symbol)
+                {
+                    continue;
+                }
+                let Some(slot) = slots
+                    .iter()
+                    .position(|slot| slot.symbol == parameter.symbol)
+                else {
+                    continue;
+                };
                 operands.push(Expression {
                     call_context: None,
                     kind: ExpressionKind::Slot(slot),
