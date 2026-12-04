@@ -41,6 +41,9 @@ The [typechecker regression](../../../tests/bootstrap/independent/kernel_typing.
 adds the complete typing module. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/typing/main.omg)
 checks a constructor against its type and requires the unbound-variable error
 when inferring a variable in an empty context.
+The [inductive regression](../../../tests/bootstrap/independent/kernel_inductive.py)
+adds the complete inductive checker. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/inductive/main.omg)
+checks the two-constructor Nat family and requires the empty block to fail.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
@@ -135,10 +138,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,730,735 bytes with SHA-256
-`f425e307f7f1e459a97cc47d5e0f910ade3ef5b620b92d8894390275333f4096`.
+The manifest materializes 1,740,169 bytes with SHA-256
+`b3634e627b63ebc5c5b6aaad61ba7b97973f4f5209557645f7d2b5b1c731d988`.
 The manifest itself is 10,563 bytes, SHA-256
-`498cf476835dd23a601c155c881f3f5b5484024a5a4d4a9aef3e60ee2ec60c18`;
+`09d60aca1942994fc955c12b871d08aac6c7f34d293890ef75f11a72410ee7aa`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -168,11 +171,12 @@ Alpha emission. When that tree fills, it retries with file-local arenas and a
 shared declaration directory. For multi-file inputs of at least 256 KiB it can
 index each file first. It keeps that result when the counted expressions or
 path members exceed the pooled table's capacity. Otherwise it uses the ordinary
-pooled parse, including its usual diagnostic order. With file-local arenas,
-the first eight files can reuse their parsed bodies across
-checking and emission. Each load sees the current whole-program declaration
-headers. Later files and files using compacted parameter slots are parsed on
-demand. The compiler releases retained syntax on success and refusal. A single
+pooled parse, including its usual diagnostic order. If all files fit the
+eight retained slots, the first load assigns program-wide declaration ordinals
+to their indexed syntax. Expressions, type references and statement handles
+stay file-local. Larger source sets populate the same cache on demand for the
+first eight files. Each load sees the latest program-wide declaration headers.
+Later files and files using compacted parameter slots are parsed on demand. The compiler releases retained syntax on success and refusal. A single
 file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.

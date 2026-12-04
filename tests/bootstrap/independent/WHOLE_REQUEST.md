@@ -100,6 +100,15 @@ normalizer, substitution, term and universe-level modules together. Their
 test entry exits 42 on the Linux seed and independent Alpha.
 [Kernel replay](kernel_typing.py) · [Typechecker build](https://github.com/CathedralOS/Omega/pull/8298)
 
+The seven-file [inductive checker replay](kernel_inductive.py) adds the production
+inductive checker to those five modules. Its 471,222-byte construction request
+produced 1,315,059 bytes of Alpha tape with SHA-256
+`ea00736748a8091d65cb352fc34f62e78932dc024dc80f08cac6f63e54bbb93c`.
+The entry checks a two-constructor Nat family and requires an empty inductive
+block to fail. That tape exited 42 on both Linux and the independent Alpha
+interpreter. The preceding constructor exhausted its allocation budget on the
+identical request before producing a tape.
+
 ## Earlier application runs
 
 On Linux x86-64 at `f1a146b07b5`, the seed-built Epsilon compiler produced
