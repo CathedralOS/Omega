@@ -29,7 +29,10 @@ const MAX_TOKENS: u64 = 32;
 const TOKEN_CAP: u64 = 128;
 const MAX_RUNS: u64 = 15;
 const CAPTURE_STDERR_CAP: u64 = 65536;
-const DIFF_FILE_CAP: u64 = 65536;
+// One TSV header plus at most one serialized TextBuf per frozen workload.
+const DIFF_FILE_CAP: u64 = 24 + |wl|::WORKLOAD_COUNT * |text|::TEXT_BUF_CAP;
+// One extra byte distinguishes an exactly full report from a truncated prefix.
+const DIFF_READ_CAP: u64 = DIFF_FILE_CAP + 1;
 
 data Token [copy] {
     bytes: [u8; 128];
@@ -75,8 +78,8 @@ data RunnerState {
 }
 
 data DiffBuffers {
-    base_buf: [u8; 65536];
-    cand_buf: [u8; 65536];
+    base_buf: [u8; DIFF_READ_CAP];
+    cand_buf: [u8; DIFF_READ_CAP];
 }
 
 // Tokenize a raw OS command line (handling spaces, tabs, and `"..."` quotes).
@@ -901,25 +904,53 @@ terminates? {
     }
 }
 
-machine read_file_into(path: @[u8], dst: @mutable [u8; 65536], out_len: @mutable u64) -> bool
+machine read_file_into(path: @[u8], dst: @mutable [u8], out_len: @mutable u64) -> bool
 blocks?
 reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
 terminates? {
     $out_len = 0;
     transition |byte_obs|::no_nul(path) {
-        true -> blocks? do_read(path, dst, out_len),
+        true -> blocks? open_input(path, dst, out_len),
         false -> false
     }
-    machine do_read(path: @[u8], dst: @mutable [u8; 65536], out_len: @mutable u64) -> bool
-    requires |byte_obs|::no_nul(path)
-    blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-    terminates? {
-        let r: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable dst[..], DIFF_FILE_CAP);
-        match r {
+
+    machine open_input(path: @[u8], dst: @mutable [u8], out_len: @mutable u64) -> bool
+    requires |byte_obs|::no_nul(path) blocks? terminates? {
+        let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
+        match opened {
+            |fs|::OpenResult::Ok { file } -> {
+                let complete: bool = blocks? read_to_end(file, dst, 0, out_len);
+                let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+                match closed { |fs|::UnitResult::Ok -> complete, _ -> false }
+            },
+            _ -> false
+        }
+    }
+
+    machine read_to_end(file: |fs|::File, dst: @mutable [u8], used: u64, out_len: @mutable u64) -> bool
+    requires used <= dst.length blocks? terminates? {
+        transition used < dst.length {
+            true -> blocks? read_chunk(file, dst, used, out_len),
+            false -> false
+        }
+    }
+
+    machine read_chunk(file: |fs|::File, dst: @mutable [u8], used: u64, out_len: @mutable u64) -> bool
+    requires used < dst.length blocks? terminates? {
+        let end: u64 = dst.length;
+        let remaining: u64 = end - used;
+        let result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable dst[used..end], remaining);
+        match result {
             |fs|::IoResult::Ok { count } -> {
-                $out_len = match count <= DIFF_FILE_CAP { true -> count, false -> DIFF_FILE_CAP };
-                true
+                transition count == 0 {
+                    true -> { $out_len = used; true },
+                    false -> {
+                        transition count <= remaining {
+                            true -> blocks? read_to_end(file, dst, used + count, out_len),
+                            false -> false
+                        }
+                    }
+                }
             },
             _ -> false
         }
@@ -944,15 +975,15 @@ terminates? {
         let mutable db: DiffBuffers;
         let mutable base_n: u64 = 0;
         let mutable cand_n: u64 = 0;
-        let ok_b: bool = blocks? read_file_into(base_path, @mutable db.base_buf, @mutable base_n);
-        let ok_c: bool = blocks? read_file_into(cand_path, @mutable db.cand_buf, @mutable cand_n);
+        let ok_b: bool = blocks? read_file_into(base_path, @mutable db.base_buf[..], @mutable base_n);
+        let ok_c: bool = blocks? read_file_into(cand_path, @mutable db.cand_buf[..], @mutable cand_n);
         transition ok_b && ok_c && base_n <= DIFF_FILE_CAP && cand_n <= DIFF_FILE_CAP {
             true -> {
                 let ok_d: bool = |diff|::run_diff(@db.base_buf[0..base_n], @db.cand_buf[0..cand_n], buf);
                 match ok_d { true -> 0, false -> 1 }
             },
             false -> {
-                |console|::Console::write_line("diff error: cannot read baseline or candidate TSV file");
+                |console|::Console::write_line("diff error: cannot read a complete suite/v1 baseline or candidate TSV file");
                 1
             }
         }
