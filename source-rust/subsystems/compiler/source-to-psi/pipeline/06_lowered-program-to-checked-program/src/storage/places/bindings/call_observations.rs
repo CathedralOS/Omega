@@ -373,8 +373,7 @@ impl<'a> CallObservations<'_, 'a> {
                             continue;
                         };
                         let scalar = leaf_type(*element);
-                        let remaining = MAXIMUM_FIELD_CROSSINGS
-                            .saturating_sub(crossings.len());
+                        let remaining = MAXIMUM_FIELD_CROSSINGS.saturating_sub(crossings.len());
                         let end = if scalar.is_some() {
                             length.min(remaining as u64)
                         } else {

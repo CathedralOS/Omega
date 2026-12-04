@@ -1635,9 +1635,7 @@ fn a_guard_on_an_array_element_reaches_a_helper_that_receives_the_array_by_value
                         .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
                     "{guarded}: {unproved:?}"
                 ),
-                verdict => panic!(
-                    "a guard on {guarded} decides `{requirement}`: {verdict:?}"
-                ),
+                verdict => panic!("a guard on {guarded} decides `{requirement}`: {verdict:?}"),
             }
         }
     }
@@ -1757,9 +1755,33 @@ fn a_cell_selected_by_another_field_of_the_input_meets_the_cell_the_body_reads()
                 proved.publish_invocation().unwrap();
             }
             RouteVerdict::Rejected { .. } if !accepted => {}
-            verdict => panic!(
-                "limit {limit}, `{write}`, expecting {expected}: {verdict:?}"
-            ),
+            verdict => panic!("limit {limit}, `{write}`, expecting {expected}: {verdict:?}"),
+        }
+    }
+}
+
+/// A helper that returns `(count * 2) as u16` tells its caller so: the
+/// summary states the cast of the computed product, with the product's range
+/// in `u16` as its formation condition. The caller then knows the length is
+/// even. Adding one makes it odd, and the caller's claim fails.
+#[test]
+fn a_result_summary_states_the_cast_of_a_computed_value() {
+    for (offset, accepted) in [(0, true), (1, false)] {
+        let source = format!(
+            "machine produce(count: u64) -> u16 requires count > 0 && count < 4096 {{
+                (count * 2 + {offset}) as u16
+            }}
+            machine check(value: u16) -> u16 requires value % 2 == 0 {{ value }}
+            machine entry(count: u64) -> u16 requires count > 0 && count < 4096 {{
+                check(produce(count))
+            }}"
+        );
+        match judge_source_arrivals(&source, &[]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                proved.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { .. } if !accepted => {}
+            verdict => panic!("offset {offset}: {verdict:?}"),
         }
     }
 }

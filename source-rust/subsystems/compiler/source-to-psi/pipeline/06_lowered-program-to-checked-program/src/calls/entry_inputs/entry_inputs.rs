@@ -384,12 +384,7 @@ fn describe_arrivals<'calls>(
             Construct::Edge(edge),
         )?;
         let field_crossings = fields.observations().field_crossings();
-        seed_arrival_values(
-            &mut seed_values,
-            actuals,
-            &field_crossings,
-            &heads,
-        );
+        seed_arrival_values(&mut seed_values, actuals, &field_crossings, &heads);
         let known = known_at_indexed(
             tables,
             graph,
@@ -446,12 +441,7 @@ fn describe_arrivals<'calls>(
             Construct::Invocation(site.invocation),
         )?;
         let field_crossings = fields.observations().field_crossings();
-        seed_arrival_values(
-            &mut seed_values,
-            &actuals,
-            &field_crossings,
-            &heads,
-        );
+        seed_arrival_values(&mut seed_values, &actuals, &field_crossings, &heads);
         let known = known_at_indexed(
             tables,
             graph,

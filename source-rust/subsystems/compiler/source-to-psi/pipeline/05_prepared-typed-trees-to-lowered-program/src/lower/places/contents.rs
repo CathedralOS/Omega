@@ -79,7 +79,10 @@ impl Observation {
     /// `index`: `literal_scalars` lists each scalar formal that receives one.
     fn in_call_clause(
         clause: &Proposition,
-        literal_scalars: &[(semantic_vocabulary::ValueId, semantic_vocabulary::IntegerValue)],
+        literal_scalars: &[(
+            semantic_vocabulary::ValueId,
+            semantic_vocabulary::IntegerValue,
+        )],
     ) -> Vec<Self> {
         let mut leaves = Vec::new();
         clause.visit_scalar_terms(|term| match term {
@@ -157,7 +160,10 @@ impl Lowering<'_> {
         bindings: &[(PlaceId, ExactPlaceId)],
         result: Option<PlaceId>,
         argument_types: &[Option<(StructuralTypeId, StructuralTypeId)>],
-        literal_scalars: &[(semantic_vocabulary::ValueId, semantic_vocabulary::IntegerValue)],
+        literal_scalars: &[(
+            semantic_vocabulary::ValueId,
+            semantic_vocabulary::IntegerValue,
+        )],
     ) -> Checked<()> {
         self.name_observations(
             &Observation::in_call_clause(clause, literal_scalars),
