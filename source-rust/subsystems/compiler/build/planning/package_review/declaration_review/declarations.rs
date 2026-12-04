@@ -373,10 +373,30 @@ impl<'a> PolicySource<'a> {
                             return Err(unavailable("the selected data cleanup application"));
                         }
                         let app = table.static_machine_application(selection.application);
+                        // `dropped by drop_buffer<'cells>` passes the data's own
+                        // lifetimes to the cleanup in declaration order. The
+                        // cleanup receives the whole value, so those lifetimes
+                        // follow from its type and the row records no argument.
+                        let own_lifetimes = typed
+                            .machine_by_symbol(app.registration_operation)
+                            .is_some_and(|machine| {
+                                let bindings =
+                                    table.static_machine_application_lifetimes(selection.application);
+                                bindings.len() == machine.lifetime_parameters.len()
+                                    && bindings.len() == definition.lifetime_parameters.len()
+                                    && bindings
+                                        .iter()
+                                        .zip(&machine.lifetime_parameters)
+                                        .zip(&definition.lifetime_parameters)
+                                        .all(|((binding, parameter), own)| {
+                                            binding.parameter == *parameter
+                                                && binding.argument == *own
+                                        })
+                            });
                         if app.lexical_owner != definition.symbol
                             || app.registration_operation != app.binding_declaration
                             || !app.arguments.is_empty()
-                            || !app.lifetime_bindings.is_empty()
+                            || !own_lifetimes
                             || !app.bindings.is_empty()
                             || !app.input_selections.is_empty()
                             || !app.selected_machine_arguments.is_empty()
