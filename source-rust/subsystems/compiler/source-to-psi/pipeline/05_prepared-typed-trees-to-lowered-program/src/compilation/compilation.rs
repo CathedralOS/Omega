@@ -368,13 +368,7 @@ impl<'source> PreparedClosure<'source> {
                     std::mem::take(&mut prepared.prepared_applications),
                     &mut prepared.program,
                 )
-                .map_err(|(owner, reason)| {
-                    crate::refuse(
-                        owner,
-                        terminal_check_tables::Construct::Machine,
-                        crate::Unserved::Declaration(reason),
-                    )
-                })?;
+                .map_err(|(owner, error)| error.into_refusal(owner))?;
                 prepared
                     .finalize_check_form()
                     .map(|prepared| (prepared.source, prepared.program))
@@ -725,13 +719,7 @@ pub(crate) fn prepare_closure<'source>(
             prepared_applications,
             &mut elaboration,
         )
-        .map_err(|(owner, reason)| {
-            crate::refuse(
-                owner,
-                terminal_check_tables::Construct::Machine,
-                crate::Unserved::Declaration(reason),
-            )
-        })?;
+        .map_err(|(owner, error)| error.into_refusal(owner))?;
         // Retain completed callable headers (including capture commitments) for
         // later acceptance checks.
         crate::publication::finalize_source(
@@ -818,13 +806,7 @@ fn prepare_witnesses<'source>(
                     std::mem::take(&mut prepared.prepared_applications),
                     &mut prepared.program,
                 )
-                .map_err(|(owner, reason)| {
-                    crate::refuse(
-                        owner,
-                        terminal_check_tables::Construct::Machine,
-                        crate::Unserved::Declaration(reason),
-                    )
-                })?;
+                .map_err(|(owner, error)| error.into_refusal(owner))?;
                 prepared
                     .finalize_check_form()
                     .map(|prepared| (prepared.source, prepared.program))
@@ -1276,13 +1258,7 @@ fn prepare_generic_forms(
                         std::mem::take(&mut prepared.prepared_applications),
                         &mut prepared.program,
                     )
-                    .map_err(|(owner, reason)| {
-                        crate::refuse(
-                            owner,
-                            terminal_check_tables::Construct::Machine,
-                            crate::Unserved::Declaration(reason),
-                        )
-                    })?;
+                    .map_err(|(owner, error)| error.into_refusal(owner))?;
                     prepared.finalize_check_form()
                 })
                 .collect::<terminal_check_tables::Checked<Vec<_>>>()?;

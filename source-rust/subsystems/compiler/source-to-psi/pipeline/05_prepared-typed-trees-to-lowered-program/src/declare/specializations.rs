@@ -3,11 +3,51 @@ use super::*;
 pub(crate) type TemplateCommitments =
     arena::HandleKeyMap<SymbolHandle, Result<Option<[u8; 32]>, &'static str>>;
 
+/// Why a prepared application did not close.
+///
+/// A selected callback whose published contract exceeds its binder's bound
+/// is wrong in every program: a binding must refine the complete
+/// requirement, effects included (conformances.md, "Binding a machine to a
+/// requirement"), and a bounded projection fits only if its bound fits
+/// (effects.md, "Static callback reach dependencies"). That is a rejection.
+/// Every other reason names a form this stage does not close yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseError {
+    Unclosed(&'static str),
+    ExceedsBound(&'static str),
+}
+
+impl From<&'static str> for CloseError {
+    fn from(reason: &'static str) -> Self {
+        Self::Unclosed(reason)
+    }
+}
+
+impl CloseError {
+    pub(crate) fn into_refusal(self, owner: MachineId) -> terminal_check_tables::Refusal {
+        match self {
+            Self::Unclosed(reason) => crate::refuse(
+                owner,
+                terminal_check_tables::Construct::Machine,
+                crate::Unserved::Declaration(reason),
+            ),
+            Self::ExceedsBound(reason) => crate::reject(
+                owner,
+                crate::SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
+                format!(
+                    "{reason}: the selected machine does not satisfy trait requirement \
+                     its static binder names, so the application is not admitted"
+                ),
+            ),
+        }
+    }
+}
+
 pub(crate) fn close_specializations(
     bases: &TemplateCommitments,
     applications: Vec<(MachineId, PreparedApplication)>,
     closure: &mut Elaboration,
-) -> Result<(), (MachineId, &'static str)> {
+) -> Result<(), (MachineId, CloseError)> {
     let (polymorphic, direct): (Vec<_>, Vec<_>) =
         applications.into_iter().partition(|(_, application)| {
             application.telescope.iter().any(|parameter| {
@@ -33,7 +73,7 @@ pub(super) fn close_specialization_wave(
     bases: &TemplateCommitments,
     applications: Vec<(MachineId, PreparedApplication)>,
     closure: &mut Elaboration,
-) -> Result<(), (MachineId, &'static str)> {
+) -> Result<(), (MachineId, CloseError)> {
     let mut chosen = applications
         .iter()
         .flat_map(|(_, application)| {
@@ -135,7 +175,8 @@ pub(super) fn close_specialization_wave(
                 if app.template_commitment != template_commitment {
                     return Err((
                         instance.id,
-                        "polymorphic callback instances disagree on their template commitment",
+                        "polymorphic callback instances disagree on their template commitment"
+                            .into(),
                     ));
                 }
                 reach.extend_from_slice(&instance.published_service_ceiling);
@@ -209,7 +250,7 @@ pub(super) fn close_specialization_wave(
     let mut staged = Vec::with_capacity(applications.len());
     let mut identities = std::mem::take(&mut closure.module.identities).into_builder();
     for (owner, application) in applications {
-        let result: Result<Option<StagedApplication>, &'static str> = (|| {
+        let result: Result<Option<StagedApplication>, CloseError> = (|| {
             let machine = closure
                 .module
                 .machine(owner)
@@ -248,7 +289,9 @@ pub(super) fn close_specialization_wave(
                 };
                 let Some(ClosedReachParameter::Machine(binding)) = telescope.get(binder as usize)
                 else {
-                    return Err("a static callback invocation lost its exact application binder");
+                    return Err(
+                        "a static callback invocation lost its exact application binder".into(),
+                    );
                 };
                 let call_application = if let Some(schema) = &binding.schema {
                     let callee = closure
@@ -269,7 +312,8 @@ pub(super) fn close_specialization_wave(
                         || selected.template_commitment != schema.template_commitment
                     {
                         return Err(
-                            "a polymorphic callback invocation differs from its template schema",
+                            "a polymorphic callback invocation differs from its template schema"
+                                .into(),
                         );
                     }
                     let arguments = selected
@@ -309,7 +353,9 @@ pub(super) fn close_specialization_wave(
                     })
                 } else {
                     if binding.callee != Some(invocation.inputs.callee) {
-                        return Err("a static callback invocation changed its selected machine");
+                        return Err(
+                            "a static callback invocation changed its selected machine".into()
+                        );
                     }
                     None
                 };
@@ -369,7 +415,7 @@ pub(super) fn close_specialization_wave(
     for entry in &staged {
         let machine = closure.module.machine(entry.owner).ok_or((
             entry.owner,
-            "a prepared application has no exact emitted owner",
+            "a prepared application has no exact emitted owner".into(),
         ))?;
         let base = if let Some(ceiling) = &machine.declared_service_reach {
             ceiling.clone()
@@ -378,7 +424,7 @@ pub(super) fn close_specialization_wave(
                 &closure.module,
                 machine,
             )
-            .map_err(|reason| (entry.owner, reason))?;
+            .map_err(|reason| (entry.owner, reason.into()))?;
             // Exclude services contributed by forwarded calls from the fixed base;
             // the fixed point below re-adds their exact concrete/non-forwarded parts.
             if !entry.forwarded_calls.is_empty() {
@@ -386,7 +432,7 @@ pub(super) fn close_specialization_wave(
                     &closure.module,
                     machine,
                 )
-                .map_err(|reason| (entry.owner, reason))?;
+                .map_err(|reason| (entry.owner, reason.into()))?;
                 for call in machine
                     .module_invocations()
                     .filter(|call| call.static_reach_binding.is_none())
@@ -417,7 +463,10 @@ pub(super) fn close_specialization_wave(
                             call.inputs.callee,
                             call.inputs.required_contract,
                         )
-                        .ok_or((entry.owner, "fixed reach call has no exact public contract"))?;
+                        .ok_or((
+                            entry.owner,
+                            "fixed reach call has no exact public contract".into(),
+                        ))?;
                     fixed.extend_from_slice(&contract.published_service_ceiling);
                 }
                 fixed.sort_unstable();
@@ -433,7 +482,7 @@ pub(super) fn close_specialization_wave(
         for entry in &staged {
             let machine = closure.module.machine(entry.owner).ok_or((
                 entry.owner,
-                "a prepared application has no exact emitted owner",
+                "a prepared application has no exact emitted owner".into(),
             ))?;
             let callbacks = machine
                 .module_invocations()
@@ -462,22 +511,27 @@ pub(super) fn close_specialization_wave(
             &closure.module,
             &requests,
         )
-        .map_err(|error| (error.machine.unwrap_or(staged[0].owner), error.detail))?
+        .map_err(|error| {
+            (
+                error.machine.unwrap_or(staged[0].owner),
+                error.detail.into(),
+            )
+        })?
     };
     for (entry, direct) in staged.iter_mut().zip(&direct_write_frames) {
         entry.write_frame = direct.term.clone();
     }
     let propagate_closed = |staged: &mut [StagedApplication],
                             apply_conservative: bool|
-     -> Result<(), (MachineId, &'static str)> {
+     -> Result<(), (MachineId, CloseError)> {
         loop {
             let mut changed = false;
             for index in 0..staged.len() {
                 let owner = staged[index].owner;
-                let machine = closure
-                    .module
-                    .machine(owner)
-                    .ok_or((owner, "a prepared application has no exact emitted owner"))?;
+                let machine = closure.module.machine(owner).ok_or((
+                    owner,
+                    "a prepared application has no exact emitted owner".into(),
+                ))?;
                 let mut next_reach = terminal_psi::ContractDependency {
                     concrete: fixed_reach_base[index].clone(),
                     parameters: Vec::new(),
@@ -515,7 +569,7 @@ pub(super) fn close_specialization_wave(
                                     })
                                 }
                             })
-                            .map_err(|reason| (owner, reason))?;
+                            .map_err(|reason| (owner, reason.into()))?;
                         next_reach.join(&substituted);
                     }
                 }
@@ -543,7 +597,7 @@ pub(super) fn close_specialization_wave(
                     |callee_idx: usize,
                      bindings: &[(u32, u32)],
                      next_ops: &mut [terminal_psi::ContractDependency<bool, Vec<u32>>; 5]|
-                     -> Result<(), (MachineId, &'static str)> {
+                     -> Result<(), (MachineId, CloseError)> {
                         for (axis, next_axis) in next_ops.iter_mut().enumerate() {
                             let substituted = staged[callee_idx].operational[axis]
                                 .substitute(|callee_binder| {
@@ -575,7 +629,7 @@ pub(super) fn close_specialization_wave(
                                         Ok(binding_selected(binding, axis).into())
                                     }
                                 })
-                                .map_err(|reason| (owner, reason))?;
+                                .map_err(|reason| (owner, reason.into()))?;
                             next_axis.join(&substituted);
                         }
                         Ok(())
@@ -611,7 +665,10 @@ pub(super) fn close_specialization_wave(
                         let Some(ClosedReachParameter::Machine(binding)) =
                             staged[index].telescope.get(binder as usize)
                         else {
-                            return Err((owner, "worker call lost its declared callable binder"));
+                            return Err((
+                                owner,
+                                "worker call lost its declared callable binder".into(),
+                            ));
                         };
                         for (axis, next_axis) in next_ops.iter_mut().enumerate() {
                             if binding_upper(binding, axis) {
@@ -638,7 +695,9 @@ pub(super) fn close_specialization_wave(
                             let bindings = &staged[index].forwarded_calls[pos].bindings;
                             let callee_idx = staged_owners
                                 .binary_search(&call.inputs.callee)
-                                .map_err(|_| (owner, "forwarded callee lost its closed row"))?;
+                                .map_err(|_| {
+                                    (owner, "forwarded callee lost its closed row".into())
+                                })?;
                             substitute_forwarded_ops(callee_idx, bindings, &mut next_ops)?;
                         } else {
                             let header = closure
@@ -647,7 +706,10 @@ pub(super) fn close_specialization_wave(
                                     call.inputs.callee,
                                     call.inputs.required_contract,
                                 )
-                                .ok_or((owner, "fixed call has no public operational contract"))?;
+                                .ok_or((
+                                    owner,
+                                    "fixed call has no public operational contract".into(),
+                                ))?;
                             let crashes =
                                 terminal_semantics::static_reach::crash_flags(&header.crash_routes);
                             fixed_ops[0] |= header.published_may_suspend;
@@ -672,15 +734,15 @@ pub(super) fn close_specialization_wave(
                         && staged[index].forwarded_calls[pos].callee == callee
                     {
                         let bindings = &staged[index].forwarded_calls[pos].bindings;
-                        let callee_idx = staged_owners
-                            .binary_search(&callee)
-                            .map_err(|_| (owner, "forwarded tail callee lost its closed row"))?;
+                        let callee_idx = staged_owners.binary_search(&callee).map_err(|_| {
+                            (owner, "forwarded tail callee lost its closed row".into())
+                        })?;
                         substitute_forwarded_ops(callee_idx, bindings, &mut next_ops)?;
                     } else {
-                        let header = closure
-                            .module
-                            .machine(callee)
-                            .ok_or((owner, "tail call has no public operational contract"))?;
+                        let header = closure.module.machine(callee).ok_or((
+                            owner,
+                            "tail call has no public operational contract".into(),
+                        ))?;
                         let crashes =
                             terminal_semantics::static_reach::crash_flags(&header.crash_routes);
                         fixed_ops[0] |= header.published_may_suspend;
@@ -696,7 +758,7 @@ pub(super) fn close_specialization_wave(
                     let boundary = closure
                         .module
                         .boundary_machine(call.boundary)
-                        .ok_or((owner, "boundary call has no public contract"))?;
+                        .ok_or((owner, "boundary call has no public contract".into()))?;
                     let crashes =
                         terminal_semantics::static_reach::crash_flags(&boundary.crash_routes);
                     if let Some(header) = closure
@@ -717,7 +779,10 @@ pub(super) fn close_specialization_wave(
                     ) {
                         fixed_ops[4] |= !boundary.unconditional_termination;
                     } else {
-                        return Err((owner, "boundary call has no public operational contract"));
+                        return Err((
+                            owner,
+                            "boundary call has no public operational contract".into(),
+                        ));
                     }
                     fixed_ops[2] |= crashes[0];
                     fixed_ops[3] |= crashes[1];
@@ -728,7 +793,10 @@ pub(super) fn close_specialization_wave(
                         .execution
                         .callables
                         .contract(call.inputs.contract)
-                        .ok_or((owner, "runtime call has no public operational contract"))?;
+                        .ok_or((
+                            owner,
+                            "runtime call has no public operational contract".into(),
+                        ))?;
                     let crashes =
                         terminal_semantics::static_reach::crash_flags(&contract.proof.crash_routes);
                     fixed_ops[0] |= contract.envelope.suspends;
@@ -813,7 +881,7 @@ pub(super) fn close_specialization_wave(
                             },
                             64,
                         )
-                        .map_err(|reason| (owner, reason))?;
+                        .map_err(|reason| (owner, reason.into()))?;
                         terminal_psi::join_write_frame_dependency(
                             &mut next_write_frame,
                             &substituted,
@@ -969,7 +1037,7 @@ pub(super) fn close_specialization_wave(
             });
             Ok(())
         })();
-        result.map_err(|reason| (owner, reason))?;
+        result.map_err(|reason| (owner, reason.into()))?;
     }
     Ok(())
 }
@@ -990,7 +1058,7 @@ impl PreparedParameter {
     pub(super) fn close(
         self,
         selections: &[(terminal_psi::TerminalIdentityIndex, ReachSelection)],
-    ) -> Result<ClosedReachParameter, &'static str> {
+    ) -> Result<ClosedReachParameter, CloseError> {
         let (selected, bounds) = match self {
             Self::Ready(parameter) => return Ok(parameter),
             Self::Machine {
@@ -1002,21 +1070,25 @@ impl PreparedParameter {
             .get(first)
             .filter(|(identity, _)| *identity == selected)
         else {
-            return Err("a selected static callback has no admitted executable declaration");
+            return Err("a selected static callback has no admitted executable declaration".into());
         };
         if selections
             .get(first + 1)
             .is_some_and(|(identity, _)| *identity == selected)
         {
-            return Err("a selected static callback has multiple admitted executable declarations");
+            return Err(
+                "a selected static callback has multiple admitted executable declarations".into(),
+            );
         }
-        bounds.admits(
-            &callee.reach,
-            callee.may_suspend,
-            callee.may_block,
-            callee.crashes,
-            callee.terminates,
-        )?;
+        bounds
+            .admits(
+                &callee.reach,
+                callee.may_suspend,
+                callee.may_block,
+                callee.crashes,
+                callee.terminates,
+            )
+            .map_err(CloseError::ExceedsBound)?;
         Ok(ClosedReachParameter::Machine(
             terminal_psi::ClosedReachMachineBinding {
                 nominal_requirement: None,
@@ -1089,7 +1161,7 @@ pub(crate) fn template_commitment_for<'form>(
 
 #[cfg(test)]
 mod crash_bound_tests {
-    use super::{CallbackBounds, PreparedParameter, ReachSelection};
+    use super::{CallbackBounds, CloseError, PreparedParameter, ReachSelection};
     use semantic_vocabulary::MachineId;
     use terminal_psi::{ClosedReachParameter, TerminalIdentityIndex};
 
@@ -1102,7 +1174,7 @@ mod crash_bound_tests {
         crashes: [bool; 2],
         bound_terminates: bool,
         selected_terminates: bool,
-    ) -> Result<ClosedReachParameter, &'static str> {
+    ) -> Result<ClosedReachParameter, CloseError> {
         let selected = TerminalIdentityIndex(5);
         PreparedParameter::Machine {
             selected,
@@ -1135,15 +1207,17 @@ mod crash_bound_tests {
     fn a_crashes_none_binder_refuses_a_callee_with_a_crash_route() {
         assert_eq!(
             close([false, false], [true, false], false, false).unwrap_err(),
-            "a selected static callback exceeds its crash bound"
+            CloseError::ExceedsBound("a selected static callback exceeds its crash bound")
         );
         assert_eq!(
             close([true, false], [false, true], false, false).unwrap_err(),
-            "a selected static callback exceeds its crash bound"
+            CloseError::ExceedsBound("a selected static callback exceeds its crash bound")
         );
         assert_eq!(
             close([true, true], [false, false], true, false).unwrap_err(),
-            "a selected static callback omits `terminates`, and its binder promises termination"
+            CloseError::ExceedsBound(
+                "a selected static callback omits `terminates`, and its binder promises termination"
+            )
         );
         let Ok(ClosedReachParameter::Machine(binding)) =
             close([false, false], [false, false], false, false)
