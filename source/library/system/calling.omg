@@ -1,16 +1,13 @@
 use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
-// CALLING POLICIES (design_briefs/calling_plans.md): ordinary packages may
-// author a policy machine, but the values it receives and returns come from
-// this compiler-owned, closed vocabulary. Array tails beyond each explicit
-// count are ignored and exist only because Omega arrays have fixed length.
-// BoundarySignature carries a bounded flat graph. ValueShape cases refer to
-// child-shape or field-table indices, so fixed arrays and records retain their
-// recursive public structure without requiring an infinitely sized recursive
-// data declaration. ValuePlacement uses the separate classified ABI shape the
-// policy chooses after inspecting that graph.
+// Calling-convention policy types (`design_briefs/calling_plans.md`).
+// Packages can author calling-policy machines using this fixed compiler schema.
+// Fixed-length arrays carry explicit `*_count` fields; entries past the count
+// are ignored. `BoundarySignature` flattens nested arrays and records into
+// index-referenced `shapes` and `fields` tables. `ValuePlacement` records the
+// ABI classification the policy assigns after inspecting that graph.
 //
-// COUNT CARRIERS: byte sizes, alignments, counts, indices, register ordinals,
-// immediates, and nonnegative stack offsets use u64, never address.
+// Byte sizes, alignments, counts, indices, register ordinals, immediates, and
+// nonnegative stack offsets all use `u64` (never `address`).
 
 public domain [u8]::Utf8
 requires
@@ -21,8 +18,7 @@ public data SystemVEightbyteClass {
     case Sse;
 }
 
-// ABI descriptions are reusable pure data, not ownership of described storage.
-// Policies inspect and pass them repeatedly while assembling a plan.
+// Pure ABI type descriptions (no ownership of the described memory).
 public data ValueClass [copy] {
     case Integer;
     case Float;
@@ -49,7 +45,7 @@ public data CallbackBinderIdentity [copy] {
 
 public data AbiValueClass {
     case Integer;
-    // Darwin non-HFA composites retain whole eight-byte stack slots.
+    // Darwin non-HFA composites occupy whole 8-byte stack slots.
     case IntegerAggregate;
     case Float;
     case HomogeneousFloatAggregate(members: u64);
@@ -65,22 +61,16 @@ public data AbiValueShape {
     alignment: u64;
 }
 
-// These fields carry compiler-issued nominal identities. Publishing the
-// binder/signature and validated layout-demand catalogs that supply them is a
-// separate compiler step. `Parameter` names one interleaved native-only
-// callback parameter declared by the registrar requirement; it has no Omega
-// runtime value or source-call argument. `Field.parameter` names an entry in
-// the same native-parameter identity space whose source is an ordinary semantic
-// formal. Parameter names establish nominal identity, while authored native-
-// telescope order separately establishes ABI position. A private layout demand
-// originates only from one explicitly cited named
-// `PrivateCallbackSlot<Record, Layout, Requirement>` implementation in the
-// authoritative layout plan; its physical offset is not repeated here. A
-// policy cannot establish an identity by inventing an integer, and unknown
-// values reject during plan validation. Calling policy may place declared
-// native entries but cannot create, reorder, or retarget them.
-// A native destination names a compiler-issued plan coordinate; copying the
-// coordinate grants no authority over the storage it describes.
+// Compiler-assigned identifiers for native callback destinations.
+// - `Parameter` identifies a native-only callback parameter declared by a
+//   registrar trait (it has no Omega source argument).
+// - `Field` identifies a callback slot inside a parameter's layout, referencing
+//   a `PrivateCallbackSlot<Record, Layout, Requirement>` entry in the layout plan
+//   (its byte offset is not duplicated here).
+//
+// A calling policy can place declared native parameters, but it cannot invent,
+// reorder, or retarget these IDs; unknown IDs are rejected during plan
+// validation, and copying a `NativePlace` grants no access to the memory it names.
 public data NativePlace [copy] 
     requires (self in NativePlace::Parameter) || ((self in NativePlace::Field) && (self.field_path_count >= 1) && (self.field_path_count <= 16))
 {

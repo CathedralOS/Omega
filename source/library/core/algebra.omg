@@ -1,27 +1,18 @@
 use {omega}/language/core/foundation.omg as proof;
 
-// Algebra traits pair total mathematical operations with checked identity laws.
-// A CommutativeSemiring<T> conformance supplies each operation and proves each
-// law for every operand admitted by the requirement's signature and premises.
+// Algebraic traits pairing total operations with machine-checked laws.
 //
-// Commutativity and associativity allow the checker to reorder applications
-// of the same selected operation. With those laws for addition and
-// multiplication, plus distributivity, it can normalize bounded polynomials
-// with natural coefficients. The license comes from the checked law structure
-// and its bound operations; naming a law or using a familiar trait name does
-// not supply evidence.
+// Implementing `CommutativeSemiring<T>` supplies `zero`, `one`, `add`, and
+// `mul` together with checked proofs of commutativity, associativity,
+// identity, and distributivity. Once proven, the proof checker can reorder
+// sums and products and normalize natural-coefficient polynomials over `T`.
 //
-// Identity laws use the slot applications themselves. Carrier satisfiers may
-// bridge those nullary applications to their constructor constants by ordinary
-// compute-mode unfolding and explicit lemma citation; the checker has no
-// compiler-known zero/one form.
-//
-// Law requirements are resultless theorem slots. Their parameters state the
-// universally quantified operands; satisfiers prove the `ensures` without
-// manufacturing a dummy carrier value.
+// Identity laws refer to `zero()` and `one()` directly (implementations can
+// relate them to constructors by unfolding or lemmas). Law methods return no
+// value so proofs do not need to construct a dummy `T`.
 public trait CommutativeSemiring<T> {
-    // A clause can apply these operations because each one promises to return
-    // without using a service or crashing. Each satisfier must prove that promise.
+    // Contract clauses can call these operations because each declares
+    // `reaches none` and cannot crash; implementations must prove that.
     machine zero() -> T reaches none;
     machine one() -> T reaches none;
     machine add(a: T, b: T) -> T reaches none;

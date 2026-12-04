@@ -4,14 +4,13 @@ use {omega}/language/core/layout.omg;
 use {omega}/language/core/run.omg as run;
 use {omega}/language/core/vec.omg as core_vec;
 
-// Generic dense vector reconciled with `{omega}/language/core/vec.omg`, plus
-// explicit-instance `Bump` growth and the concrete `u32` scalar oracle.
+// Dense vector wrappers built on `{omega}/language/core/vec.omg`, adding
+// `Bump`-backed growth and a concrete `u32` vector helper.
 //
-// `Vec<T>` is the exact core carrier over a live typed run and adjacent vacant
-// spare backing. Within-capacity operations (`open`, `push`, `pop`,
-// `close_empty`) use only held backing; `grow` and `try_grow_with_bump`
-// relocate the live run into replacement backing and return every retired or
-// rejected extent for caller-controlled release and bump reset.
+// `Vec<T>` is the core vector over a live `Run` and adjacent vacant spare
+// extent. In-capacity operations (`open`, `push`, `pop`, `close_empty`) never
+// allocate; `grow` and `try_grow_with_bump` move elements into new storage
+// and return the old or unused extent for caller release or bump reset.
 
 public data Vec<T> = |core_vec|::Vec<T>;
 public data PushOutcome<T> = |core_vec|::PushOutcome<T>;

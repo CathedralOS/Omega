@@ -1,25 +1,23 @@
 use {omega}/language/core/extent.omg;
 
-// Core allocation-provider service over qualified Extent geometry.
+// Core `Allocator` boundary trait and `Allocation` handle over `Extent`.
 //
-// Allocation strategies (bump, slab, pool, buddy, heap) remain ordinary
-// checked packages over qualified linear `Extent` values, not compiler-owned
-// primitives. This module publishes the provider-agnostic `Allocator` service
-// and the qualified `Allocation` carrier that binds size, alignment, backing,
-// rights, content custody (`Granted` & `Vacant`), lifetime, and reclamation
-// policy without granting storage authority from bare addresses or counts.
+// Allocation strategies (bump, slab, pool, buddy, heap) live in ordinary
+// libraries built on linear `Extent` values, not in the compiler. This module
+// defines the `Allocator` trait and the linear `Allocation` handle that
+// tracks size, alignment, backing type, access rights, `Granted & Vacant`
+// state, lifetime, and reclamation policy.
 //
-// Reaching `Allocator` requests fresh backing or returns it across a selected
-// provider boundary. Operating on storage already owned by a caller or
-// container contributes no allocator reach. Combining compatible claims from
-// distinct origins is an ordinary checked transformation when geometry,
-// alignment, backing, rights, lifetime, and reclamation agree; different
-// origins alone do not invalidate a claim.
+// Calling `Allocator` allocates or frees memory through the selected
+// provider. Splitting or merging memory already owned by the caller does not
+// require reaching `Allocator`: two adjacent allocations can be merged
+// whenever their alignment, backing, rights, lifetime, and reclamation match,
+// even if they came from separate calls.
 //
-// Implicit reclamation through `dropped by` must finish infallibly without
-// blocking or suspending (`reaches none crashes none terminates`). Allocators
-// whose release may fail, block, suspend, or require coordination use explicit
-// terminal `deallocate`.
+// Automatic reclamation via `dropped by` must be infallible, non-blocking,
+// and terminating (`reaches none crashes none terminates`). Allocators whose
+// release can fail, block, suspend, or coordinate with other tasks use
+// explicit `deallocate` instead.
 
 public data ReadOnly {}
 public data WriteOnly {}
@@ -39,12 +37,11 @@ public data AllocationOutcome<Claim> {
     case Rejected(reason: AllocationFailure);
 }
 
-// Qualified allocation claim carrying size (`extent.length`), alignment
-// (`align`), backing (`Backing`), rights (`Rights`), content custody
-// (`Granted & Vacant`), lifetime (`'lifetime`), and reclamation policy
-// (`Reclamation`). The linear multiplicity prevents silent drop or duplication;
-// `Granted` enforces `no_wrap` and interval conservation, while `Vacant`
-// requires all live residents to be extracted or disposed before reclamation.
+// Linear handle to an allocated `Granted & Vacant` extent with alignment
+// `align`, backing type `Backing`, access `Rights`, `'lifetime`, and
+// `Reclamation` policy. Linearity prevents silent leaks or double frees,
+// `Granted` enforces non-wrapping interval conservation, and `Vacant` ensures
+// any live values are moved out before the memory is reclaimed.
 public data Allocation<'lifetime, Backing, Rights, Reclamation> [linear]
 requires
     self.align > 0
@@ -58,9 +55,8 @@ public data AllocationParts<'lifetime, Backing, Rights, Reclamation> [linear] {
     right: Allocation<'lifetime, Backing, Rights, Reclamation>;
 }
 
-// Split an owned vacant allocation at an aligned byte offset, conserving both
-// `Granted` and `Vacant` content while retaining backing, rights, lifetime,
-// and reclamation.
+// Splits a vacant allocation at an aligned byte offset, keeping the same
+// backing, rights, lifetime, alignment, and reclamation policy on both parts.
 public machine split_allocation<'lifetime, Backing, Rights, Reclamation>(
     whole: Allocation<'lifetime, Backing, Rights, Reclamation>,
     requested: u64
@@ -86,10 +82,8 @@ ensures
     }
 }
 
-// Recombine two compatible adjacent vacant allocations. Compatibility is
-// checked through backing, rights, lifetime, reclamation, alignment, and
-// adjacent interval conservation; distinct allocation origins alone do not
-// invalidate the combined claim.
+// Merges two adjacent vacant allocations with matching backing, rights,
+// lifetime, reclamation policy, and alignment.
 public machine merge_allocations<'lifetime, Backing, Rights, Reclamation>(
     left: Allocation<'lifetime, Backing, Rights, Reclamation>,
     right: Allocation<'lifetime, Backing, Rights, Reclamation>
@@ -111,8 +105,8 @@ ensures
     Allocation { extent: combined, align: left_align }
 }
 
-// Contract for implicit scope-exit reclamation. Any reclaimer wired into
-// `dropped by` must finish infallibly without blocking or suspending.
+// Scope-exit reclamation trait for `dropped by`. Implementations must finish
+// without crashing, blocking, or suspending.
 public trait ImplicitReclaimer<Backing, Rights> {
     machine reclaim<'lifetime>(
         allocation: Allocation<'lifetime, Backing, Rights, ImplicitReclaim>
@@ -121,9 +115,8 @@ public trait ImplicitReclaimer<Backing, Rights> {
 ;
 }
 
-// Selected allocation service boundary. Reaching this service requests fresh
-// qualified backing or returns vacated storage under matching backing, rights,
-// lifetime, and reclamation.
+// Provider trait for allocating and freeing vacant `Allocation` handles with
+// matching backing, rights, lifetime, and reclamation policy.
 public boundary trait Allocator<Backing, Rights, Reclamation> {
     machine allocate<'lifetime>(size: u64, align: u64)
         -> Allocation<'lifetime, Backing, Rights, Reclamation>

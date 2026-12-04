@@ -1,7 +1,7 @@
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/vec.omg as core_vec;
 
-// Re-export the canonical generic Vec carrier and operations from core.
+// Re-export the generic `Vec` types and operations from core.
 public data Vacant = |core_vec|::Vacant;
 public data Vec<T> = |core_vec|::Vec<T>;
 public data PushOutcome<T> = |core_vec|::PushOutcome<T>;
