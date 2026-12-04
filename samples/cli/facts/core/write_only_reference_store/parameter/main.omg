@@ -7,7 +7,7 @@
 data Cell { value: i64; }
 data Held<'view> { target: @'view Cell; stamp: i64; }
 
-machine install(slot: @write Held, incoming: @Cell) {
+machine install<'view>(slot: @write Held<'view>, incoming: @'view Cell) {
     slot.target = incoming;
 }
 machine main() crashes? Trap {

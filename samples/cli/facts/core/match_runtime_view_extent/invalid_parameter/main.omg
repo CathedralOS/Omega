@@ -15,8 +15,8 @@ requires $visits == 0
 {
     let mutable empty: [i64; 0] = [];
     let selected: @mutable [i64] = match choose(visits, flag) {
-        true -> @mutable empty,
-        false -> @mutable other
+        true -> @mutable empty[..],
+        false -> @mutable other[..]
     };
     let last: u64 = selected.length - 1;
     selected[last] = 41;

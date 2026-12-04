@@ -18,8 +18,8 @@ machine store(flag: bool) -> Outcome crashes? Trap {
     machine pick(chosen: @mutable [i64; 4], other: @mutable [i64; 6], flag: bool) -> Outcome crashes? Trap {
         let mutable visits: u64 = 0;
         let selected: @mutable [i64] = match choose(@mutable visits, flag) {
-            true -> @mutable chosen,
-            false -> @mutable other
+            true -> @mutable chosen[..],
+            false -> @mutable other[..]
         };
         let last: u64 = selected.length - 1;
         selected[last] = 41;

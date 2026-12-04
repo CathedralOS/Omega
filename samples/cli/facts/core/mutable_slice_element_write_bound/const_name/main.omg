@@ -7,7 +7,7 @@ data Backing { guard: u64; items: [u64; 3]; }
 machine storage_view<'input>(backing: @'input mutable Backing) -> @'input mutable [u64]
     ensures result.length == 3
 {
-    @mutable backing.items
+    @mutable backing.items[..]
 }
 
 const MIN_LEN: u64 = 2;
