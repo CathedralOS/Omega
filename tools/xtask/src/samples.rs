@@ -1403,7 +1403,7 @@ fn verify_sample_in_mode(
 // Compiler errors often put their cause after a heading. Keep those following
 // lines in the report and name the retained command files for further inspection.
 /// One row per sample, in sample order: what the gate found, in its own
-/// words. `result` is the gate's verdict (`pass`, `checked`, `rejected`,
+/// words. `result` is the gate's verdict (`pass`, `checked`, `rejected`, `incomplete`,
 /// `no-oracle`, `not-host-runnable` or `fail`); `detail` is the rest of its
 /// message, the failure reason for a `fail`.
 fn write_results(

@@ -14,6 +14,7 @@
     open: "Open",
     fail: "Fail",
     rejected: "Rejected",
+    incomplete: "Expected incomplete",
     checked: "Checked",
     "no-oracle": "No oracle",
     "not-host-runnable": "Host N/A",
@@ -247,6 +248,7 @@
             <td class="mono">${esc(c.category)}</td>
             <td class="num" style="color:var(--sage);font-weight:600">${c.counts.pass}</td>
             <td class="num">${c.counts.rejected}</td>
+            <td class="num">${c.counts.incomplete ?? 0}</td>
             <td class="num">${c.counts.checked}</td>
             <td class="num">${c.counts.not_host_runnable + c.counts.no_oracle}</td>
             <td class="num" style="${c.counts.fail > 0 ? "color:var(--clay);font-weight:600" : ""}">${c.counts.fail}</td>
@@ -262,6 +264,7 @@
               <th>Category</th>
               <th class="num">Native + Psi pass</th>
               <th class="num">Expected rejection</th>
+              <th class="num">Expected incomplete</th>
               <th class="num">Check-only</th>
               <th class="num">Host N/A / no-oracle</th>
               <th class="num">Failed</th>
