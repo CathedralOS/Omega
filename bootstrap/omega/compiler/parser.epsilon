@@ -48,6 +48,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.root_count = 0;
     self.const_count = 0;
     self.parsing_const = 0;
+    self.parsing_instruction_effect = 0;
     self.domain_count = 0;
     self.implementation_count = 0;
     self.implementation_binding_count = 0;
@@ -318,6 +319,8 @@ machine OmegaParser::parse_set(@mutable self, source: @[u8]) {
 machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: i32,
     path: OmegaRelativeSpan) {
     self.sources.units[index].is_root_file = 1;
+    self.sources.units[index].is_core_assembly_model = (self.sources.packages[self.sources.units[index].package].role == 1) &&
+        (self.scan.span_equals(source, path.start, path.end, "assembly_model.omg") == 1);
     self.status = OmegaParserStatus::Complete;
     transition path.start == path.end {
         true -> return
@@ -421,6 +424,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
     self.cursor = unit_start;
     self.item_start = unit_start;
     self.parsing_const = 0;
+    self.parsing_instruction_effect = 0;
     self.first_member = 0;
     self.data_name_start = 0;
     self.data_name_end = 0;
@@ -1824,6 +1828,17 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine other_identifier_root(is_public: i32) {
+        transition (is_public == 1) && (self.sources.units[self.unit_index].is_core_assembly_model == 1) &&
+            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "proposition") == 1) {
+            true -> instruction_effect()
+            _ -> target_identifier_root(is_public)
+        }
+    }
+    machine instruction_effect() {
+        self.parsing_instruction_effect = 1;
+        transition true { true -> begin_unscoped_machine(1) }
+    }
+    machine target_identifier_root(is_public: i32) {
         transition is_public {
             1 -> public_root_identifier()
             _ -> begin_target_machine_root()
@@ -1948,6 +1963,20 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine machine_operator_or_name() {
+        transition self.parsing_instruction_effect {
+            1 -> instruction_effect_name()
+            _ -> operator_or_name()
+        }
+    }
+    machine instruction_effect_name() {
+        transition (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "port_written") == 1) ||
+            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "model_specific_written") == 1) ||
+            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "atomic_release_written") == 1) {
+            true -> admit_boundary_requirement_name()
+            _ -> incomplete_root()
+        }
+    }
+    machine operator_or_name() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> operator_before_name()
             _ -> ordinary_machine_name()
@@ -3579,7 +3608,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine machine_body_or_requirement() {
         self.machine_clause_end = self.machine_clause_count;
-        transition (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) {
+        transition (self.parsing_instruction_effect == 1) || (self.callable_alias_start >= 0) || (self.in_trait == 1) || (self.machine_is_boundary == 1) {
             true -> incomplete_root()
             _ -> enter_current_state_body()
         }
@@ -3591,6 +3620,19 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine finish_named_declaration() {
+        transition self.parsing_instruction_effect {
+            1 -> effect_signature()
+            _ -> finish_ordinary_declaration()
+        }
+    }
+    machine effect_signature() {
+        transition (self.state_has_return_type == 0) && (self.machine_clause_count == self.machine_first_clause) &&
+            (self.requirement_count == self.state_first_requirement) {
+            true -> admit_callable_signature()
+            _ -> incomplete_root()
+        }
+    }
+    machine finish_ordinary_declaration() {
         transition self.in_trait {
             1 -> admit_callable_signature()
             _ -> bodyless_declaration()
@@ -3631,7 +3673,18 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine named_requirement(signature: i32) {
         self.callable_signatures[signature].start = self.item_start;
         self.callable_signatures[signature].name = self.members[self.first_member];
-        transition true { true -> next_trait_member() }
+        transition self.parsing_instruction_effect {
+            1 -> retain_effect_root(signature)
+            _ -> next_trait_member()
+        }
+    }
+    machine retain_effect_root(signature: i32) {
+        self.parsing_instruction_effect = 0;
+        self.roots[self.root_count].kind = OmegaRootKind::InstructionEffect;
+        self.roots[self.root_count].item_index = signature;
+        self.root_count = self.root_count + 1;
+        self.cursor = self.scan.next_cursor;
+        transition true { true -> scan_semantic(0) }
     }
     machine callable_alias_type(signature: i32) {
         transition self.type_reference_count < 16384 {
@@ -10754,6 +10807,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(143) }
     }
     machine root_machine_kind() {
+        transition self.parsing_instruction_effect { 1 -> incomplete_root() _ -> ordinary_root_machine_kind() }
+    }
+    machine ordinary_root_machine_kind() {
         transition self.machine_is_boundary {
             1 -> retain_boundary_machine()
             _ -> retain_free_machine()
