@@ -203,10 +203,13 @@ pub enum PackedIntegerPrimitive {
     UnpackHighDoublewordsU32x4,
     UnpackLowQuadwordsU32x4,
     UnpackHighQuadwordsU32x4,
+    Dot1F32x8,
+    Dot1F32x64,
+    Dot4F32x1024x2048,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 68] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -272,6 +275,9 @@ impl PackedIntegerPrimitive {
         Self::UnpackHighDoublewordsU32x4,
         Self::UnpackLowQuadwordsU32x4,
         Self::UnpackHighQuadwordsU32x4,
+        Self::Dot1F32x8,
+        Self::Dot1F32x64,
+        Self::Dot4F32x1024x2048,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -346,6 +352,9 @@ impl PackedIntegerPrimitive {
             Self::UnpackHighDoublewordsU32x4 => "vpunpckhdq_u32x4",
             Self::UnpackLowQuadwordsU32x4 => "vpunpcklqdq_u32x4",
             Self::UnpackHighQuadwordsU32x4 => "vpunpckhqdq_u32x4",
+            Self::Dot1F32x8 => "vdot1_f32x8",
+            Self::Dot1F32x64 => "vdot1_f32x64",
+            Self::Dot4F32x1024x2048 => "vdot4_f32_1024_2048",
         }
     }
 
@@ -397,8 +406,9 @@ impl PackedIntegerPrimitive {
             | Self::UnpackLowDoublewordsU32x4
             | Self::UnpackHighDoublewordsU32x4
             | Self::UnpackLowQuadwordsU32x4
-            | Self::UnpackHighQuadwordsU32x4 => 2,
-            Self::FmaF32x4 => 3,
+            | Self::UnpackHighQuadwordsU32x4
+            | Self::Dot1F32x8 => 2,
+            Self::FmaF32x4 | Self::Dot1F32x64 | Self::Dot4F32x1024x2048 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -1258,6 +1268,30 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::UnpackHighQuadwordsU32x4,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vdot1_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::Dot1F32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vdot1_f32x64",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::Dot1F32x64,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vdot4_f32_1024_2048",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::Dot4F32x1024x2048,
         )),
     ),
     row(
