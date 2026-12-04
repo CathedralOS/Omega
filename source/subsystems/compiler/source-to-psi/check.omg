@@ -877,6 +877,40 @@ requires pid < 128, vid < 1024 terminates? {
     cs.read_case[vid] = cs.place_case[pid];
 }
 
+// A write through a loan changes the root and can change the value seen
+// through an intermediate reborrow. Detached, by-value copies keep their tag.
+machine forget_borrowed_cases(root: u64, cs: @mutable CheckState) terminates? {
+    match root > 0 && root < 128 { true -> { cs.place_case[root] = CaseValue { .. }; }, _ -> {} };
+    transition cs.next_case_key != 0 && cs.loan_count != 0 { true -> walk(root, 1, cs), _ -> {} }
+    machine walk(root: u64, i: u64, cs: @mutable CheckState) terminates? {
+        transition i <= cs.dirty_places && i < 128 { true -> visit(root, i, cs), _ -> {} }
+    }
+    machine visit(root: u64, i: u64, cs: @mutable CheckState)
+    requires i < 128 terminates? {
+        let lid: u64 = cs.place_loan_id[i] as u64;
+        match lid > 0 && lid < 32 && cs.loan_root[lid] as u64 == root {
+            true -> { cs.place_case[i] = CaseValue { .. }; },
+            _ -> {}
+        };
+        transition { _ -> walk(root, i + 1, cs) }
+    }
+}
+
+// Calls may write even if their argument loan survives the call.
+machine forget_call_argument_case(vid: u64, cs: @mutable CheckState) terminates? {
+    transition vid > 0 && vid < 1024 {
+        true -> inspect(vid, cs),
+        _ -> {}
+    }
+    machine inspect(vid: u64, cs: @mutable CheckState) requires vid < 1024 terminates? {
+        let lid: u64 = cs.val_loan_id[vid] as u64;
+        match lid > 0 && lid < 32 && cs.loan_kind[lid] != (|fir|::ACCESS_SHARED as u8) {
+            true -> { let root: u64 = cs.loan_root[lid] as u64; forget_borrowed_cases(root, cs); },
+            _ -> {}
+        };
+    }
+}
+
 machine known_tags(cs: @CheckState, value: CaseValue, i: u64, mask: u64) -> u64 terminates? {
     transition {
         value.identity == 0 || i > cs.dirty_places || i >= 128 -> (mask),
@@ -1571,7 +1605,7 @@ machine invalidate_root_facts(ir: @|fir|::FlatIR, pid: u64, cs: @mutable CheckSt
     }
     machine do_inv(ir: @|fir|::FlatIR, pid: u64, cs: @mutable CheckState)
     requires pid < 128 terminates? {
-        cs.place_case[pid] = CaseValue { .. };
+        forget_borrowed_cases(pid, cs);
         invalidate_rel_place(ir, pid, cs);
         let base: u64 = place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
@@ -1719,6 +1753,7 @@ machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable NllUses) terminates?
             37 -> { bump_place_use(uses, ins.arg0, idx); bump_place_use(uses, ins.arg1, idx); },
             43 -> { bump_place_use(uses, ins.arg0, idx); bump_place_use(uses, ins.arg1, idx); },
             13 -> bump_call_arg_uses(ir, ins.arg1, ins.imm, idx, uses),
+            111 -> { bump_val_use(uses, ins.arg0, idx); bump_call_arg_uses(ir, ins.arg1, ins.imm & 255, idx, uses); },
             44 -> bump_call_arg_uses(ir, ins.arg0, ins.arg1, idx, uses),
             6  -> bump_val_use(uses, ins.arg0, idx),
             11 -> bump_val_use(uses, ins.arg0, idx),
@@ -6609,6 +6644,7 @@ machine release_one_call_loan(ir: @|fir|::FlatIR, slot: u64, ret_lid: u8, cs: @m
     machine check_def(ir: @|fir|::FlatIR, vid: u64, ret_lid: u8, cs: @mutable CheckState)
     requires vid < 1024 terminates? {
         let lid: u64 = cs.val_loan_id[vid] as u64;
+        forget_call_argument_case(vid, cs);
         // Restore `@mutable [T]` slice borrows passed by OP_MOVE into a call once the call returns
         // (unless the call's return value captured that loan). Non-aliasing within one call is preserved
         // because restoration happens only in finish_call after all arguments were checked.
@@ -7466,7 +7502,6 @@ machine check_deref_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     requires pid < 128, vid < 1024, lid < 32 terminates? {
         let root: u64 = cs.loan_root[lid] as u64;
         cs.place_rest_mask[pid] = 0;
-        cs.place_case[pid] = CaseValue { .. };
         invalidate_root_facts(ir, root, cs);
         let sl: u64 = place_slot(ir, pid);
         match sl > 0 && sl < 128 {
@@ -11004,7 +11039,7 @@ machine check_call_indirect_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatI
         let req_crash: u8 = match eff_did > 0 && eff_did < 512 { true -> prog.effects.decl_crashes[eff_did], _ -> 0 };
         let reach_ok: bool = (cs.infer_flags & 1) != 0 || (req_reach & (~cs.ceil_reaches)) == 0;
         let crash_ok: bool = (cs.infer_flags & 2) != 0 || (req_crash & (~cs.ceil_crashes)) == 0;
-        let w_ok: bool = check_witness_args(ir, ins.arg1, argc, 0, 0, idx, ins.src_tok, cs);
+        let w_ok: bool = check_indirect_args(ir, ins.arg1, argc, 0, 0, idx, ins.src_tok, cs);
         transition {
             !is_call -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
             !reach_ok -> reject(cs, CHK_EFFECT_REACHES, idx, ins.src_tok),
@@ -11013,7 +11048,7 @@ machine check_call_indirect_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatI
             _ -> finish_ci(prog, ins, req_reach, req_crash, cs)
         }
     }
-    machine check_witness_args(ir: @|fir|::FlatIR, first_ca: u64, argc: u64, k: u64, seen_oid: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool terminates? {
+    machine check_indirect_args(ir: @|fir|::FlatIR, first_ca: u64, argc: u64, k: u64, seen_oid: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool terminates? {
         transition k < argc && first_ca <= 512 && k < 128 && first_ca + k < 512 {
             true -> step_wa(ir, first_ca, argc, k, first_ca + k, seen_oid, idx, pos, cs),
             _ -> true
@@ -11022,9 +11057,10 @@ machine check_call_indirect_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatI
     machine step_wa(ir: @|fir|::FlatIR, first_ca: u64, argc: u64, k: u64, slot: u64, seen_oid: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
     requires k < 128, slot < 512 terminates? {
         let avid: u64 = ir.call_args[slot];
+        forget_call_argument_case(avid, cs);
         transition avid > 0 && avid < 1024 && |fir|::is_witness_type(ir.vals[avid].type_id) {
             true -> chk_oid(ir, first_ca, argc, k, |fir|::witness_open_id(ir.vals[avid].type_id), seen_oid, idx, pos, cs),
-            _ -> check_witness_args(ir, first_ca, argc, k + 1, seen_oid, idx, pos, cs)
+            _ -> check_indirect_args(ir, first_ca, argc, k + 1, seen_oid, idx, pos, cs)
         }
     }
     machine chk_oid(ir: @|fir|::FlatIR, first_ca: u64, argc: u64, k: u64, oid: u64, seen_oid: u64, idx: u64, pos: u64, cs: @mutable CheckState) -> bool
@@ -11042,7 +11078,7 @@ machine check_call_indirect_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatI
         transition {
             stale -> reject(cs, CHK_SOME_STALE_OPENING, idx, pos),
             mismatch -> reject(cs, CHK_SOME_WITNESS_MISMATCH, idx, pos),
-            _ -> check_witness_args(ir, first_ca, argc, k + 1, oid, idx, pos, cs)
+            _ -> check_indirect_args(ir, first_ca, argc, k + 1, oid, idx, pos, cs)
         }
     }
     machine finish_ci(prog: @|arena|::ProgramArena, ins: |fir|::Inst, req_reach: u64, req_crash: u8, cs: @mutable CheckState) -> bool terminates? {

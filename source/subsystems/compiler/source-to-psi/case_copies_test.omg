@@ -16,21 +16,58 @@ public machine copied_case_guards(prog: @mutable |arena|::ProgramArena, ir: @mut
     prog.variants[2] = |arena|::Variant { tag: 1, first_field: 2, field_count: 1, payload_size: 8, payload_align: 8, .. };
     prog.members[1] = |arena|::Member { kind: |arena|::MEMBER_FIELD, type_id: |fir|::TY_U64, .. };
     prog.members[2] = prog.members[1];
-    ordinary(prog, ir, state, ORIGINAL, SAVED, ORIGINAL, 1)
-        && ordinary(prog, ir, state, REPLACEMENT, SAVED, SAVED, 1)
-        && refused(prog, ir, state, REPLACEMENT, SAVED, ORIGINAL, 1)
-        && refused(prog, ir, state, ORIGINAL, SAVED, SAVED, 0)
-        && refused(prog, ir, state, ORIGINAL, ORIGINAL, ORIGINAL, 0)
+    ordinary(prog, ir, state, ORIGINAL, SAVED, ORIGINAL, 1, false)
+        && ordinary(prog, ir, state, REPLACEMENT, SAVED, SAVED, 1, false)
+        && refused(prog, ir, state, REPLACEMENT, SAVED, ORIGINAL, 1, false)
+        && refused(prog, ir, state, ORIGINAL, SAVED, SAVED, 0, false)
+        && refused(prog, ir, state, ORIGINAL, ORIGINAL, ORIGINAL, 0, false)
+        && ordinary(prog, ir, state, REPLACEMENT, ORIGINAL, SAVED, 1, true)
+        && refused(prog, ir, state, REPLACEMENT, ORIGINAL, ORIGINAL, 1, true)
+        && borrowed_after_call(prog, ir, state, |fir|::ACCESS_SHARED)
+        && !borrowed_after_call(prog, ir, state, |fir|::ACCESS_MUT)
+        && state.err_kind == |checker|::CHK_WRONG_TAG && state.err_pos == 7
+}
+
+// Narrow a borrowed sum and pass a reborrow to a helper. A shared helper
+// preserves the observation. A mutable helper can replace the entire sum.
+machine borrowed_after_call(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR,
+    state: @mutable |checker|::CheckState, access: u64) -> bool terminates? {
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_UNIT;
+    ir.has_borrow = 1;
+    let sum: u16 = |fir|::TY_DATA_BASE + 1;
+    let arg_ty: u16 = match access == |fir|::ACCESS_SHARED { true -> |fir|::TY_BORROW, _ -> |fir|::TY_BORROW_MUT };
+    prog.decl_count = 2;
+    prog.decls[2] = |arena|::Decl { kind: |arena|::DECL_MACHINE, first_param: 1, param_count: 1, .. };
+    prog.param_count = 1;
+    prog.params[1] = |arena|::Param { type_id: arg_ty, lifetime_id: 1, .. };
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, type_id: |fir|::TY_BORROW_MUT, elem_type: sum, mutable_flag: 1, lifetime_origin: 1, field_count: 1, .. }, 0);
+    let observed: u64 = value(ir, |fir|::OP_GET_TAG, |fir|::VAL_OP_RESULT, |fir|::TY_U8, 1, 0, 1);
+    let one: u64 = value(ir, |fir|::OP_CONST_INT, |fir|::VAL_CONST_INT, |fir|::TY_U8, 0, 0, 1);
+    let is_one: u64 = value(ir, |fir|::OP_CMP_EQ, |fir|::VAL_OP_RESULT, |fir|::TY_BOOL, observed, one, 0);
+    instruction(ir, |fir|::OP_BRANCH, |fir|::TY_BOOL, 0, is_one, 2, 3, 0);
+    block(ir, 1, 4);
+    let child: u64 = value(ir, |fir|::OP_REBORROW, |fir|::VAL_OP_RESULT, arg_ty, 1, |fir|::FIELD_WHOLE, access << 32);
+    let arg: u64 = |fir|::push_call_arg(ir, child, 0);
+    instruction(ir, |fir|::OP_CALL, |fir|::TY_UNIT, 0, 2, arg, 1, 0);
+    let payload: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 7, src_tok: 7 }, 7);
+    instruction(ir, |fir|::OP_CASE_PAYLOAD, |fir|::TY_U64, payload, 1, 1, 0, 7);
+    instruction(ir, |fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0, 0);
+    block(ir, 5, 8);
+    instruction(ir, |fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0, 0);
+    block(ir, 9, 9);
+    ir.ok = ir.place_count == 1 && ir.inst_count == 9 && ir.block_count == 3 && ir.val_count == 5;
+    ir.ok && |checker|::check_machine(prog, ir, state)
 }
 
 machine refused(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |checker|::CheckState,
-    written_from: u64, guard: u64, subject: u64, tag: u64) -> bool terminates? {
-    !ordinary(prog, ir, state, written_from, guard, subject, tag)
+    written_from: u64, guard: u64, subject: u64, tag: u64, read_before_write: bool) -> bool terminates? {
+    !ordinary(prog, ir, state, written_from, guard, subject, tag, read_before_write)
         && state.err_kind == |checker|::CHK_WRONG_TAG && state.err_pos == 12
 }
 
 machine ordinary(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |checker|::CheckState,
-    written_from: u64, guard: u64, subject: u64, tag: u64) -> bool terminates? {
+    written_from: u64, guard: u64, subject: u64, tag: u64, read_before_write: bool) -> bool terminates? {
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
     let sum: u16 = |fir|::TY_DATA_BASE + 1;
@@ -42,22 +79,30 @@ machine ordinary(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatI
     // Save the unknown sum, then replace the original on just one incoming edge.
     let original: u64 = value(ir, |fir|::OP_READ, |fir|::VAL_READ_PLACE, sum, ORIGINAL, 0, 0);
     instruction(ir, |fir|::OP_STORE, sum, SAVED, original, 0, 0, 0);
+    let observed_before: u64 = match read_before_write {
+        true -> value(ir, |fir|::OP_GET_TAG, |fir|::VAL_OP_RESULT, |fir|::TY_U8, guard, 0, 0),
+        false -> 0
+    };
+    let early_count: u64 = match read_before_write { true -> 1, false -> 0 };
     let flag: u64 = value(ir, |fir|::OP_READ, |fir|::VAL_READ_PLACE, |fir|::TY_BOOL, FLAG, 0, 0);
     instruction(ir, |fir|::OP_BRANCH, |fir|::TY_BOOL, 0, flag, 2, 3, 0);
-    block(ir, 1, 4);
+    block(ir, 1, 4 + early_count);
     let incoming: u64 = value(ir, |fir|::OP_READ, |fir|::VAL_READ_PLACE, sum, written_from, 0, 0);
     instruction(ir, |fir|::OP_STORE, sum, ORIGINAL, incoming, 0, 0, 0);
     instruction(ir, |fir|::OP_JUMP, |fir|::TY_UNIT, 0, 4, 0, 0, 0);
-    block(ir, 5, 7);
+    block(ir, 5 + early_count, 7 + early_count);
     instruction(ir, |fir|::OP_JUMP, |fir|::TY_UNIT, 0, 4, 0, 0, 0);
-    block(ir, 8, 8);
+    block(ir, 8 + early_count, 8 + early_count);
 
     // Read the payload on the edge where the guarded value holds case 1.
-    let observed: u64 = value(ir, |fir|::OP_GET_TAG, |fir|::VAL_OP_RESULT, |fir|::TY_U8, guard, 0, 0);
+    let observed: u64 = match read_before_write {
+        true -> observed_before,
+        false -> value(ir, |fir|::OP_GET_TAG, |fir|::VAL_OP_RESULT, |fir|::TY_U8, guard, 0, 0)
+    };
     let one: u64 = value(ir, |fir|::OP_CONST_INT, |fir|::VAL_CONST_INT, |fir|::TY_U8, 0, 0, 1);
     let is_one: u64 = value(ir, |fir|::OP_CMP_EQ, |fir|::VAL_OP_RESULT, |fir|::TY_BOOL, observed, one, 0);
     instruction(ir, |fir|::OP_BRANCH, |fir|::TY_BOOL, 0, is_one, 5, 6, 0);
-    block(ir, 9, 12);
+    block(ir, 9 + early_count, 12);
     let payload: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 13, src_tok: 12 }, 12);
     instruction(ir, |fir|::OP_CASE_PAYLOAD, |fir|::TY_U64, payload, subject, tag, 0, 12);
     instruction(ir, |fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0, 0);
