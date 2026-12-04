@@ -147,80 +147,19 @@ impl<'a> Prover<'a> {
 
     /// Bound the mathematical expression itself. A correlated premise can
     /// retain an open endpoint the operands' separate ranges lose.
+    ///
+    /// Bounding a nested sum recurses through `arithmetic_image` once per
+    /// operand, so each branch lives in its own non-inlined helper: a level of
+    /// that recursion holds only the branch it takes, which keeps deep sums
+    /// within an ordinary 2 MiB worker stack.
     pub(in crate::proofs::prove) fn arithmetic_images(
         &mut self,
         term: &IntegerMathTerm,
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
-        if !self.enter_search() {
-            return Err(SEARCH_DEPTH_EXHAUSTED);
-        }
-        let result = self.arithmetic_images_entered(term, direction, preferred);
-        self.leave_search();
-        result
-    }
-
-    fn arithmetic_images_entered(
-        &mut self,
-        term: &IntegerMathTerm,
-        direction: Direction,
-        preferred: Option<&IntegerMathTerm>,
-    ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
         if let IntegerMathTerm::Embed(scalar) = term {
-            let lifted = lift_exact_integer_order(&Proposition::LessOrEqual(
-                scalar.as_ref().clone(),
-                scalar.as_ref().clone(),
-            ));
-            let Some(Proposition::IntegerMathLessOrEqual(expanded, _)) = &lifted else {
-                return Err("embedded arithmetic is not exact integer arithmetic");
-            };
-            let expanded = expanded.clone();
-            if &expanded == term {
-                return Err("embedded arithmetic does not expand");
-            }
-            let (first, second) = if term <= &expanded {
-                (term, &expanded)
-            } else {
-                (&expanded, term)
-            };
-            let equality = self
-                .closed(Proposition::IntegerMathEqual(first.clone(), second.clone()))
-                .ok_or("the kernel refuses the exact arithmetic identity")?;
-            let (interval, related) = self.arithmetic_images(&expanded, direction, preferred)?;
-            let restate = |image: ProofNode| -> Result<ProofNode, Unproven> {
-                let (conclusion, endpoint) = match (&image.conclusion, direction) {
-                    (Proposition::IntegerMathLessOrEqual(actual, limit), Direction::Upper)
-                        if actual == &expanded =>
-                    {
-                        (
-                            Proposition::IntegerMathLessOrEqual(term.clone(), limit.clone()),
-                            0,
-                        )
-                    }
-                    (Proposition::IntegerMathLessOrEqual(limit, actual), Direction::Lower)
-                        if actual == &expanded =>
-                    {
-                        (
-                            Proposition::IntegerMathLessOrEqual(limit.clone(), term.clone()),
-                            1,
-                        )
-                    }
-                    _ => return Err("the expanded arithmetic bound names a different term"),
-                };
-                Ok(node(
-                    conclusion,
-                    ProofRule::IntegerOrderSubstitution {
-                        relation: Box::new(image),
-                        equality: Box::new(equality.clone()),
-                        endpoint,
-                    },
-                ))
-            };
-            return Ok((
-                interval.and_then(restate),
-                related.and_then(|image| restate(image).ok()),
-            ));
+            return self.embedded_arithmetic_images(term, scalar, direction, preferred);
         }
         if let IntegerMathTerm::Add(inner, addend) = term
             && matches!(addend.as_ref(), IntegerMathTerm::IntegerLiteral(_))
@@ -232,71 +171,171 @@ impl<'a> Prover<'a> {
             // evaluates it, and recursing here only repeats a failing search.
             && !closed_mathematical(inner, &|_| false)
         {
-            let inner_bound = self.arithmetic_image(inner, direction)?;
-            let Proposition::IntegerMathLessOrEqual(left, right) = &inner_bound.conclusion else {
-                return Err("the inner arithmetic bound is not an order");
-            };
-            let conclusion = Proposition::IntegerMathLessOrEqual(
-                IntegerMathTerm::Add(Box::new(left.clone()), addend.clone()),
-                IntegerMathTerm::Add(Box::new(right.clone()), addend.clone()),
-            );
-            return Ok((
-                Ok(node(
-                    conclusion,
-                    ProofRule::IntegerMathOrderTranslation {
-                        relation: Box::new(inner_bound),
-                        addend: (**addend).clone(),
-                    },
-                )),
-                None,
-            ));
+            return self.translated_sum_images(inner, addend, direction);
         }
         if let IntegerMathTerm::Add(first, second) = term {
-            let target = arithmetic_target(Arithmetic::Add, first, second).ok();
-            let interval = target
-                .as_ref()
-                .ok_or("sum has no scalar signature")
-                .and_then(|target| {
-                    let operands = target.operands();
-                    let [left, right] = operands.as_slice() else {
-                        return Err("sum term does not have two operands");
-                    };
-                    self.image(Arithmetic::Add, left, right, target.clone(), direction)
-                })
-                .or_else(|_| self.mathematical_sum_image(first, second, direction));
-            if interval.as_ref().is_ok_and(|image| {
-                preferred.is_some_and(|limit| {
-                    super::mathematical_bounds::image_satisfies(image, limit, direction)
-                })
-            }) {
-                return Ok((interval, None));
-            }
-            let related = self.related_image(target.as_ref(), term, direction, preferred);
-            return Ok((interval, related));
+            return self.binary_images(Arithmetic::Add, term, first, second, direction, preferred);
         }
         if let IntegerMathTerm::Subtract(first, second) = term {
-            let target = arithmetic_target(Arithmetic::Subtract, first, second).ok();
-            let interval = target
-                .as_ref()
-                .ok_or("difference has no scalar signature")
-                .and_then(|target| {
-                    let operands = target.operands();
-                    let [left, right] = operands.as_slice() else {
-                        return Err("difference term does not have two operands");
-                    };
-                    self.image(Arithmetic::Subtract, left, right, target.clone(), direction)
-                })
-                .or_else(|_| self.mathematical_difference_image(first, second, direction));
-            if interval.as_ref().is_ok_and(|image| {
-                preferred.is_some_and(|limit| {
-                    super::mathematical_bounds::image_satisfies(image, limit, direction)
-                })
-            }) {
-                return Ok((interval, None));
-            }
-            let related = self.related_image(target.as_ref(), term, direction, preferred);
-            return Ok((interval, related));
+            return self.binary_images(
+                Arithmetic::Subtract,
+                term,
+                first,
+                second,
+                direction,
+                preferred,
+            );
         }
+        self.other_arithmetic_images(term, direction, preferred)
+    }
+
+    #[inline(never)]
+    fn embedded_arithmetic_images(
+        &mut self,
+        term: &IntegerMathTerm,
+        scalar: &ScalarTerm,
+        direction: Direction,
+        preferred: Option<&IntegerMathTerm>,
+    ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
+        let lifted = lift_exact_integer_order(&Proposition::LessOrEqual(
+            scalar.clone(),
+            scalar.clone(),
+        ));
+        let Some(Proposition::IntegerMathLessOrEqual(expanded, _)) = &lifted else {
+            return Err("embedded arithmetic is not exact integer arithmetic");
+        };
+        let expanded = expanded.clone();
+        if &expanded == term {
+            return Err("embedded arithmetic does not expand");
+        }
+        let (first, second) = if term <= &expanded {
+            (term, &expanded)
+        } else {
+            (&expanded, term)
+        };
+        let equality = self
+            .closed(Proposition::IntegerMathEqual(first.clone(), second.clone()))
+            .ok_or("the kernel refuses the exact arithmetic identity")?;
+        let (interval, related) = self.arithmetic_images(&expanded, direction, preferred)?;
+        let restate = |image: ProofNode| -> Result<ProofNode, Unproven> {
+            let (conclusion, endpoint) = match (&image.conclusion, direction) {
+                (Proposition::IntegerMathLessOrEqual(actual, limit), Direction::Upper)
+                    if actual == &expanded =>
+                {
+                    (
+                        Proposition::IntegerMathLessOrEqual(term.clone(), limit.clone()),
+                        0,
+                    )
+                }
+                (Proposition::IntegerMathLessOrEqual(limit, actual), Direction::Lower)
+                    if actual == &expanded =>
+                {
+                    (
+                        Proposition::IntegerMathLessOrEqual(limit.clone(), term.clone()),
+                        1,
+                    )
+                }
+                _ => return Err("the expanded arithmetic bound names a different term"),
+            };
+            Ok(node(
+                conclusion,
+                ProofRule::IntegerOrderSubstitution {
+                    relation: Box::new(image),
+                    equality: Box::new(equality.clone()),
+                    endpoint,
+                },
+            ))
+        };
+        Ok((
+            interval.and_then(restate),
+            related.and_then(|image| restate(image).ok()),
+        ))
+    }
+
+    #[inline(never)]
+    fn translated_sum_images(
+        &mut self,
+        inner: &IntegerMathTerm,
+        addend: &IntegerMathTerm,
+        direction: Direction,
+    ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
+        let inner_bound = self.arithmetic_image(inner, direction)?;
+        let Proposition::IntegerMathLessOrEqual(left, right) = &inner_bound.conclusion else {
+            return Err("the inner arithmetic bound is not an order");
+        };
+        let conclusion = Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::Add(Box::new(left.clone()), Box::new(addend.clone())),
+            IntegerMathTerm::Add(Box::new(right.clone()), Box::new(addend.clone())),
+        );
+        Ok((
+            Ok(node(
+                conclusion,
+                ProofRule::IntegerMathOrderTranslation {
+                    relation: Box::new(inner_bound),
+                    addend: addend.clone(),
+                },
+            )),
+            None,
+        ))
+    }
+
+    /// Bound a sum or difference from its scalar operation, falling back to
+    /// the mathematical sum or difference of the operands' own bounds.
+    #[inline(never)]
+    fn binary_images(
+        &mut self,
+        operation: Arithmetic,
+        term: &IntegerMathTerm,
+        first: &IntegerMathTerm,
+        second: &IntegerMathTerm,
+        direction: Direction,
+        preferred: Option<&IntegerMathTerm>,
+    ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
+        let subtract = matches!(operation, Arithmetic::Subtract);
+        let target = arithmetic_target(operation, first, second).ok();
+        let interval = target
+            .as_ref()
+            .ok_or(if subtract {
+                "difference has no scalar signature"
+            } else {
+                "sum has no scalar signature"
+            })
+            .and_then(|target| {
+                let operands = target.operands();
+                let [left, right] = operands.as_slice() else {
+                    return Err(if subtract {
+                        "difference term does not have two operands"
+                    } else {
+                        "sum term does not have two operands"
+                    });
+                };
+                self.image(operation, left, right, target.clone(), direction)
+            })
+            .or_else(|_| {
+                if subtract {
+                    self.mathematical_difference_image(first, second, direction)
+                } else {
+                    self.mathematical_sum_image(first, second, direction)
+                }
+            });
+        if interval.as_ref().is_ok_and(|image| {
+            preferred.is_some_and(|limit| {
+                super::mathematical_bounds::image_satisfies(image, limit, direction)
+            })
+        }) {
+            return Ok((interval, None));
+        }
+        let related = self.related_image(target.as_ref(), term, direction, preferred);
+        Ok((interval, related))
+    }
+
+    #[inline(never)]
+    fn other_arithmetic_images(
+        &mut self,
+        term: &IntegerMathTerm,
+        direction: Direction,
+        preferred: Option<&IntegerMathTerm>,
+    ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
         let (operation, first, second) = match term {
             IntegerMathTerm::Add(first, second) => (Arithmetic::Add, first, second),
             IntegerMathTerm::Subtract(first, second) => (Arithmetic::Subtract, first, second),
