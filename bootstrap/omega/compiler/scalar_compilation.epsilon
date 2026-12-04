@@ -4992,63 +4992,16 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
 
-    // Every predicate and target is checked, including arms after a wildcard.
-    // Possible call effects remain conservatively retained across arms: a
-    // later guard cannot reuse an entry fact invalidated on an earlier path.
-    machine subjectless(index: i32, state_index: i32, statement_offset: i32,
-        run_end: i32) {
-        transition true { true -> predicate_arm(index, state_index,
-            statement_offset, run_end, statement_offset, 0) }
-    }
-    machine predicate_arm(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32) {
-        transition arm < last {
-            true -> predicate_guard(index, state_index, first, last, arm, covered,
-                self.parser.statements[self.parser.machine_states[
-                    self.local_state_row(state_index)].first_statement + arm].item_index)
-            _ -> predicate_covered(index, state_index, first, last, covered)
-        }
-    }
-    machine predicate_guard(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32, row_index: i32) {
-        let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
-        transition row.guard.kind {
-            OmegaTransitionGuardKind::Always ->
-                predicate_target(index, state_index, first, last, arm, 1, row_index)
-            OmegaTransitionGuardKind::Predicate ->
-                predicate_value(index, state_index, first, last, arm, covered, row_index, row)
-            _ -> incomplete(4, row.guard.start)
-        }
-    }
-    machine predicate_value(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
-        transition self.check_value(source, index, state_index, first, row.guard.expression, 1) {
-            1 -> predicate_coverage(index, state_index, first, last, arm, covered, row_index, row.guard.expression)
-            _ -> return
-        }
-    }
-    machine predicate_coverage(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32, row_index: i32, expression: i32) {
-        transition self.predicate_is_true(expression) {
-            1 -> predicate_target(index, state_index, first, last, arm, 1, row_index)
-            _ -> predicate_target(index, state_index, first, last, arm, covered, row_index)
-        }
-    }
-    machine predicate_target(index: i32, state_index: i32, first: i32, last: i32,
-        arm: i32, covered: i32, row_index: i32) {
-        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, row_index, -1);
-        transition checked {
-            1 -> predicate_arm(index, state_index, first, last, self.next_transition_offset(state_index, arm), covered)
-            _ -> return
-        }
-    }
-    machine predicate_covered(index: i32, state_index: i32, first: i32, last: i32,
-        covered: i32) {
+    machine subjectless(index: i32, state_index: i32, first: i32, last: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let start: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        let covered: i32 = self.check_predicate_arms(source, index, state_index, first, last, count);
+        self.restore_branch_scope(outer, start, count);
         transition covered {
             1 -> retain_dynamic(index, state_index, first, last)
-            // Complementary guards may prove coverage in Omega, but this
-            // slice requires a wildcard or a literal true, not guessed proof.
-            _ -> incomplete(4, self.transition_anchor)
+            0 -> incomplete(4, self.transition_anchor)
+            _ -> return
         }
     }
 
@@ -5155,7 +5108,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine dynamic_target_fact(index: i32, state_index: i32, first: i32, last: i32, arm: i32, covered: i32,
         default_truth: i32) {
         let statement: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement + arm;
-        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index, default_truth);
+        let checked: i32 = self.check_guarded_transition(source, index, state_index, first, self.parser.statements[statement].item_index, default_truth, -1);
         transition checked {
             1 -> dynamic_arm(index, state_index, first, last, self.next_transition_offset(state_index, arm), covered)
             _ -> return
