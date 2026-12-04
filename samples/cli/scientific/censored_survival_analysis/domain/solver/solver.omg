@@ -6,11 +6,11 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Rescan all records at each distinct time. The risk set includes every tied
 // censor until all tied events are accounted for. No sort order affects counts.
 public machine analyze(records: @|model|::Records, group: i32 in |numeric_policy|::Wrapping, table: @mutable |model|::Table, logrank: @mutable |model|::Logrank) {
-    table.numerator = [1,0,0,0]; table.denominator = [1,0,0,0];
-    table.count = 0; table.median_status = 0; table.median = 0.0;
+    table.numerator = [1 as + |numeric_policy|::Wrapping,0 as + |numeric_policy|::Wrapping,0 as + |numeric_policy|::Wrapping,0 as + |numeric_policy|::Wrapping]; table.denominator = [1 as + |numeric_policy|::Wrapping,0 as + |numeric_policy|::Wrapping,0 as + |numeric_policy|::Wrapping,0 as + |numeric_policy|::Wrapping];
+    table.count = 0 as + |numeric_policy|::Wrapping; table.median_status = 0; table.median = 0.0;
     transition { _ -> next(records, group, table, logrank, -1.0, 1.0, 0.0) }
     machine next(records: @|model|::Records, group: i32 in |numeric_policy|::Wrapping, table: @mutable |model|::Table, logrank: @mutable |model|::Logrank, previous: f64, survival: f64, greenwood: f64) {
-        transition { _ -> search(records, group, table, logrank, previous, survival, greenwood, 0, 1000001.0) }
+        transition { _ -> search(records, group, table, logrank, previous, survival, greenwood, 0 as + |numeric_policy|::Wrapping, 1000001.0) }
     }
     machine search(records: @|model|::Records, group: i32 in |numeric_policy|::Wrapping, table: @mutable |model|::Table, logrank: @mutable |model|::Logrank, previous: f64, survival: f64, greenwood: f64, index: i32 in |numeric_policy|::Wrapping, candidate: f64) {
         transition index >= 0 && index < 32 && index < records.count {
@@ -28,7 +28,7 @@ public machine analyze(records: @|model|::Records, group: i32 in |numeric_policy
     }
     machine found(records: @|model|::Records, group: i32 in |numeric_policy|::Wrapping, table: @mutable |model|::Table, logrank: @mutable |model|::Logrank, survival: f64, greenwood: f64, time: f64) {
         transition time <= 1000000.0 {
-            true -> tally(records, group, table, logrank, survival, greenwood, time, 0, 0, 0, 0, 0, 0),
+            true -> tally(records, group, table, logrank, survival, greenwood, time, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
             false -> finish(logrank)
         }
     }
@@ -95,7 +95,7 @@ public machine analyze(records: @|model|::Records, group: i32 in |numeric_policy
         logrank.status = 1;
     }
 }
-machine indicator(condition: bool) -> i32 in |numeric_policy|::Wrapping { transition condition { true -> 1, false -> 0 } }
+machine indicator(condition: bool) -> i32 in |numeric_policy|::Wrapping { transition condition { true -> 1 as + |numeric_policy|::Wrapping, false -> 0 as + |numeric_policy|::Wrapping } }
 machine greenwood_step(greenwood: f64, risk: f64, event: f64) -> f64 {
     transition event < risk { true -> (greenwood + event / (risk * (risk - event))), false -> greenwood }
 }
@@ -118,7 +118,7 @@ machine accumulate(logrank: @mutable |model|::Logrank, group: i32 in |numeric_po
 // by32! < 10^36; twice the numerator also fits four base10^9 limbs. Exact
 // comparison avoids a rounded half-survival changing the median status.
 machine product(limbs: @mutable [u64 in |numeric_policy|::Wrapping; 4], factor: u64 in |numeric_policy|::Wrapping) {
-    transition { _ -> position(limbs, factor, 0, 0) }
+    transition { _ -> position(limbs, factor, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     machine position(limbs: @mutable [u64 in |numeric_policy|::Wrapping; 4], factor: u64 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, carry: u64 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < 4 { true -> multiply(limbs, factor, index, carry), false -> {} }
     }
@@ -132,7 +132,7 @@ machine product(limbs: @mutable [u64 in |numeric_policy|::Wrapping; 4], factor: 
 }
 machine half(table: @|model|::Table) -> bool {
     let mutable twice: [u64 in |numeric_policy|::Wrapping; 4] = table.numerator;
-    product(@mutable twice, 2);
+    product(@mutable twice, 2 as + |numeric_policy|::Wrapping);
     transition twice[3] != table.denominator[3] { true -> (twice[3] < table.denominator[3]), false -> limb2(table, @twice) }
     machine limb2(table: @|model|::Table, twice: @[u64 in |numeric_policy|::Wrapping; 4]) -> bool {
         transition twice[2] != table.denominator[2] { true -> (twice[2] < table.denominator[2]), false -> limb1(table, twice) }

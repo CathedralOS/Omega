@@ -22,15 +22,13 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Immediate product closure
 
+- **SELFHOST-SAMPLE-VERDICTS.** Make the Omega-written compiler reject the same invalid projects as the Rust sample gate for the expected reasons. The audit at `86090d7` found 56 confirmed disagreements across 29 fixture families. Reproduce ordinary source checks with the [nominal type owner](samples/cli/facts/extended/nominal_declaration_owner) and [domain carrier](samples/cli/facts/core/domain_carrier_identity) twins. Reproduce Build checks with the [required output path](samples/cli/facts/extended/required_output_path) twins. Run each valid partner alongside its negative and compare the first diagnostic with the fixture expectation. [The audit](https://github.com/CathedralOS/Omega/pull/8468) records the 57 accepted paths and the Rust result for each.
+
 - **SELFHOST-LINUX-EMISSION-STORAGE.** Make `omega build --target linux_x86_64 source/application/build.omg` publish a runnable Omega-written compiler. At [#8405](https://github.com/CathedralOS/Omega/pull/8405) the full product passes source checking and publishes Psi. The native entry needs 14,903,528 bytes of stack on its deepest call path. Linux supplies 8,388,608 bytes, including 65,536 reserved for loader and host calls. The streaming build currently puts its 10 MiB code buffer in a local in [cli_live.omg](source/application/cli_live.omg). Preserve the supported emission capacity and the checked stack bound. Verify the resulting Linux compiler can run `batch-check` and build and run `samples/cli/arithmetic/led_mixer`.
 
 - **WINDOWS-PROGRAM-LAUNCH-STATUS.** Preserve the full `u32` exit status of a tool launched by a Build on Windows. Exercise the same granted tool in two modes on a Windows host. One mode exits normally with `0xC0000005` and must yield `Exited(0xC0000005)`. The other mode terminates with an unhandled access violation carrying the same code and must yield `AbnormalExit`. [Launch completion](wiki/spec/build/program_launch.md#completion) · [Windows launcher tests](source-rust/subsystems/compiler/build/evaluation/authority/program/tests/confined.rs)
 
 - **LOCAL-CAPTURE-EXCLUDED-ENTRIES.** Compare the included names when opening and closing a mutable local source directory. Exercise creation and removal of the excluded root output directory between those observations, including the resulting change to parent metadata. Both must preserve the captured source identity. An added source file in the same enumerated directory must still reject, as must replacement of the selected directory. Keep exact materialized trees under their full verification policy. [Local source capture](wiki/spec/packages/sources.md#local-source-capture)
-
-- **BLAKE3-COMMITMENTS.** Migrate existing Omega-owned structural and content commitments (compiler, Psi/native identities, package keys, `omega.lock`, `OMEGA_HOST_PACKAGE_LOCK_BLAKE3`, `ocreq`, and `core::blake3`) from SHA-256 to 256-bit BLAKE3 per [`blake3-structural-commitments`](wiki/spec/resources/authority.md#evidence-identity-and-reports) and [compiler request](wiki/spec/build/compiler_request.md#shared-package-identity). Use existing in-memory identities or exact equality for internal handoffs that require only those comparisons. Preserve the SHA-256 required by external formats such as Mach-O `LC_CODE_SIGNATURE` and by historical bootstrap manifests.
-
-- **UEFI-PHYSICAL-ENTRY.** Implement `uefi_x86_64::PhysicalEntry` (mutually exclusive with `uefi_x86_64::ProgramEntry`) and the minimal three-state linear `EfiBootSession` (`Active`, `ExitRetry`, `Exited`) plus `EfiReturn::PreExitReturn` per [UEFI entry and firmware handoff](wiki/spec/build/uefi_entry.md#physical-arrival-and-semantic-roots) and [target slots](wiki/spec/build/entry_roots.md#slots). Use `SystemTable.boot_services` as the concrete test case for expressing foreign data-pointer field projection under [provider-owned views](wiki/spec/build/foreign_storage.md#provider-owned-views-and-completion) before deciding whether any new native binding form is needed.
 
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
   - Build [Hollow](samples/gui/dungeon_crawler/README.md) on Windows x86-64. With the game window focused, capture the player’s position or framebuffer pixels before and after a movement key and verify that they change. [Earlier Windows build and desktop checks](https://github.com/CathedralOS/Omega/pull/7785)
@@ -113,9 +111,9 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 78 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
   - 78 samples: "cannot prove requires contract for call ...". Families: `match_reference_referent` 13, `match_computed_root` 10, `machine_tuple_dispatch` 9, `nominal_loan_backing_cleanup` 9, `skipped_short_circuit_call` 9, `nested_array_element_projection` 8, and 10 more.
 
-- **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 78 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
+- **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 61 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
   - 29 samples: "not supported yet: cannot prove requires contract for call ...". Families: `signed_64bit_bitwise_and_mask_bound` 10, `unsigned_64bit_bitwise_or_bound` 10, `checked_asm_add_carry` 3, `signed_8bit_division_remainder_bound` 3, `checked_asm_flag_snapshot` 2, `runtime_count_index` 1.
-  - 26 samples: "unestablished storage: a dispatch selects no arm for a declared case". Families: `predicate_type_formation` 17, `contract_excluded_case` 9.
+  - 9 samples: "not supported yet: completion an empty scalar match". Families: `contract_excluded_case` 9. These are the intended-invalid twins: `extract_int<T>(v: Value<T>) -> T` lists only `Integer` with no `T == i32` in force, and typing owes "match does not cover its subject" for that generic body. They rejected (on a lowering refusal) until #8424 excluded the case from each closed application.
   - 23 samples: "hosted … exposes no arrival parameters, but … declares N visible parameters". Families: `installed_entry_storage` 19, `spectrometer_attribution` 2, `placed_entry_ram` 1, `zero_float_case_round` 1.
 
 - **SAMPLE-SECTOR-TERMINATION.** 72 failing samples. A session claimed this sector (asm and machine termination) on 2026-12-04.
@@ -143,24 +141,18 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 26 samples: "this value has scalar carrier … but the match's common result type requires …: there is no implicit scalar conversion at a receiving type". Families: `case_type_equation_recovery` 17, `case_dependent_default_domain` 9.
   - 8 samples: "not supported yet: expression cast to a type that is not a scalar". Families: `case_dependent_default_domain` 8.
 
-- **SAMPLE-SECTOR-SUSPENSION.** 29 failing samples. A session claimed this sector (suspension) on 2026-12-04.
-  - 29 samples: "call may suspend but its caller's suspends ceiling is false". Families: `nested_machine_invocation` 20, `suspension_transported_loan` 9.
-
 - **SAMPLE-SECTOR-AARCH64-ASSEMBLY.** 25 failing samples. A session claimed this sector (aarch64 targeting) on 2026-12-04. These programs contain AArch64 checked assembly and were checked for `linux_x86_64`; run them on an ARM64 target before treating them as defects.
   - 25 samples: "the … Build row: reachable machine … contains checked assembly that requires aarch64; the selected target is …". Families: `checked_asm_compare_preserves` 9, `checked_asm_arm_load` 8, `checked_asm_fence_contracts` 8.
 
-- **SAMPLE-SECTOR-GENERIC-DATA.** 9 failing samples. A session claimed this sector (quotient/opaque generic data) on 2026-12-04.
-  - 3 samples: "not supported yet: type generic data". Families: `case_dependent_default_domain` 1, `case_type_equation_recovery` 1, `predicate_type_formation` 1.
-  - 3 samples: "not supported yet: type generic data with a quotient, opaque shape or retired members". Families: `numbered_case_data` 1, `numbered_case_identities` 1, `numbered_cases` 1.
-  - 2 samples: "not supported yet: statement opaque initialization requires boundary-supplied contents". Families: `build_opaque_receipts` 1, `opaque_representation` 1.
-  - 1 samples: "opaque carrier contains independent ownership or cleanup". Families: `opaque_closed_carrier_exchange` 1.
+- **SAMPLE-SECTOR-GENERIC-DATA.** A session claimed this sector (quotient/opaque generic data) on 2026-12-04. Remaining:
+  - A quotient of data with storage cannot select the `MereEquivalence` that [quotient formation](wiki/spec/proofs/quotients.md#set-quotient-foundation) requires, so the lowering reader still accepts plain `Equivalence` there (`validate_executable_congruence`). Typing refuses the `proofs_agree` row with "holding a call of a target that is not called this way" because `R(a, b)` inside `IsMere(...)` is a call of a relation parameter that `DeclaredCallTargets::declares` does not know and signature substitution does not rebind. With that repaired, the lowered-form checker has no proof of `IsMere(Identity::<D>(a, b))` for a record with storage ("mere-proposition obligation is not established"); the law prover's Hedberg rule covers plain inductive data only.
+  - A generic quotient of data with storage is refused ("type generic quotient of data with storage"). Reading the template then needs a nested type selection for `Identity`, the owning conformance row of the law bodies, and the binder proof of a static implementation family.
+  - `Identity` over a record literal is refused ("Identity operand has no term at its written carrier").
+  - `opaque_closed_carrier_exchange`: the 40 independent-composition programs wait on the owner question about naming a dependency's own service in its reach ceiling.
 
 - **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
   - 3 samples: "not supported yet: declaration proposition". Families: `named_proposition_roster` 1, `plural_named_witnesses` 1, `proposition_surface` 1.
-
-- **SAMPLE-SECTOR-ADDRESS-CASTS.** 2 failing samples. A session claimed this sector (address casts) on 2026-12-04.
-  - 2 samples: "not supported yet: expression cast to or from an address". Families: `address_model_package` 1, `exact_address_conversion` 1.
 
 - **SAMPLE-SECTOR-UNCLAIMED.** 729 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
   - 22 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `match_computed_root` 4, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.

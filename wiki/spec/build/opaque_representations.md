@@ -12,7 +12,7 @@ TargetSemantics without authored selection.
 
 The namespace has no receiver. `builder` is an explicit mutable borrow of the
 current Build activation; an ordinary same-named machine selects no
-representation. Receiver-style selection is retired.
+representation.
 
 ## Demand and uniqueness
 
@@ -66,6 +66,6 @@ identity, so moving an unchanged selection preserves ABI agreement. Independent
 artifacts compare strong application commitments at actual by-value composition
 edges; unrelated artifacts and historical reviews are not globally unified.
 
-The [review implementation](../../../source-rust/subsystems/package-manager/review/evidence/README.md#encoding)
-records exact carrier occurrences and checked placement. Runtime representation
-agreement is separate from [package acceptance](../packages/acceptance.md).
+Review evidence records exact carrier occurrences and checked placement. Runtime
+representation agreement is separate from
+[package acceptance](../packages/acceptance.md).

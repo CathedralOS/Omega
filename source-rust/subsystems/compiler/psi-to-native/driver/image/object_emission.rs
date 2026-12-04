@@ -64,10 +64,10 @@ pub(crate) fn emit_realization_object(
     let physical_root = program_entry
         .filter(|entry| entry.source().target_slot().owner == target::TargetProfile::UefiX64)
         .and_then(|entry| {
-            entry.physical_adapter().map(|adapter| {
+            entry.physical_entry_machine().map(|adapter| {
                 installation_conditions::InstalledPhysicalStackRoot {
                     semantic_entry: entry.checked_entry().terminal_entry(),
-                    adapter: adapter.machine(),
+                    adapter,
                 }
             })
         });
@@ -75,7 +75,7 @@ pub(crate) fn emit_realization_object(
     {
         return Err(realization_error(
             "installed arrival stack",
-            "physical adapter differs from the emitted root",
+            "physical entry differs from the emitted root",
         ));
     }
     let requirements =
@@ -138,16 +138,16 @@ pub(crate) fn emit_realization_object(
     let physical_entry = program_entry
         .filter(|entry| entry.source().target_slot().owner == target::TargetProfile::UefiX64)
         .map(|entry| {
-            let adapter = entry.physical_adapter().ok_or_else(|| {
+            let physical_machine = entry.physical_entry_machine().ok_or_else(|| {
                 realization_error(
                     "physical program entry",
                     "semantic entry requires an explicitly selected checked physical adapter",
                 )
             })?;
-            if physical.stage.program().frame.instructions.entry != adapter.machine() {
+            if physical.stage.program().frame.instructions.entry != physical_machine {
                 return Err(realization_error(
                     "physical program entry",
-                    "physical root is not the selected physical adapter",
+                    "physical root is not the selected physical entry",
                 ));
             }
             let calling = entry.physical_calling_plan().ok_or_else(|| {

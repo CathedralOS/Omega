@@ -22,10 +22,9 @@ implementation-specific extensions.
 The [inductive profile](inductive_profile.md) adds typed function eta, relevant
 identity, the two-element type, and unified native inductive declarations.
 [Set quotients](quotients.md#set-quotient-foundation) enter through an explicit
-assumption-bearing interface with no new kernel reduction rules. These choices
-are settled, but claiming a complete verified profile still requires their
-combined metatheory, checked encodings, and implementation, which the reference
-paper does not provide. [Typed function eta](inductive_profile.md#typed-function-eta)
+assumption-bearing interface with no new kernel reduction rules. The combined
+profile requires a unified metatheory and checked elaboration beyond the
+reference paper. [Typed function eta](inductive_profile.md#typed-function-eta)
 is an explicit conversion extension, not function extensionality.
 
 ## Separate judgments
@@ -78,10 +77,10 @@ mathematical identity keep distinct meanings. An arithmetic certificate must
 interpret an operation's actual meaning and cannot replace floating-point
 comparison with reflexive mathematical equality.
 
-Ratified 2026-11-06: identity of a raw IEEE `f32` or `f64` value preserves its
-exact format and every representation bit, including signed zero and NaN sign,
-payload, and encoding distinctions. The carrier model and identity eliminator
-must justify substitution inside bit-observing operations. Equality of
+Identity of a raw IEEE `f32` or `f64` value preserves its exact format and every
+representation bit, including signed zero and NaN sign, payload, and encoding
+distinctions. The carrier model and identity eliminator must justify
+substitution inside bit-observing operations. Equality of
 payload-erased `FloatMeaning` projections is weaker and cannot establish raw
 source identity. Aggregate identity stays typed value identity—not bytewise
 equality of record padding, addresses, or unrelated storage—with float fields
@@ -209,41 +208,31 @@ bootstrap checker.
 
 ### Admitting an arithmetic rule
 
-Named decision: `kernel-rule-admission`, settled 2026-11-12.
+An arithmetic fact belongs in the kernel as a theorem whose proof the
+mathematical core checks; that adds nothing to the trusted computing base.
 
-An arithmetic fact belongs in the kernel as a theorem whose proof the core
-checks; that adds nothing to what is trusted and needs no approval. Until the
-core can check such a proof, a lane may add the fact to the certificate kernel
-as a provisional rule, as ordinary implementation work, when all six conditions
-hold:
+Any primitive arithmetic rule trusted directly by the certificate kernel rather
+than derived from the mathematical core must satisfy these normative
+requirements:
 
-1. **A program needs it.** The change names a program whose proof cannot be
-   checked without the rule. Never add a rule on speculation.
-2. **A general method is preferred.** Where a definition or single method covers
-   a whole class, add that instead of a one-off fact (for example, division and
-   remainder by their defining equation, or bitwise operations by evaluation at
-   their width). Reserve one-off facts for classes with no such method, such as
-   products of two non-literal values.
-3. **Its conditions are exact.** The rule states every side condition it needs:
-   sign, width, nonzero divisor, and absence of overflow.
-4. **It is tested against arithmetic.** A test checks the rule's statement
-   against computed arithmetic over every value of a small width, paired with a
-   program the rule proves and a near-miss it must refuse.
-5. **It lands alone.** One rule per pull request, with its row in the kernel's
-   rule table.
-6. **It is recorded as trusted.** The row is marked provisional (believed, not
-   derived). A checked proof must replace every provisional row once the core
-   can check one; none may remain when the kernel is claimed verified.
+1. **Exact side conditions.** The rule states every side condition it requires:
+   sign, width, nonzero divisor, representability, and absence of overflow.
+2. **Constructive boundary.** The rule respects the
+   [constructive boundary](classicality.md) and relies only on relations
+   decidable on its carrier.
+3. **Explicit trust record.** The rule is explicitly recorded as trusted in the
+   proof-rule classification and assumption closure rather than disguised as a
+   derived theorem.
 
-Changing the mathematical core, or accepting a new kind of evidence the kernel
-does not check itself (such as an external solver's verdict or a new class of
-assumption), still requires owner approval.
+Changing the mathematical core, or accepting evidence the kernel does not check
+itself (such as an external solver's verdict or a new class of assumption),
+alters the calculus and requires explicit specification admission.
 
 Independent checking removes trust in the proof producer, but humans must still
 review whether a statement says what they intend and whether its assumptions are
-acceptable. Neither LLM confidence nor kernel acceptance proves either. Kernel
-size, conversion cost, and bootstrap feasibility require measurement; the sort
-choice gives no performance guarantee.
+acceptable. Neither producer confidence nor kernel acceptance proves either.
+Kernel size, conversion cost, and bootstrap feasibility require measurement; the
+sort choice gives no performance guarantee.
 
 ## Bootstrap and foreign proof producers
 
@@ -288,7 +277,6 @@ Each item requires both a valid derivation and an invalid control:
   or proved laws.
 
 These controls discriminate specific failure modes; they do not prove
-consistency or mathematical completeness.
-[Mathematical source forms](mathematical_bindings.md) are settled, though their
-checked elaboration remains required. Neither anonymous machines nor optional
-formula-naming proposals are prerequisites.
+consistency or mathematical completeness. Source forms follow
+[mathematical bindings](mathematical_bindings.md) and require checked
+elaboration into the core.

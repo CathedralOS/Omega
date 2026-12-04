@@ -54,8 +54,6 @@ cleanup under the permitted observation contract.
 
 ## Calls, places, and temporaries
 
-Named decision: `boundary-requirement-static-call-form`, settled 2026-10-14.
-
 A call invokes a top-level or nested machine. Transition dispatch may pick a
 final call whose result completes the current invocation, never an arbitrary
 lexical ancestor. Named calls use a static path and pass every parameter
@@ -217,8 +215,6 @@ variants, and an owned operand stays owned. If allowed adaptations leave
 multiple candidates, the call rejects as ambiguous rather than preferring owned
 or borrowed overloads.
 
-Named decision: `boundary-trait-token-binder`, settled 2026-10-13.
-
 Trait requirements may bind tokens; conformances supply bodies, never new token
 bindings. Using a trait-backed token requires one exact conformance bound by an
 explicit proof-static binder in scope. At specialization, that binder
@@ -312,7 +308,6 @@ operand position with one owner per implementation key. A third party owning
 neither operand introduces an adapter domain instead of injecting operations
 into unrelated carriers. Candidate lookup checks participating domains, their
 owning packages, and the declared family—never an arbitrary scan of imports.
-Open-family and dispatch-owner syntax remain unsettled and unapproved here.
 
 In a closed direct family, only its semantic-home owner may publish direct
 token bindings. The compiler checks ownership and duplicate participating
@@ -323,9 +318,8 @@ to extend another owner's closed family. Overload ambiguity checks still apply
 across legitimately participating families; declaration-owned supply removes
 body-choice ambiguity, not overloads.
 
-Named decision: `qualified-operator-home`, ratified 2026-11-14. A qualified
-operator may live in any module of the package that owns its semantic-home
-domain, not only in the domain's own file:
+A qualified operator may live in any module of the package that owns its
+semantic-home domain, not only in the domain's own file:
 
 ```omega
 // units.omg
@@ -481,10 +475,9 @@ rule, and existing core adaptations remain valid.
 For core collections, bare `items[start..end]` forms a shared view when
 received as a reference; a mutable subrange requires explicit
 `@mutable items[start..end]`. The source must already allow exclusive access—the
-spelling cannot upgrade a shared ancestor. This rule,
-`bare-range-reference-access`, applies uniformly to local initializers, call
-arguments, state transfers, returns, and fields; an expected `@mutable [T]`
-type never inserts a mutable borrow, even on a local declaration.
+spelling cannot upgrade a shared ancestor. This rule applies uniformly to local
+initializers, call arguments, state transfers, returns, and fields; an expected
+`@mutable [T]` type never inserts a mutable borrow, even on a local declaration.
 
 ```omega
 let shared: @[u8] = view[2..4];
@@ -506,10 +499,9 @@ even to empty ranges.
 
 #### Views of a fixed array
 
-Named decision: `array-borrow-as-view`, ratified 2026-11-14. Borrowing a fixed
-array keeps its array type across every position: `@bytes` and `@mutable bytes`
-on `[T; N]` have types `@[T; N]` and `@mutable [T; N]` regardless of expected
-type. Form an element view explicitly via range access, a
+Borrowing a fixed array keeps its array type across every position: `@bytes`
+and `@mutable bytes` on `[T; N]` have types `@[T; N]` and `@mutable [T; N]`
+regardless of expected type. Form an element view explicitly via range access, a
 [checked cast](../layouts/recasts.md#slices-and-fixed-array-references), or a
 named adapter like `ArrayAccess::as_slice` or `as_mut_slice`.
 

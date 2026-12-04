@@ -32,13 +32,12 @@ normalization, or knowing the body is total never waives a call's `requires`.
 
 ### Data identity in facts
 
-Ratified 2026-11-06: explicit core identity replaces the contextual
-`proof-fact-data-equality` rule. `left == right` resolves to the same equality
-operation in executable code, `requires`, `ensures`, and propositions. Using it
-in a proof must satisfy the selected call's ordinary totality, termination,
-observation/effect, and precondition rules. Type equality and primitive
-relations (including cross-carrier integer comparisons) keep their existing
-rules.
+Explicit core identity is distinct from executable equality. `left == right`
+resolves to the same equality operation in executable code, `requires`,
+`ensures`, and propositions. Using it in a proof must satisfy the selected
+call's ordinary totality, termination, observation/effect, and precondition
+rules. Type equality and primitive relations (including cross-carrier integer
+comparisons) keep their existing rules.
 
 With `use {omega}/language/core/foundation.omg as proof;`,
 `|proof|::Identity::<T>(left, right)` forms the foundation's proof-relevant
@@ -257,16 +256,15 @@ both proof and executable uses. Target-relative bounds keep their observation
 dependency, and an exclusive one-past address bound may exist in proof
 mathematics without fitting the runtime address carrier.
 
-Named decisions `unbounded-computational-integers`,
-`mathematical-exact-division`, and `explicit-landing-proof-int-peer` are defined
-under [numeric values](../language/numeric_values.md#unbounded-computational-integers).
-Mathematical `/` accepts `Nat`, `Int`, and `Rat` by exact rational inclusion,
-and anonymous operands by their exact rational value. It always returns `Rat`
-after establishing a nonzero divisor—neither constant folding nor an expected
-result type changes that type. An anonymous integral result can land directly in
-`Int` or `Nat` without acknowledging fractional intermediates, whereas a typed
-`Rat` needs explicit exact narrowing for integer-only positions. No other
-mathematical promotions are implicit.
+Mathematical `/` (see
+[numeric values](../language/numeric_values.md#unbounded-computational-integers))
+accepts `Nat`, `Int`, and `Rat` by exact rational inclusion, and anonymous
+operands by their exact rational value. It always returns `Rat` after
+establishing a nonzero divisor—neither constant folding nor an expected result
+type changes that type. An anonymous integral result can land directly in `Int`
+or `Nat` without acknowledging fractional intermediates, whereas a typed `Rat`
+needs explicit exact narrowing for integer-only positions. No other mathematical
+promotions are implicit.
 
 For admitted computational division and remainder,
 `embed(a / b) == |integer|::quotient(embed(a), embed(b))` and likewise for
@@ -306,7 +304,6 @@ governs normal returns, not crash paths.
 
 ### Borrowed proof inputs
 
-Named decision: `shared-observation-denotational-content`, settled 2026-11-12.
 A contract predicate may read borrowed metadata, ordinary fields beside
 reference fields, and data reached through shared references whenever every read
 has valid access, lifetime, and stability evidence. Admission checks what the
@@ -439,13 +436,9 @@ runtime links. Erasure never erases transitive assumptions.
 
 ## Licensed normalization
 
-Named decision: `stable-index-identity-and-compatibility`, ratified 2026-11-06.
-
 Canonical index identity names declarations and specializations, whereas
 compatibility evidence proves a value fits a receiving indexed type. Keep them
 separate: a proof can equate two indices without renaming either application.
-This replaces law-sensitive open-index identity and bounded distributive expansion
-in identity.
 
 This separation applies to signatures, conformance applications, generic
 inference, specialization keys, and value transfers. Declaration matching uses
@@ -510,10 +503,9 @@ or published contract stays an ordinary API change.
 
 ### Literal-linked index identities
 
-`stable-index-identity-and-compatibility` narrows the 2026-11-03 decision of
-this name: core-profile neutral removal may identify `Indexed<N + 0>` with
-`Indexed<N>`, while for user algebras the same conversion is automatic proved
-compatibility when checked laws establish it.
+Core-profile neutral removal may identify `Indexed<N + 0>` with `Indexed<N>`,
+while for user algebras the same conversion is automatic proved compatibility
+when checked laws establish it.
 
 An abstract right-identity law
 `|proof|::Identity::<T>(add(value, zero()), value)` combines with a checked
@@ -587,10 +579,10 @@ key. Declaration matching stays canonical; compatibility applies only when
 admitting an explicitly supplied value. Authors who need identical keys can use
 a shared canonical expression or transparent alias.
 
-Named decision: `same-family-record-transport`, ratified 2026-11-14. Once a
-record value is explicitly selected, checked index compatibility can admit it at
-another application of the same originating record schema—for both ordinary data
-and [implementation records](../language/conformances.md#implementations-are-operation-records)—via
+Once a record value is explicitly selected, checked index compatibility can
+admit it at another application of the same originating record schema—for both
+ordinary data and
+[implementation records](../language/conformances.md#implementations-are-operation-records)—via
 existing typed initializers, assignments, arguments (including explicit static
 arguments), and returns. No transport keyword, implicit implementation search,
 or forwarding machine is added. For example, an ordering on buffers indexed by
@@ -692,15 +684,6 @@ Acceptance for same-family record transport:
   proof-search budgets never rename keys, and admitted executable cases agree
   between native and Psi execution.
 
-### Bounded canonical index normalization
-
-The 2026-11-03 decision `bounded-canonical-index-normalization` and its
-`mutual-distributivity-no-expansion` exception are superseded (this anchor stays
-for old links). Use
-[stable canonical identity](#stable-canonical-index-identity) and
-[proved compatibility](#proved-index-compatibility); 64 is a configurable search
-default, never a canonical-key cutoff.
-
 ## Axioms and receiving policy
 
 A theorem's meaning includes its calculus and exact transitive assumptions.
@@ -789,12 +772,10 @@ without renaming them. Terminal obligations follow
 
 ## Required automatic discharge
 
-Named decision: `required-automatic-discharge`, settled 2026-11-10;
-[the design draft](../../drafts/designs/required_automatic_discharge.md) records
-the conformance work. Because an unproved obligation rejects the program, what a
-checker proves unaided determines which programs compile. Every conforming
-checker must therefore discharge one specified set of obligations—the floor—with
-no cited lemma and no hint. A checker may prove more, never less.
+Because an unproved obligation rejects the program, what a checker proves
+unaided determines which programs compile. Every conforming checker must
+therefore discharge one specified set of obligations—the floor—with no cited
+lemma and no hint. A checker may prove more, never less.
 
 ```omega
 machine get(items: @[u8], i: u64, n: u64) -> u8
@@ -908,16 +889,11 @@ witness/assumption integration.
 
 Swapping axioms inside one calculus never makes two different calculi
 compatible. These source forms preserve evaluation, erasure,
-assumption-tracking, and verifier-obligation rules, authorizing neither
-arbitrary checker plugins nor retired formula-naming syntax.
-
-Local proof formats, a tactic-machine API, and remaining Real/approximation
-libraries are separate or deferred work, not substitutes for implementing the
-selected foundation; any new semantic or trust choice they raise goes to the
-owner queue first.
+assumption-tracking, and verifier-obligation rules, and authorize no arbitrary
+checker plugins or separate formula-declaration syntax.
 
 The [native inductive profile](inductive_profile.md) and
-[set-quotient interface](quotients.md#set-quotient-foundation) are selected, but
-claiming their guarantees requires combined metatheory, encoding correctness,
-kernel checking, and library proofs—neither a mechanical rewrite nor a few
-passing proofs proves mathematical completeness.
+[set-quotient interface](quotients.md#set-quotient-foundation) require combined
+metatheory, faithful source elaboration, independent kernel checking, and
+checked library proofs; passing isolated examples establishes neither soundness
+nor completeness.

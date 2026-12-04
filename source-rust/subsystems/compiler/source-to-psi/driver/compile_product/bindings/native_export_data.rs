@@ -101,13 +101,13 @@ pub(crate) fn validate_exported_data_const(
 /// Whether `slot` names a target `ProgramEntry` root slot rather than a
 /// `PrivateCallbackSlot` declaration.
 pub(crate) fn is_program_entry_slot(slot: &str, targets: &[SourceTarget]) -> bool {
-    let Some((owner, name)) = slot.rsplit_once("::") else {
+    let Some((_, name)) = slot.rsplit_once("::") else {
         return false;
     };
     name == "ProgramEntry"
         || targets
             .iter()
-            .any(|target| target.entry.owner == owner && target.entry.slot_name == name)
+            .any(|target| target.entry_slot_for_binding(slot).is_some())
 }
 
 /// Partition `Build::bind` requests into target `ProgramEntry` root bindings

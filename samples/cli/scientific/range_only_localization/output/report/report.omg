@@ -17,7 +17,7 @@ reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     let mutable decimal: Decimal;
-    decimal.divisor = 1;
+    decimal.divisor = 1 as + |numeric_policy|::Wrapping;
     transition value < 0 {
         true -> negative(value, @mutable decimal),
         false -> positive(value, @mutable decimal)

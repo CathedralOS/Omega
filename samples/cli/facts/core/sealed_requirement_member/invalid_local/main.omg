@@ -23,7 +23,7 @@ Selected satisfies Sum {
     ensures 0 <= result && result <= 100
     blocks?
     {
-        add(left, right)
+        blocks? add(left, right)
     }
 }
 

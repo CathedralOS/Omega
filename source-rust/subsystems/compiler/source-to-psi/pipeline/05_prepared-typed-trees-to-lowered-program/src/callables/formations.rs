@@ -148,9 +148,31 @@ pub fn check_bound_callable_shapes(
                     ),
                     typed.display_type_reference_with_constraints(visible[position].type_reference)
                 ),
-                CallableShapeMismatch::ReturnType => format!(
-                    "entry machine `{name}` returns a value, but `ProgramEntry` has no result"
-                ),
+                CallableShapeMismatch::ReturnType => {
+                    match (
+                        required.return_type.is_valid(),
+                        actual.return_type.is_valid(),
+                    ) {
+                        (false, true) => format!(
+                            "entry machine `{name}` returns a value, but `ProgramEntry` has no result"
+                        ),
+                        (true, true) => format!(
+                            "root slot `{}` requires entry machine `{name}` to return exact type `{}`, got `{}`",
+                            binding.slot,
+                            typed.display_type_reference_with_constraints(required.return_type),
+                            typed.display_type_reference_with_constraints(actual.return_type)
+                        ),
+                        (true, false) => format!(
+                            "root slot `{}` requires entry machine `{name}` to return exact type `{}`",
+                            binding.slot,
+                            typed.display_type_reference_with_constraints(required.return_type)
+                        ),
+                        (false, false) => format!(
+                            "root slot `{}` entry machine `{name}` return type mismatch",
+                            binding.slot
+                        ),
+                    }
+                }
             };
             failures.push(failure(CallableFormationCause::Shape(mismatch), detail));
         }
@@ -269,7 +291,24 @@ impl TypedReferences for TypeResolution<'_> {
                 // signature in its formal scope, including contract operands,
                 // static arguments, progress and invocation declarations.
             }
-            TypeReferenceNode::Named { symbol, .. } => self.extend([*symbol]),
+            TypeReferenceNode::Named { symbol, .. } => {
+                // A checked const argument (such as a `FixedLayout` policy on
+                // `LayoutStorage<T, Policy>`) is a canonical value, not a type
+                // declaration; its constant origins are visited by the shared
+                // reference walker.
+                if *symbol != SymbolHandle::invalid()
+                    || (self
+                        .typed
+                        .static_const_literal_from_type_reference(reference)
+                        .is_none()
+                        && crate::source_state::canonical_const_argument_value(
+                            self.typed, reference,
+                        )
+                        .is_none())
+                {
+                    self.extend([*symbol]);
+                }
+            }
             TypeReferenceNode::Generic {
                 base_symbol,
                 arguments,

@@ -4,3 +4,7 @@ machine main() -> f64 {
     let observations: [f64; 32];
     observations[32]
 }
+
+machine entry_start() {
+    let observed: f64 = main();
+}

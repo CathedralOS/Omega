@@ -21,7 +21,7 @@ let view: @f32 = @bits as @f32;
 let value: f32 = $view;
 ```
 
-The ratified [core float bit wrappers](../language/numeric_values.md#floating-representation-and-classification)
+The [core float bit wrappers](../language/numeric_values.md#floating-representation-and-classification)
 are ordinary library helpers built on this mechanism, not compiler-known
 `to_bits`/`from_bits` operations. They preserve the presented bits without
 numeric conversion or silent NaN quieting. A value-level `bits as f32` is not an
@@ -100,9 +100,9 @@ bounds alone prove neither alignment nor tiling.
 
 ## Deferred establishment on exclusive storage casts
 
-Owner decision (2026-10-25): an exclusive storage recast may open an
+An exclusive storage recast may open an
 establishment window when target validity is not yet proved. It uses ordinary
-`as` and the existing invariant-window proof-debt rules—no unchecked cast, new
+`as` and the invariant-window proof-debt rules—no unchecked cast, new
 keyword, runtime poison flag, or new domain-minting route. The initial result is
 an exclusively held, target-shaped place awaiting establishment, not a valid `T`
 value.
@@ -157,7 +157,7 @@ remain valid alternatives.
 
 ## Access authority and concurrent observation
 
-Decision `recasts-preserve-access-authority`: representation compatibility is
+Representation compatibility is
 necessary, not sufficient. Every storage operation enabled by the target view
 must be authorized by the source access and its established evidence. A recast
 cannot add read, write, or concurrent-mutation permission, bypass required
@@ -187,8 +187,8 @@ its authorized writes; the shared-view implication alone does not discharge that
 check. Reborrowing or casting through intermediate byte views cannot evade these
 rules.
 
-This decision adds neither nominal data-alias syntax nor a special
-representation-access permit. It does not establish a mutex protocol: holding
+Recasts introduce neither nominal data-alias syntax nor a special
+representation-access permit, and do not establish a mutex protocol: holding
 atomic access does not by itself prove exclusive custody of a separate payload,
 and domain minting alone does not restrict every operation on an existing value.
 

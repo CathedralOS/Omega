@@ -79,7 +79,7 @@ input and can publish a generated module larger than 4 MiB.
 The seed-built Epsilon constructor has replayed this same 256-file v1
 construction application at successive revisions. The 2,106,243-byte request
 has SHA-256 `66964065c58c771db3046c807f4fe509ccb796ba30b223ecae84536fdd5f2f06`.
-Each row is the first Incomplete result on the complete request.
+Each row gives the first source refusal on the complete request.
 
 | Constructor revision | Packed source byte | Source location |
 | --- | ---: | --- |
@@ -91,6 +91,16 @@ Each row is the first Incomplete result on the complete request.
 | Epsilon source closure `a8e289da6ebe` | 1,412,570 | `core/access/access.omg:222`, the member selection after `ResourceProfileSupply::<Role>` |
 | `2339828e952` | 1,417,459 | `core/activation.omg:18`, the `suspends?` clause on the bodyless boundary machine |
 | Epsilon source closure `f425e307f7f1` | 1,432,796 | `core/allocator.omg:48`, the linear structural property on a record |
+| `ab4ba62f41b` | 1,434,144 | `core/allocator.omg:81`, the opening brace of an irrefutable record binding (reported Invalid) |
+| `3dfbf8a6332` | 1,436,381 | `core/allocator.omg:127`, the generic parameters of the Allocator boundary trait |
+| Epsilon source closure `e0f056d1efc8` | 1,438,424 | `core/array.omg:27`, the semicolon after a bodyless requirement ending in a projected field |
+| Epsilon source closure `74cdcef99c11` | 1,439,755 | `core/assembly_model.omg:5`, the opaque instruction-event declaration |
+
+The bundled assembly model declares an opaque event with the legacy
+`public proposition` spelling. The language owners have an open decision about
+how checked instruction events should be declared. The bootstrap parser reports
+the declaration at its source location.
+[Owner question](../../../OWNER_QUESTIONS.md#4-do-formula-less-and-evidence-carrying-proposition-declarations-stay-in-the-language)
 
 These runs produced zero tape bytes. A self-rebuild requires the successive
 compiler executions described below.
@@ -108,6 +118,16 @@ The entry checks a two-constructor Nat family and requires an empty inductive
 block to fail. That tape exited 42 on both Linux and the independent Alpha
 interpreter. The preceding constructor exhausted its allocation budget on the
 identical request before producing a tape.
+
+The eight-file [signature checker replay](kernel_signature.py) adds the production
+signature module. It checks two declarations, verifies the second depends on both
+assumptions, then checks the second declaration in isolation and requires the
+unknown-declaration error. The 489,027-byte request (SHA-256
+`d8ec0cdff39bf9cd0e1aaa75bc699246f7b87f2bccdef9aae934cb81dbf4c09f`) produced
+1,359,187 tape bytes (SHA-256
+`b76c203e8de452bd48fa9e043534c41a6e1e069650d720962859468e3fa49dcf`) in
+844 CPU seconds. Linux and the independent Alpha interpreter both exited 42
+with empty output.
 
 ## Earlier application runs
 

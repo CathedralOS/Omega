@@ -1299,10 +1299,37 @@ pub struct MachineEffectDeclaration {
     pub barrier: MachineBarrier,
     pub call: MachineCallEffect,
     pub cleanup: MachineCleanupEffect,
-    pub alternatives: Vec<MachineAlternative>,
+    pub alternatives: std::sync::Arc<[std::sync::Arc<MachineAlternative>]>,
 }
 
 impl MachineEffectDeclaration {
+    pub fn map_alternatives<E>(
+        &mut self,
+        mut f: impl FnMut(&mut MachineAlternative) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let updated = self
+            .alternatives
+            .iter()
+            .map(|alternative| {
+                let mut cloned = (**alternative).clone();
+                f(&mut cloned)?;
+                Ok(std::sync::Arc::new(cloned))
+            })
+            .collect::<Result<Vec<_>, E>>()?;
+        self.alternatives = std::sync::Arc::from(updated);
+        Ok(())
+    }
+
+    pub fn edit_alternatives(&mut self, f: impl FnOnce(&mut Vec<MachineAlternative>)) {
+        let mut owned: Vec<MachineAlternative> = self
+            .alternatives
+            .iter()
+            .map(|alternative| (**alternative).clone())
+            .collect();
+        f(&mut owned);
+        self.alternatives = owned.into_iter().map(std::sync::Arc::new).collect();
+    }
+
     pub fn call(
         semantic: MachineSemanticKind,
         constraint: RegisterConstraintKey,
@@ -1311,51 +1338,46 @@ impl MachineEffectDeclaration {
         foreign_supervisor_bytes: Option<u16>,
         encoded: MachineEncodedEffects,
     ) -> Self {
-        let mut declaration = Self {
+        let mut alternative = MachineAlternative {
+            key: MachineAlternativeKey {
+                family: semantic.into(),
+                variant: 0,
+            },
+            applicability: MachineAlternativeApplicability::Always,
+            size: MachineSizeKnowledge::ExactBytes(byte_count),
+            latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+            encoded,
+        };
+        let call = match foreign_supervisor_bytes {
+            Some(supervisor_byte_count) if constraint.family == SystemCall => {
+                alternative.size = MachineSizeKnowledge::ExactBytes(supervisor_byte_count);
+                alternative.encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+                alternative.encoded.stack = MachineEncodedStackEffect::UnchangedV1;
+                alternative.encoded.control = MachineEncodedControlEffect::SupervisorCallV1;
+                MachineCallEffect::SupervisorNormalReturnV1
+            }
+            Some(_) => MachineCallEffect::ExternalNormalReturnV1 {
+                pre_call_stack_alignment,
+            },
+            None if semantic == MachineSemanticKind::InvokeNoNormal => {
+                MachineCallEffect::InternalNoNormalV1 {
+                    pre_call_stack_alignment,
+                }
+            }
+            None => MachineCallEffect::InternalNormalReturnV1 {
+                pre_call_stack_alignment,
+            },
+        };
+        Self {
             semantic,
             constraint,
             memory: MachineMemoryEffect::NoneV1,
             trap: MachineTrapBehavior::NeverV1,
             barrier: MachineBarrier::Call,
-            call: if semantic == MachineSemanticKind::InvokeNoNormal {
-                MachineCallEffect::InternalNoNormalV1 {
-                    pre_call_stack_alignment,
-                }
-            } else {
-                MachineCallEffect::InternalNormalReturnV1 {
-                    pre_call_stack_alignment,
-                }
-            },
+            call,
             cleanup: MachineCleanupEffect::NoneV1,
-            alternatives: vec![MachineAlternative {
-                key: MachineAlternativeKey {
-                    family: semantic.into(),
-                    variant: 0,
-                },
-                applicability: MachineAlternativeApplicability::Always,
-                size: MachineSizeKnowledge::ExactBytes(byte_count),
-                latency: MachineLatencyKnowledge::StableBaselineUnavailable,
-                encoded,
-            }],
-        };
-        match foreign_supervisor_bytes {
-            Some(supervisor_byte_count) if constraint.family == SystemCall => {
-                declaration.call = MachineCallEffect::SupervisorNormalReturnV1;
-                for alternative in &mut declaration.alternatives {
-                    alternative.size = MachineSizeKnowledge::ExactBytes(supervisor_byte_count);
-                    alternative.encoded.memory = MachineEncodedMemoryEffect::NoneV1;
-                    alternative.encoded.stack = MachineEncodedStackEffect::UnchangedV1;
-                    alternative.encoded.control = MachineEncodedControlEffect::SupervisorCallV1;
-                }
-            }
-            Some(_) => {
-                declaration.call = MachineCallEffect::ExternalNormalReturnV1 {
-                    pre_call_stack_alignment,
-                };
-            }
-            None => {}
+            alternatives: std::sync::Arc::from([std::sync::Arc::new(alternative)]),
         }
-        declaration
     }
 
     pub fn single(
@@ -1376,13 +1398,13 @@ impl MachineEffectDeclaration {
             barrier,
             call: MachineCallEffect::NoneV1,
             cleanup: MachineCleanupEffect::NoneV1,
-            alternatives: vec![MachineAlternative {
+            alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
                 key: MachineAlternativeKey { family, variant: 0 },
                 applicability: MachineAlternativeApplicability::Always,
                 size,
                 latency: MachineLatencyKnowledge::StableBaselineUnavailable,
                 encoded,
-            }],
+            })]),
         }
     }
 }

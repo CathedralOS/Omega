@@ -10,6 +10,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedCompute, |app|::X86Compute>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedCompute, |app|::X86Compute>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedCompute, |app|::ArmCompute>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedCompute, |app|::ArmCompute>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedCompute, |app|::X86Compute>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedCompute, |app|::ArmCompute>(builder, linux_arm64);
 }

@@ -48,7 +48,7 @@ pub(super) fn validate(frame: &crate::PhysicalFrameProgram) -> Result<(), &'stat
             terminal.alternative.encoded.control,
             MachineEncodedControlEffect::ReturnFromActivationStackV1
                 | MachineEncodedControlEffect::ReturnIndirectRegisterV1 { .. }
-        ) || !matches!(terminal.operands.as_slice(), [result] if result.read_units == permit.write_units)
+        ) || !matches!(&*terminal.operands, [result] if result.read_units == permit.write_units)
         {
             return Err("physical return does not consume the checked assembly result register");
         }

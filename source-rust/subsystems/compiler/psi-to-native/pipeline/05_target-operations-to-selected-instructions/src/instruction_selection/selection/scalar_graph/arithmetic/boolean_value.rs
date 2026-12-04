@@ -77,12 +77,14 @@ pub(crate) fn emit(
         comparison,
         comparison_key,
         &operands,
-        SelectedInstructionProvenance {
-            operations: vec![operation.operation],
-            values,
-            work: operation.work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![operation.operation],
+                values,
+                work: operation.work.clone(),
+                ..Default::default()
+            },
+        ),
     )?;
     let output = state.register(
         result.value,
@@ -145,18 +147,20 @@ pub(crate) fn emit_branch_comparison(
             kind,
             key,
             &[register],
-            SelectedInstructionProvenance {
-                operations: vec![literal.row.operation, operation.operation],
-                values: vec![literal.operand, literal.literal_value, result.value],
-                work: literal
-                    .row
-                    .work
-                    .iter()
-                    .chain(&operation.work)
-                    .copied()
-                    .collect(),
-                ..Default::default()
-            },
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![literal.row.operation, operation.operation],
+                    values: vec![literal.operand, literal.literal_value, result.value],
+                    work: literal
+                        .row
+                        .work
+                        .iter()
+                        .chain(&operation.work)
+                        .copied()
+                        .collect(),
+                    ..Default::default()
+                },
+            ),
         );
     }
     let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;

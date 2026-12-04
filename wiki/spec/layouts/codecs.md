@@ -6,8 +6,7 @@ realizations, and trust evidence. Implementations may be hand-written or
 generated from a validated plan; the compiler checks both against the same
 conformance rules.
 
-Decision `standard-fallible-representation-conversions` (2026-10-27): core
-defines the common conversion traits, and representation packages supply
+Core defines the common conversion traits, and representation packages supply
 explicitly selected implementations. Core or system may ship a C policy, while
 protobuf and other formats can live in third-party packages; none of their names
 are compiler built-ins. Fixed-memory layout and variable-length wire encoding
@@ -84,8 +83,8 @@ addressable C records.
 If ProtoLayout names protobuf, its library must implement and document
 protobuf's actual field-number, wire-type, presence, unknown-member, and
 compatibility rules. The compact-binary policy below is a different format, not
-a protobuf synonym. This decision installs or implements no arbitrary community
-format.
+a protobuf synonym. Neither the compiler nor core installs arbitrary community
+formats.
 
 ## Agreement and trust
 

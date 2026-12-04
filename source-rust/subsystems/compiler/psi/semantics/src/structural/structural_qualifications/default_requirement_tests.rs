@@ -933,3 +933,41 @@ fn exclusive_call_honors_callee_membership_ensures_and_reference_display() {
         "a named default has no complete storage predicate theory"
     );
 }
+
+#[test]
+fn a_byte_of_a_byte_view_is_plain_unless_its_view_declares_an_element_membership() {
+    let root = PlaceId::new(2).unwrap();
+    let byte = [StructuralPathSegment::FixedIndex(0)];
+    let mut types = types(2);
+    let mut machine = machine();
+
+    // An element of `[u8; 2]` has the `u8` type row, so it is not this case.
+    assert!(
+        !DefaultRequirements::new(&types, &[], &machine)
+            .unwrap()
+            .plain_view_byte(root, &byte)
+    );
+
+    types[1].shape =
+        StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::MutableBorrow),
+        });
+    let defaults = DefaultRequirements::new(&types, &[], &machine).unwrap();
+    assert!(defaults.carrier(root, &byte).is_err());
+    assert!(defaults.plain_view_byte(root, &byte));
+    // The view itself has a type row and keeps its own clauses.
+    assert!(!defaults.plain_view_byte(root, &[]));
+
+    // A view whose elements carry a membership does not lend a plain byte.
+    let domains = vec![domain(types[0].id)];
+    machine.contract.structural_parameters[0].projected_qualifications =
+        vec![StructuralPathQualification {
+            path: vec![StructuralPathSegment::AllElements],
+            domain: domains[0].id,
+        }];
+    assert!(
+        !DefaultRequirements::new(&types, &domains, &machine)
+            .unwrap()
+            .plain_view_byte(root, &byte)
+    );
+}

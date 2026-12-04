@@ -205,6 +205,22 @@ pub fn integer_subject_offset(
     Some((*value, *source_type, offset))
 }
 
+/// The polynomial form `compare_integer_math_terms` reduces a term to, for a
+/// caller that compares one term with many. Two terms whose forms differ never
+/// compare equal there. Equal forms decide nothing: that comparison also
+/// limits the two terms together, so the caller still asks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegerMathNormalForm(NormalForm);
+
+/// `None` when the term alone exceeds the limits of the comparison.
+pub fn integer_math_normal_form(term: &IntegerMathTerm) -> Option<IntegerMathNormalForm> {
+    check_integer_math_term_size(term, term).ok()?;
+    Normalizer::default()
+        .normalize(term)
+        .ok()
+        .map(IntegerMathNormalForm)
+}
+
 pub(crate) fn constant_difference(
     left: &IntegerMathTerm,
     right: &IntegerMathTerm,

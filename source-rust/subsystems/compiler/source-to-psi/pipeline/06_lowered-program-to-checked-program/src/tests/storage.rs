@@ -28,3 +28,5 @@ pub(super) mod runtime_indexed_elements;
 pub(super) mod sequence;
 #[path = "storage/collections/sequence_regions.rs"]
 pub(super) mod sequence_regions;
+#[path = "storage/data/zero_case.rs"]
+pub(super) mod zero_case;

@@ -159,7 +159,12 @@ pub fn x86_64_machine_effect_catalog(
                     let mut returned = declaration(Semantic::ReturnScalar, &selected_keys)?;
                     returned.semantic = semantic;
                     returned.constraint = constraint;
-                    returned.alternatives[0].key.family = semantic.into();
+                    returned
+                        .map_alternatives(|alternative| {
+                            alternative.key.family = semantic.into();
+                            Ok::<(), ()>(())
+                        })
+                        .expect("infallible alternative update");
                     returned
                 } else {
                     declaration(semantic, &selected_keys)?
@@ -265,7 +270,7 @@ fn declaration(
         },
         call: MachineCallEffect::NoneV1,
         cleanup: MachineCleanupEffect::NoneV1,
-        alternatives,
+        alternatives: alternatives.into_iter().map(std::sync::Arc::new).collect(),
     })
 }
 

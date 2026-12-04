@@ -52,14 +52,19 @@ pub fn instantiate_declaration(
     inputs.checked_sub(1)?;
     declaration.memory = MachineMemoryEffect::ReadPointerV1;
     declaration.trap = MachineTrapBehavior::MayArchitecturalFaultV1;
-    for alternative in &mut declaration.alternatives {
-        alternative.key.variant = 1;
-        alternative.size = MachineSizeKnowledge::ExactBytes(match physical.model().architecture {
-            target::Architecture::Aarch64 => 36,
-            target::Architecture::X86_64 => 24,
-        });
-        alternative.encoded = encoded_effects(&alternative.encoded, physical.model().architecture)?;
-    }
+    declaration
+        .map_alternatives(|alternative| {
+            alternative.key.variant = 1;
+            alternative.size =
+                MachineSizeKnowledge::ExactBytes(match physical.model().architecture {
+                    target::Architecture::Aarch64 => 36,
+                    target::Architecture::X86_64 => 24,
+                });
+            alternative.encoded =
+                encoded_effects(&alternative.encoded, physical.model().architecture).ok_or(())?;
+            Ok::<(), ()>(())
+        })
+        .ok()?;
     Some(declaration)
 }
 

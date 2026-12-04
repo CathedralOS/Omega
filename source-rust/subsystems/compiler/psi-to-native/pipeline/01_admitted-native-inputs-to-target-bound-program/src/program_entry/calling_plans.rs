@@ -130,27 +130,46 @@ impl SelectedProgramEntryCallingPlans {
             return Err("entry schema has no canonical source declaration identity".into());
         }
         let policy = entry_calling_policy(module, declaring_schema, &owner)?;
+        let is_direct_physical = slot.schema == target::ProgramEntrySchema::UefiPhysicalImage;
         let semantic = signature(module, policy, semantic_requirement)?;
         let physical = signature(module, policy, physical_requirement)?;
-        if semantic == physical {
+        if !is_direct_physical && semantic == physical {
             return Err("semantic and physical entry signatures must be distinct".into());
+        }
+        if is_direct_physical && semantic != physical {
+            return Err(
+                "direct physical entry must use one single physical arrival signature".into(),
+            );
         }
         let target = slot.owner;
         let terminal = program
             .terminal_program()
             .map_err(|error| error.to_string())?;
         let analysis = terminal.callable_analysis(Some(admission.providers()));
-        let semantic_calling_application = program.evaluate(
-            &analysis,
-            policy,
-            target,
-            semantic,
-            providers,
-            admission.clone(),
-        )?;
-        let physical_calling_application =
-            program.evaluate(&analysis, policy, target, physical, providers, admission)?;
-        for application in [&semantic_calling_application, &physical_calling_application] {
+        let (semantic_calling_application, physical_calling_application) = if is_direct_physical {
+            let physical_app =
+                program.evaluate(&analysis, policy, target, physical, providers, admission)?;
+            (physical_app.clone(), physical_app)
+        } else {
+            let semantic_app = program.evaluate(
+                &analysis,
+                policy,
+                target,
+                semantic,
+                providers,
+                admission.clone(),
+            )?;
+            let physical_app =
+                program.evaluate(&analysis, policy, target, physical, providers, admission)?;
+            (semantic_app, physical_app)
+        };
+        let applications: Vec<&calling_conventions::BoundaryCallingApplication> =
+            if is_direct_physical {
+                vec![&physical_calling_application]
+            } else {
+                vec![&semantic_calling_application, &physical_calling_application]
+            };
+        for application in applications {
             if application.dispatch_only_formal.is_some() {
                 return Err("a program entry cannot omit a table lookup argument".into());
             }

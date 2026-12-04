@@ -375,7 +375,7 @@ pub fn resolve(
     frame: Option<&TargetFrameLayoutPlan>,
     instruction: &PostAllocationMachineInstruction,
 ) -> Result<Option<ResolvedPhysicalAddress>, Error> {
-    let Some(symbolic) = instruction.address else {
+    let Some(symbolic) = instruction.address() else {
         return Ok(None);
     };
     let geometry = if needs_frame_geometry(symbolic) {
@@ -404,7 +404,7 @@ pub fn resolve_with_geometry(
     geometry: Option<&FunctionTargetFrameLayout>,
     instruction: &PostAllocationMachineInstruction,
 ) -> Result<Option<ResolvedPhysicalAddress>, Error> {
-    let Some(symbolic) = instruction.address else {
+    let Some(symbolic) = instruction.address() else {
         return Ok(None);
     };
     let frame_alignment_bytes = frame_address_alignment(function, geometry, symbolic)?;
@@ -506,7 +506,7 @@ pub fn validate_address(
     instruction: &PostAllocationMachineInstruction,
     candidate: Option<ResolvedPhysicalAddress>,
 ) -> Result<(), Error> {
-    let Some(symbolic) = instruction.address else {
+    let Some(symbolic) = instruction.address() else {
         return if candidate.is_none() {
             Ok(())
         } else {
@@ -527,7 +527,7 @@ pub fn validate_address_with_geometry(
     instruction: &PostAllocationMachineInstruction,
     candidate: Option<ResolvedPhysicalAddress>,
 ) -> Result<(), Error> {
-    let (Some(symbolic), Some(candidate)) = (instruction.address, candidate) else {
+    let (Some(symbolic), Some(candidate)) = (instruction.address(), candidate) else {
         return if instruction.address.is_none() && candidate.is_none() {
             Ok(())
         } else {
@@ -767,7 +767,7 @@ mod tests {
             }]);
         let instruction = PostAllocationMachineInstruction {
             instruction: SelectedInstructionId(1),
-            alternative: MachineAlternative {
+            alternative: std::sync::Arc::new(MachineAlternative {
                 key: MachineAlternativeKey {
                     family: MachineAlternativeFamily::FrameAddress,
                     variant: 0,
@@ -776,18 +776,18 @@ mod tests {
                 size: MachineSizeKnowledge::ExactBytes(8),
                 latency: MachineLatencyKnowledge::StableBaselineUnavailable,
                 encoded: MachineEncodedEffects::fallthrough_v1(Vec::new(), vec![0]),
-            },
-            address: Some(Address::FrameAddress {
+            }),
+            address: Some(Box::new(Address::FrameAddress {
                 slot: FrameStorageSlotId::Local(id),
                 byte_offset: 16,
-            }),
-            operands: Vec::new(),
-            implicit_unit_uses: Vec::new(),
-            implicit_unit_defs: Vec::new(),
-            implicit_unit_clobbers: Vec::new(),
-            unit_uses: Vec::new(),
-            unit_defs: Vec::new(),
-            unit_clobbers: Vec::new(),
+            })),
+            operands: Box::new([]),
+            implicit_unit_uses: register_model::RegisterUnitList::new(),
+            implicit_unit_defs: register_model::RegisterUnitList::new(),
+            implicit_unit_clobbers: register_model::RegisterUnitList::new(),
+            unit_uses: register_model::RegisterUnitList::new(),
+            unit_defs: register_model::RegisterUnitList::new(),
+            unit_clobbers: register_model::RegisterUnitList::new(),
         };
         (function, frame, instruction)
     }
@@ -828,7 +828,7 @@ mod tests {
         function.local_storage_slots[0].alignment = 4;
         frame.functions[0].local_storage_slots[0].size_bytes = 8;
         frame.functions[0].local_storage_slots[0].alignment_bytes = 4;
-        instruction.address = Some(Address::HostedReadByte { slot });
+        instruction.address = Some(Box::new(Address::HostedReadByte { slot }));
         let resolved = resolve(&function, Some(&frame), &instruction)
             .unwrap()
             .unwrap();
@@ -847,8 +847,8 @@ mod tests {
                     changed_function.local_storage_slots[0].id = wrong_slot;
                     changed_frame.functions[0].local_storage_slots[0].id = wrong_slot;
                     changed_instruction.address =
-                        Some(Address::HostedReadByte { slot: wrong_slot });
-                    candidate.symbolic = changed_instruction.address.unwrap();
+                        Some(Box::new(Address::HostedReadByte { slot: wrong_slot }));
+                    candidate.symbolic = changed_instruction.address().unwrap();
                 }
                 2 => {
                     changed_function.local_storage_slots[0].byte_size = 4;
@@ -897,10 +897,10 @@ mod tests {
             parameter_index: 8,
             abi_stack_byte_offset: 32,
         };
-        instruction.address = Some(Address::FrameAddress {
+        instruction.address = Some(Box::new(Address::FrameAddress {
             slot,
             byte_offset: 0,
-        });
+        }));
         for return_address in [
             machine_code::ReturnAddressFrameCustody::CallerActivationStack {
                 post_prologue_offset_bytes: 16,
@@ -965,7 +965,7 @@ mod tests {
                 byte_offset: 8,
             },
         ] {
-            instruction.address = Some(address);
+            instruction.address = Some(Box::new(address));
             assert!(resolve(&function, Some(&frame), &instruction).is_err());
             assert_rejected(
                 &function,
@@ -990,11 +990,11 @@ mod tests {
             place_local_slot(&mut function, &mut frame, slot, (8, 8, 8));
             frame.functions[0].outgoing_abi_area.byte_size = 8;
             frame.functions[0].stable_address_loans.clear();
-            instruction.address = Some(if restore {
+            instruction.address = Some(Box::new(if restore {
                 Address::RestoreFloatingControl { slot }
             } else {
                 Address::SaveFloatingControl { slot }
-            });
+            }));
             let resolved = resolve(&function, Some(&frame), &instruction)
                 .unwrap()
                 .unwrap();
@@ -1035,12 +1035,12 @@ mod tests {
                         };
                         changed_function.local_storage_slots[0].id = wrong_slot;
                         changed_frame.functions[0].local_storage_slots[0].id = wrong_slot;
-                        changed_instruction.address = Some(if restore {
+                        changed_instruction.address = Some(Box::new(if restore {
                             Address::RestoreFloatingControl { slot: wrong_slot }
                         } else {
                             Address::SaveFloatingControl { slot: wrong_slot }
-                        });
-                        candidate.symbolic = changed_instruction.address.unwrap();
+                        }));
+                        candidate.symbolic = changed_instruction.address().unwrap();
                     }
                 }
                 if mutation >= 2 {
@@ -1076,7 +1076,7 @@ mod tests {
             operation: OperationId::new(3).unwrap(),
         };
         place_local_slot(&mut function, &mut frame, slot, (0, 1, 1));
-        instruction.address = Some(Address::HostedWriteByteI32 { slot });
+        instruction.address = Some(Box::new(Address::HostedWriteByteI32 { slot }));
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
         for mutation in 0..6 {
@@ -1087,12 +1087,12 @@ mod tests {
             match mutation {
                 0 => candidate.displacement = 1,
                 1 => {
-                    changed_instruction.address = Some(Address::HostedWriteByteI32 {
+                    changed_instruction.address = Some(Box::new(Address::HostedWriteByteI32 {
                         slot: LocalStorageSlotId::Structural {
                             operation: slot.operation().expect("source-backed local slot"),
                             place: PlaceId::new(5).unwrap(),
                         },
-                    })
+                    }))
                 }
                 2 => {
                     changed_frame.functions[0].local_storage_slots[0].id =
@@ -1135,28 +1135,28 @@ mod tests {
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         assert_eq!(resolved.unwrap().displacement, 16);
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
-        let Address::FrameAddress { slot, .. } = instruction.address.unwrap() else {
+        let Address::FrameAddress { slot, .. } = instruction.address().unwrap() else {
             unreachable!()
         };
-        instruction.address = Some(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Store64 {
             slot,
             byte_offset: 16,
-        });
+        }));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
         assert_rejected(
             &function,
             Some(&frame),
             &instruction,
             ResolvedPhysicalAddress {
-                symbolic: instruction.address.unwrap(),
+                symbolic: instruction.address().unwrap(),
                 frame_alignment_bytes: 1,
                 displacement: 16,
             },
         );
-        instruction.address = Some(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Store64 {
             slot,
             byte_offset: 8,
-        });
+        }));
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
     }
@@ -1212,7 +1212,7 @@ mod tests {
                 byte_offset: 2,
             },
         ] {
-            instruction.address = Some(symbolic);
+            instruction.address = Some(Box::new(symbolic));
             let resolved = resolve(&function, None, &instruction).unwrap();
             validate_address(&function, None, &instruction, resolved).unwrap();
             let mut changed = resolved.unwrap();
@@ -1226,18 +1226,18 @@ mod tests {
             };
             assert!(validate_address(&function, None, &instruction, Some(changed)).is_err());
         }
-        instruction.address = Some(Address::Store {
+        instruction.address = Some(Box::new(Address::Store {
             base_operand: 0,
             byte_offset: 2,
             byte_size: 3,
-        });
+        }));
         assert!(resolve(&function, None, &instruction).is_err());
         assert_rejected(
             &function,
             None,
             &instruction,
             ResolvedPhysicalAddress {
-                symbolic: instruction.address.unwrap(),
+                symbolic: instruction.address().unwrap(),
                 frame_alignment_bytes: 1,
                 displacement: 2,
             },
@@ -1281,7 +1281,7 @@ mod tests {
                 0,
             ),
         ] {
-            instruction.address = Some(address);
+            instruction.address = Some(Box::new(address));
             let resolved = resolve(&function, Some(&frame), &instruction)
                 .unwrap()
                 .unwrap();
@@ -1306,7 +1306,7 @@ mod tests {
             },
             byte_offset: 0,
         };
-        instruction.address = Some(incoming);
+        instruction.address = Some(Box::new(incoming));
         let resolved = resolve(&function, Some(&frame), &instruction)
             .unwrap()
             .unwrap();
@@ -1316,14 +1316,14 @@ mod tests {
             operation: OperationId::new(3).unwrap(),
         };
         place_local_slot(&mut function, &mut frame, boundary, (0, 1, 1));
-        instruction.address = Some(Address::HostedWriteByteI32 { slot: boundary });
+        instruction.address = Some(Box::new(Address::HostedWriteByteI32 { slot: boundary }));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
         assert_rejected(
             &function,
             Some(&frame),
             &instruction,
             ResolvedPhysicalAddress {
-                symbolic: instruction.address.unwrap(),
+                symbolic: instruction.address().unwrap(),
                 frame_alignment_bytes: 1,
                 displacement: -16,
             },
@@ -1339,20 +1339,20 @@ mod tests {
             register: selected_instructions::VirtualRegisterId(7),
         };
         place_local_slot(&mut function, &mut frame, slot, (0, 8, 8));
-        instruction.address = Some(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Store64 {
             slot: FrameStorageSlotId::Local(slot),
             byte_offset: 0,
-        });
+        }));
         assert!(resolve(&function, Some(&frame), &instruction).is_ok());
-        instruction.address = Some(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Store64 {
             slot: FrameStorageSlotId::Local(slot),
             byte_offset: 1,
-        });
+        }));
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
-        instruction.address = Some(Address::Store64 {
+        instruction.address = Some(Box::new(Address::Store64 {
             slot: FrameStorageSlotId::Local(slot),
             byte_offset: 0,
-        });
+        }));
         let original = frame.clone();
         frame.functions[0].local_storage_slots[0].id = LocalStorageSlotId::Spill {
             register: selected_instructions::VirtualRegisterId(8),
@@ -1395,10 +1395,10 @@ mod tests {
         };
         function.local_storage_slots[0].id = spill;
         frame.functions[0].local_storage_slots[0].id = spill;
-        instruction.address = Some(Address::FrameAddress {
+        instruction.address = Some(Box::new(Address::FrameAddress {
             slot: FrameStorageSlotId::Local(spill),
             byte_offset: 0,
-        });
+        }));
         let resolved = resolve(&function, Some(&frame), &instruction).unwrap();
         validate_address(&function, Some(&frame), &instruction, resolved).unwrap();
         frame.functions[0].stable_address_loans = vec![spill];

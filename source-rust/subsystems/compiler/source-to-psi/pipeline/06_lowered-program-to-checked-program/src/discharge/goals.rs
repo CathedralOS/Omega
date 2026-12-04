@@ -644,7 +644,8 @@ pub(crate) fn decide_indexed_with_arrivals(
             if let Some(outcome) = lookup(&goal, &narrowed) {
                 return Ok(outcome);
             }
-            if let Ok(certificate) = search_certificate(
+            let mut narrowed_activity = activity.continuation();
+            let narrowed_result = search_certificate(
                 context,
                 &tables.values,
                 id,
@@ -653,10 +654,12 @@ pub(crate) fn decide_indexed_with_arrivals(
                 &narrowed.assumptions,
                 &narrowed.axioms_for(&goal),
                 unreached,
-                activity,
+                &mut narrowed_activity,
                 None,
                 false,
-            ) {
+            );
+            activity.record_continuation_work(&mut narrowed_activity);
+            if let Ok(certificate) = narrowed_result {
                 let (evidence, used_assumptions, used_axioms) =
                     verify_compacted(context, id, obligation, goal, narrowed, certificate)?;
                 return Ok(finish(evidence, used_assumptions, used_axioms));
@@ -723,7 +726,8 @@ pub(crate) fn decide_indexed(
     let concerns = Construct::Obligation(obligation);
     match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
         NarrowedKnowledge::Narrowed(narrowed) => {
-            if let Ok(certificate) = search_certificate(
+            let mut narrowed_activity = activity.continuation();
+            let narrowed_result = search_certificate(
                 context,
                 &tables.values,
                 id,
@@ -732,10 +736,12 @@ pub(crate) fn decide_indexed(
                 &narrowed.assumptions,
                 &narrowed.axioms_for(&goal),
                 unreached,
-                activity,
+                &mut narrowed_activity,
                 None,
                 false,
-            ) {
+            );
+            activity.record_continuation_work(&mut narrowed_activity);
+            if let Ok(certificate) = narrowed_result {
                 return verify(context, id, obligation, goal, narrowed, certificate);
             }
             let full = knowledge.full(graph, tables, id, concerns, point)?;
@@ -816,13 +822,13 @@ pub(super) fn decide_storage_predicate(
     statement: &Proposition,
     activity: &mut ProofSearchActivity,
 ) -> Checked<bool> {
-    let mut accepted = |hypotheses: &Hypotheses| {
+    let accepted = |hypotheses: &Hypotheses, search_activity: &mut ProofSearchActivity| {
         prove::Prover::new(
             context,
             &hypotheses.assumptions,
             &hypotheses.axioms,
             &tables.values,
-            activity,
+            search_activity,
         )
         .prove(statement)
         .is_ok_and(|proof| {
@@ -839,12 +845,15 @@ pub(super) fn decide_storage_predicate(
     Ok(
         match knowledge.narrowed_or_full(graph, tables, id, at, point, statement)? {
             NarrowedKnowledge::Narrowed(narrowed) => {
-                accepted(&narrowed) || {
+                let mut narrowed_activity = activity.continuation();
+                let hit = accepted(&narrowed, &mut narrowed_activity);
+                activity.record_continuation_work(&mut narrowed_activity);
+                hit || {
                     let full = knowledge.full(graph, tables, id, at, point)?;
-                    accepted(&full)
+                    accepted(&full, activity)
                 }
             }
-            NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses),
+            NarrowedKnowledge::All(hypotheses) => accepted(&hypotheses, activity),
         },
     )
 }

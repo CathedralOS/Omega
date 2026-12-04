@@ -10,5 +10,5 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Reader, |app|::X86Reader>(builder, linux_x86_64);
     Build::select_provider::<|app|::Reader, |app|::ArmReader>(builder, linux_arm64);
     Build::select_provider::<|app|::Reader, |app|::ArmReader>(builder, macos_arm64);
-    Build::select_provider::<|app|::Reader, |app|::ArmReader>(builder, macos_x86_64);
+    Build::select_provider::<|app|::Reader, |app|::X86Reader>(builder, macos_x86_64);
 }

@@ -163,10 +163,6 @@ impl Location {
         }
     }
 
-    pub(in super::super) fn join(&mut self, other: &Self) {
-        self.join_on(other, BranchConditions::ANY, BranchConditions::ANY);
-    }
-
     pub(super) fn join_on(
         &mut self,
         other: &Self,
@@ -183,18 +179,17 @@ impl Location {
         self.replace_candidates(candidates);
     }
 
-    /// An index may have a different concrete value on each incoming branch.
-    /// Preserve those guards when turning the index into an array location.
-    pub(super) fn from_indices<T>(
-        indices: &[Witness<T>],
+    /// Preserve the conditions that chose each index or slice when projecting its location.
+    pub(super) fn from_alternatives<T>(
+        values: &[Witness<T>],
         mut element: impl FnMut(&T) -> Option<Self>,
     ) -> Option<Self> {
-        let (first, rest) = indices.split_first()?;
+        let (first, rest) = values.split_first()?;
         let mut result = element(&first.value)?;
         if rest.is_empty() {
             return Some(result);
         }
-        let mut candidates = Vec::with_capacity(indices.len());
+        let mut candidates = Vec::with_capacity(values.len());
         result.collect_candidates(
             &mut candidates,
             BranchConditions::Edge(&first.when),
@@ -220,13 +215,7 @@ impl Location {
         self.each_candidate(|allocation, path, paths| {
             let selected = paths.map_or(BranchConditions::ANY, |branches| branches.selected);
             selected.visit(|prior| {
-                arm.visit(|edge| {
-                    let mut when = prior.to_vec();
-                    for guard in edge {
-                        if !other_arm.requires(guard) && !when.contains(guard) {
-                            when.push(*guard);
-                        }
-                    }
+                arm.extend(prior, other_arm, |when| {
                     Witness::include(
                         candidates,
                         Home {

@@ -49,7 +49,8 @@ Requirement evidence:
 
 The Windows x86-64 host ran all ten positives with native exit 0 and Terminal
 exit 0 on an optimized producer built from `128bd350aea`. Every twin rejected
-with `literal violates the default domain`. Other hosts' native execution is
+with `literal violates the default domain`; the checker now words that refusal
+`cannot prove requires clause 1 of a data type`. Other hosts' native execution is
 unverified.
 
 Matching the same predicate through a generic extractor is

@@ -937,19 +937,19 @@ public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 termi
     }
 }
 
-// --- `omega psi inspect`: `TerminalTraceV1` SHA-256 Observation Profile ---
+// --- `omega psi inspect`: `TerminalTraceV1` BLAKE3 Observation Profile ---
 
 public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable TerminalTraceProfile) -> u8 terminates? {
-    let mutable ctx: |pkey|::Sha256Ctx;
-    |pkey|::sha256_init(@mutable ctx);
+    let mutable ctx: |pkey|::Blake3Ctx;
+    |pkey|::blake3_init(@mutable ctx);
     let magic: [u8; 15] = "TerminalTraceV1";
-    |pkey|::sha256_update_bytes(@mutable ctx, @magic[..]);
-    |pkey|::sha256_update_u64_be(@mutable ctx, m.entry_machine_id);
-    |pkey|::sha256_update_u64_be(@mutable ctx, m.machine_count);
-    |pkey|::sha256_update_u64_be(@mutable ctx, m.blk_count);
-    |pkey|::sha256_update_u64_be(@mutable ctx, m.op_count);
+    |pkey|::blake3_update_bytes(@mutable ctx, @magic[..]);
+    |pkey|::blake3_update_u64_be(@mutable ctx, m.entry_machine_id);
+    |pkey|::blake3_update_u64_be(@mutable ctx, m.machine_count);
+    |pkey|::blake3_update_u64_be(@mutable ctx, m.blk_count);
+    |pkey|::blake3_update_u64_be(@mutable ctx, m.op_count);
     hash_ops(m, @mutable ctx, 1);
-    out_prof.digest = |pkey|::sha256_final(@mutable ctx);
+    out_prof.digest = |pkey|::blake3_final(@mutable ctx);
     out_prof.header_rows = 1;
     out_prof.machine_rows = m.machine_count;
     out_prof.block_rows = m.blk_count;
@@ -957,18 +957,18 @@ public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable
     out_prof.ok = m.ok;
     transition m.ok { true -> EXIT_COMPLETE, _ -> EXIT_REJECT }
 
-    machine hash_ops(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Sha256Ctx, oi: u64) terminates? {
+    machine hash_ops(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Blake3Ctx, oi: u64) terminates? {
         transition oi <= m.op_count && oi < 2048 {
             true -> step_op(m, ctx, oi),
             _ -> {}
         }
     }
-    machine step_op(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Sha256Ctx, oi: u64)
+    machine step_op(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Blake3Ctx, oi: u64)
     requires oi < 2048 terminates? {
-        |pkey|::sha256_update_byte(ctx, m.op_tag[oi]);
-        |pkey|::sha256_update_u64_be(ctx, m.op_arg0[oi]);
-        |pkey|::sha256_update_u64_be(ctx, m.op_arg1[oi]);
-        |pkey|::sha256_update_u64_be(ctx, m.op_imm[oi]);
+        |pkey|::blake3_update_byte(ctx, m.op_tag[oi]);
+        |pkey|::blake3_update_u64_be(ctx, m.op_arg0[oi]);
+        |pkey|::blake3_update_u64_be(ctx, m.op_arg1[oi]);
+        |pkey|::blake3_update_u64_be(ctx, m.op_imm[oi]);
         transition { _ -> hash_ops(m, ctx, oi + 1) }
     }
 }
@@ -1058,10 +1058,10 @@ public machine cli_verify_saved_psi(
     p: @SpecCliPlan,
     out_digest: @mutable |pkey|::Digest32
 ) -> u8 terminates? {
-    let mutable ctx: |pkey|::Sha256Ctx;
-    |pkey|::sha256_init(@mutable ctx);
-    |pkey|::sha256_update_bytes(@mutable ctx, psi_bytes);
-    let dig: |pkey|::Digest32 = |pkey|::sha256_final(@mutable ctx);
+    let mutable ctx: |pkey|::Blake3Ctx;
+    |pkey|::blake3_init(@mutable ctx);
+    |pkey|::blake3_update_bytes(@mutable ctx, psi_bytes);
+    let dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable ctx);
     out_digest = dig;
     transition {
         p.has_max_psi_in && psi_bytes.length > p.max_psi_input_bytes -> EXIT_REJECT,

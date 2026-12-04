@@ -1,5 +1,7 @@
 //! Project package selection and target facts before source closure begins.
-use source_compiler::compile_product::source_targets::{SourceEntryContract, SourceTarget};
+use source_compiler::compile_product::source_targets::{
+    SourceEntryContract, SourceEntrySlot, SourceTarget,
+};
 use std::path::PathBuf;
 
 fn source_target(
@@ -8,6 +10,14 @@ fn source_target(
     fallback_root: &std::path::Path,
 ) -> Result<SourceTarget, Vec<diagnostics::Diagnostic>> {
     let slot = profile.program_entry_slot();
+    let alternate_entries = profile
+        .physical_entry_slot()
+        .map(|physical| SourceEntrySlot {
+            entry: physical.source_contract(),
+            boundary_schema: physical.boundary_schema,
+        })
+        .into_iter()
+        .collect();
     let entry_contract = match slot.physical_contract_package {
         Some(contract) => {
             let (package_owner, installed_root): (
@@ -40,6 +50,7 @@ fn source_target(
         name: profile.target_name(),
         entry: slot.source_contract(),
         boundary_schema: slot.boundary_schema,
+        alternate_entries,
         entry_contract,
         layout: profile.layout_target_facts(),
         address_model: target::TargetSemantics::close_address_model(profile).map(|model| {

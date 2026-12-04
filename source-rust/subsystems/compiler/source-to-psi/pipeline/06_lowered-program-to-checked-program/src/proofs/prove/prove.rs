@@ -596,6 +596,15 @@ pub(crate) struct Prover<'a> {
     /// All order facts stay fixed within one branch. Repeated failed goals
     /// share the result of looking for a positive cycle among those facts.
     order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
+    /// For each term asked about, the facts that bound it from above and
+    /// from below (`mathematical_relation_image`), by `Direction::index`.
+    facts_bounding: [std::collections::HashMap<IntegerMathTerm, Arc<[usize]>, CandidateHash>; 2],
+    /// Each fact as a mathematical relation, read the first time a bound
+    /// image asks for it.
+    fact_relations: Vec<std::cell::OnceCell<Option<arithmetic::mathematical_bounds::FactRelation>>>,
+    /// Pre-parsed difference-constraint graph built lazily on first order
+    /// search so repeated queries never re-parse facts or fan out through zero.
+    order_graph: std::cell::OnceCell<ordering::premise_order::OrderGraph>,
     /// Full contradiction search result (`Falsehood` proof or none) for this
     /// `Prover`'s fixed facts when `local_only == false` and the search did not
     /// exhaust its step budget.
@@ -1199,6 +1208,7 @@ impl<'a> Prover<'a> {
                 );
         }
         let bound_facts = BoundFacts::new(&facts, &definitions);
+        let fact_relations = facts.iter().map(|_| std::cell::OnceCell::new()).collect();
         let bounds = definitions.like([Slot::Unknown, Slot::Unknown]);
         #[cfg(test)]
         {
@@ -1225,6 +1235,11 @@ impl<'a> Prover<'a> {
             bounds,
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
+            fact_relations,
+            facts_bounding: std::array::from_fn(|_| {
+                std::collections::HashMap::with_hasher(CandidateHash::default())
+            }),
+            order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
             case_split: true,
@@ -1628,12 +1643,55 @@ mod search_budget_tests {
     use super::*;
 
     #[test]
+    fn each_machine_gets_its_own_search_allowance_and_the_products_policy() {
+        use crate::obligations::machine_batch;
+        use arena::IdTable;
+        use terminal_check_tables::MachineTables;
+        use worker_budget::ExecutionBudget;
+
+        let goal = Proposition::Conjunction(vec![Proposition::Truth; EXHAUSTED_SCOPE_STEP_BUDGET]);
+        let mode = crate::AutomaticDischargeMode::FloorOnly;
+        let results = [1, 3].map(|workers| {
+            ExecutionBudget::with_workers(workers).unwrap().run(|| {
+                let mut tables = IdTable::default();
+                let first = tables.push(MachineTables::default());
+                let second = tables.push(MachineTables::default());
+                let mut activity = ProofSearchActivity::with_mode(mode);
+                activity.set_index_expansion_terms(7);
+                let context = PropositionContext::default();
+                let verdicts =
+                    machine_batch::check(&mut tables, &mut activity, |id, tables, local| {
+                        if id == first {
+                            // An earlier machine used up its allowance for difficult goals.
+                            local.exhausted_steps = EXHAUSTED_SCOPE_ALLOWANCE;
+                            return Ok(None);
+                        }
+                        let mut prover = Prover::new(&context, &[], &[], &tables.values, local);
+                        let proved = prover.prove(&goal).is_ok();
+                        let rejects_falsehood = prover.prove(&Proposition::Falsehood).is_err();
+                        Ok(Some((
+                            proved,
+                            rejects_falsehood,
+                            local.mode(),
+                            local.index_expansion_terms(),
+                        )))
+                    })
+                    .unwrap();
+                verdicts.get(second).copied().flatten().unwrap()
+            })
+        });
+        assert_eq!(results, [(true, true, mode, 7); 2]);
+    }
+
+    #[test]
     fn reduced_search_budget_stays_constant_across_continuations() {
         let mut activity = ProofSearchActivity::default();
         assert!(activity.has_constant_search_budget());
 
         // First exhausted goal transitions from full budget to reduced budget.
+        activity.set_index_expansion_terms(7);
         let mut first = activity.continuation();
+        assert_eq!(first.index_expansion_terms(), 7);
         first.exhausted_steps = EXHAUSTED_SCOPE_ALLOWANCE;
         assert!(activity.finish_continuation(first));
         assert!(activity.has_constant_search_budget());

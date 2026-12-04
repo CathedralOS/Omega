@@ -6,7 +6,7 @@
 
 Each Build activation receives one immutable source root for its package occurrence and one fresh writable staging root for the build occurrence. Sponsored operations use compiler-owned facets rather than runtime filesystem services. Roots, handles, and rooted paths expire when the activation ends and cannot enter runtime data or the durable build result.
 
-[Snapshot and staging semantics](scoped_execution.md#snapshot-and-staging-protocol) require an explicit captured inventory, deterministic logical observations, and append-and-seal files. Extra captured inputs get their own scoped roots; dependencies never inherit an ambient consumer tree or live-host authority. Any transitional live-filesystem mode must be explicitly admitted and marked as transitional—never represented or cached as snapshot-isolated execution.
+[Snapshot and staging semantics](scoped_execution.md#snapshot-and-staging-protocol) require an explicit captured inventory, deterministic logical observations, and append-and-seal files. Extra captured inputs get their own scoped roots; dependencies never inherit an ambient consumer tree or live-host authority. Any live-filesystem access must be explicitly admitted—never represented or cached as snapshot-isolated execution.
 
 A facet binds canonical relative path bytes to a specific root occurrence; an erased qualification over bare bytes cannot substitute for that binding. The build rejects absolute paths, parent traversal outside the root, ambiguous membership, and symlink escapes before touching the host. Path-returning operations, including canonicalization, keep the same root or reject. `read_link` returns inert target bytes that require fresh checked resolution before traversal; code may inspect an outside symlink target without traversing it.
 
@@ -16,13 +16,13 @@ Writing a file in staging does not include it in compilation. Inclusion requires
 
 A normalized Build records target, dependency, root, provider, test-group, behavior-exclusion, optimization, proof-work, and output selections consumed by later stages. It never serializes source or staging roots, handles, or admitted host-service authority. Image and application facts stay build-owned; signing-affecting versus publication-only metadata follows [application publication](macos_application.md).
 
-Optimizations are an exact, empty-by-default set of individually named, semantics-preserving families. During the experimental phase, only the root's authoritative `build.omg` may enable them—never dependency metadata or embedding defaults. Optimization selection is independent of target, debug data, diagnostics, assertions, and packaging; Omega has no debug/release or O1/O2/O3 levels. [Optimization phases](optimizations.md#phase-and-product-boundaries) defines phase names, canonical selection, and fail-closed execution.
+Optimizations are an exact, empty-by-default set of individually named, semantics-preserving families. Only the root's authoritative `build.omg` may enable them—never dependency metadata or embedding defaults. Optimization selection is independent of target, debug data, diagnostics, assertions, and packaging; Omega has no debug/release or O1/O2/O3 levels. [Optimization phases](optimizations.md#phase-and-product-boundaries) defines phase names, canonical selection, and fail-closed execution.
 
 The selected target profile determines hosted or freestanding environment, default providers, and fault and resource supply—independent of mutable Build flags. The compiler lowers each requirement's [calling convention](calling_plans.md#default-calling-convention) for that target, defaulting to Omega's convention when none is declared or inherited. Project role, roots, dependencies, outputs, image intent, and provider selections stay build facts; target-qualified bindings pick facts without redefining target policy. The compiler checks [hardware authority](permissions.md#where-the-operation-can-run) separately per selected output, so a firmware binding never grants machine ownership to a hosted output in the same build.
 
 ## Proof-work policy
 
-Ratified 2026-11-06 with [stable index identity and compatibility](../proofs/contracts.md#licensed-normalization).
+This policy governs automatic compatibility proofs under [stable index identity and compatibility](../proofs/contracts.md#licensed-normalization).
 
 The root `build.omg` may set `builder.proof.index_expansion_terms` to a positive `u64` (default `64`):
 
@@ -44,7 +44,7 @@ Published compatibility judgments keep their exact subjects and dependencies. Un
 
 ## ELF executable loader selection
 
-Under `elf-interpreter-declaration-surface`, loader selection is ordinary build-owned output configuration rather than new language syntax or a deployment framework. For a dynamically linked Linux ELF executable, `build.omg` can pick the exact interpreter path per output and target via `builder.elf_interpreter.<target>` (one byte-string row per canonical ELF target, `linux_arm64` or `linux_x86_64`, where empty keeps the declared default). An explicit path overrides the target or toolchain default; architecture alone never implies glibc, musl, or a specific loader path.
+Loader selection is ordinary build-owned output configuration rather than separate language syntax or a deployment framework. For a dynamically linked Linux ELF executable, `build.omg` can pick the exact interpreter path per output and target via `builder.elf_interpreter.<target>` (one byte-string row per canonical ELF target, `linux_arm64` or `linux_x86_64`, where empty keeps the declared default). An explicit path overrides the target or toolchain default; architecture alone never implies glibc, musl, or a specific loader path.
 
 Retain the effective path and target in normalized output configuration and artifact/review inputs, including defaulted paths. The backend checks that the path is nonempty, absolute, and NUL-free, then writes it to `PT_INTERP`. Never probe the build host, require the path to exist on the build host, or silently copy the host's loader when cross-compiling. If a dynamic executable needs an interpreter and neither an explicit setting nor a declared default supplies one, reject with a missing-output-configuration diagnostic.
 
@@ -78,11 +78,11 @@ Admissibility follows product role and output mode: an executable application ne
 
 Recognizing a target profile and its slot identities does not require implementing its checking or backend. Inactive bindings to a recognized profile need no backend for that profile, though unknown profile names still reject rather than turning inactive. Selecting a profile requires an implementation of the requested operation; if unavailable, the compiler reports a target/product not-implemented diagnostic instead of succeeding or emitting a fallback artifact.
 
-For example, the Rust reference compiler recognizes inactive `alpha_bootstrap` bindings when compiling the Omega-written compiler for a native target, yet may report Alpha compilation as not implemented when explicitly selected—bootstrapping needs no Rust Alpha backend. Profile and slot identities remain target-package facts; never build a parallel bootstrap selector or infer backend support from the presence of inactive declarations.
+For example, a native compiler recognizes inactive `alpha_bootstrap` bindings when compiling the Omega-written compiler for a native target, yet may report Alpha compilation as not implemented when explicitly selected—bootstrapping needs no Alpha backend in the host compiler. Profile and slot identities remain target-package facts; never build a parallel bootstrap selector or infer backend support from the presence of inactive declarations.
 
 ## Multi-target compilation
 
-One compilation serves all supplied targets. Psi runs once—source loading, parsing, resolution, typing, checking, proofs, and Terminal Psi emission never observe which target is being realized. The compiler resolves, types, checks, and publishes every supplied named implementation under its declaration identity, even when not selected for realization, so a Windows build never hides a source error in a macOS implementation. Target-prefixed machine declarations and implicit same-path target-body families are retired; targets are Build/toolchain data, not source modifiers.
+One compilation serves all supplied targets. Psi runs once—source loading, parsing, resolution, typing, checking, proofs, and Terminal Psi emission never observe which target is being realized. The compiler resolves, types, checks, and publishes every supplied named implementation under its declaration identity, even when not selected for realization, so a Windows build never hides a source error in a macOS implementation. Targets are Build and toolchain data, not source modifiers.
 
 Universal source checking does not force layout generation for unused targets. [Demand-driven layout formation](../layouts/plans.md#layout-demand-and-validation) computes concrete geometry only for actual consumers, entries, and selected Build-row closures. A row for a target outside the realization set still demands its applicable layouts, whereas a body reached by no row or entry does not materialize layouts for every target simply because it was source-checked. Later consumers must validate exact applications before use.
 
@@ -94,11 +94,11 @@ Realization runs per target, defaulting to every deployable target profile in th
 
 A fat or universal artifact is an explicit envelope wrapping independently committed realizations. Cross-compiling several targets in CI or checking without native emission never defines a language support matrix.
 
-Target-prefixed source declarations and declaration-graph family metadata grant no executable body selection. Portable artifacts carry no executable family catalog or synthesized family head; Build owns selection between explicit requirements and named implementations. Callers rely solely on the requirement's public contract—never a selected implementation's private guarantees or a synthesized intersection of alternate bodies.
+Build owns selection between explicit requirements and named implementations. Callers rely solely on the requirement's public contract—never a selected implementation's private guarantees or a synthesized intersection of alternate bodies.
 
 ## Directional wire compatibility
 
-The root Build may call `Build::require_wire_compatibility::<Edge, Lineage, Local, Peer, ...>(builder);`, borrowing that activation's original Build. Executed calls (including via helpers) register demands; unexecuted calls demand nothing, and receiver-call syntax is retired. Only the directional facts listed after the first four type arguments are enforced. The compiler evaluates them against published schema, codec, unknown-member, canonicalization, and `FormatMigration` evidence, reporting every fact and rejecting any unmet demand. This expresses channel or store deployment policy rather than version metadata baked into the two data types.
+The root Build may call `Build::require_wire_compatibility::<Edge, Lineage, Local, Peer, ...>(builder);`, borrowing that activation's original Build. Executed calls (including via helpers) register demands; unexecuted calls demand nothing. Only the directional facts listed after the first four type arguments are enforced. The compiler evaluates them against published schema, codec, unknown-member, canonicalization, and `FormatMigration` evidence, reporting every fact and rejecting any unmet demand. This expresses channel or store deployment policy rather than version metadata baked into the two data types.
 
 The first four arguments name the edge, lineage, local schema, and peer schema. The remaining arguments come from this closed set:
 

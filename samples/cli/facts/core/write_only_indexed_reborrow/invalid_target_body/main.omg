@@ -48,7 +48,7 @@ X86Probe satisfies SelectedProbe {
     {
         SelectedBodyCheck::require_tag(17u64);
         let parent: @write [Cell; 2] = @write storage.cells;
-        let child: @write [Cell; 2] = @write parent;
+        let child: @write [Cell; 2] = parent;
         replace(@write child[storage.position], 7);
         replace(@write child[storage.position], 9);
         storage.position = 0;
@@ -63,7 +63,7 @@ ArmProbe satisfies SelectedProbe {
     {
         SelectedBodyCheck::require_tag(29u64);
         let parent: @write [Cell; 2] = @write storage.cells;
-        let child: @write [Cell; 2] = @write parent;
+        let child: @write [Cell; 2] = parent;
         replace(@write child[storage.position], 7);
         replace(@write child[storage.position], 9);
         storage.position = 0;

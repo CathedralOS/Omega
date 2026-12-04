@@ -1,1 +1,1 @@
-stores a boolean into a `i32`
+scalar carrier `bool` but the place it is assigned to requires `i32`

@@ -458,6 +458,67 @@ machine main() { _ = doubled(1u257, 2u257); }";
 }
 
 #[test]
+fn wide_saturating_sums_and_differences_keep_result_bounds() {
+    let one = bignum::BigInt::from_u64(1);
+    let unit = one.shl_bits(128);
+    let upper = unit.shl_bits(1);
+    for subtract in [false, true] {
+        let (premise, operator, correct) = if subtract {
+            (format!("{unit}u257 <= y"), "-|", unit.clone())
+        } else {
+            (format!("y <= {unit}u257"), "+|", upper.add(&unit))
+        };
+        let program = |result| {
+            format!(
+                "machine bounded(x: u257, y: u257) -> u257
+requires x <= {upper}u257
+requires {premise}
+ensures result <= {result}u257
+{{ x {operator} y }}
+machine main() {{ _ = bounded(1u257, {unit}u257); }}"
+            )
+        };
+        Program::of(&program(correct.clone()))
+            .judged_floor_only()
+            .accepted();
+        let refusal = Program::of(&program(correct.sub(&one)))
+            .judged_floor_only()
+            .rejected();
+        assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+        assert!(
+            refusal.unproved[0].starts_with("NormalGuarantee"),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn an_intermediate_sum_keeps_a_bound_above_128_bits() {
+    let one = bignum::BigInt::from_u64(1);
+    let increment = one.shl_bits(128);
+    let cutoff = one.shl_bits(257).sub(&one).sub(&increment.shl_bits(1));
+    let program = |limit| {
+        format!(
+            "machine step(x: u257) -> u257
+requires x <= {limit}u257
+{{ let n: u257 = x + {increment}u257; n + {increment}u257 }}
+machine main() {{ _ = step(1u257); }}"
+        )
+    };
+    Program::of(&program(cutoff.clone()))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(cutoff.add(&one)))
+        .judged_floor_only()
+        .rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("OperationSafety"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn second_multiplication_refuses_the_first_overflowing_input() {
     let cutoff = bignum::BigInt::from_u64(1).shl_bits(255);
     let program = |limit| {
@@ -516,6 +577,38 @@ machine main() { _ = remainder(2u257, 2u257); }";
         refusal.unproved[0].starts_with("NormalGuarantee"),
         "{refusal:?}"
     );
+}
+
+#[test]
+fn signed_remainder_uses_both_ends_of_the_divisor_interval() {
+    for negative in [false, true] {
+        let program = |magnitude: i32| {
+            let (lower, upper, divisor) = if negative {
+                (-magnitude, -2, -3)
+            } else {
+                (2, magnitude, 3)
+            };
+            format!(
+                "machine bounded(value: i257, divisor: i257) -> i257
+requires {lower}i257 <= divisor
+requires divisor <= {upper}i257
+ensures -4i257 <= result
+ensures result <= 4i257
+{{ value % divisor }}
+machine main() {{ _ = bounded(-10i257, {divisor}i257); }}"
+            )
+        };
+        Program::of(&program(5)).judged_floor_only().accepted();
+        let refusal = Program::of(&program(6)).judged_floor_only().rejected();
+        assert_eq!(refusal.unproved.len(), 2, "{refusal:?}");
+        assert!(
+            refusal
+                .unproved
+                .iter()
+                .all(|error| error.starts_with("NormalGuarantee")),
+            "{refusal:?}"
+        );
+    }
 }
 
 #[test]

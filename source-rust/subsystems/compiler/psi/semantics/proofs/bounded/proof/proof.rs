@@ -348,7 +348,8 @@ pub(crate) fn cites_validated_premise(
 mod traversal;
 
 pub use integer_math_normalization::{
-    lift_exact_integer_order, lift_fixed_integer_relation, lower_integer_math_relation,
+    lift_exact_integer_order, lift_fixed_integer_relation, lower_integer_math_literal,
+    lower_integer_math_relation,
 };
 use traversal::check_node;
 

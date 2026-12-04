@@ -1478,10 +1478,12 @@ fn folds_repeated_indexed_element_addresses_for_adjacent_blocks() {
 
     let ob = semantic_vocabulary::ObligationId::new(1).unwrap();
     let ob_fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"test");
-    let ob_prov = SelectedInstructionProvenance {
-        obligations: vec![ob],
-        ..Default::default()
-    };
+    let ob_prov = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            obligations: vec![ob],
+            ..Default::default()
+        },
+    );
 
     let insts = vec![
         SelectedInstruction {

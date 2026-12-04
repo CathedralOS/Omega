@@ -9,60 +9,112 @@ use semantic_vocabulary::{
 };
 use terminal_psi::{StructuralAccess, StructuralArgument, TerminalMachine, TerminalModule};
 
-/// Opening an entry wrapper changes its storage disposition. Each exact root
-/// qualification must still be accounted for by a normal-return law. The
-/// checker proves those laws independently against the actual returned pieces.
+/// Opening a content-bearing wrapper changes its storage disposition. Each
+/// exact qualification must still be accounted for by a normal-return law,
+/// which the checker proves independently against the actual returned pieces.
+///
+/// The answer is `true` for the machine's own owned input, whose law must name
+/// it, and `false` for a record the body received from a call, whose law must
+/// have a proof that follows this opening. That proof reads the body's
+/// published claims, so a walk that runs before they exist passes
+/// `claims_published: false` and only requires the law to be declared.
 pub(crate) fn require_decomposition_laws(
     module: &TerminalModule,
     machine: &TerminalMachine,
     subject: &StructuralArgument,
-) -> Result<(), &'static str> {
-    let formal = machine
-        .structural_parameter(subject.place)
-        .filter(|formal| {
-            formal.access == StructuralAccess::Owned
-                && subject.path.is_empty()
-                && !formal.qualifications.is_empty()
-                && formal.projected_qualifications.is_empty()
-                && formal.additional_input_qualifications.is_empty()
-        })
-        .ok_or("qualified decomposition requires its exact owned content input")?;
-    let result = machine
-        .result
-        .structural()
-        .ok_or("qualified decomposition requires an owned structural result")?;
-    for id in &formal.qualifications {
+    claims_published: bool,
+) -> Result<bool, &'static str> {
+    let conserved = |id: &StructuralDomainId, carrier| {
         let domain = module
             .structural_domain(*id)
             .ok_or("qualified decomposition refers to an absent domain")?;
-        let owner = domain
+        domain
             .content_projection
             .as_ref()
             .filter(|_| {
-                domain.carrier == formal.structural_type
+                domain.carrier == carrier
                     && domain.byte_predicate.is_none()
                     && domain
                         .access_policy
                         .as_ref()
                         .is_none_or(|policy| !policy.has_operation_rules())
             })
-            .ok_or("qualified decomposition has a domain without a conserved content projection")?;
-        let covered = machine.ensures.iter().any(|clause| {
+            .ok_or("qualified decomposition has a domain without a conserved content projection")
+    };
+    fn laws<'a>(
+        machine: &'a TerminalMachine,
+        owner: &'a terminal_psi::StructuralContentProjection,
+    ) -> impl Iterator<Item = (&'a ContentConservation, Exchange<'a>)> {
+        machine.ensures.iter().filter_map(move |clause| {
             let Proposition::ContentConservation(law) = &clause.proposition else {
-                return false;
+                return None;
             };
-            Exchange::read(law).is_some_and(|exchange| {
-                exchange.projection == owner.identity
-                    && *law.algebra() == owner.algebra
-                    && exchange
-                        .inputs
-                        .iter()
-                        .any(|input| input.root == formal.place)
-                    && exchange
-                        .outputs
-                        .iter()
-                        .all(|output| output.root == result.place)
+            Exchange::read(law)
+                .filter(|exchange| {
+                    exchange.projection == owner.identity && *law.algebra() == owner.algebra
+                })
+                .map(|exchange| (law, exchange))
+        })
+    }
+    let Some(formal) = machine
+        .structural_parameters
+        .iter()
+        .find(|formal| formal.place == subject.place)
+    else {
+        let received = machine
+            .structural_parameter(subject.place)
+            .map(|formal| (formal.structural_type, &formal.qualifications))
+            .or_else(|| {
+                let (producer, carrier) = machine.producing_operation(subject.place)?;
+                Some((carrier, &producer.result.as_structural()?.qualifications))
             })
+            .filter(|(_, qualifications)| subject.path.is_empty() && !qualifications.is_empty());
+        let (carrier, qualifications) =
+            received.ok_or("qualified decomposition requires its exact owned content input")?;
+        for id in qualifications {
+            let owner = conserved(id, carrier)?;
+            if !laws(machine, owner)
+                .any(|(law, _)| !claims_published || checked_return(module, machine, law).is_ok())
+            {
+                return Err(
+                    "qualified decomposition of a call result requires a proved conservation law for its projection",
+                );
+            }
+        }
+        return Ok(false);
+    };
+    if formal.access != StructuralAccess::Owned
+        || !subject.path.is_empty()
+        || formal.qualifications.is_empty()
+        || !formal.projected_qualifications.is_empty()
+        || !formal.additional_input_qualifications.is_empty()
+    {
+        return Err("qualified decomposition requires its exact owned content input");
+    }
+    let result = machine
+        .result
+        .structural()
+        .ok_or("qualified decomposition requires an owned structural result")?;
+    for id in &formal.qualifications {
+        let owner = conserved(id, formal.structural_type)?;
+        // A law that is not a partition licenses opening its input only when
+        // the result declares the same domain; otherwise the law names a
+        // projection the result does not have and cannot stand for the input.
+        let declared = result.qualifications.contains(id)
+            || result
+                .projected_qualifications
+                .iter()
+                .any(|qualification| qualification.domain == *id);
+        let covered = laws(machine, owner).any(|(law, exchange)| {
+            (declared || is_partition(law))
+                && exchange
+                    .inputs
+                    .iter()
+                    .any(|input| input.root == formal.place)
+                && exchange
+                    .outputs
+                    .iter()
+                    .all(|output| output.root == result.place)
         });
         if !covered {
             return Err(
@@ -70,7 +122,7 @@ pub(crate) fn require_decomposition_laws(
             );
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn is_partition(law: &ContentConservation) -> bool {
@@ -87,9 +139,6 @@ struct Exchange<'a> {
 
 impl<'a> Exchange<'a> {
     fn read(law: &'a ContentConservation) -> Option<Self> {
-        if !is_partition(law) {
-            return None;
-        }
         fn terms(term: &ContentTerm) -> Option<&[ContentTerm]> {
             match term {
                 ContentTerm::Separate(parts) if parts.len() >= 2 => Some(parts),
@@ -176,12 +225,21 @@ pub(crate) fn checked_casts(
     machine: &TerminalMachine,
 ) -> Result<Casts, super::ConservationRefusal> {
     let mut casts = Casts::new();
+    let mut unproved = None;
     for clause in &machine.ensures {
-        if let Proposition::ContentConservation(law) = &clause.proposition
-            && is_partition(law)
-        {
-            let proof = checked_return(module, machine, law)
-                .map_err(|failure| failure.at(clause.obligation))?;
+        if let Proposition::ContentConservation(law) = &clause.proposition {
+            // An equation between one input and one result may instead hold
+            // by forwarding the unchanged claim, which casts nothing.
+            let proof = match checked_return(module, machine, law) {
+                Ok(proof) => proof,
+                Err(failure) if !is_partition(law) => {
+                    if matches!(failure, Failure::Unproved(_)) {
+                        unproved.get_or_insert(failure.at(clause.obligation));
+                    }
+                    continue;
+                }
+                Err(failure) => return Err(failure.at(clause.obligation)),
+            };
             casts.extend(
                 proof
                     .arrivals
@@ -189,6 +247,11 @@ pub(crate) fn checked_casts(
                     .map(|(edge, place)| (edge, place, proof.domain)),
             );
         }
+    }
+    // A cast asked for this roster. When no law transfers anything, name the
+    // rebuilt equation that lacks its proof instead of the cast.
+    if let (true, Some(refusal)) = (casts.is_empty(), unproved) {
+        return Err(refusal);
     }
     if !casts.is_empty() {
         super::forwarding::validate_claims(module, None, machine)?;
@@ -302,7 +365,17 @@ pub(super) fn checked_return(
     {
         return Err("partition must cover every returned occurrence of its domain".into());
     }
-    let arrivals = returns::check(module, machine, &inputs, &output, &owner.expression)?;
+    let arrivals = returns::check(
+        module,
+        machine,
+        &inputs,
+        &output,
+        &owner.expression,
+        &returns::Subject {
+            identity: projection,
+            algebra: law.algebra(),
+        },
+    )?;
     Ok(Proof {
         inputs: claims,
         domain: domain.id,
@@ -516,8 +589,8 @@ mod tests {
         };
         assert!(!issuance_only.has_operation_rules());
         assert_eq!(
-            require_decomposition_laws(&make_module(Some(issuance_only)), &machine, &subject),
-            Ok(())
+            require_decomposition_laws(&make_module(Some(issuance_only)), &machine, &subject, true),
+            Ok(true)
         );
 
         // Operation-governing policy (e.g. reader rules) still refuses decomposition.
@@ -531,7 +604,7 @@ mod tests {
         };
         assert!(with_readers.has_operation_rules());
         assert_eq!(
-            require_decomposition_laws(&make_module(Some(with_readers)), &machine, &subject),
+            require_decomposition_laws(&make_module(Some(with_readers)), &machine, &subject, true),
             Err("qualified decomposition has a domain without a conserved content projection")
         );
     }

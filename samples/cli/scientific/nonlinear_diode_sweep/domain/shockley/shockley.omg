@@ -16,7 +16,7 @@ public data Circuit [copy] {
 // application-private evaluator, not an import from an unfinished numerics API.
 machine exponential(value: f64) -> f64 {
     let reduced: f64 = value / 128.0;
-    transition { _ -> term(reduced, 1.0, 1.0, 1.0, 1) }
+    transition { _ -> term(reduced, 1.0, 1.0, 1.0, 1 as + |numeric_policy|::Wrapping) }
     machine term(reduced: f64, sum: f64, previous: f64, denominator: f64,
         count: i32 in |numeric_policy|::Wrapping) -> f64 {
         let product: f64 = previous * reduced;

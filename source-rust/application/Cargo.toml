@@ -377,6 +377,10 @@ name = "core_indexing_contracts"
 path = "tests/library/core_indexing_contracts.rs"
 
 [[test]]
+name = "core_blake3_digest"
+path = "tests/library/core_blake3_digest.rs"
+
+[[test]]
 name = "core_sha256_digest"
 path = "tests/library/core_sha256_digest.rs"
 
@@ -447,6 +451,10 @@ path = "tests/native/optimizations/unimplemented_native_optimizations.rs"
 [[test]]
 name = "uefi_returning_adapter"
 path = "tests/native/uefi_returning_adapter.rs"
+
+[[test]]
+name = "uefi_physical_entry"
+path = "tests/native/uefi_physical_entry.rs"
 
 [[test]]
 name = "components"

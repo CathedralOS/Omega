@@ -142,13 +142,13 @@ impl Prover<'_> {
     /// Keep the exact authored mathematical relation. A strict upper bound
     /// supplies its predecessor; no fit premise is invented from the goal.
     pub(in crate::proofs::prove) fn mathematical_relation_image(
-        &self,
+        &mut self,
         term: &IntegerMathTerm,
         direction: Direction,
         preferred: Option<&IntegerMathTerm>,
     ) -> Option<ProofNode> {
         let mut fallback = None;
-        for index in 0..self.facts.len() {
+        for &index in self.facts_bounding(term, direction).iter() {
             let Some(candidate) = self.mathematical_fact_image(index, term, direction) else {
                 continue;
             };
@@ -162,6 +162,51 @@ impl Prover<'_> {
         fallback
     }
 
+    /// The facts that state a bound on `term` in `direction`, in fact order.
+    /// The same terms are asked about under the same fixed facts many times,
+    /// so the prover keeps each answer. It keeps no proof.
+    fn facts_bounding(&mut self, term: &IntegerMathTerm, direction: Direction) -> Arc<[usize]> {
+        if let Some(found) = self.facts_bounding[direction.index()].get(term) {
+            return found.clone();
+        }
+        let form = proof_admission::integer_math_normal_form(term);
+        let found: Arc<[usize]> = (0..self.facts.len())
+            .filter(|&index| {
+                self.fact_relation(index).is_some_and(|relation| {
+                    relation.bounds_in(
+                        self.facts[index].proposition(),
+                        term,
+                        form.as_ref(),
+                        direction,
+                    )
+                })
+            })
+            .collect();
+        self.facts_bounding[direction.index()].insert(term.clone(), found.clone());
+        found
+    }
+
+    /// The fact as a mathematical relation, read once for this prover.
+    fn fact_relation(&self, index: usize) -> Option<&FactRelation> {
+        self.fact_relations[index]
+            .get_or_init(|| {
+                let lifted = match self.facts[index].proposition() {
+                    scalar @ (Proposition::Equal(..)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)) => {
+                        Some(proof_admission::lift_fixed_integer_relation(scalar)?)
+                    }
+                    _ => None,
+                };
+                let order = lifted.as_ref().unwrap_or(self.facts[index].proposition());
+                let forms = ordering::premise_order::math_order(order).map(|(_, left, right)| {
+                    [left, right].map(proof_admission::integer_math_normal_form)
+                });
+                Some(FactRelation { lifted, forms })
+            })
+            .as_ref()
+    }
+
     fn mathematical_fact_image(
         &self,
         index: usize,
@@ -169,18 +214,15 @@ impl Prover<'_> {
         direction: Direction,
     ) -> Option<ProofNode> {
         let fact = &self.facts[index];
-        let lifted = match fact.proposition() {
-            scalar @ (Proposition::Equal(..)
-            | Proposition::LessThan(..)
-            | Proposition::LessOrEqual(..)) => {
-                Some(proof_admission::lift_fixed_integer_relation(scalar)?)
-            }
-            _ => None,
-        };
-        let order = lifted.as_ref().unwrap_or(fact.proposition());
+        let relation = self.fact_relation(index)?;
+        if !relation.bounds_in(fact.proposition(), term, None, direction) {
+            return None;
+        }
+        let lifted = relation.lifted.is_some();
+        let order = relation.lifted.as_ref().unwrap_or(fact.proposition());
         let proof = || {
             let original = fact.proof(&self.facts);
-            if lifted.is_some() {
+            if lifted {
                 proof_admission::restate_integer_relation(
                     order.clone(),
                     original,
@@ -193,13 +235,7 @@ impl Prover<'_> {
         // An equality supplies both bounds on an exact value. Its endpoint
         // retains the precision of the expression in the original proof.
         if let Proposition::IntegerMathEqual(left, right) = order {
-            let bound = if left == term {
-                right
-            } else if right == term {
-                left
-            } else {
-                return None;
-            };
+            let bound = if left == term { right } else { left };
             ClosedIntegerEvaluator::default()
                 .evaluate_closed(bound)
                 .ok()??;
@@ -208,16 +244,6 @@ impl Prover<'_> {
                 Direction::Lower => (bound, term),
             };
             return self.order_from_math_equality(proof(), from.clone(), to.clone());
-        }
-        let (_, left, right) = ordering::premise_order::math_order(order)?;
-        let actual = match direction {
-            Direction::Upper => left,
-            Direction::Lower => right,
-        };
-        if actual != term
-            && compare_integer_math_terms(actual, term).ok().flatten() != Some(Ordering::Equal)
-        {
-            return None;
         }
         self.mathematical_order_image(proof(), term, direction)
     }
@@ -586,4 +612,49 @@ pub(in crate::proofs::prove) fn image_satisfies(
             Direction::Upper => ordering.is_le(),
             Direction::Lower => ordering.is_ge(),
         })
+}
+
+/// One fact as `mathematical_relation_image` reads it.
+pub(in crate::proofs::prove) struct FactRelation {
+    /// The mathematical relation a scalar comparison lifts to.
+    lifted: Option<Proposition>,
+    /// The normal forms of an order's lesser and greater side.
+    forms: Option<[Option<proof_admission::IntegerMathNormalForm>; 2]>,
+}
+
+impl FactRelation {
+    /// Whether the fact has `term` at the endpoint that bounds it in
+    /// `direction`: either side of an equality, the lesser side for an upper
+    /// bound and the greater side for a lower bound. `original` is the fact's
+    /// own proposition. Sides whose normal forms differ are not equal, so
+    /// only the others reach the kernel's comparison.
+    fn bounds_in(
+        &self,
+        original: &Proposition,
+        term: &IntegerMathTerm,
+        form: Option<&proof_admission::IntegerMathNormalForm>,
+        direction: Direction,
+    ) -> bool {
+        let order = self.lifted.as_ref().unwrap_or(original);
+        if let Proposition::IntegerMathEqual(left, right) = order {
+            return left == term || right == term;
+        }
+        let Some((_, left, right)) = ordering::premise_order::math_order(order) else {
+            return false;
+        };
+        let (actual, side) = match direction {
+            Direction::Upper => (left, 0),
+            Direction::Lower => (right, 1),
+        };
+        if actual == term {
+            return true;
+        }
+        if let (Some(form), Some(Some(actual))) =
+            (form, self.forms.as_ref().map(|forms| forms[side].as_ref()))
+            && form != actual
+        {
+            return false;
+        }
+        compare_integer_math_terms(actual, term).ok().flatten() == Some(Ordering::Equal)
+    }
 }

@@ -6,7 +6,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Parsed [copy] { mask: u64 in |numeric_policy|::Wrapping; duplicates: u64 in |numeric_policy|::Wrapping; valid: bool; }
 
 public machine power(gene: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> step(gene, 1) }
+    transition { _ -> step(gene, 1 as + |numeric_policy|::Wrapping) }
     machine step(left: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition left == 0 { true -> value,
  false -> step(left - 1, value * 2)
@@ -25,7 +25,7 @@ public machine member(mask: u64 in |numeric_policy|::Wrapping, gene: u64 in |num
 }
 
 public machine size(mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> step(mask, 0) }
+    transition { _ -> step(mask, 0 as + |numeric_policy|::Wrapping) }
     machine step(left: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition left == 0 { true -> count,
  false -> step(left / 2, count + left % 2)
@@ -34,7 +34,7 @@ public machine size(mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_
 }
 
 public machine intersection(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> step(left, right, 1, 0) }
+    transition { _ -> step(left, right, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     machine step(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping, weight: u64 in |numeric_policy|::Wrapping, mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition left == 0 { true -> mask,
  false -> add(left, right, weight, mask)
@@ -52,7 +52,7 @@ invokes |console|::Console
 blocks?
 crashes? Trap
 {
-    transition { _ -> scan(0, 0, 0) }
+    transition { _ -> scan(0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     machine scan(mask: u64 in |numeric_policy|::Wrapping, duplicates: u64 in |numeric_policy|::Wrapping, count: u64 in |numeric_policy|::Wrapping) -> Parsed {
         transition count < 64 { true -> read(mask, duplicates, count),
  false -> invalid()
@@ -85,7 +85,7 @@ crashes? Trap
             false -> scan(mask + weight, duplicates, count + 1)
         }
     }
-    machine invalid() -> Parsed { Parsed { mask: 0, duplicates: 0, valid: false } }
+    machine invalid() -> Parsed { Parsed { mask: 0 as + |numeric_policy|::Wrapping, duplicates: 0 as + |numeric_policy|::Wrapping, valid: false } }
 }
 
 public machine end_input() -> bool reaches |process_authority|::StandardInput

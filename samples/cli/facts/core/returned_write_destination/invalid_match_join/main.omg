@@ -1,14 +1,14 @@
 // A returned write-only loan permits replacing caller storage 7 with 42 while preserving neighboring 19.
 // Invalid: reading the write-only destination to compute its replacement.
-machine lend_write(destination: @write i32) -> @write i32 { @write destination }
+machine lend_write(destination: @write i32) -> @write i32 { destination }
 machine replace(value: @mutable i32, choice: bool) {
- let destination: @write i32 = match choice { true -> lend_write(@write value), false -> lend_write(@write value) };
- destination = destination;
+ let destination: @write i32 = match choice { true -> lend_write(@write $value), false -> lend_write(@write $value) };
+ $destination = $destination;
 }
 machine main() crashes? Trap {
  let mutable value: i32 = 7;
  let neighbor: i32 = 19;
  replace(@mutable value, true);
  transition value == 42 && neighbor == 19 { true -> done(), false -> wrong() }
- machine done() {} machine wrong() { crash Trap; }
+ machine done() {} machine wrong() crashes Trap { crash Trap; }
 }

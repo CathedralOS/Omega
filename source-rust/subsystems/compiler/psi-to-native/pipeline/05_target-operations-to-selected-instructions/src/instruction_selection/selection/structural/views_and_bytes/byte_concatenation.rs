@@ -107,10 +107,12 @@ pub(crate) fn establish(
         8,
         owner,
         length,
-        SelectedInstructionProvenance {
-            work: row.work.clone(),
-            ..evidence
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                work: row.work.clone(),
+                ..evidence.into_data()
+            },
+        ),
     )?;
     builder.transport.pointers.push((result.place, owner));
     Ok(())

@@ -45,7 +45,7 @@ machine run_main(main: @mutable Main) reaches Reader, PendingTransfer crashes? T
     let capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
     let mutable buffer: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
     let pending: Pending = Reader::register(capacity, @buffer);
-    let routed: Pending in Pending::Retained = PendingTransfer::forward(pending);
+    let routed: Pending in Pending::Retained = PendingTransfer::forward(pending as +Pending::Retained);
     buffer.value = 99;
     let mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Reader::complete(routed, @mutable observed) as +Capacity::Available;

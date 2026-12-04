@@ -26,8 +26,8 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
 blocks?
 crashes? Trap
 {
-    protocol.position = 0;
-    protocol.length = 0;
+    protocol.position = 0 as + |numeric_policy|::Wrapping;
+    protocol.length = 0 as + |numeric_policy|::Wrapping;
     protocol.accumulator = 0.0;
     protocol.fraction_count = 0;
     protocol.fraction_nonzero = false;
@@ -189,11 +189,11 @@ machine integer(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wra
 reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(protocol, value),
-        false -> digits(protocol, value, 1000000000, false)
+        false -> digits(protocol, value, 1000000000 as + |numeric_policy|::Wrapping, false)
     }
     machine negative(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(protocol, 0 - value, 1000000000, false) }
+        transition { _ -> digits(protocol, 0 - value, 1000000000 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping, started: bool)
@@ -247,12 +247,12 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     machine sign(protocol: @mutable Protocol, value: f64) {
         transition value < 0.0 {
             true -> negative(protocol, value),
-            false -> normalize(protocol, value, 0)
+            false -> normalize(protocol, value, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine negative(protocol: @mutable Protocol, value: f64) {
         |console|::Console::write_byte(45);
-        transition { _ -> normalize(protocol, 0.0 - value, 0) }
+        transition { _ -> normalize(protocol, 0.0 - value, 0 as + |numeric_policy|::Wrapping) }
     }
     machine normalize(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         transition value >= 10.0 {
@@ -347,7 +347,7 @@ machine decimal_value(protocol: @mutable Protocol) -> f64 {
 
 machine fraction_bit(protocol: @mutable Protocol) -> bool {
     let count: u64 = protocol.fraction_count;
-    transition { _ -> double(protocol, count, 0) }
+    transition { _ -> double(protocol, count, 0 as + |numeric_policy|::Wrapping) }
     machine double(protocol: @mutable Protocol, remaining: u64, carry: i32 in |numeric_policy|::Wrapping) -> bool {
         transition remaining > 0 && remaining <= 256 {
             true -> digit(protocol, remaining - 1, carry),
@@ -359,7 +359,7 @@ machine fraction_bit(protocol: @mutable Protocol) -> bool {
     {
         let prior: i32 in |numeric_policy|::Wrapping = protocol.fraction_digits[position] as i32 + |numeric_policy|::Wrapping;
         let value: i32 in |numeric_policy|::Wrapping = prior * 2 + carry;
-        transition value >= 10 { true -> store(protocol, position, value - 10, 1), false -> store(protocol, position, value, 0) }
+        transition value >= 10 { true -> store(protocol, position, value - 10, 1 as + |numeric_policy|::Wrapping), false -> store(protocol, position, value, 0 as + |numeric_policy|::Wrapping) }
     }
     machine store(protocol: @mutable Protocol, position: u64, value: i32 in |numeric_policy|::Wrapping, carry: i32 in |numeric_policy|::Wrapping) -> bool
     requires position < 256

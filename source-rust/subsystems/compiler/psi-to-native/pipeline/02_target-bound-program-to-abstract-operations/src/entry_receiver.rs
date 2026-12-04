@@ -81,8 +81,11 @@ pub fn admit_executable_entry(
             "lowered entry does not preserve the source-selected receiver identity",
         ));
     }
-    let requires_semantic_bridge = program_entry.source().target_slot().schema
-        == target::ProgramEntrySchema::ProgramStorageApplication;
+    let requires_semantic_bridge = matches!(
+        program_entry.source().target_slot().schema,
+        target::ProgramEntrySchema::ProgramStorageApplication
+            | target::ProgramEntrySchema::UefiPhysicalImage
+    );
     let requires_installed_storage = !input.private_entry_ram().is_empty();
     if !requires_installed_storage && !requires_semantic_bridge {
         return entry_boundary_without_receiver(access_view_establishments);

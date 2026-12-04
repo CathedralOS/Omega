@@ -386,8 +386,8 @@ fn rewrite_declared_forms(
 
 fn declared_form(
     optimization: Optimization,
-    alternatives: &[MachineAlternative],
-) -> Option<&MachineAlternative> {
+    alternatives: &[std::sync::Arc<MachineAlternative>],
+) -> Option<&std::sync::Arc<MachineAlternative>> {
     alternatives.iter().find(|alternative| {
         alternative.applicability
             == MachineAlternativeApplicability::OptimizationSelected { optimization }
@@ -413,8 +413,11 @@ fn extra_units(
     extra
 }
 
-fn apply_form(instruction: &mut PostAllocationMachineInstruction, form: &MachineAlternative) {
-    instruction.alternative = form.clone();
+fn apply_form(
+    instruction: &mut PostAllocationMachineInstruction,
+    form: &std::sync::Arc<MachineAlternative>,
+) {
+    instruction.alternative = std::sync::Arc::clone(form);
     instruction.implicit_unit_uses = sorted(form.encoded.implicit_unit_uses.iter().copied());
     instruction.implicit_unit_defs = sorted(form.encoded.implicit_unit_defs.iter().copied());
     instruction.implicit_unit_clobbers =
@@ -442,11 +445,8 @@ fn apply_form(instruction: &mut PostAllocationMachineInstruction, form: &Machine
     );
 }
 
-fn sorted(units: impl Iterator<Item = RegisterUnitId>) -> Vec<RegisterUnitId> {
-    let mut units = units.collect::<Vec<_>>();
-    units.sort_unstable();
-    units.dedup();
-    units
+fn sorted(units: impl Iterator<Item = RegisterUnitId>) -> register_model::RegisterUnitList {
+    register_model::RegisterUnitList::from_sorted_dedup(units)
 }
 
 struct UnitLivenessTable {
@@ -655,25 +655,25 @@ mod tests {
     ) -> PostAllocationMachineInstruction {
         PostAllocationMachineInstruction {
             instruction: SelectedInstructionId(id),
-            alternative: baseline_materialization(),
-            operands: vec![PhysicalOperandFootprint {
+            alternative: std::sync::Arc::new(baseline_materialization()),
+            operands: Box::new([PhysicalOperandFootprint {
                 operand: 0,
                 virtual_register: VirtualRegisterId(id),
                 class: RegisterClassId(0),
                 view: DESTINATION_VIEW,
                 access: RegisterOperandAccess::Def,
-                storage_units: vec![DESTINATION_UNIT],
-                read_units: vec![],
-                write_units: vec![DESTINATION_UNIT],
+                storage_units: register_model::RegisterUnitList::from([DESTINATION_UNIT]),
+                read_units: register_model::RegisterUnitList::new(),
+                write_units: register_model::RegisterUnitList::from([DESTINATION_UNIT]),
                 write_semantics: None,
-            }],
+            }]),
             address: None,
-            implicit_unit_uses: uses.to_vec(),
-            implicit_unit_defs: defs.to_vec(),
-            implicit_unit_clobbers: vec![],
-            unit_uses: uses.to_vec(),
-            unit_defs: defs.to_vec(),
-            unit_clobbers: vec![],
+            implicit_unit_uses: register_model::RegisterUnitList::from_slice(uses),
+            implicit_unit_defs: register_model::RegisterUnitList::from_slice(defs),
+            implicit_unit_clobbers: register_model::RegisterUnitList::new(),
+            unit_uses: register_model::RegisterUnitList::from_slice(uses),
+            unit_defs: register_model::RegisterUnitList::from_slice(defs),
+            unit_clobbers: register_model::RegisterUnitList::new(),
         }
     }
 
@@ -682,9 +682,9 @@ mod tests {
         kind: SelectedInstructionKind,
         declared: bool,
     ) -> InstructionMachineEffects {
-        let mut alternatives = vec![baseline_materialization()];
+        let mut alternatives = vec![std::sync::Arc::new(baseline_materialization())];
         if declared {
-            alternatives.push(xor_zero_form());
+            alternatives.push(std::sync::Arc::new(xor_zero_form()));
         }
         InstructionMachineEffects {
             instruction: SelectedInstructionId(id),
@@ -693,22 +693,24 @@ mod tests {
                 family: RegisterConstraintFamily::Instruction,
                 variant: 0,
             },
-            unit_uses: vec![],
-            unit_defs: vec![],
-            unit_clobbers: vec![],
+            unit_uses: register_model::RegisterUnitList::new(),
+            unit_defs: register_model::RegisterUnitList::new(),
+            unit_clobbers: register_model::RegisterUnitList::new(),
             memory: MachineMemoryEffect::NoneV1,
             trap: MachineTrapBehavior::NeverV1,
             barrier: MachineBarrier::None,
             call: MachineCallEffect::NoneV1,
             cleanup: MachineCleanupEffect::NoneV1,
-            provenance: SelectedInstructionProvenance {
-                operations: vec![],
-                values: vec![],
-                edges: vec![],
-                obligations: vec![],
-                work: vec![],
-            },
-            alternatives,
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![],
+                    values: vec![],
+                    edges: vec![],
+                    obligations: vec![],
+                    work: vec![],
+                },
+            ),
+            alternatives: std::sync::Arc::from(alternatives),
         }
     }
 
@@ -798,7 +800,7 @@ mod tests {
         assert_eq!(execution.actions()[0].instruction, SelectedInstructionId(1));
         assert_eq!(execution.actions()[0].selected.variant, 1);
         let rewritten = &function.blocks[0].instructions[0];
-        assert_eq!(rewritten.alternative, xor_zero_form());
+        assert_eq!(*rewritten.alternative, xor_zero_form());
         assert_eq!(rewritten.unit_clobbers, vec![FLAGS]);
         assert_eq!(rewritten.implicit_unit_clobbers, vec![FLAGS]);
         assert_eq!(
@@ -943,7 +945,7 @@ mod tests {
             vec![instruction(1, &[], &[])],
             vec![effects(1, zero(), true)],
         )]);
-        function.blocks[0].instructions[0].alternative = xor_zero_form();
+        function.blocks[0].instructions[0].alternative = std::sync::Arc::new(xor_zero_form());
         let (result, _, usage) = run(function, rows, vec![vec![]]);
         let execution = result.unwrap();
         assert_eq!(execution.candidates(), 1);

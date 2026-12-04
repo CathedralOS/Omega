@@ -279,16 +279,16 @@ fn compute_instruction(
         instruction: instruction.id,
         kind: instruction.kind,
         constraint: instruction.constraint,
-        unit_uses: instruction.implicit_uses.clone(),
-        unit_defs: instruction.implicit_defs.clone(),
-        unit_clobbers: instruction.clobbers.clone(),
+        unit_uses: register_model::RegisterUnitList::from_slice(&instruction.implicit_uses),
+        unit_defs: register_model::RegisterUnitList::from_slice(&instruction.implicit_defs),
+        unit_clobbers: register_model::RegisterUnitList::from_slice(&instruction.clobbers),
         memory: declaration.memory,
         trap: declaration.trap,
         barrier: declaration.barrier,
         call: declaration.call,
         cleanup: declaration.cleanup,
         provenance: instruction.provenance.clone(),
-        alternatives: declaration.alternatives.clone(),
+        alternatives: std::sync::Arc::clone(&declaration.alternatives),
     })
 }
 

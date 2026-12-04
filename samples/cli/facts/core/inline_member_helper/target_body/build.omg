@@ -10,9 +10,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::arm_entry);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::x86_entry);
     Build::select_provider::<|app|::BodyTag, |app|::ArmTag>(builder, macos_arm64);
-    Build::select_provider::<|app|::BodyTag, |app|::ArmTag>(builder, macos_x86_64);
+    Build::select_provider::<|app|::BodyTag, |app|::X86Tag>(builder, macos_x86_64);
     Build::select_provider::<|app|::TargetProbe, |app|::ArmProbe>(builder, macos_arm64);
-    Build::select_provider::<|app|::TargetProbe, |app|::ArmProbe>(builder, macos_x86_64);
+    Build::select_provider::<|app|::TargetProbe, |app|::X86Probe>(builder, macos_x86_64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::arm_entry);
     Build::select_provider::<|app|::BodyTag, |app|::ArmTag>(builder, linux_arm64);
     Build::select_provider::<|app|::TargetProbe, |app|::ArmProbe>(builder, linux_arm64);

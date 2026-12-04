@@ -463,16 +463,21 @@ fn recurrence_input_invariant(
     }
     let mut candidates = Vec::new();
     // A loop-invariant scalar parameter (entry passes machine formal `m`, every
-    // other incoming edge forwards the head parameter `p` unchanged) preserves
-    // `p == m`, allowing `ensures` clauses that reference `m` to discharge at
-    // loop exits. Every arrival still proves the equality via the kernel.
+    // other incoming edge forwards the head parameter `p` unchanged or passes
+    // `m` again) preserves `p == m`, allowing `ensures` clauses that reference
+    // `m` to discharge at loop exits. A const generic arrives the second way:
+    // the body names the invocation's value, so a head clause over `p` bounds
+    // an array whose extent is `m`. Every arrival still proves the equality
+    // via the kernel.
     for (pos, (param, &entry_arg)) in head.parameters.iter().zip(arguments).enumerate() {
         let forwarded_everywhere = machine.blocks.iter().all(|block| match &block.terminator {
             terminal_psi::Terminator::Jump {
                 target: dst,
                 arguments: args,
                 ..
-            } if *dst == head.id && block.id != machine.entry => args.get(pos) == Some(&param.id),
+            } if *dst == head.id && block.id != machine.entry => {
+                args.get(pos) == Some(&param.id) || args.get(pos) == Some(&entry_arg)
+            }
             terminal_psi::Terminator::Conditional {
                 when_true,
                 when_false,
@@ -481,6 +486,7 @@ fn recurrence_input_invariant(
                 succ.target != head.id
                     || block.id == machine.entry
                     || succ.arguments.get(pos) == Some(&param.id)
+                    || succ.arguments.get(pos) == Some(&entry_arg)
             }),
             _ => true,
         });

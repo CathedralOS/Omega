@@ -89,13 +89,15 @@ pub(crate) fn build(
             },
             key,
             &operands,
-            SelectedInstructionProvenance {
-                edges: vec![*psi_edge],
-                values: vec![source],
-                obligations: call.requirement_obligations.clone(),
-                work: work.clone(),
-                ..Default::default()
-            },
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    edges: vec![*psi_edge],
+                    values: vec![source],
+                    obligations: call.requirement_obligations.clone(),
+                    work: work.clone(),
+                    ..Default::default()
+                },
+            ),
         )?;
         return exit_after(builder, *psi_edge).map(Some);
     }
@@ -183,12 +185,14 @@ pub(crate) fn build(
             .hosted_exit_process_i32
             .ok_or(SelectedInstructionError::custody())?,
         &[input],
-        SelectedInstructionProvenance {
-            edges: vec![*psi_edge],
-            values: vec![source],
-            work: work.clone(),
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                edges: vec![*psi_edge],
+                values: vec![source],
+                work: work.clone(),
+                ..Default::default()
+            },
+        ),
     )?;
     exit_terminator(builder, *psi_edge).map(Some)
 }
@@ -201,10 +205,12 @@ fn exit_after(
         SelectedInstructionKind::Crash,
         builder.constraints.keys.crash,
         &[],
-        SelectedInstructionProvenance {
-            edges: vec![psi_edge],
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                edges: vec![psi_edge],
+                ..Default::default()
+            },
+        ),
     )?;
     exit_terminator(builder, psi_edge)
 }

@@ -14,7 +14,7 @@ satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::proj
     |content|::CountedQuantity { magnitude: embed(region.length) as Nat }
 }
 machine issue() -> Region in Owned ensures result.length == 48 {
-    Region { length: 48 }
+    Region { length: 48 } as +Owned
 }
 machine drop_region(region: Region) { let Region { length as _ } = move region; }
 data Parts { taken: Region in Owned; rest: Region in Owned; }
@@ -29,7 +29,7 @@ ensures result.taken.length == requested,
     )
 {
     let { length } = whole;
-    Parts { taken: Region { length: requested }, rest: Region { length: length - requested } }
+    Parts { taken: Region { length: requested } as +Owned, rest: Region { length: length - requested } as +Owned }
 }
 machine carve(strategy: @mutable Strategy, remaining: u64, requested: u64) -> Region in Owned
 requires remaining == strategy.tail.length && requested <= remaining

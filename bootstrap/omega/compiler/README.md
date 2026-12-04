@@ -44,9 +44,17 @@ when inferring a variable in an empty context.
 The [inductive regression](../../../tests/bootstrap/independent/kernel_inductive.py)
 adds the complete inductive checker. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/inductive/main.omg)
 checks the two-constructor Nat family and requires the empty block to fail.
+The [signature regression](../../../tests/bootstrap/independent/kernel_signature.py)
+adds prefix signature checking. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/signature/main.omg)
+checks the transitive assumption mask and rejects a declaration whose type
+refers to an unavailable declaration.
 The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
+
+Boundary traits and their operations retain separate static parameter ranges.
+Each applied reach operand keeps its own type arguments. The native bootstrap
+services accept monomorphic identities. [Service specialization controls](../../../tests/bootstrap/independent/applied_service_reach.py)
 
 ## Compiler stages
 
@@ -138,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,740,169 bytes with SHA-256
-`b3634e627b63ebc5c5b6aaad61ba7b97973f4f5209557645f7d2b5b1c731d988`.
+The manifest materializes 1,769,337 bytes with SHA-256
+`ea3c038e99c7e7ef14a4c040f63a492588168e5b3e3984aed6edf6c34490d86e`.
 The manifest itself is 10,563 bytes, SHA-256
-`09d60aca1942994fc955c12b871d08aac6c7f34d293890ef75f11a72410ee7aa`;
+`901be5352913d53b15be8dcefb35ab95873dfed2b547861a7a89e229db2ad07a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -303,6 +311,11 @@ machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 i
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
 locals retain their declared types, and mutable bindings permit checked stores.
+A named record binding on a copyable value evaluates its initializer into one
+local. Each bound field reads that snapshot at its checked layout offset.
+The checker requires full field coverage or an explicit rest. Linear moves still
+require ownership checking before the bootstrap compiler can emit them.
+[Record binding controls](../../../tests/bootstrap/independent/record_bindings.py)
 It supports
 resolved ordinary free calls, nested argument calls, scalar comparisons,
 short-circuit Boolean operations, and parameterized same-owner tail transfers.
@@ -683,6 +696,17 @@ field ID. That field retains the resolved element type and logical count after
 the compiler releases the declaring file's syntax. Layout, indexed access and
 borrowed byte ranges all consult those same two values.
 
+A fixed-array store captures the address before checking its right-hand side.
+The captured backing remains available for shared reads through the store.
+The checker refuses a conflicting mutable borrow of the same backing.
+[Indexed store controls](../../../tests/bootstrap/independent/indexed_guard_values.py)
+
+Exact shifts check the original count against the shifted value's width.
+For a left shift the checker also bounds the significant bits of the result.
+These bounds can discharge a later exact narrowing. Unsigned complement uses
+the operand's own width, including for non-power-of-two carriers.
+[Word operation controls](../../../tests/bootstrap/independent/exact_word_operations.py)
+
 Records retain declaration identity, field qualification and copy/affine
 multiplicity. In the private Alpha layout, a scalar cell occupies one
 eight-byte word. A fixed array of plain `u8` stores one byte per element.
@@ -1013,6 +1037,10 @@ Machine, state and trait signatures retain `suspends` and `suspends?` as
 distinct clauses. Scalar construction reports incomplete at an unsupported
 suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
 ordered lifetime, type and const parameter list before its multiplicity.
+Records and sums retain `[linear]` on the declaration. The scalar constructor
+reports incomplete when a layout would require exactly-once ownership checks.
+The [multiplicity controls](../../../tests/bootstrap/independent/data_multiplicity.py)
+exercise a copyable record, both linear shapes and conflicting properties.
 
 In `Supply::<Role>::profile::<Handler>(storage)`, the receiver is the
 applied type `Supply<Role>`. The call selects `profile` and owns the single
@@ -1064,6 +1092,11 @@ require a broader return relation. The [machine lifetime
 regression](../../../tests/bootstrap/independent/machine_lifetimes.py)
 checks selection of the second argument, mutation of the other backing, and refusal
 when a body returns the wrong input.
+A boundary operation's final `requires` or `ensures` expression can end at
+the declaration semicolon. For example, `ArrayAccess::index` retains
+`index < items.length` as an entry obligation. A bodyless free machine still
+needs its designated implementation before its contract can be used.
+
 Each boundary operation owns its ordered type, lifetime and const parameters.
 Machine and operation declarations share the binder parser. A type or const
 parameter cannot stand in for a lifetime in the signature. The Linux `ProcessArguments::argument` signature retains the same
@@ -1149,6 +1182,11 @@ Like the product scalar lowerer, the isolated Alpha adapter accepts a
 parameterless entry returning either an ordinary byte or Unit. A normally
 returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
+A tail `match` inside a Boolean arm can supply the enclosing result. The
+checker follows the join to the enclosing state and checks each leaf against
+its return type and postconditions. A semicolon ends a statement match and
+gives its arms a Unit result. [Nested result cases](../../../tests/bootstrap/independent/nested_block_results.py)
+
 A braced transition arm can initialize locals, assign to checked places and
 return a final expression. The arm owns its locals. Every arm must satisfy
 the declared result type and exit predicates, including arms skipped at

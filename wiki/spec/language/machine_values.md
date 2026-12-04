@@ -2,13 +2,9 @@
 
 Programs can store named machines in ordinary data and choose which one to call
 at runtime. A callable field publishes the complete contract its caller may rely
-on. Operations records replace runtime trait selectors, while state stays in
-ordinary explicit arguments.
-
-Ratified 2026-11-06 together with [some packages](some_packages.md). All `dyn`
-source forms, including captured `dyn Trait<_>`, are retired. Static traits,
-named conformances, proof laws, and `machine F` generic binders remain.
-Anonymous bodies and capture syntax remain a separate proposal.
+on. Operations records carry runtime-selected operations alongside
+[some packages](some_packages.md), while state stays in ordinary explicit
+arguments.
 
 <a id="named-structural-callable-types"></a>
 
@@ -187,8 +183,7 @@ termination, mathematical identity, nor a rewrite law.
 
 ## Static callable selections
 
-Decision `operation-record-implementations` (2026-11-09) adds a static value
-form alongside the runtime one. A static callable selection records an exact
+A static callable selection records an exact
 machine declaration, its supplied static arguments, its complete contract, any
 remaining generic parameters, and any binding to a named requirement. It may
 appear as a field of a static record, a static argument, or the result of
@@ -243,6 +238,6 @@ cross an independently replaceable component boundary as unchecked pointers. Use
 boundary requirements with their `CallPlan`/`StatePlan`, and wrap them in a
 local proxy machine when a local callable interface is needed. Code retention,
 outstanding borrows, and era custody follow
-[component publication](../build/component_publication.md). Removing
-roster-layout coupling does not make old code or state safe to unload while
-values still depend on it.
+[component publication](../build/component_publication.md). Omitting a global
+roster does not make replaced code or state safe to unload while values still
+depend on it.

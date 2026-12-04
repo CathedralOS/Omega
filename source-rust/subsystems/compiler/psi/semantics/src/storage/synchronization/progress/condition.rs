@@ -38,7 +38,7 @@ impl<T: Copy> ScalarTest<T> {
         self
     }
 
-    fn equals(left: T, right: T) -> Self {
+    pub(in crate::storage::synchronization) fn equals(left: T, right: T) -> Self {
         Self {
             left,
             right,

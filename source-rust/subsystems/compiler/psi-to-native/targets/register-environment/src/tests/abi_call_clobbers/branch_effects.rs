@@ -351,13 +351,13 @@ fn every_selected_branch_rule_rejects_encoded_control_forgery_on_every_target() 
             reject_encoded!(corrupted, "{key:?} forged clobber must reject");
 
             let mut corrupted = catalog.clone();
-            declaration_mut(&mut corrupted, key, semantic).alternatives[0]
-                .key
-                .family = if contract.conditional {
-                MachineSemanticKind::Jump.into()
-            } else {
-                MachineSemanticKind::ConditionalBranchNonZero.into()
-            };
+            declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                alts[0].key.family = if contract.conditional {
+                    MachineSemanticKind::Jump.into()
+                } else {
+                    MachineSemanticKind::ConditionalBranchNonZero.into()
+                };
+            });
             assert_eq!(
                 validate_effects(case, environment.constraints(), corrupted),
                 Err(EffectRejection::Structural(
@@ -366,11 +366,12 @@ fn every_selected_branch_rule_rejects_encoded_control_forgery_on_every_target() 
                 "{key:?} borrowed alternative family must reject"
             );
             let mut corrupted = catalog.clone();
-            declaration_mut(&mut corrupted, key, semantic).alternatives[0].applicability =
-                MachineAlternativeApplicability::ResultAliasesOperand {
+            declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                alts[0].applicability = MachineAlternativeApplicability::ResultAliasesOperand {
                     result: 0,
                     operand: 0,
                 };
+            });
             assert_eq!(
                 validate_effects(case, environment.constraints(), corrupted),
                 Err(EffectRejection::Structural(
@@ -379,9 +380,7 @@ fn every_selected_branch_rule_rejects_encoded_control_forgery_on_every_target() 
                 "{key:?} operand-shaped applicability must reject"
             );
             let mut corrupted = catalog.clone();
-            declaration_mut(&mut corrupted, key, semantic)
-                .alternatives
-                .clear();
+            declaration_mut(&mut corrupted, key, semantic).edit_alternatives(Vec::clear);
             assert_eq!(
                 validate_effects(case, environment.constraints(), corrupted),
                 Err(EffectRejection::Structural(
@@ -390,17 +389,18 @@ fn every_selected_branch_rule_rejects_encoded_control_forgery_on_every_target() 
                 "{key:?} empty alternatives must reject"
             );
             let mut corrupted = catalog.clone();
-            declaration_mut(&mut corrupted, key, semantic).alternatives[0]
-                .key
-                .variant = 1;
+            declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                alts[0].key.variant = 1;
+            });
             assert_eq!(
                 validate_effects(case, environment.constraints(), corrupted),
                 Err(EffectRejection::SemanticMismatch),
                 "{key:?} variant drift must reject"
             );
             let mut corrupted = catalog.clone();
-            declaration_mut(&mut corrupted, key, semantic).alternatives[0].size =
-                MachineSizeKnowledge::ExactBytes(997);
+            declaration_mut(&mut corrupted, key, semantic).edit_alternatives(|alts| {
+                alts[0].size = MachineSizeKnowledge::ExactBytes(997);
+            });
             assert_eq!(
                 validate_effects(case, environment.constraints(), corrupted),
                 Err(EffectRejection::SemanticMismatch),

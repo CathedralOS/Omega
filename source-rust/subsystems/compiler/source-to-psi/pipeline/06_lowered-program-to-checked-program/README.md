@@ -1466,6 +1466,11 @@ carried onto the result through its equation and the proved `divisor == 16`
 - *A relation through a multiply.* `value * value >= value` for
   `value >= 1`; beyond the floor, which propagates ranges only
   (`pass/arithmetic/nonlinear_square_positive_operand_exit`).
+An exact remainder by a divisor of known nonzero sign takes both operands'
+bounds. The kernel intersects the limits from the dividend's sign and
+magnitude with the greatest divisor magnitude minus one. It refuses intervals
+that include zero or allow the signed minimum with a divisor of `-1`.
+
 A shift by a runtime count takes its image from the value and count bounds.
 The kernel chooses the count that gives the weakest bound for the requested
 direction. The result equation carries the checked bound to the value it
@@ -2239,3 +2244,14 @@ The prover's transport takes any proved definition of a Boolean value, not
 only an operation's result equation, and a goal whose transported denotation
 is `Truth` or a known fact closes by the same rule. A join on a cycle gets
 no predicate: cyclic cuts need induction, which this checker does not do.
+
+A callee guarantee `result == expression` over the call's own result is a
+definition of that result, like an operation's result equation
+(`is_definition` in [knowledge_index.rs](src/discharge/knowledge_index.rs)).
+The prover receives it with the operation equations, so two calls with the
+same guarantee and the same arguments return values it knows are equal, and a
+bound on one is a bound on the other. A domain's operators are such calls:
+`a + b >= 0 && a + b < 200` over `Wrapping` values calls the comparison
+machines in different blocks, and the `&&` join restates each result through
+its guarantee when the result itself is out of the join's scope. A result the
+join can still name keeps its own name.

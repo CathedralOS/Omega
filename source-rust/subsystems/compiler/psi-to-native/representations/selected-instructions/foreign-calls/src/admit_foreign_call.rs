@@ -187,7 +187,7 @@ pub fn admit(
         return Err(Error::OperandViewMismatch);
     }
     let declared = declaration(record, &row).ok_or(Error::EffectMismatch)?;
-    let [expected] = declared.alternatives.as_slice() else {
+    let [expected] = &*declared.alternatives else {
         return Err(Error::AlternativeMismatch);
     };
     if alternative != expected.key {

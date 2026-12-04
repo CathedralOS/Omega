@@ -98,18 +98,22 @@ pub(crate) fn invocation_provenance(
 ) -> SelectedInstructionProvenance {
     match source.invocation_site() {
         semantic_vocabulary::InvocationSite::Operation(operation) => {
-            SelectedInstructionProvenance {
-                operations: vec![operation],
-                ..Default::default()
-            }
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![operation],
+                    ..Default::default()
+                },
+            )
         }
         semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
         | semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
         | semantic_vocabulary::InvocationSite::Cleanup { edge, .. } => {
-            SelectedInstructionProvenance {
-                edges: vec![edge],
-                ..Default::default()
-            }
+            SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    edges: vec![edge],
+                    ..Default::default()
+                },
+            )
         }
     }
 }

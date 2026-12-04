@@ -658,6 +658,53 @@ machine guarded(input: @mutable Input) -> u8 requires input.position < 16 {
     );
 }
 
+/// A domain's comparison operators are machines, so `a + b >= 0 && a + b <
+/// 200` calls them in different blocks and the `&&` join has to restate their
+/// results through the callees' guarantees. The store then adds `a + b`
+/// again: the second call returns a new value that the same guarantee
+/// defines, and it must inherit the guard's bounds.
+#[test]
+fn domain_operator_guard_bounds_a_recomputed_index() {
+    let source = r#"
+domain i32::Wrap;
+machine + Wrap::add(left: i32 in Wrap, right: i32 in Wrap) -> i32 in Wrap
+ensures (result as -Wrap) == ((left as -Wrap) +% (right as -Wrap))
+{ ((left as -Wrap) +% (right as -Wrap)) as +Wrap }
+machine >= Wrap::ge(left: i32 in Wrap, right: i32) -> bool
+ensures result == ((left as -Wrap) >= right)
+{ (left as -Wrap) >= right }
+machine < Wrap::lt(left: i32 in Wrap, right: i32) -> bool
+ensures result == ((left as -Wrap) < right)
+{ (left as -Wrap) < right }
+public machine store(grid: @mutable [i32; 200], a: i32 in Wrap, b: i32 in Wrap) {
+    transition a + b >= 0 && a + b < 200 {
+        true -> put(grid, a, b),
+        false -> done(),
+    }
+    machine put(grid: @mutable [i32; 200], a: i32 in Wrap, b: i32 in Wrap) {
+        grid[(a + b) as -Wrap] = 7;
+    }
+    machine done() {}
+}
+"#;
+    let positive = crate::tests::entryless::judged(source, false);
+    assert!(
+        matches!(positive, RouteVerdict::Accepted(_)),
+        "{positive:?}"
+    );
+
+    let unbounded = source.replace("a + b >= 0 && a + b < 200", "a + b >= 0");
+    let negative = crate::tests::entryless::judged(&unbounded, false);
+    assert!(
+        matches!(
+            negative,
+            RouteVerdict::Rejected { ref unproved, .. } | RouteVerdict::Incomplete(ref unproved)
+                if unproved.iter().any(|row| row.statement.contains("index"))
+        ),
+        "{negative:?}"
+    );
+}
+
 #[test]
 fn domain_removal_in_short_circuit_conjunction_preserves_guard_fact() {
     let source = r#"

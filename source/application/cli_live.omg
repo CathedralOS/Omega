@@ -1690,7 +1690,7 @@ reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         transition vrc == |cli_spec|::EXIT_COMPLETE {
             true -> {
                 |console|::Console::write_line("observation_profile: TerminalTraceV1");
-                |console|::Console::write("profile_sha256: ");
+                |console|::Console::write("profile_blake3: ");
                 write_hex_digest(prof.digest);
                 |console|::Console::write_line("");
                 |console|::Console::write("profile_rows: header=");
@@ -2839,10 +2839,10 @@ reaches |process_authority|::StandardOutput
     ) -> i32
     requires count <= |psi|::PSI_MAX_BYTES
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
-        let mutable sha: |pkey|::Sha256Ctx;
-        |pkey|::sha256_init(@mutable sha);
-        |pkey|::sha256_update_bytes(@mutable sha, @psi_buf.bytes[0..count]);
-        let dig: |pkey|::Digest32 = |pkey|::sha256_final(@mutable sha);
+        let mutable hctx: |pkey|::Blake3Ctx;
+        |pkey|::blake3_init(@mutable hctx);
+        |pkey|::blake3_update_bytes(@mutable hctx, @psi_buf.bytes[0..count]);
+        let dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable hctx);
         psi_buf.len = count;
         psi_buf.pos = 0;
         psi_buf.ok = true;
@@ -2874,7 +2874,7 @@ reaches |process_authority|::StandardOutput
         |console|::Console::write("ops: ");
         write_u64(pm.op_count);
         |console|::Console::write_line("");
-        |console|::Console::write("sha256: ");
+        |console|::Console::write("blake3: ");
         write_hex_digest(dig);
         |console|::Console::write_line("");
         emit_or_verify_obs_profile(plan, pm)
