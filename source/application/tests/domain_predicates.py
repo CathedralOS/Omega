@@ -91,9 +91,10 @@ def main():
     # the field read. A declared machine contract can observe its own parameters.
     standing = aliases.parent / "data_where_standing" / "write_only" / "controls"
     for name in ("invalid_store", "relational_debt"):
-        for compiler, diagnostic in zip(compilers, ("cannot prove that this write preserves invariant",
-                                                    "read through write-only borrow")):
-            check([compiler], standing / name, "main.omg", name, False, (diagnostic,))
+        invariant = "cannot prove that this write preserves invariant"
+        check([compilers[0]], standing / name, "main.omg", name, False, (invariant,))
+        check([compilers[1]], standing / name, "main.omg", name, False,
+              (invariant, "read through write-only borrow"))
 
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
