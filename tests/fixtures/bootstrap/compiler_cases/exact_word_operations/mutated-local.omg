@@ -1,0 +1,1 @@
+machine byte(value:u64)->u8   { let mutable copy:u64 = value & 255u64; copy = value; copy as u8 } machine main()->u8 { byte(298u64) }

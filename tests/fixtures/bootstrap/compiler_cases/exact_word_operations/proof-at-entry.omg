@@ -1,0 +1,1 @@
+machine byte(value:u64)->u8 requires value <= 255u64  { value as u8 } machine main()->u8 { byte(255u64) }

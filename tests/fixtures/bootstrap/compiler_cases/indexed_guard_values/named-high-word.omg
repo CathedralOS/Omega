@@ -1,0 +1,4 @@
+machine plus(x:u64)->u64 requires x<4 {
+        let high:u64=4294967297u64;
+        x+high
+    } machine main()->u8 {match plus(2)==4294967299u64 {true->42,_->7}}

@@ -1,0 +1,1 @@
+machine fit(n:u64)->u32{n as u32} machine main()->u8{42}

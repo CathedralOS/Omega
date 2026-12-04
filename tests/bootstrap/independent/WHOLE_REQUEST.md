@@ -76,8 +76,8 @@ input and can publish a generated module larger than 4 MiB.
 
 ## Run the source fixture suites
 
-The [constructor fixtures](../../fixtures/bootstrap/compiler_cases/) cover floating-literal
-parsing, data multiplicity, and the results of Boolean match arms. Each row of
+Each [constructor fixture suite](../../fixtures/bootstrap/compiler_cases/) checks a
+language feature against the independent constructor. Each row of
 `cases.tsv` names an Omega file by its stem, then gives either `exit` and the
 expected program status on Alpha, or `refuse` and the expected compiler status.
 The runner packages the exact file bytes as `main.omg`.

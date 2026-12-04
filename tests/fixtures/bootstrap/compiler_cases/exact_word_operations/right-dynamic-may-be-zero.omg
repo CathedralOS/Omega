@@ -1,0 +1,1 @@
+machine narrow(x:u32,d:u32)->u8 { (x >> (d & 7)) as u8 } machine main()->u8 { narrow(256,0) }
