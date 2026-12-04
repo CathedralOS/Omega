@@ -230,7 +230,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 2 samples: "not supported yet: call requirement call lost its binding declaration". Families: `probes/callback_schema_reach` 1, `probes/machine_param_schema` 1.
   - 2 samples: "not supported yet: call static machine arguments". Families: `probes/invalid_static_provider_closure` 1, `probes/static_provider_closure` 1.
   - 2 samples: "not supported yet: call storage view target differs from its borrowed destination". Families: `non_owning_reference_erasure` 2.
-  - 2 samples: "not supported yet: declaration generic reach escapes its originating static binder". Families: `selected_crash_formal` 2.
   - 2 samples: "not supported yet: expression exclusive storage view without establishment and handback evidence". Families: `probes/aggregate_slice_recast` 1, `probes/recast_views` 1.
   - 2 samples: "not supported yet: expression mutable array view without exclusive backing access". Families: `disjoint_windows` 1, `probes/subslice_element_ops` 1.
   - 2 samples: "not supported yet: generic application has another source owner or declaration". Families: `probes/erased_ref_arg` 1, `probes/ref_type_args` 1.
