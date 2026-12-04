@@ -1,104 +1,15 @@
 # Nested borrowed qualification
 
-A nested borrowed record preserves the final-word-is-zero qualification for a
-consuming call. Every place uses the same four-word array, last index 3, and
-`final_word` operation requiring zero. The two typed pointer crossings are
-`Attributes.name` and `Name.words`; neither numerical pointers nor a caller
-guard after transport can replace the carried fact.
+The [local program](local/main.omg) borrows a four-word array through two record fields, `Attributes.name` and `Name.words`. The words reference carries the `Terminated` qualification, which guarantees that word 3 is zero. The public `consume` machine can therefore pass that word to `final_word`, whose contract requires zero.
 
-Each placement has its own `build.omg` and expects exit 0. Its matching
-`invalid_<placement>` project removes the `Terminated` qualification from
-the stored words reference. The same consumer must then reject its unproved
-zero requirement. The qualified programs cast the shared array view with
-`as -Terminated` before indexing. The cast reads the same backing, so the
-checked final-word fact still applies.
+The [negative program](invalid_local/main.omg) stores the same four words through an ordinary array reference. The public consumer must work for every caller, so the compiler rejects the call to `final_word` with `cannot prove requires contract`. A private consumer can infer facts from known callers. [Private entry inference](../../../../wiki/spec/language/state_contracts.md#private-entry-inference)
 
-The consumer, its parameter types and the stored domain are public. Its body
-therefore proves the consuming call from the field's declared qualification.
-[Private helper inference](../../../../../wiki/spec/language/state_contracts.md)
-can use facts from every known caller; with only zero-tail callers, removing the
-field qualification from a private helper still leaves a valid program.
+The positive program also reads the neighboring words through the nested references and checks for 11, 23 and 37. An incorrect address or element offset can therefore fail at runtime even if the last word happens to read as zero. The expected result is exit 0 in both Psi and native execution.
 
-Each positive also reads three distinct nonzero neighboring words through the
-same nested reference. The runtime check fails if the consuming call returns a
-nonzero result or a neighbor changes. This makes a wrong pointer or element
-offset observable without adding a caller guard that proves the zero-tail fact.
-The match join selects between two arrays with different first neighbors and
-checks both selector values, so choosing the same arm twice fails at runtime.
-
-| Place | Positive Project | Reject Twin | Transport Mechanism |
-| --- | --- | --- | --- |
-| local | [`local/main.omg`](local/main.omg) | [`invalid_local/main.omg`](invalid_local/main.omg) | the qualified attributes are reached through a local `view: @Attributes` binding |
-| field | [`field/main.omg`](field/main.omg) | [`invalid_field/main.omg`](invalid_field/main.omg) | the view is stored in `Holder.view` and consumed through the field |
-| parameter | [`parameter/main.omg`](parameter/main.omg) | [`invalid_parameter/main.omg`](invalid_parameter/main.omg) | `parameter(@attributes)` passes the reference as an explicit parameter |
-| call result | [`call_result/main.omg`](call_result/main.omg) | [`invalid_call_result/main.omg`](invalid_call_result/main.omg) | `keep(@attributes)` returns the same `@'scope Attributes` |
-| match join | [`match_join/main.omg`](match_join/main.omg) | [`invalid_match_join/main.omg`](invalid_match_join/main.omg) | `choose` returns the reference through both arm states |
-| const name | [`const_name/main.omg`](const_name/main.omg) | [`invalid_const_name/main.omg`](invalid_const_name/main.omg) | the zero written at word 3 arrives as the named constant `TERMINATOR = 0` |
-| a nested machine | [`other_state/main.omg`](other_state/main.omg) | [`invalid_other_state/main.omg`](invalid_other_state/main.omg) | a successor machine `inspect` receives the reference |
-| another machine | [`other_machine/main.omg`](other_machine/main.omg) | [`invalid_other_machine/main.omg`](invalid_other_machine/main.omg) | `relay` forwards the reference to `consume` |
-| another target body | [`target_body/main.omg`](target_body/main.omg) | [`invalid_target_body/main.omg`](invalid_target_body/main.omg) | each of four target bodies forwards the reference |
-
-Run a place through the public route:
+From the repository root, run both maintained programs on Linux x86-64.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/nested_borrow_qualification/local
-omega --check samples/cli/facts/nested_borrow_qualification/invalid_local/main.omg
+mbx xtask sample-gate --target linux_x86_64 --filter samples/spec/resources/nested_borrow_qualification
 ```
 
-The places are local, field, parameter, call result, match join, const name,
-a nested machine, another machine, and another target body. The constant names the
-stored zero; the target bodies perform the same consuming call.
-
-## Acceptance and parent scope
-
-The immediate customer is Windows
-handle-relative removal's nested borrowed native input contract.
-
-On producer `d58b8ab0f8fed8e2cd06c6fe4197fd20013334e2`, all nine
-positives execute with native and Terminal exit 0 on Linux x64, Linux ARM64,
-macOS ARM64 and Windows x64. Each reject twin reaches the missing stored-field
-qualification at the same public consumer. Nonzero neighbors and both match
-choices make incorrect addresses, stores or branch selection observable.
-The [PR 1880 validation records](https://github.com/CathedralOS/Omega/pull/1880)
-identify the exact producer and each host run.
-
-This row establishes nested qualification transport. The parent Windows
-filesystem-provider acceptance remains separate; a foreign image alone does
-not demonstrate execution on that host.
-
-## Pinned Fixtures
-
-The fresh d58 cohorts check these eighteen fixture IDs as well as the
-corresponding sample projects. Fixture and sample observations retain their
-own input identities.
-
-## Requirements witnessed
-
-- Establishment: writing word 3 to zero establishes `Terminated` before record
-  construction; the consuming helper relies on the stored qualification.
-- Identity and lifetime: nested references address the original array and name storage;
-  state transport keeps their actual backing live.
-- Composition: the nine places transport that same fact without changing its
-  array, index, required value, or consuming operation.
-- Soundness: deleting the field qualification must reject before execution.
-- Checked-to-Terminal lowering: finite qualification paths retain concrete
-  crossed declarations, without expanding unrelated pointer targets or dropping
-  membership requirements. Terminal execution must agree with native execution.
-- Provider/layout/ABI: four hosted entry bindings and typed references retain
-  their distinct pointer carriers and exact referent layouts.
-- Instruction/register/frame realization: calls and state edges must preserve
-  original storage and keep live backing homes distinct from descriptor homes.
-- Encoding/emission: native products must meet the authored zero exit; producing
-  a foreign-target image alone is not that target's runtime acceptance.
-
-## Build-owned target-body migration
-
-The `target_body` place and its twin carry no source target prefix.
-Build-owned target selection replaces the prefixed family with ordinary named
-implementations (`X86...` and `Arm...`) of a boundary-trait requirement, selected
-by explicit target-keyed Build rows. The operation, inputs, contracts and exit
-oracle are unchanged. The entry wrapper and each implementation check a tag
-(17 for x86-64, 29 for AArch64), so a wrong Build row traps. Observed evidence is
-Linux x86-64 native and Terminal Psi agreement for the positive and source
-rejection for the twin; the other hosted targets keep their authored rows,
-unexecuted here.
+The original suite paired qualified and unqualified inputs in nine places, using a local, a field, a parameter, a call result, a match join, a named constant, a nested machine, another machine and a target-specific implementation. The match-join program exercises both choices and checks distinct neighboring values to detect selection of the wrong backing array. [Original 18 programs](https://github.com/CathedralOS/Omega/tree/2892001cb496713bcea5f6cf121d5c6324d7fdd5/samples/cli/facts/core/nested_borrow_qualification) · [Historical host runs](https://github.com/CathedralOS/Omega/pull/1880)
