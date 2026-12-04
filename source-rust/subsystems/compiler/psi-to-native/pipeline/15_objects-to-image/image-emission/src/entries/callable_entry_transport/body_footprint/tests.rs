@@ -321,3 +321,39 @@ fn repeated_instruction_numbers_keep_each_functions_own_effects() {
         .is_none()
     );
 }
+
+#[test]
+fn x86_64_ymm_upper_lane_clobbers_map_to_vector_calling_identity() {
+    use calling_conventions::{
+        CallSignature, CallingPolicy, evaluate_ordinary_boundary_entry_plan,
+    };
+    let model = target_x86_64::x86_64_physical_register_model_ref();
+    let mut footprint = Footprint::default();
+    for unit in target_x86_64::register_model::ymm_high_units() {
+        footprint.write_unit(unit);
+    }
+    let body = footprint.finish(model).unwrap();
+    assert!(body.require_without_floating_state().is_err());
+
+    let effects = body.into_effects();
+    assert!(
+        effects
+            .machine_state()
+            .contains_all(MachineStateSet::new([MachineState::VectorRegisters]))
+    );
+    assert!(
+        effects
+            .clobbered_state()
+            .contains_all(MachineStateSet::new([MachineState::VectorRegisters]))
+    );
+    for index in 0..16 {
+        assert!(effects.registers().contains(MachineRegister::X86Xmm(index)));
+    }
+
+    let plan = evaluate_ordinary_boundary_entry_plan(
+        CallingPolicy::MicrosoftX64,
+        &CallSignature::default(),
+    )
+    .unwrap();
+    assert!(effects.validate(&plan.plan().state).is_ok());
+}
