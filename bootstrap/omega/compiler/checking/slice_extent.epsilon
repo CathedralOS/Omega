@@ -43,10 +43,8 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
     }
     machine endpoint(strict: i32) {
         transition self.value_kinds[slice] {
-            OmegaCheckedValueKind::QuotedBytes -> length(strict, self.parser.expressions[slice].payload2)
-            OmegaCheckedValueKind::SharedSliceRange -> length(strict, self.slice_ranges[slice].length)
             OmegaCheckedValueKind::ForwardedReference -> forward(strict, self.value_payloads[slice])
-            _ -> return 0
+            _ -> length(strict, self.known_slice_length(source, slice))
         }
     }
     machine length(strict: i32, extent: i32) {
