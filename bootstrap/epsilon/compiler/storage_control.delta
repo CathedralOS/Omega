@@ -247,12 +247,12 @@
                   ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                   ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
               (EpsilonScalarTransitionSubject
-                (let literal Int (epsilon_delta_is_total_scalar subject 0)
-                  (match (epsilon_delta_stored_operand context subject literal store output)
+                (let operand EpsilonDeltaScalarOperand (epsilon_delta_scalar_operand context subject)
+                  (match (epsilon_delta_stored_operand context subject operand store output)
                     ((EpsilonDeltaCompiled subjectText)
                       (match (epsilon_delta_stored_arms context arms coordinate)
                         ((EpsilonDeltaCompiled armText)
-                          (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then literal coordinate
+                          (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then operand coordinate
                             subjectText store output armText)))
                         ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))

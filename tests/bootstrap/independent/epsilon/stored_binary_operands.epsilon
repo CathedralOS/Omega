@@ -10,7 +10,10 @@ machine Main::main(@mutable self) {
         0 -> normal()
         1 -> fail_left()
         2 -> fail_right()
-        _ -> bad_boolean()
+        3 -> bad_boolean()
+        4 -> named(0)
+        5 -> named(1)
+        _ -> named(2)
     }
     machine normal() {
         let value: i32 = 0;
@@ -33,6 +36,11 @@ machine Main::main(@mutable self) {
         self.console.write_byte(84);
         self.console.write_byte(self.mark() / (0));
         self.console.exit_process(99);
+    }
+    machine named(value: i32) {
+        self.console.write_byte(84);
+        let result: i32 = (value) && self.mark();
+        self.console.exit_process(result);
     }
     machine bad_boolean() {
         self.console.write_byte(84);
