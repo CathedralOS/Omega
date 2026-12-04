@@ -46,13 +46,7 @@ impl PackageReviewReturnedBorrowOrigin {
         let mut origins = Vec::new();
         for group in groups {
             // Whole-parameter returns have an existing canonical encoding.
-            if group.results.len() == 1
-                && group.results[0].is_empty()
-                && group.inputs.iter().all(|input| match input {
-                    Referent { .. } => true,
-                    Stored { path, .. } => path.is_empty(),
-                })
-            {
+            if !Self::has_projected_paths(group) {
                 for input in &group.inputs {
                     let (Referent { argument_index, .. } | Stored { argument_index, .. }) = input;
                     origins.push(Self {
@@ -70,6 +64,16 @@ impl PackageReviewReturnedBorrowOrigin {
         origins.sort_unstable();
         origins.dedup();
         origins
+    }
+
+    pub(crate) fn has_projected_paths(
+        group: &terminal_psi::DeclaredResultLifetime<terminal_psi::LifetimeMember>,
+    ) -> bool {
+        group.results.iter().any(|path| !path.is_empty())
+            || group.inputs.iter().any(|input| {
+                matches!(input,
+                terminal_psi::BoundaryLifetimeDependency::Stored { path, .. } if !path.is_empty())
+            })
     }
 
     pub fn parameter_index(&self) -> Option<u32> {

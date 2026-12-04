@@ -36,7 +36,7 @@ pub(super) fn project(
                 )
             });
         let trait_schema = if has_projected_borrows {
-            baseline_schema
+            baseline_schema.min(crate::encoding::BASELINE_WITH_PROJECTED_BORROWS)
         } else {
             baseline_schema.min(crate::encoding::BASELINE_WITH_STRUCTURAL_PARAMETERS)
         };

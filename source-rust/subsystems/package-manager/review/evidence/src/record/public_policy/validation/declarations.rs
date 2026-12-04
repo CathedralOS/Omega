@@ -90,16 +90,29 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
             return Err("structural parameter names an unknown source parameter");
         }
         ordered(&requirement.returned_borrow_origins)?;
-        let mut result_paths = std::collections::BTreeSet::new();
+        let mut result_paths: std::collections::BTreeSet<&[terminal_psi::LifetimeMember]> =
+            std::collections::BTreeSet::new();
         for origin in &requirement.returned_borrow_origins {
+            if origin.parameter_index().is_some() {
+                // A root result can name several entire parameters.
+                result_paths.insert(&[]);
+            }
             if let crate::record::PackageReviewBorrowOrigin::Projected(lifetime) = &origin.origin {
                 use terminal_psi::{
                     BoundaryLifetimeDependency as Input, LifetimeMember, StructuralAccess,
                 };
                 ordered(&lifetime.inputs)?;
                 ordered(&lifetime.results)?;
-                if lifetime.inputs.is_empty() || lifetime.results.is_empty() {
-                    return Err("projected returned borrow has no input or result");
+                if requirement.return_type.is_none()
+                    || lifetime.inputs.is_empty()
+                    || lifetime.results.is_empty()
+                    || !crate::record::PackageReviewReturnedBorrowOrigin::has_projected_paths(
+                        lifetime,
+                    )
+                {
+                    return Err(
+                        "projected returned borrow requires an input, a result and a member path",
+                    );
                 }
                 let valid_path = |path: &[LifetimeMember]| {
                     path.iter().all(|member| match member {

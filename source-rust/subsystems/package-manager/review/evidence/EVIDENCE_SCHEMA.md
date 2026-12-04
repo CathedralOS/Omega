@@ -23,6 +23,15 @@ precede the little-endian `u32` runtime parameter ordinal, followed by field
 ordinal against the method's parameter count and requires a result for each
 normal-result row.
 
+Whole-package baseline version 76 adds returned-borrow origin tag 3 for public
+trait requirements whose lifetime reaches inside an input or result. Each group
+stores its possible inputs and the result paths they support. An input names
+the structural parameter, access mode, and either its referent or a stored
+path. A path is an ordered sequence of field or case identities, array element
+families, referents, or fixed indices. Changing a sibling field or an input's
+access changes the reviewed trait row. Whole-parameter origins keep tag 1 and
+their existing row bytes. Earlier baselines cannot publish tag 3.
+
 Whole-package baseline version 72 (and selected-provider component version 36)
 stores an applied provider's full static arguments on
 `provider_type_declaration` using tag 2 followed by the provider declaration and
