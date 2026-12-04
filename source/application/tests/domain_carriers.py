@@ -47,5 +47,23 @@ def main():
         check(rust, omega, CORE / "additional_input_domain_mutation" / fixture)
 
 
+    # An identically shaped record projected from the same position still has
+    # its own nominal carrier. Check the valid and invalid programs in tandem.
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        for carrier in ("Cell", "Other"):
+            (directory / "main.omg").write_text(
+                "data Cell { value: u32; }\n"
+                "data Other { value: u32; }\n"
+                f"data Holder {{ item: {carrier}; }}\n"
+                "domain Cell::Before requires self.value == 0;\n"
+                f"machine overwrite(item: @write {carrier}) requires item in Before "
+                "{ item.value = 1; }\n"
+                "machine main() { let mutable h: Holder = Holder { item: "
+                f"{carrier} {{ value: 0 }} }}; overwrite(@write h.item); }}\n"
+            )
+            check(rust, omega, directory, mismatch=carrier != "Cell")
+
+
 if __name__ == "__main__":
     main()
