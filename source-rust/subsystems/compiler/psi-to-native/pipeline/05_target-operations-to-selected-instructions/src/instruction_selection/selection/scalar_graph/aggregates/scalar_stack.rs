@@ -148,15 +148,17 @@ pub(crate) fn invocation_argument(
         alignment,
         abi_stack_byte_offset,
     });
-    let provenance = SelectedInstructionProvenance {
-        operations: invocation_site.operation().into_iter().collect(),
-        edges: match invocation_site {
-            semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => vec![edge],
-            _ => Vec::new(),
+    let provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: invocation_site.operation().into_iter().collect(),
+            edges: match invocation_site {
+                semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => vec![edge],
+                _ => Vec::new(),
+            },
+            values: vec![value],
+            ..Default::default()
         },
-        values: vec![value],
-        ..Default::default()
-    };
+    );
     let address = address_register(builder, value, site)?;
     builder.emit_frame_address(
         FrameStorageSlotId::Outgoing(slot),

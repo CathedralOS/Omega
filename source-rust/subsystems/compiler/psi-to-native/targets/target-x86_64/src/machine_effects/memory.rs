@@ -623,7 +623,7 @@ pub(super) fn declaration(
             MachineCallEffect::NoneV1
         },
         cleanup: MachineCleanupEffect::NoneV1,
-        alternatives: vec![MachineAlternative {
+        alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: semantic.into(),
                 variant: 0,
@@ -657,6 +657,6 @@ pub(super) fn declaration(
                     MachineEncodedControlEffect::FallThroughV1
                 },
             },
-        }],
+        })]),
     }
 }

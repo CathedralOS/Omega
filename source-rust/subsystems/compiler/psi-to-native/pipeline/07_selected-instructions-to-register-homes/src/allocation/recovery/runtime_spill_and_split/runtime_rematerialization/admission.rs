@@ -387,10 +387,12 @@ pub(crate) fn admit<'source>(
         kind: defined_instruction.kind,
         provenance: match lineage {
             Lineage::Value(source_value) if row_key == keys.materialize_i64 => {
-                SelectedInstructionProvenance {
-                    values: vec![source_value],
-                    ..Default::default()
-                }
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        values: vec![source_value],
+                        ..Default::default()
+                    },
+                )
             }
             _ => defined_instruction.provenance.clone(),
         },

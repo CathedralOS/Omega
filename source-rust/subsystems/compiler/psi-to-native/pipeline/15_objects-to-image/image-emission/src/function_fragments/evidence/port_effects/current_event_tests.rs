@@ -22,10 +22,12 @@ fn instruction(id: u32, operation: u64, service: u64, port: u16, value: u8) -> S
         implicit_uses: Vec::new(),
         implicit_defs: Vec::new(),
         clobbers: Vec::new(),
-        provenance: SelectedInstructionProvenance {
-            operations: vec![OperationId::new(operation).unwrap()],
-            ..Default::default()
-        },
+        provenance: SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![OperationId::new(operation).unwrap()],
+                ..Default::default()
+            },
+        ),
     }
 }
 

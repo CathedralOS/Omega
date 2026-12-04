@@ -296,10 +296,12 @@ fn fixture(instruction_count: u32) -> (SelectedFunction, ResolvedSelectedFunctio
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
             clobbers: Vec::new(),
-            provenance: SelectedInstructionProvenance {
-                operations: vec![OperationId::new(u64::from(ordinal) + 1).unwrap()],
-                ..Default::default()
-            },
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![OperationId::new(u64::from(ordinal) + 1).unwrap()],
+                    ..Default::default()
+                },
+            ),
         });
         rows.push(ResolvedSelectedFormRow {
             instruction: id,

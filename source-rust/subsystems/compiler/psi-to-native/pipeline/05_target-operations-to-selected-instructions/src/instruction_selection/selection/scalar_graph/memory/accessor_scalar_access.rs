@@ -71,10 +71,12 @@ pub(crate) fn emit(
         pointer,
         parent,
         geometry.byte_offset,
-        SelectedInstructionProvenance {
-            operations: vec![row.operation],
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![row.operation],
+                ..Default::default()
+            },
+        ),
     )?;
     use super::super::structural::{byte_copy, leaf_copy, local_storage};
     use target_vocabulary::storage::AccessorTransfer;
@@ -211,7 +213,7 @@ pub(crate) fn emit(
             &[pointer, register],
             provenance.clone(),
         )?;
-        provenance.work.clear();
+        provenance.clear_work();
     }
     if let (Some(raw), Some(result)) = (output, row.result) {
         let normalization =

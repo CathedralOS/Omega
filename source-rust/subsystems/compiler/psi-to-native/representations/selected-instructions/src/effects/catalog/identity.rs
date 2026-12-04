@@ -185,7 +185,7 @@ pub fn machine_effect_catalog_identity(
             crate::MachineCleanupEffect::NoneV1 => 0,
         });
         encode_len(&mut bytes, declaration.alternatives.len());
-        for alternative in &declaration.alternatives {
+        for alternative in declaration.alternatives.iter() {
             encode_machine_alternative_identity(&mut bytes, alternative);
         }
     }

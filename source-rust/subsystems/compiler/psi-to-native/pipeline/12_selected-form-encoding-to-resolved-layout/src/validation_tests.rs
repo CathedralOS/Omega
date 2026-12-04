@@ -375,15 +375,15 @@ mod tests {
     ) -> PostAllocationMachineInstruction {
         PostAllocationMachineInstruction {
             instruction: instruction.id,
-            alternative: alternative.clone(),
-            operands: Vec::new(),
+            alternative: std::sync::Arc::new(alternative.clone()),
+            operands: Box::new([]),
             address: None,
-            implicit_unit_uses: Vec::new(),
-            implicit_unit_defs: Vec::new(),
-            implicit_unit_clobbers: Vec::new(),
-            unit_uses: Vec::new(),
-            unit_defs: Vec::new(),
-            unit_clobbers: Vec::new(),
+            implicit_unit_uses: register_model::RegisterUnitList::new(),
+            implicit_unit_defs: register_model::RegisterUnitList::new(),
+            implicit_unit_clobbers: register_model::RegisterUnitList::new(),
+            unit_uses: register_model::RegisterUnitList::new(),
+            unit_defs: register_model::RegisterUnitList::new(),
+            unit_clobbers: register_model::RegisterUnitList::new(),
         }
     }
 

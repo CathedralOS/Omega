@@ -421,12 +421,14 @@ pub(crate) fn operation_provenance(
     row: &LegalizedScalarInstruction,
     values: Vec<ValueId>,
 ) -> SelectedInstructionProvenance {
-    SelectedInstructionProvenance {
-        operations: vec![row.operation],
-        values,
-        work: row.work.clone(),
-        ..Default::default()
-    }
+    SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: vec![row.operation],
+            values,
+            work: row.work.clone(),
+            ..Default::default()
+        },
+    )
 }
 
 pub(crate) fn obligation_provenance(
@@ -434,12 +436,14 @@ pub(crate) fn obligation_provenance(
     values: &[ValueId],
     obligations: &[ObligationId],
 ) -> SelectedInstructionProvenance {
-    SelectedInstructionProvenance {
-        operations: vec![row.operation],
-        values: values.to_vec(),
-        obligations: obligations.to_vec(),
-        ..Default::default()
-    }
+    SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: vec![row.operation],
+            values: values.to_vec(),
+            obligations: obligations.to_vec(),
+            ..Default::default()
+        },
+    )
 }
 /// Store the scalar's exact byte extent, including unrounded three- through seven-byte words.
 #[allow(clippy::too_many_arguments)]

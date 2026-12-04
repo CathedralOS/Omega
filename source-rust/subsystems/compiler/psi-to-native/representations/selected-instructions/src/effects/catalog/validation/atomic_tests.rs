@@ -67,7 +67,7 @@ fn declaration(form: AtomicForm) -> (RegisterInstructionConstraint, MachineEffec
         barrier: MachineBarrier::ExternalEffect,
         call: MachineCallEffect::NoneV1,
         cleanup: MachineCleanupEffect::NoneV1,
-        alternatives: vec![MachineAlternative {
+        alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: MachineAlternativeFamily::AtomicAccess(form),
                 variant: 0,
@@ -76,7 +76,7 @@ fn declaration(form: AtomicForm) -> (RegisterInstructionConstraint, MachineEffec
             size: MachineSizeKnowledge::ExactBytes(4),
             latency: MachineLatencyKnowledge::StableBaselineUnavailable,
             encoded,
-        }],
+        })]),
     };
     (constraint, declaration)
 }
@@ -90,24 +90,23 @@ fn atomic_forms_require_indivisible_memory_and_exact_operand_custody() {
         for mutation in 0..10 {
             let mut changed = original.clone();
             let mut changed_constraint = constraint.clone();
-            let encoded = &mut changed.alternatives[0].encoded;
             match mutation {
                 0 => changed.memory = MachineMemoryEffect::ReadPointerV1,
                 1 => changed.barrier = MachineBarrier::None,
-                2 => {
-                    encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
+                2 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
                         pointer_operand: 0,
                         byte_count: u16::from(form.width.bytes()),
-                    }
-                }
-                3 => {
-                    encoded.memory = MachineEncodedMemoryEffect::AtomicPointerV1 {
+                    };
+                }),
+                3 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.memory = MachineEncodedMemoryEffect::AtomicPointerV1 {
                         pointer_operand: 1,
                         form,
-                    }
-                }
-                4 => {
-                    encoded.memory = MachineEncodedMemoryEffect::AtomicPointerV1 {
+                    };
+                }),
+                4 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.memory = MachineEncodedMemoryEffect::AtomicPointerV1 {
                         pointer_operand: 0,
                         form: AtomicForm {
                             width: if form.width == AtomicWidth::Bits8 {
@@ -117,23 +116,31 @@ fn atomic_forms_require_indivisible_memory_and_exact_operand_custody() {
                             },
                             ..form
                         },
-                    }
-                }
-                5 => encoded.external_operand_reads.clear(),
-                6 => encoded.external_operand_writes.push(form.operand_count()),
-                7 => encoded.trap = MachineEncodedTrapBehavior::NeverV1,
+                    };
+                }),
+                5 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.external_operand_reads.clear();
+                }),
+                6 => changed.edit_alternatives(|alts| {
+                    alts[0]
+                        .encoded
+                        .external_operand_writes
+                        .push(form.operand_count());
+                }),
+                7 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+                }),
                 8 => changed_constraint.operands[0].early_clobber = true,
-                9 => {
-                    changed.alternatives[0].key.family =
-                        MachineAlternativeFamily::AtomicAccess(AtomicForm {
-                            operation: if form.operation == AtomicOperation::Load {
-                                AtomicOperation::Store
-                            } else {
-                                AtomicOperation::Load
-                            },
-                            ..form
-                        })
-                }
+                9 => changed.edit_alternatives(|alts| {
+                    alts[0].key.family = MachineAlternativeFamily::AtomicAccess(AtomicForm {
+                        operation: if form.operation == AtomicOperation::Load {
+                            AtomicOperation::Store
+                        } else {
+                            AtomicOperation::Load
+                        },
+                        ..form
+                    });
+                }),
                 _ => unreachable!(),
             }
             assert!(
@@ -165,7 +172,9 @@ fn retry_control_matches_the_target_atomic_realization() {
             form.operation,
             AtomicOperation::FetchAnd | AtomicOperation::FetchOr | AtomicOperation::FetchXor
         );
-        declared.alternatives[0].encoded.control = MachineEncodedControlEffect::FallThroughV1;
+        declared.edit_alternatives(|alts| {
+            alts[0].encoded.control = MachineEncodedControlEffect::FallThroughV1;
+        });
         assert_eq!(
             validate_declaration(target::Architecture::X86_64, &constraint, &declared).is_ok(),
             !bitwise
@@ -174,8 +183,9 @@ fn retry_control_matches_the_target_atomic_realization() {
             validate_declaration(Aarch64, &constraint, &declared).is_ok(),
             !form.operation.retries_until_commit(Aarch64)
         );
-        declared.alternatives[0].encoded.control =
-            MachineEncodedControlEffect::AtomicRetryUntilCommitV1;
+        declared.edit_alternatives(|alts| {
+            alts[0].encoded.control = MachineEncodedControlEffect::AtomicRetryUntilCommitV1;
+        });
         assert_eq!(
             validate_declaration(target::Architecture::X86_64, &constraint, &declared).is_ok(),
             bitwise
@@ -221,8 +231,10 @@ fn atomic_fence_requires_ordering_without_register_or_storage_effects() {
     original.semantic = MachineSemanticKind::AtomicFence;
     original.memory = MachineMemoryEffect::AtomicFenceV1;
     original.trap = MachineTrapBehavior::NeverV1;
-    original.alternatives[0].key.family = MachineAlternativeFamily::AtomicFence;
-    original.alternatives[0].encoded = MachineEncodedEffects::atomic_fence_v1();
+    original.edit_alternatives(|alts| {
+        alts[0].key.family = MachineAlternativeFamily::AtomicFence;
+        alts[0].encoded = MachineEncodedEffects::atomic_fence_v1();
+    });
     for architecture in [Aarch64, target::Architecture::X86_64] {
         validate_declaration(architecture, &constraint, &original).unwrap();
         for mutation in 0..10 {
@@ -231,26 +243,24 @@ fn atomic_fence_requires_ordering_without_register_or_storage_effects() {
             match mutation {
                 0 => changed.barrier = MachineBarrier::None,
                 1 => changed.memory = MachineMemoryEffect::NoneV1,
-                2 => changed.alternatives[0].encoded.memory = MachineEncodedMemoryEffect::NoneV1,
-                3 => {
-                    changed.alternatives[0].encoded.memory =
-                        MachineEncodedMemoryEffect::ReadPointerV1 {
-                            pointer_operand: 0,
-                            byte_count: 8,
-                        }
-                }
-                4 => changed.alternatives[0]
-                    .encoded
-                    .external_operand_reads
-                    .push(0),
-                5 => changed.alternatives[0]
-                    .encoded
-                    .external_operand_writes
-                    .push(0),
-                6 => {
-                    changed.alternatives[0].encoded.trap =
-                        MachineEncodedTrapBehavior::MayArchitecturalFaultV1
-                }
+                2 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+                }),
+                3 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
+                        pointer_operand: 0,
+                        byte_count: 8,
+                    };
+                }),
+                4 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.external_operand_reads.push(0);
+                }),
+                5 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.external_operand_writes.push(0);
+                }),
+                6 => changed.edit_alternatives(|alts| {
+                    alts[0].encoded.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+                }),
                 7 => changed_constraint.implicit_uses.push(RegisterUnitId(0)),
                 8 => changed_constraint.implicit_defs.push(RegisterUnitId(0)),
                 9 => changed_constraint.clobbers.push(RegisterUnitId(0)),

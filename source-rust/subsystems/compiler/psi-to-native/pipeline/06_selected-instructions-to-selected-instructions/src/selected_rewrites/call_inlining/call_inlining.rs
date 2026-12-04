@@ -822,12 +822,14 @@ fn check_inline_eligibility(
             if !call_inst.provenance.edges.is_empty() {
                 return None;
             }
-            let candidate = SelectedInstructionProvenance {
-                operations: vec![call_op],
-                obligations: call_inst.provenance.obligations.clone(),
-                work: call_inst.provenance.work.clone(),
-                ..Default::default()
-            };
+            let candidate = SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![call_op],
+                    obligations: call_inst.provenance.obligations.clone(),
+                    work: call_inst.provenance.work.clone(),
+                    ..Default::default()
+                },
+            );
             if !candidate.work_settles_only_claimed_sites() {
                 return None;
             }
@@ -1354,9 +1356,13 @@ fn apply_inline(
     };
     let call_inst = tail_instructions.remove(0);
 
-    let op_provenance = || SelectedInstructionProvenance {
-        operations: vec![call_op],
-        ..Default::default()
+    let op_provenance = || {
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![call_op],
+                ..Default::default()
+            },
+        )
     };
     let mut work_provenance = plan.call_work_provenance.take();
 
@@ -2092,10 +2098,12 @@ fn fold_edge_transfer_chains(
                 unreachable!("checked above");
             };
             let id = SelectedInstructionId(id);
-            let mut provenance = SelectedInstructionProvenance {
-                values: vec![binding.semantic.parameter],
-                ..Default::default()
-            };
+            let mut provenance = SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    values: vec![binding.semantic.parameter],
+                    ..Default::default()
+                },
+            );
             if let Some(work) = pending_work.take().filter(|work| !work.is_empty()) {
                 provenance.edges.extend(a_edge);
                 provenance.work = work;

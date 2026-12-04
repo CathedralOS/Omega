@@ -782,10 +782,12 @@ fn copy(
         row,
         input,
         output,
-        selected_instructions::SelectedInstructionProvenance {
-            operations: operations.to_vec(),
-            ..Default::default()
-        },
+        selected_instructions::SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: operations.to_vec(),
+                ..Default::default()
+            },
+        ),
     );
     match register.origin {
         VirtualRegisterOrigin::InstructionResult { source_value, .. }

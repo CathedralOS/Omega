@@ -116,7 +116,7 @@ pub use operations::atomic::{AtomicForm, AtomicOperation, AtomicWidth};
 pub use program::blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};
 pub use program::functions::SelectedFunctions;
 pub use program::program_contracts::SelectedProgramContracts;
-pub use provenance::SelectedInstructionProvenance;
+pub use provenance::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
 pub use structural_case::{
     SelectedCaseDispatchSource, SelectedCasePayloadBinding, SelectedCasePayloadTransport,
     SelectedStructuralCaseEdge,

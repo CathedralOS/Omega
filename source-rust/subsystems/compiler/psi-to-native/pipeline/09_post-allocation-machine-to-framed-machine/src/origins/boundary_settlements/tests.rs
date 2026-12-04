@@ -82,22 +82,26 @@ fn fixture() -> SelectedFunction {
                 SelectedInstructionKind::HostedWriteByteI32 {
                     slot: LocalStorageSlotId::Boundary { operation },
                 },
-                SelectedInstructionProvenance {
-                    operations: vec![operation],
-                    values: vec![value],
-                    ..Default::default()
-                },
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: vec![operation],
+                        values: vec![value],
+                        ..Default::default()
+                    },
+                ),
             )],
             terminator: SelectedTerminator::HostedExitProcess {
                 completion_edge: edge,
                 instruction: instruction(
                     11,
                     SelectedInstructionKind::HostedExitProcessI32,
-                    SelectedInstructionProvenance {
-                        edges: vec![edge],
-                        values: vec![value],
-                        ..Default::default()
-                    },
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            edges: vec![edge],
+                            values: vec![value],
+                            ..Default::default()
+                        },
+                    ),
                 ),
             },
         }]
