@@ -2,12 +2,32 @@ use super::*;
 use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorPathSegment};
 use terminal_psi::StructuralFieldType;
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub(crate) struct Copies {
-    // Sorted by location; class labels are numbered in order of first appearance.
+    // Sorted locations share a label when they are known to hold the same value.
     members: Vec<(DescriptorLocation, usize)>,
     groups: usize,
 }
+
+impl PartialEq for Copies {
+    fn eq(&self, other: &Self) -> bool {
+        if self.groups != other.groups || self.members.len() != other.members.len() {
+            return false;
+        }
+        if self.members == other.members {
+            return true;
+        }
+        // Every label occurs. With equally many groups, a consistent mapping
+        // at every member pairs the two partitions one to one.
+        let mut paired = vec![None; self.groups];
+        self.members
+            .iter()
+            .zip(&other.members)
+            .all(|((left, a), (right, b))| left == right && *paired[*a].get_or_insert(*b) == *b)
+    }
+}
+
+impl Eq for Copies {}
 
 impl Copies {
     fn lookup(&self, location: &DescriptorLocation) -> Result<usize, usize> {
@@ -22,7 +42,7 @@ impl Copies {
     }
 
     fn normalize(&mut self) {
-        let mut sizes = vec![0; self.groups];
+        let mut sizes = vec![0usize; self.groups];
         for (_, group) in &self.members {
             sizes[*group] += 1;
         }
@@ -72,7 +92,11 @@ impl Copies {
                         if found.len() > limit {
                             return None;
                         }
-                        pending.push(target);
+                        // A whole place has only this class as a prefix. Its
+                        // empty suffix was already visited in this iteration.
+                        if !target.path.is_empty() {
+                            pending.push(target);
+                        }
                     }
                 }
             }
@@ -103,14 +127,12 @@ impl Copies {
                 }
             }
         }
-        let mut renumber = affected.len() > 1;
         for member in members {
             if let Err(at) = self.lookup(&member) {
-                renumber |= at < self.members.len();
                 self.members.insert(at, (member, group));
             }
         }
-        if renumber {
+        if affected.len() > 1 {
             self.normalize();
         }
         (self.members.len() <= limit).then_some(())
@@ -300,7 +322,11 @@ impl Storage {
                         let DescriptorInvocationTarget::Machine(target) = call.target else {
                             return false;
                         };
-                        pending.push(target);
+                        // A whole place has only this class as a prefix. Its
+                        // empty suffix was already visited in this iteration.
+                        if !target.path.is_empty() {
+                            pending.push(target);
+                        }
                     }
                 }
             }
@@ -564,6 +590,26 @@ mod tests {
             }
         }
         assert!(copies == &expected);
+    }
+
+    #[test]
+    fn expanding_a_projected_copy_still_follows_its_root() {
+        let root = |id| DescriptorLocation::whole(PlaceId::new(id).unwrap());
+        let element = |id| DescriptorLocation {
+            root: root(id).root,
+            path: vec![DescriptorPathSegment::FixedIndex(2)],
+        };
+        let mut copies = Copies::default();
+        copies
+            .insert_class(BTreeSet::from([root(1), element(2)]), 8)
+            .unwrap();
+        copies
+            .insert_class(BTreeSet::from([root(2), root(3)]), 8)
+            .unwrap();
+        assert_eq!(
+            copies.equivalents(&root(1), 8).unwrap(),
+            BTreeSet::from([root(1), element(2), element(3)]),
+        );
     }
 
     #[test]
