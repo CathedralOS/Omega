@@ -42,6 +42,17 @@ pub(crate) fn validate_case_dispatch_exhaustiveness_in(
                 bindings: Vec::new(),
             };
             scope.bindings = coverage_bindings(&scope);
+            // A local typed from its initializer can read another local, as
+            // the hoisted subject `items[index]` reads `index`. Its type is
+            // only known once that local has a binding, so repeat until no
+            // binding changes; each pass can settle at least one more local.
+            for _ in 0..program.state_locals(state).count() {
+                let next = coverage_bindings(&scope);
+                if next == scope.bindings {
+                    break;
+                }
+                scope.bindings = next;
+            }
             let statements = program.state_body(state);
             let location = if machine.name.as_str().rsplit("::").next() == Some(state.name.as_str())
             {
