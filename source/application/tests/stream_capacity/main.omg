@@ -1,0 +1,85 @@
+use stream_code.omg as code;
+use executable_output.omg as output;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_psi_to_native}/pe64.omg as pe;
+use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/emit_arm64.omg as arm64;
+use {omega}/language/core/filesystem_authority.omg as auth;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+
+machine main() blocks? crashes? Trap terminates?
+reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery
+    + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+    mutable scratch: |output|::StagedImage;
+    mutable dst: |output|::StagedImage;
+    let started: bool = blocks? |output|::begin("final.bin" as + |paths|::Path, @mutable scratch)
+        && blocks? |output|::begin("final.bin" as + |paths|::Path, @mutable dst);
+    mutable view: |slab|::OutputView;
+    view.ok = true; view.cap = 10485760;
+    mutable page: [u8; 65536];
+    page[0] = 17; page[65535] = 77;
+    let full: bool = started && blocks? fill(scratch.file, @mutable view, @page, 0);
+    // Cover different windows, a spanning instruction, and the last legal four bytes.
+    let x64: [u8; 3] = [|emit|::FIXUP_CALL, |emit|::FIXUP_CALL, |emit|::FIXUP_CALL];
+    let pos: [u32; 3] = [2097152, 2162686, 10485756];
+    let tgt: [u32; 3] = [1, 1, 0];
+    let offsets: [u64; 2] = [16, 10485748];
+    let emitted: [u8; 2] = [1, 1];
+    view.fixup_count = 3;
+    let dense: bool = full && blocks? full_fixup_table(scratch.file);
+    let calls: bool = dense && blocks? |code|::patch_calls(scratch.file, @view, true, @x64[..],
+        @pos[..], @tgt[..], @offsets[..], @emitted[..]);
+    let arm: [u8; 1] = [|arm64|::FIXUP_A64_BL26]; let ap: [u32; 1] = [5242880]; let at: [u32; 1] = [0];
+    view.fixup_count = 1;
+    let arm_ok: bool = calls && blocks? |code|::patch_calls(scratch.file, @view, false, @arm[..],
+        @ap[..], @at[..], @offsets[..], @emitted[..]);
+    let invalid: [u32; 1] = [10485760];
+    let rejects: bool = arm_ok && !(blocks? |code|::patch_calls(scratch.file, @view, false, @arm[..],
+        @invalid[..], @at[..], @offsets[..], @emitted[..]));
+    // Place both kinds of Windows import relocation beyond the old 2 MiB loader ceiling.
+    mutable lay: |pe|::Pe64LinkedLayout; lay.ok = true; lay.user_code_rva = 4096;
+    lay.thunk_rvas[0] = 8200; lay.iat_rvas[0] = 20971520;
+    let im: [u8; 32];
+    let ik: [u8; 2] = [|emit|::FIXUP_DLL_IMPORT, |emit|::FIXUP_IAT_EXIT_PROCESS];
+    let ip: [u32; 2] = [7340031, 7340040];
+    let it: [u32; 2] = [0,0]; view.fixup_count = 2;
+    let imports: bool = rejects && blocks? |code|::patch_imports(scratch.file, @view, @lay, @im, @ik[..], @ip[..], @it[..]);
+    let overflow: bool = imports && !(blocks? |code|::append(scratch.file, @mutable view, "x", 1));
+    let copied: bool = overflow && view.len == 10485760 && blocks? |code|::copy_to(dst.file, scratch.file, view.len);
+    let cleaned: bool = blocks? |output|::discard(@scratch);
+    let ok: bool = blocks? |output|::finish(@dst, "final.bin" as + |paths|::Path, copied && cleaned);
+    transition ok { true -> {}, _ -> bad() }
+    machine bad() crashes Trap { crash Trap; }
+}
+machine fill(file: |fs|::File, view: @mutable |slab|::OutputView, page: @[u8; 65536], i: u64) -> bool
+blocks? reaches |auth|::FilesystemContentWrite terminates? {
+    transition i < 160 {
+        true -> match blocks? |code|::append(file, view, @page[..], 65536) {
+            true -> blocks? fill(file, view, page, i + 1),
+            _ -> false
+        },
+        _ -> true
+    }
+}
+
+machine full_fixup_table(file: |fs|::File) -> bool
+blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+    mutable kinds: [u8; 131072];
+    let positions: [u32; 131072];
+    let targets: [u32; 131072];
+    let offsets: [u64; 1] = [16];
+    let emitted: [u8; 1] = [1];
+    mutable view: |slab|::OutputView;
+    view.ok = true; view.len = 10485760; view.fixup_count = 131072;
+    fill_calls(@mutable kinds, 0);
+    blocks? |code|::patch_calls(file, @view, true, @kinds[..], @positions[..], @targets[..], @offsets[..], @emitted[..])
+
+    machine fill_calls(kinds: @mutable [u8; 131072], i: u64) terminates? {
+        transition i < 131072 { true -> store(kinds, i), _ -> {} }
+    }
+    machine store(kinds: @mutable [u8; 131072], i: u64) requires i < 131072 terminates? {
+        kinds[i] = |emit|::FIXUP_CALL;
+        transition { _ -> fill_calls(kinds, i + 1) }
+    }
+}

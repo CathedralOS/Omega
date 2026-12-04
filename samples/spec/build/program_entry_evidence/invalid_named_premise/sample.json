@@ -1,0 +1,5 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": ["ProgramEntry cannot supply erased requires evidence to entry machine `start`"]
+}

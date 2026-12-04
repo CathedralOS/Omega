@@ -1,2 +1,2 @@
 cannot prove requires contract for call drop_room from scope:
-room.count
+room.count == 10

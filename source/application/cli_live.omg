@@ -14,6 +14,8 @@ Stack discipline (Windows 1 MiB stack limit):
   - `DiagBuffer` (check), `PsiModule` + `PsiBuffer` + `PsiExecState` (run),
     and `OutputBuffer` + `Pe64Image` (build) live exclusively in leaf frames
     that never coexist on the stack.
+  - Streaming builds append machine batches to an exclusive sibling of the output.
+    `stream_code.omg` patches and copies that file in bounded windows before publication.
 */
 
 use {omega_source}/lexer.omg as lex;
@@ -23,7 +25,6 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_source_to_psi}/psi_opt.omg as popt;
 use {compiler_psi_to_native}/emit.omg as emit;
-use {compiler_psi_to_native}/emit_arm64.omg as emit_arm64;
 use {compiler_psi_to_native}/elf64.omg as elf64;
 use {compiler_psi_to_native}/elf64_arm64.omg as elf64_arm64;
 use {compiler_psi_to_native}/macho64_arm64.omg as macho64_arm64;
@@ -44,6 +45,7 @@ use {compiler_math_kernel}/levels.omg as mlvl;
 use {compiler_math_kernel}/certificate.omg as mcert;
 use cli.omg as cli;
 use executable_output.omg as executable_output;
+use stream_code.omg as stream_code;
 use cli_spec.omg as cli_spec;
 use diagnostics.omg as diag;
 use project_loader.omg as loader;
@@ -61,8 +63,6 @@ use {system}/time_host.omg as time_host;
 
 const CLI_SRC_CAP: u64 = 65536;
 const SCMD_LOCAL_SCAN: u8 = 250;
-const STREAM_PE64_CODE_CAP: u64 = 10485760;  // 10 MiB .text backing buffer for multi-MiB Stage-3 streaming builds
-const STREAM_PE64_MAX_FIXUPS: u64 = 131072;  // 128K cross-batch call/DLL fixups for 10,200+ machine builds
 
 // --- Leaf Console Number Printers ---
 
@@ -4083,14 +4083,14 @@ reaches |process_authority|::StandardOutput
             mutable st: |loader|::StreamPassStats;
             mutable link: |loader|::StreamLinkView;
             |loader|::stream_link_disabled(@mutable link);
-            mutable dummy_b: [u8; 1];
+
             mutable dummy_k: [u8; 1];
             mutable dummy_p: [u32; 1];
             mutable dummy_t: [u32; 1];
             let ok: bool = blocks? |loader|::stream_project_passes(
                 pool, sidx, mode, eff_target, plan.disable_optimization || plan.floor_only,
                 ts, prog, @mutable ir, @mutable cs, @mutable out, @mutable st,
-                @mutable link, @mutable dummy_b[..], @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
+                @mutable link, @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
             );
             match is_scan {
                 true -> report_scan_stats(pool, sidx, @st, plan.verbose),
@@ -4117,40 +4117,100 @@ reaches |process_authority|::StandardOutput
               + |fsauth|::FilesystemMetadataQuery
               + |fsauth|::FilesystemMetadataMutation
               + |fsauth|::FilesystemNamespaceMutation terminates? {
+            transition |bytes|::no_nul(out_path) {
+                true -> blocks? begin_build(plan, eff_target, path, out_path, pool, sidx, ts, prog),
+                _ -> { report_err_simple("build", path, "invalid output path"); 1 }
+            }
+        }
+
+        machine begin_build(
+            plan: @|cli_spec|::SpecCliPlan,
+            eff_target: u8,
+            path: @[u8],
+            out_path: @[u8],
+            pool: @mutable |loader|::ProjectPool,
+            sidx: @mutable |arena|::StreamDeclIndex,
+            ts: @mutable |lex|::TokenStream,
+            prog: @mutable |arena|::ProgramArena
+        ) -> i32
+        requires |bytes|::no_nul(out_path)
+        blocks?
+        reaches |process_authority|::StandardOutput
+              + |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            mutable image: |executable_output|::StagedImage;
+            mutable scratch: |executable_output|::StagedImage;
+            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable image) {
+                true -> {
+                    let opened: bool = blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable scratch);
+                    let rc: i32 = match opened {
+                        true -> blocks? link_build(plan, eff_target, path, pool, sidx, ts, prog, scratch.file, image.file),
+                        _ -> 1
+                    };
+                    let cleaned: bool = opened && blocks? |executable_output|::discard(@scratch);
+                    let published: bool = blocks? |executable_output|::finish(@image, out_path as + |fshost|::Path, rc == 0 && cleaned);
+                    match published {
+                        true -> 0,
+                        _ -> {
+                            match !opened || !cleaned || rc == 0 {
+                                true -> report_err_simple("build", path, "cannot finish streaming output"),
+                                _ -> {}
+                            };
+                            1
+                        }
+                    }
+                },
+                _ -> { report_err_simple("build", path, "cannot create output file"); 1 }
+            }
+        }
+
+        machine link_build(
+            plan: @|cli_spec|::SpecCliPlan,
+            eff_target: u8,
+            path: @[u8],
+            pool: @mutable |loader|::ProjectPool,
+            sidx: @mutable |arena|::StreamDeclIndex,
+            ts: @mutable |lex|::TokenStream,
+            prog: @mutable |arena|::ProgramArena,
+            code: |fs|::File,
+            image: |fs|::File
+        ) -> i32
+        blocks?
+        reaches |process_authority|::StandardOutput
+              + |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataQuery
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
             mutable st: |loader|::StreamPassStats;
             mutable link: |loader|::StreamLinkView;
-            mutable code_bytes: [u8; 10485760];
             mutable fix_kind: [u8; 131072];
             mutable fix_pos: [u32; 131072];
             mutable fix_target: [u32; 131072];
-            |loader|::stream_link_init(@mutable link, STREAM_PE64_CODE_CAP, STREAM_PE64_MAX_FIXUPS);
+            |loader|::stream_link_init(@mutable link, code);
             let ok: bool = blocks? run_passes_build_leaf(
                 eff_target, plan.disable_optimization || plan.floor_only, pool, sidx, ts, prog, @mutable st,
-                @mutable link, @mutable code_bytes[..], @mutable fix_kind[..], @mutable fix_pos[..], @mutable fix_target[..]
+                @mutable link, @mutable fix_kind[..], @mutable fix_pos[..], @mutable fix_target[..]
             );
             report_stream_pass_stats(pool, sidx, @st, true);
             let is_x64: bool = eff_target == |cli|::TGT_LINUX_X86_64
                 || eff_target == |cli|::TGT_WINDOWS_X86_64
                 || eff_target == |cli|::TGT_MACOS_X86_64;
             let base_ok: bool = ok && link.ok && !link.overflowed && link.has_main && link.out_view.len > 0;
-            let patched: bool = base_ok && match is_x64 {
-                true -> |pe64|::patch_output_view_call_fixups(
-                    @mutable link.out_view, @mutable code_bytes[..],
-                    @fix_kind[..], @fix_pos[..], @fix_target[..],
-                    @link.decl_offsets[..], @link.decl_emitted[..]
-                ),
-                _ -> |emit_arm64|::patch_output_view_arm64_call_fixups(
-                    @mutable link.out_view, @mutable code_bytes[..],
-                    @fix_kind[..], @fix_pos[..], @fix_target[..],
-                    @link.decl_offsets[..], @link.decl_emitted[..]
-                )
-            };
+            let patched: bool = base_ok && blocks? |stream_code|::patch_calls(code, @link.out_view, is_x64,
+                @fix_kind[..], @fix_pos[..], @fix_target[..], @link.decl_offsets[..], @link.decl_emitted[..]);
             transition {
-                !ok -> 1,
                 link.overflowed -> {
                     report_err_simple("build", path, "streaming build: code, symbol, or fixup capacity exceeded");
                     1
                 },
+                !link.out_view.ok -> { report_err_simple("build", path, "cannot write streaming code file"); 1 },
+                !ok -> 1,
                 !link.has_main -> {
                     report_err_simple("build", path, "streaming build: entry machine not found");
                     1
@@ -4160,23 +4220,23 @@ reaches |process_authority|::StandardOutput
                     1
                 },
                 eff_target == |cli|::TGT_LINUX_X86_64 -> blocks? emit_stream_elf64_leaf(
-                    path, out_path, @link.out_view, @code_bytes[..], link.main_code_off, false
+                    path, image, @link.out_view, code, link.main_code_off, false
                 ),
                 eff_target == |cli|::TGT_LINUX_ARM64 -> blocks? emit_stream_elf64_leaf(
-                    path, out_path, @link.out_view, @code_bytes[..], link.main_code_off, true
+                    path, image, @link.out_view, code, link.main_code_off, true
                 ),
                 eff_target == |cli|::TGT_MACOS_ARM64 -> blocks? emit_stream_macho64_leaf(
-                    path, out_path, @link.out_view, @code_bytes[..], link.main_code_off, false
+                    path, image, @link.out_view, code, link.main_code_off, false
                 ),
                 eff_target == |cli|::TGT_WINDOWS_X86_64 -> blocks? emit_linked_pe64_leaf(
-                    path, out_path, @mutable link.out_view, @mutable code_bytes[..], link.main_code_off,
+                    path, image, @link.out_view, code, link.main_code_off,
                     link.dll_imp_mask, @fix_kind[..], @fix_pos[..], @fix_target[..]
                 ),
                 eff_target == |cli|::TGT_WINDOWS_ARM64 -> blocks? emit_stream_pe64_arm64_leaf(
-                    path, out_path, @link.out_view, @code_bytes[..], link.main_code_off, link.dll_imp_mask
+                    path, image, @link.out_view, code, link.main_code_off, link.dll_imp_mask
                 ),
                 eff_target == |cli|::TGT_MACOS_X86_64 -> blocks? emit_stream_macho64_leaf(
-                    path, out_path, @link.out_view, @code_bytes[..], link.main_code_off, true
+                    path, image, @link.out_view, code, link.main_code_off, true
                 ),
                 _ -> { report_err_simple("build", path, "unsupported streaming target"); 1 }
             }
@@ -4191,7 +4251,6 @@ reaches |process_authority|::StandardOutput
             prog: @mutable |arena|::ProgramArena,
             st: @mutable |loader|::StreamPassStats,
             link: @mutable |loader|::StreamLinkView,
-            code_bytes: @mutable [u8],
             fix_kind: @mutable [u8],
             fix_pos: @mutable [u32],
             fix_target: @mutable [u32]
@@ -4207,26 +4266,31 @@ reaches |process_authority|::StandardOutput
             blocks? |loader|::stream_project_passes(
                 pool, sidx, |loader|::STREAM_MODE_BUILD, eff_target, disable_opt,
                 ts, prog, @mutable ir, @mutable cs, @mutable out, st,
-                link, code_bytes, fix_kind, fix_pos, fix_target
+                link, fix_kind, fix_pos, fix_target
             )
         }
 
-        // Zero-copy streaming static ELF64 image emitter (`linux_x86_64` and `linux_arm64`, up to 10 MiB+).
+        machine stream_write_status(path: @[u8], ok: bool) -> i32
+        reaches |process_authority|::StandardError terminates? {
+            match ok {
+                true -> 0,
+                _ -> { report_err_simple("build", path, "cannot write output file"); 1 }
+            }
+        }
+
+        // Streaming static ELF64 image emitter (`linux_x86_64` and `linux_arm64`, up to 10 MiB).
         machine emit_stream_elf64_leaf(
             path: @[u8],
-            out_path: @[u8],
+            image: |fs|::File,
             out_view: @|slab|::OutputView,
-            code_bytes: @[u8],
+            code: |fs|::File,
             main_off: u64,
             is_arm64: bool
         ) -> i32
         blocks?
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
+              + |fsauth|::FilesystemContentWrite terminates? {
             let clen: u64 = out_view.len;
             mutable hdr_buf: [u8; 256];
             mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 256, 0);
@@ -4234,52 +4298,26 @@ reaches |process_authority|::StandardOutput
                 true -> |elf64_arm64|::write_elf64_arm64_stream_header(clen, main_off, @mutable hdr_v, @mutable hdr_buf[..]),
                 _ -> |elf64|::write_elf64_stream_header(clen, main_off, @mutable hdr_v, @mutable hdr_buf[..])
             };
-            transition hlen >= 134 && hlen <= 256 && clen <= code_bytes.length && |bytes|::no_nul(out_path) {
-                true -> blocks? write_two_chunks(out_path, @hdr_buf[0..hlen], @code_bytes[0..clen]),
+            transition hlen >= 134 && hlen <= 256 {
+                true -> stream_write_status(path, blocks? |executable_output|::write_bytes(image, @hdr_buf[0..hlen])
+                    && blocks? |stream_code|::copy_to(image, code, clen)),
                 _ -> { report_err_simple("build", path, "elf64 streaming image emission failed"); 1 }
             }
         }
 
-        machine write_two_chunks(out_path: @[u8], part1: @[u8], part2: @[u8]) -> i32
-        requires |bytes|::no_nul(out_path)
-        blocks?
-        reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
-            mutable stage: |executable_output|::StagedImage;
-            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable stage) {
-                true -> {
-                    let ok1: bool = blocks? |executable_output|::write_bytes(stage.file, part1);
-                    let ok2: bool = ok1 && blocks? |executable_output|::write_bytes(stage.file, part2);
-                    let published: bool = blocks? |executable_output|::finish(@stage, out_path as + |fshost|::Path, ok2);
-                    match published {
-                        true -> 0,
-                        _ -> { report_err_simple("build", out_path, "cannot write output file"); 1 }
-                    }
-                },
-                _ -> { report_err_simple("build", out_path, "cannot create output file"); 1 }
-            }
-        }
-
-        // Zero-copy streaming PE32+ ARM64 image emitter (`windows_arm64`, up to 10 MiB+).
+        // Streaming PE32+ ARM64 image emitter (`windows_arm64`, up to 10 MiB).
         machine emit_stream_pe64_arm64_leaf(
             path: @[u8],
-            out_path: @[u8],
+            image: |fs|::File,
             out_view: @|slab|::OutputView,
-            code_bytes: @[u8],
+            code: |fs|::File,
             main_off: u64,
             dll_imp_mask: u32
         ) -> i32
         blocks?
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
+              + |fsauth|::FilesystemContentWrite terminates? {
             let clen: u64 = out_view.len;
             mutable spec: |pe64|::PeLinkSpec;
             |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, true, @mutable spec);
@@ -4291,7 +4329,7 @@ reaches |process_authority|::StandardOutput
             };
             mutable hdr_buf: [u8; 1024];
             mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
-            let hdr_ok: bool = lay.ok && main_off < clen && clen <= code_bytes.length
+            let hdr_ok: bool = lay.ok && main_off < clen
                 && |slab|::img_view_zero_range(@mutable hdr_v, @mutable hdr_buf[..], 0, 1024)
                 && |pe64|::write_pe64_linked_headers(@spec, lay, @mutable hdr_v, @mutable hdr_buf[..]);
             mutable pref_buf: [u8; 512];
@@ -4310,36 +4348,33 @@ reaches |process_authority|::StandardOutput
                 true -> text_raw_u64 - text_used,
                 _ -> 512
             };
-            transition idata_ok && clen <= code_bytes.length && pad_len < 512 && |bytes|::no_nul(out_path) {
-                true -> blocks? write_pe64_streamed(
-                    out_path, @hdr_buf[..], @pref_buf[0..uc_rel], @code_bytes[0..clen], pad_len, @idata_buf[..]
-                ),
+            transition idata_ok && pad_len < 512 {
+                true -> stream_write_status(path, blocks? write_pe64_streamed(
+                    image, @hdr_buf[..], @pref_buf[0..uc_rel], code, clen, pad_len, @idata_buf[..]
+                )),
                 _ -> { report_err_simple("build", path, "pe64_arm64 streaming image emission failed"); 1 }
             }
         }
 
-        // Zero-copy streaming Mach-O 64-bit image emitter (`macos_arm64` and `macos_x86_64`, up to 10 MiB+)
+        // Streaming Mach-O 64-bit image emitter (`macos_arm64` and `macos_x86_64`, up to 10 MiB)
         // with per-page SHA-256 ad-hoc `LC_CODE_SIGNATURE` streamed directly to disk (~8 KiB stack scratch).
         machine emit_stream_macho64_leaf(
             path: @[u8],
-            out_path: @[u8],
+            image: |fs|::File,
             out_view: @|slab|::OutputView,
-            code_bytes: @[u8],
+            code: |fs|::File,
             main_off: u64,
             is_x86_64: bool
         ) -> i32
         blocks?
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
+              + |fsauth|::FilesystemContentWrite terminates? {
             let clen: u64 = out_view.len;
             let lay: |macho64_arm64|::MachO64StreamLayout = |macho64_arm64|::compute_macho64_stream_layout(clen, is_x86_64);
             mutable hdr_buf: [u8; 4096];
             mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 4096, 0);
-            let hlen: u64 = match lay.ok && clen <= code_bytes.length {
+            let hlen: u64 = match lay.ok {
                 true -> |macho64_arm64|::write_macho64_stream_header(lay, @mutable hdr_v, @mutable hdr_buf[..]),
                 _ -> 0
             };
@@ -4355,70 +4390,25 @@ reaches |process_authority|::StandardOutput
                 true -> |macho64_arm64|::write_macho64_stream_codesig_header(lay, @mutable sig_v, @mutable sig_hdr[..]),
                 _ -> 0
             };
-            transition slen == 120 && clen <= code_bytes.length && |bytes|::no_nul(out_path) {
-                true -> blocks? write_macho_streamed(out_path, lay, @hdr_buf, @pref_buf, @code_bytes[0..clen], @sig_hdr),
+            transition slen == 120 {
+                true -> stream_write_status(path, blocks? write_macho_streamed(image, lay, @hdr_buf, @pref_buf, code, clen, @sig_hdr)),
                 _ -> { report_err_simple("build", path, "macho64 streaming image emission failed"); 1 }
             }
         }
 
         machine write_macho_streamed(
-            out_path: @[u8],
-            lay: |macho64_arm64|::MachO64StreamLayout,
-            hdr_page: @[u8; 4096],
-            pref: @[u8; 16],
-            code: @[u8],
-            sig_hdr: @[u8; 120]
-        ) -> i32
-        requires |bytes|::no_nul(out_path)
-        blocks?
-        reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
-            mutable stage: |executable_output|::StagedImage;
-            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable stage) {
-                true -> blocks? do_write_macho(out_path as + |fshost|::Path, @stage, lay, hdr_page, pref, code, sig_hdr),
-                _ -> { report_err_simple("build", out_path, "cannot create output file"); 1 }
-            }
-        }
-
-        machine do_write_macho(
-            out_path: @[u8] in |fshost|::Path,
-            stage: @|executable_output|::StagedImage,
-            lay: |macho64_arm64|::MachO64StreamLayout,
-            hdr_page: @[u8; 4096],
-            pref: @[u8; 16],
-            code: @[u8],
-            sig_hdr: @[u8; 120]
-        ) -> i32
-        blocks?
-        reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let file: |fs|::File = stage.file;
-            mutable zpage: [u8; 4096];
-            // 0x0000..0x1000: header page, 0x1000..0x4000: 3 zero pages
-            let ok1: bool = blocks? |executable_output|::write_bytes(file, @hdr_page[..]);
-            let ok2: bool = ok1 && blocks? |executable_output|::write_bytes(file, @zpage[..])
-                && blocks? |executable_output|::write_bytes(file, @zpage[..])
-                && blocks? |executable_output|::write_bytes(file, @zpage[..]);
-            // 0x4000..0x4010: _main stub; 0x4010..0x4010+code.length: user code
-            let ok3: bool = ok2 && blocks? |executable_output|::write_bytes(file, @pref[..])
-                && blocks? |executable_output|::write_bytes(file, code);
-            // Zero-pad __TEXT to 16 KiB boundary
-            let ok4: bool = ok3 && blocks? stream_write_zeros(file, @zpage, lay.text_pad_len);
-            // __LINKEDIT: 120-byte SuperBlob+CodeDirectory header + n_code_pages * 32B SHA-256 digests
-            let ok5: bool = ok4 && blocks? |executable_output|::write_bytes(file, @sig_hdr[..]);
-            let ok6: bool = ok5 && blocks? stream_macho_hashes(file, lay.n_code_pages, hdr_page, pref, code, 0);
-            let published: bool = blocks? |executable_output|::finish(stage, out_path, ok6);
-            transition published {
-                true -> 0,
-                _ -> { report_err_simple("build", out_path as - |fshost|::Path, "cannot write output file"); 1 }
-            }
+            file: |fs|::File, lay: |macho64_arm64|::MachO64StreamLayout,
+            hdr_page: @[u8; 4096], pref: @[u8; 16], code: |fs|::File, clen: u64, sig_hdr: @[u8; 120]
+        ) -> bool
+        blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+            mutable page: [u8; 4096];
+            blocks? |executable_output|::write_bytes(file, @hdr_page[..])
+                && blocks? stream_write_zeros(file, @page, 12288)
+                && blocks? |executable_output|::write_bytes(file, @pref[..])
+                && blocks? |stream_code|::copy_to(file, code, clen)
+                && blocks? stream_write_zeros(file, @page, lay.text_pad_len)
+                && blocks? |executable_output|::write_bytes(file, @sig_hdr[..])
+                && blocks? stream_macho_hashes(file, lay.n_code_pages, @mutable page)
         }
 
         machine stream_write_zeros(file: |fs|::File, zpage: @[u8; 4096], rem: u64) -> bool
@@ -4441,112 +4431,40 @@ reaches |process_authority|::StandardOutput
             }
         }
 
-        machine stream_macho_hashes(
-            file: |fs|::File,
-            n_pages: u64,
-            hdr_page: @[u8; 4096],
-            pref: @[u8; 16],
-            code: @[u8],
-            p: u64
-        ) -> bool
-        blocks?
-        reaches |fsauth|::FilesystemContentWrite terminates? {
-            transition p < n_pages && p < 65536 {
-                true -> blocks? step_h(file, n_pages, hdr_page, pref, code, p),
-                _ -> true
-            }
-            machine step_h(
-                file: |fs|::File,
-                n_pages: u64,
-                hdr_page: @[u8; 4096],
-                pref: @[u8; 16],
-                code: @[u8],
-                p: u64
-            ) -> bool
-            requires p < 65536
-            blocks?
-            reaches |fsauth|::FilesystemContentWrite terminates? {
-                mutable dig: [u8; 32];
-                let h_ok: bool = compute_page_hash(hdr_page, pref, code, p, @mutable dig);
-                let w_ok: bool = h_ok && blocks? |executable_output|::write_bytes(file, @dig[..]);
-                transition w_ok {
-                    true -> blocks? stream_macho_hashes(file, n_pages, hdr_page, pref, code, p + 1),
+        // Hash the exact text pages already written, including the entry stub and padding.
+        machine stream_macho_hashes(file: |fs|::File, count: u64, page: @mutable [u8; 4096]) -> bool
+        blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+            mutable digest: [u8; 32];
+            blocks? walk(file, count, 0, page, @mutable digest)
+
+            machine walk(file: |fs|::File, count: u64, index: u64,
+                page: @mutable [u8; 4096], digest: @mutable [u8; 32]) -> bool
+            blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+                transition {
+                    index == count -> true,
+                    index < count && count <= 65536 -> blocks? hash_page(file, count, index, page, digest),
                     _ -> false
                 }
             }
-            machine compute_page_hash(
-                hdr_page: @[u8; 4096],
-                pref: @[u8; 16],
-                code: @[u8],
-                p: u64,
-                out_d: @mutable [u8; 32]
-            ) -> bool
-            requires p < 65536 terminates? {
-                transition {
-                    p == 0 -> |macho64_arm64|::sha256_4k_page_digest(@hdr_page[..], out_d),
-                    p < 4 -> { |macho64_arm64|::zero_4k_page_digest(out_d); true },
-                    _ -> hash_text_page(pref, code, p, out_d)
-                }
-            }
-            machine hash_text_page(pref: @[u8; 16], code: @[u8], p: u64, out_d: @mutable [u8; 32]) -> bool
-            requires p >= 4, p < 65536 terminates? {
-                mutable pg: [u8; 4096];
-                fill_text_page(pref, code, p, @mutable pg);
-                |macho64_arm64|::sha256_4k_page_digest(@pg[..], out_d)
-            }
-            machine fill_text_page(pref: @[u8; 16], code: @[u8], p: u64, pg: @mutable [u8; 4096])
-            requires p >= 4, p < 65536 terminates? {
-                transition p == 4 {
-                    true -> {
-                        copy_bytes_into(pg, 0, @pref[..], 0, 16);
-                        match code.length <= 4080 {
-                            true -> copy_bytes_into(pg, 16, code, 0, code.length),
-                            _ -> copy_bytes_into(pg, 16, code, 0, 4080)
-                        };
-                    },
-                    _ -> {
-                        let coff: u64 = (p - 4) * 4096 - 16;
-                        match coff < code.length {
-                            true -> {
-                                let rem: u64 = code.length - coff;
-                                match rem <= 4096 {
-                                    true -> copy_bytes_into(pg, 0, code, coff, rem),
-                                    _ -> copy_bytes_into(pg, 0, code, coff, 4096)
-                                };
-                            },
-                            _ -> {}
-                        };
-                    }
-                }
-            }
-            machine copy_bytes_into(dst: @mutable [u8; 4096], dst_off: u64, src: @[u8], src_off: u64, n: u64) terminates? {
-                transition dst_off <= 4096 && n <= 4096 - dst_off && src_off <= src.length && n <= src.length - src_off {
-                    true -> walk_c(dst, dst_off, src, src_off, n, 0),
-                    _ -> {}
-                }
-                machine walk_c(dst: @mutable [u8; 4096], dst_off: u64, src: @[u8], src_off: u64, n: u64, i: u64)
-                requires dst_off <= 4096, n <= 4096 - dst_off, src_off <= src.length, n <= src.length - src_off terminates? {
-                    transition i < n {
-                        true -> step_c(dst, dst_off, src, src_off, n, i),
-                        _ -> {}
-                    }
-                }
-                machine step_c(dst: @mutable [u8; 4096], dst_off: u64, src: @[u8], src_off: u64, n: u64, i: u64)
-                requires dst_off <= 4096, n <= 4096 - dst_off, src_off <= src.length, n <= src.length - src_off, i < n terminates? {
-                    dst[dst_off + i] = src[src_off + i];
-                    transition { _ -> walk_c(dst, dst_off, src, src_off, n, i + 1) }
+            machine hash_page(file: |fs|::File, count: u64, index: u64,
+                page: @mutable [u8; 4096], digest: @mutable [u8; 32]) -> bool
+            requires index < 65536
+            blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
+                let ok: bool = blocks? |stream_code|::read_at(file, index * 4096, @mutable page[..])
+                    && |macho64_arm64|::sha256_4k_page_digest(@page[..], digest)
+                    && blocks? |executable_output|::write_bytes(file, @digest[..]);
+                transition ok {
+                    true -> blocks? walk(file, count, index + 1, page, digest),
+                    _ -> false
                 }
             }
         }
 
-        // Zero-copy streaming PE64 image emitter: patches DLL/IAT fixups in-place in `code_bytes`,
-        // builds headers/prefix/.idata in ~6 KiB of stack scratch, and streams the image directly
-        // to `out_path` without allocating a second multi-MiB image buffer.
         machine emit_linked_pe64_leaf(
             path: @[u8],
-            out_path: @[u8],
-            out_view: @mutable |slab|::OutputView,
-            code_bytes: @mutable [u8],
+            image: |fs|::File,
+            out_view: @|slab|::OutputView,
+            code: |fs|::File,
             main_off: u64,
             dll_imp_mask: u32,
             fix_kind: @[u8],
@@ -4556,10 +4474,7 @@ reaches |process_authority|::StandardOutput
         blocks?
         reaches |process_authority|::StandardError
               + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
+              + |fsauth|::FilesystemContentWrite terminates? {
             let clen: u64 = out_view.len;
             mutable spec: |pe64|::PeLinkSpec;
             |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
@@ -4569,8 +4484,8 @@ reaches |process_authority|::StandardOutput
                 true -> |pe64|::compute_pe64_linked_layout(@spec, clen),
                 _ -> |pe64|::compute_pe64_linked_layout(@spec, 0)
             };
-            let dll_ok: bool = lay.ok && main_off < clen && clen <= code_bytes.length
-                && |pe64|::patch_output_view_dll_fixups(lay, @imp_map, out_view, code_bytes, fix_kind, fix_pos, fix_target);
+            let dll_ok: bool = lay.ok && main_off < clen
+                && blocks? |stream_code|::patch_imports(code, out_view, @lay, @imp_map, fix_kind, fix_pos, fix_target);
             mutable hdr_buf: [u8; 1024];
             mutable hdr_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
             let hdr_ok: bool = dll_ok
@@ -4592,71 +4507,25 @@ reaches |process_authority|::StandardOutput
                 true -> text_raw_u64 - text_used,
                 _ -> 512
             };
-            transition idata_ok && clen <= code_bytes.length && pad_len < 512 && |bytes|::no_nul(out_path) {
-                true -> blocks? write_pe64_streamed(
-                    out_path, @hdr_buf[..], @pref_buf[0..uc_rel], @code_bytes[0..clen], pad_len, @idata_buf[..]
-                ),
+            transition idata_ok && pad_len < 512 {
+                true -> stream_write_status(path, blocks? write_pe64_streamed(
+                    image, @hdr_buf[..], @pref_buf[0..uc_rel], code, clen, pad_len, @idata_buf[..]
+                )),
                 _ -> { report_err_simple("build", path, "pe64 streaming image emission failed"); 1 }
             }
         }
 
-        machine write_pe64_streamed(
-            out_path: @[u8],
-            hdr: @[u8],
-            prefix: @[u8],
-            code: @[u8],
-            pad_len: u64,
-            idata: @[u8]
-        ) -> i32
-        requires |bytes|::no_nul(out_path) && pad_len < 512
-        blocks?
-        reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentRead
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
-            mutable stage: |executable_output|::StagedImage;
-            transition blocks? |executable_output|::begin(out_path as + |fshost|::Path, @mutable stage) {
-                true -> blocks? write_chunks(out_path as + |fshost|::Path, @stage, hdr, prefix, code, pad_len, idata),
-                _ -> { report_err_simple("build", out_path, "cannot create output file"); 1 }
-            }
-        }
-
-        machine write_chunks(
-            out_path: @[u8] in |fshost|::Path,
-            stage: @|executable_output|::StagedImage,
-            hdr: @[u8],
-            prefix: @[u8],
-            code: @[u8],
-            pad_len: u64,
-            idata: @[u8]
-        ) -> i32
+        machine write_pe64_streamed(file: |fs|::File, hdr: @[u8], prefix: @[u8],
+            code: |fs|::File, clen: u64, pad_len: u64, idata: @[u8]) -> bool
         requires pad_len < 512
-        blocks?
-        reaches |process_authority|::StandardError
-              + |fsauth|::FilesystemContentWrite
-              + |fsauth|::FilesystemMetadataQuery
-              + |fsauth|::FilesystemMetadataMutation
-              + |fsauth|::FilesystemNamespaceMutation terminates? {
-            let file: |fs|::File = stage.file;
+        blocks? reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite terminates? {
             mutable pad_buf: [u8; 512];
-            let ok1: bool = blocks? |executable_output|::write_bytes(file, hdr);
-            let ok2: bool = ok1 && blocks? |executable_output|::write_bytes(file, prefix);
-            let ok3: bool = ok2 && blocks? |executable_output|::write_bytes(file, code);
-            let ok4: bool = ok3 && match pad_len > 0 {
-                true -> blocks? |executable_output|::write_bytes(file, @pad_buf[0..pad_len]),
-                _ -> true
-            };
-            let ok5: bool = ok4 && blocks? |executable_output|::write_bytes(file, idata);
-            let published: bool = blocks? |executable_output|::finish(stage, out_path, ok5);
-            transition published {
-                true -> 0,
-                _ -> { report_err_simple("build", out_path as - |fshost|::Path, "cannot write output file"); 1 }
-            }
+            blocks? |executable_output|::write_bytes(file, hdr)
+                && blocks? |executable_output|::write_bytes(file, prefix)
+                && blocks? |stream_code|::copy_to(file, code, clen)
+                && blocks? |executable_output|::write_bytes(file, @pad_buf[0..pad_len])
+                && blocks? |executable_output|::write_bytes(file, idata)
         }
-
-
     }
 
     machine do_project_cmd(
@@ -5170,14 +5039,14 @@ reaches |process_authority|::StandardOutput
         mutable st: |loader|::StreamPassStats;
         mutable link: |loader|::StreamLinkView;
         |loader|::stream_link_disabled(@mutable link);
-        mutable dummy_b: [u8; 1];
+
         mutable dummy_k: [u8; 1];
         mutable dummy_p: [u32; 1];
         mutable dummy_t: [u32; 1];
         let ok: bool = blocks? |loader|::stream_project_passes(
             pool, sidx, |loader|::STREAM_MODE_CHECK, |cli|::TGT_WINDOWS_X86_64, false,
             ts, prog, @mutable ir, @mutable cs, @mutable out, @mutable st,
-            @mutable link, @mutable dummy_b[..], @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
+            @mutable link, @mutable dummy_k[..], @mutable dummy_p[..], @mutable dummy_t[..]
         );
         transition ok {
             true -> {

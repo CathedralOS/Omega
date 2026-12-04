@@ -28,27 +28,29 @@ public machine solve(problem: @|model|::Problem, best: @mutable |model|::Schedul
         mutable trial: |model|::Schedule;
         |model|::reset_schedule(@mutable trial);
         let feasible: bool = schedule_order(problem, @mutable trial, code);
-        transition feasible {
-            true -> compare(problem, best, @trial, code),
-            _ -> enumerate(problem, best, code + 1)
-        }
+        maybe_retain(best, @trial, feasible);
+        transition { _ -> enumerate(problem, best, code + 1) }
     }
-    machine compare(problem: @|model|::Problem, best: @mutable |model|::Schedule, trial: @|model|::Schedule,
-                  code: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+}
+machine maybe_retain(best: @mutable |model|::Schedule, trial: @|model|::Schedule, feasible: bool) terminates? {
+    transition feasible {
+        true -> check_better(best, trial),
+        _ -> done()
+    }
+    machine check_better(best: @mutable |model|::Schedule, trial: @|model|::Schedule) terminates? {
         let preferred: bool = better(trial, best);
         transition preferred {
-            true -> retain(problem, best, trial, code),
-            _ -> enumerate(problem, best, code + 1)
+            true -> retain(best, trial),
+            _ -> done()
         }
     }
-    machine retain(problem: @|model|::Problem, best: @mutable |model|::Schedule, trial: @|model|::Schedule,
-                 code: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
+    machine retain(best: @mutable |model|::Schedule, trial: @|model|::Schedule) {
         best.starts = trial.starts;
         best.ends = trial.ends;
         best.makespan = trial.makespan;
         best.feasible = true;
-        transition { _ -> enumerate(problem, best, code + 1) }
     }
+    machine done() { }
 }
 // Makespan first, then lexicographic starts in task-ID order. The comparison
 // does not depend on which priority word happened to be enumerated first.

@@ -41,7 +41,10 @@ machine check_program(
     mutable mt: |mono|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition prog.has_atomic_types {
-        true -> private_progress(src, 0, 0, 0, project, ts, prog, ir, cs),
+        true -> {
+            let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, ir, cs);
+            ok && |chk|::verify_program_termination(prog, cs)
+        },
         _ -> walk(src, project, ts, prog, @mutable mt, 1, ir, cs)
     }
     machine walk(
@@ -56,7 +59,7 @@ machine check_program(
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, project, ts, prog, mt, did, ir, cs),
-            _ -> true
+            _ -> |chk|::verify_program_termination(prog, cs)
         }
     }
     machine step(

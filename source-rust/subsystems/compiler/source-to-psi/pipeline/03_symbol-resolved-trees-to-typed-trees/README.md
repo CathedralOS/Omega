@@ -64,7 +64,9 @@ and refusals.
 
 ## One typing route
 
-Typing resolves each binary operator at its source token. Atomic fetch
+Typing resolves each binary operator at its source token. Selected operator
+calls retain their authored spelling in typed trees so later diagnostics can
+render the operation with the caller’s arguments. Atomic fetch
 operations keep their cell member and operand together on the typed event so
 lowering emits the exact fetch without rebuilding a binary expression over the
 observed result.

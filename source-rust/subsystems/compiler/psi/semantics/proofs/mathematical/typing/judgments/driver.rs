@@ -14,6 +14,40 @@ pub(super) fn drive_in_context<'a>(
 ) -> Result<JudgmentValue, CoreError> {
     let mut context = context.clone();
     let mut pending = Vec::new();
+    drive_in_mut_context(
+        arena,
+        &mut context,
+        &mut pending,
+        operation,
+        budget,
+        inferred_types,
+    )
+}
+
+pub(super) fn drive_in_mut_context<'a>(
+    arena: &mut TermArena,
+    context: &mut Context,
+    pending: &mut Vec<Pending<'a>>,
+    operation: Operation<'a>,
+    budget: &mut Budget,
+    inferred_types: &mut InferredTypes,
+) -> Result<JudgmentValue, CoreError> {
+    let base_bindings = context.bindings.len();
+    pending.clear();
+    let result = drive_loop(arena, context, pending, operation, budget, inferred_types);
+    context.bindings.truncate(base_bindings);
+    pending.clear();
+    result
+}
+
+fn drive_loop<'a>(
+    arena: &mut TermArena,
+    context: &mut Context,
+    pending: &mut Vec<Pending<'a>>,
+    operation: Operation<'a>,
+    budget: &mut Budget,
+    inferred_types: &mut InferredTypes,
+) -> Result<JudgmentValue, CoreError> {
     let mut current = operation;
     loop {
         if let Operation::Infer(term) = &current {
@@ -21,7 +55,7 @@ pub(super) fn drive_in_context<'a>(
             let scope = if arena.required_bindings(term) == Some(0) {
                 InferenceScope(0)
             } else {
-                inferred_types.scope(&context)
+                inferred_types.scope(context)
             };
             if let Some(ty) = inferred_types.get(scope, term) {
                 current = Operation::ReusedInference(ty);
@@ -29,7 +63,7 @@ pub(super) fn drive_in_context<'a>(
                 pending.push(Pending::RememberInference { scope, term });
             }
         }
-        let mut value = match step_operation(arena, &mut context, &mut pending, current, budget)? {
+        let mut value = match step_operation(arena, context, pending, current, budget)? {
             StepOutcome::Value(value) => value,
             StepOutcome::Next(next) => {
                 current = next;
@@ -51,7 +85,7 @@ pub(super) fn drive_in_context<'a>(
                         budget,
                     )?;
                     let sort =
-                        inferred_sort(arena, &context, query.shared_type, shared_sort, budget)?;
+                        inferred_sort(arena, context, query.shared_type, shared_sort, budget)?;
                     pending.push(Pending::ConversionLeft {
                         query,
                         sort: sort.clone(),
@@ -95,7 +129,7 @@ pub(super) fn drive_in_context<'a>(
                     value = JudgmentValue::Converted(equal);
                 }
                 Some(Pending::Conversion(work)) => {
-                    match work.resume(arena, &mut context, value, budget)? {
+                    match work.resume(arena, context, value, budget)? {
                         comparison::Step::Infer { term, next } => {
                             pending.push(Pending::Conversion(next));
                             current = Operation::Infer(term);
@@ -270,14 +304,7 @@ pub(super) fn drive_in_context<'a>(
                 }
                 Some(Pending::Compared(conclusion)) => {
                     let equal = value.require_converted();
-                    match resume_compared(
-                        arena,
-                        &mut context,
-                        &mut pending,
-                        conclusion,
-                        equal,
-                        budget,
-                    )? {
+                    match resume_compared(arena, context, pending, conclusion, equal, budget)? {
                         StepOutcome::Value(next_value) => value = next_value,
                         StepOutcome::Next(next) => {
                             current = next;
@@ -287,14 +314,7 @@ pub(super) fn drive_in_context<'a>(
                 }
                 Some(frame) => {
                     let inferred = value.require_inferred();
-                    match resume_inferred_frame(
-                        arena,
-                        &mut context,
-                        &mut pending,
-                        frame,
-                        inferred,
-                        budget,
-                    )? {
+                    match resume_inferred_frame(arena, context, pending, frame, inferred, budget)? {
                         StepOutcome::Value(next_value) => value = next_value,
                         StepOutcome::Next(next) => {
                             current = next;

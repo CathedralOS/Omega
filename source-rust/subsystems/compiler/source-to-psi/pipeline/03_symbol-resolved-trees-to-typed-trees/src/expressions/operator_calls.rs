@@ -174,7 +174,7 @@ pub(crate) fn selection_for_operands(
 
 fn selection_for_operands_in_scope(
     program: &TypedTrees,
-    visible_operators: Option<&mut crate::source_state::operator::VisibleOperatorIndex>,
+    mut visible_operators: Option<&mut crate::source_state::operator::VisibleOperatorIndex>,
     owner: symbols::SymbolHandle,
     form: OperatorForm,
     operands: &[Option<crate::source_state::types::TypeReferenceHandle>],
@@ -187,7 +187,7 @@ fn selection_for_operands_in_scope(
     if operands.iter().all(Option::is_none) {
         return Ok(None);
     }
-    let mut candidates = match (form.indexed, visible_operators) {
+    let mut candidates = match (form.indexed, visible_operators.as_deref_mut()) {
         (true, Some(index)) => {
             index.resolve_indexed_spelling_for_operands(program, spelling, operands, span)
         }
@@ -259,6 +259,11 @@ fn selection_for_operands_in_scope(
         }
     }
     if candidates.is_empty() && !form.indexed {
+        if visible_operators
+            .is_some_and(|index| !index.has_boundary_trait_operator(program, spelling))
+        {
+            return Ok(None);
+        }
         let requirements = crate::source_state::operator::boundary_trait_operator_requirements(
             program, spelling, operands, span,
         );
@@ -674,38 +679,45 @@ fn retain_intrinsic_application(
     intrinsic: crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic,
 ) -> Result<(), Diagnostic> {
     let span = program.expression_table.source_span(handle);
-    let mut occurrences = program
+    let selections = program.authored_declaration_selections();
+    let mut exact_match = None;
+    let mut exact_count = 0usize;
+    let mut kind_match = None;
+    let mut kind_count = 0usize;
+    for occurrence in program
         .expression_table
         .authored_selection_occurrences(handle)
-        .filter(|occurrence| {
-            program
-                .authored_declaration_selections()
-                .get(*occurrence)
-                .is_some_and(|row| row.kind() == Kind::Operator && row.source_span() == span)
-        })
-        .collect::<Vec<_>>();
+    {
+        if let Some(row) = selections.get(occurrence)
+            && row.kind() == Kind::Operator
+        {
+            kind_count += 1;
+            if kind_count == 1 {
+                kind_match = Some(occurrence);
+            }
+            if row.source_span() == span {
+                exact_count += 1;
+                if exact_count == 1 {
+                    exact_match = Some(occurrence);
+                }
+            }
+        }
+    }
     // An expanded domain membership (`7u32 in AtMost::<10u32>`) rewrites the
     // outer node's span to the membership test while retaining the predicate's
     // own unique `Kind::Operator` selection on the same handle.
-    if occurrences.is_empty() {
-        occurrences = program
-            .expression_table
-            .authored_selection_occurrences(handle)
-            .filter(|occurrence| {
-                program
-                    .authored_declaration_selections()
-                    .get(*occurrence)
-                    .is_some_and(|row| row.kind() == Kind::Operator)
-            })
-            .collect::<Vec<_>>();
-    }
-    if occurrences.is_empty() && span == source_text::SourceSpan::default() {
+    let (occurrence, count) = if exact_count > 0 {
+        (exact_match, exact_count)
+    } else {
+        (kind_match, kind_count)
+    };
+    if count == 0 && span == source_text::SourceSpan::default() {
         // Compiler-generated operations (such as inline-assembly arithmetic
         // and zero-flag updates) carry no source span and no authored
         // operator selection occurrence.
         return Ok(());
     }
-    let [occurrence] = occurrences.as_slice() else {
+    let Some(occurrence) = occurrence.filter(|_| count == 1) else {
         return Err(
             Diagnostic::error("core operator lost its unique source selection")
                 .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
@@ -714,12 +726,12 @@ fn retain_intrinsic_application(
     };
     let target = program
         .authored_declaration_selections()
-        .get(*occurrence)
+        .get(occurrence)
         .unwrap()
         .target();
     match target {
         Target::LateBound(Late::CheckedOperator) => program
-            .finalize_authored_intrinsic_selection(*occurrence, Late::CheckedOperator, intrinsic)
+            .finalize_authored_intrinsic_selection(occurrence, Late::CheckedOperator, intrinsic)
             .map_err(|error| {
                 Diagnostic::error(format!(
                     "internal compiler error: failed to record core operator selection: {error:?}"
@@ -885,6 +897,7 @@ pub(crate) fn prepare_site(
         Default::default()
     };
     *program.expression_table.expression_mut(handle) = ExpressionNode::Call(TableCallExpression {
+        authored_operator: Some(form.spelling),
         runtime_call: None,
         authored_call_selection: Some(*occurrence),
         authored_call_binding: selected.receiver.map(|_| {

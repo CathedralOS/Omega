@@ -30,11 +30,12 @@ machine moments(observations: @|model|::Observations, sums: @mutable Moments, lo
     }
     machine add(observations: @|model|::Observations, sums: @mutable Moments, log_half: f64,
               hill: f64, position: i32 in |numeric_policy|::Wrapping) {
-        let v: f64 = fraction(observations.group_role[position as - |numeric_policy|::Wrapping], observations.group_logarithm[position], log_half, hill);
+        let row_index: i32 = position as - |numeric_policy|::Wrapping;
+        let v: f64 = fraction(observations.group_role[row_index], observations.group_logarithm[row_index], log_half, hill);
         let u: f64 = 1.0 - v;
-        let y: f64 = observations.group_mean[position];
-        let weight: f64 = observations.group_weight[position];
-        sums.fractions[position] = v;
+        let y: f64 = observations.group_mean[row_index];
+        let weight: f64 = observations.group_weight[row_index];
+        sums.fractions[row_index] = v;
         sums.uu = sums.uu + weight * u * u; sums.uv = sums.uv + weight * u * v;
         sums.vv = sums.vv + weight * v * v; sums.uy = sums.uy + weight * u * y; sums.vy = sums.vy + weight * v * y;
         transition { _ -> scan(observations, sums, log_half, hill, position + 1) }
@@ -52,9 +53,10 @@ machine squared_error(observations: @|model|::Observations, sums: @Moments, low:
     }
     machine add(observations: @|model|::Observations, sums: @Moments, low: f64, high: f64,
               position: i32 in |numeric_policy|::Wrapping, total: f64) -> f64 {
-        let v: f64 = sums.fractions[position as - |numeric_policy|::Wrapping];
-        let residual: f64 = observations.group_mean[position] - (low * (1.0 - v) + high * v);
-        transition { _ -> scan(observations, sums, low, high, position + 1, total + observations.group_variance[position] + observations.group_weight[position] * residual * residual) }
+        let row_index: i32 = position as - |numeric_policy|::Wrapping;
+        let v: f64 = sums.fractions[row_index];
+        let residual: f64 = observations.group_mean[row_index] - (low * (1.0 - v) + high * v);
+        transition { _ -> scan(observations, sums, low, high, position + 1, total + observations.group_variance[row_index] + observations.group_weight[row_index] * residual * residual) }
     }
 }
 machine consider(observations: @|model|::Observations, sums: @Moments, best: @mutable |model|::Candidate,
@@ -184,11 +186,12 @@ machine curvature(observations: @|model|::Observations, query: @|model|::Profile
     }
     machine row(observations: @|model|::Observations, query: @|model|::Profile, candidate: @|model|::Candidate,
               sums: @mutable Curvature, position: i32 in |numeric_policy|::Wrapping) {
-        let high_basis: f64 = fraction(observations.group_role[position as - |numeric_policy|::Wrapping], observations.group_logarithm[position],
+        let row_index: i32 = position as - |numeric_policy|::Wrapping;
+        let high_basis: f64 = fraction(observations.group_role[row_index], observations.group_logarithm[row_index],
                                        candidate.log_half, candidate.hill);
         let low_basis: f64 = 1.0 - high_basis;
-        let residual: f64 = observations.group_mean[position] - candidate.low * low_basis - candidate.high * high_basis;
-        transition observations.group_role[position] == 0 {
+        let residual: f64 = observations.group_mean[row_index] - candidate.low * low_basis - candidate.high * high_basis;
+        transition observations.group_role[row_index] == 0 {
             true -> sample(observations, query, candidate, sums, position, low_basis, high_basis, residual),
             _ -> add(observations, query, candidate, sums, position, low_basis, high_basis, residual, 0.0, 0.0)
         }
@@ -551,8 +554,9 @@ machine control_bound(observations: @|model|::Observations, parameter: i32, valu
     }
     machine row(observations: @|model|::Observations, parameter: i32, value: f64,
               position: i32 in |numeric_policy|::Wrapping, sum: f64) -> f64 {
-        transition (parameter == 0 && observations.role[position as - |numeric_policy|::Wrapping] == 1)
-            || (parameter == 1 && observations.role[position] == 2) {
+        let row_index: i32 = position as - |numeric_policy|::Wrapping;
+        transition (parameter == 0 && observations.role[row_index] == 1)
+            || (parameter == 1 && observations.role[row_index] == 2) {
             true -> add(observations, parameter, value, position, sum),
             _ -> scan(observations, parameter, value, position + 1, sum)
         }
@@ -579,8 +583,9 @@ public machine bounds(observations: @mutable |model|::Observations) {
         }
     }
     machine update(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping) {
-        observations.lower_log_half = |mathematics|::clamp(observations.logarithm[position as - |numeric_policy|::Wrapping], 0.0, observations.lower_log_half);
-        observations.upper_log_half = |mathematics|::clamp(observations.logarithm[position], observations.upper_log_half, 100.0);
+        let row_index: i32 = position as - |numeric_policy|::Wrapping;
+        observations.lower_log_half = |mathematics|::clamp(observations.logarithm[row_index], 0.0, observations.lower_log_half);
+        observations.upper_log_half = |mathematics|::clamp(observations.logarithm[row_index], observations.upper_log_half, 100.0);
         transition { _ -> scan(observations, position + 1) }
     }
     machine finish(observations: @mutable |model|::Observations) {
@@ -740,11 +745,12 @@ public machine fit_curve(observations: @mutable |model|::Observations, fit: @mut
         }
     }
     machine row(observations: @|model|::Observations, fit: @mutable |model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
-        let v: f64 = fraction(observations.role[position as - |numeric_policy|::Wrapping], observations.logarithm[position],
+        let row_index: i32 = position as - |numeric_policy|::Wrapping;
+        let v: f64 = fraction(observations.role[row_index], observations.logarithm[row_index],
                                fit.candidate.log_half, fit.candidate.hill);
         let predicted: f64 = fit.candidate.low * (1.0 - v) + fit.candidate.high * v;
-        fit.reconstruction[position] = predicted;
-        fit.residual[position] = observations.response[position] - predicted;
+        fit.reconstruction[row_index] = predicted;
+        fit.residual[row_index] = observations.response[row_index] - predicted;
         transition { _ -> reconstruct(observations, fit, position + 1) }
     }
     machine flat(fit: @mutable |model|::Fit) { fit.status = 3; }
@@ -779,30 +785,35 @@ machine group_replicates(observations: @mutable |model|::Observations) {
         }
     }
     machine compare(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping, group: i32 in |numeric_policy|::Wrapping) {
-        transition observations.group_dose[group as - |numeric_policy|::Wrapping] == observations.dose[position]
-            && observations.group_role[group] == observations.role[position] {
+        let row_index: i32 = position as - |numeric_policy|::Wrapping;
+        let group_index: i32 = group as - |numeric_policy|::Wrapping;
+        transition observations.group_dose[group_index] == observations.dose[row_index]
+            && observations.group_role[group_index] == observations.role[row_index] {
             true -> accumulate(observations, position, group),
             _ -> search(observations, position, group + 1)
         }
     }
     machine initialize(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping, group: i32 in |numeric_policy|::Wrapping) {
-        observations.group_dose[group as - |numeric_policy|::Wrapping] = observations.dose[position];
-        observations.group_role[group] = observations.role[position];
-        observations.group_logarithm[group] = observations.logarithm[position];
-        observations.group_mean[group] = 0.0;
-        observations.group_weight[group] = 0.0;
-        observations.group_variance[group] = 0.0;
+        let row_index: i32 = position as - |numeric_policy|::Wrapping;
+        let group_index: i32 = group as - |numeric_policy|::Wrapping;
+        observations.group_dose[group_index] = observations.dose[row_index];
+        observations.group_role[group_index] = observations.role[row_index];
+        observations.group_logarithm[group_index] = observations.logarithm[row_index];
+        observations.group_mean[group_index] = 0.0;
+        observations.group_weight[group_index] = 0.0;
+        observations.group_variance[group_index] = 0.0;
         observations.group_count = observations.group_count + 1;
         transition { _ -> accumulate(observations, position, group) }
     }
     machine accumulate(observations: @mutable |model|::Observations, position: i32 in |numeric_policy|::Wrapping, group: i32 in |numeric_policy|::Wrapping) {
+        let group_index: i32 = group as - |numeric_policy|::Wrapping;
         let response: f64 = observations.response[position as - |numeric_policy|::Wrapping];
-        let weight: f64 = observations.group_weight[group] + 1.0;
-        let delta: f64 = response - observations.group_mean[group];
-        let mean: f64 = observations.group_mean[group] + delta / weight;
-        observations.group_variance[group] = observations.group_variance[group] + delta * (response - mean);
-        observations.group_mean[group] = mean;
-        observations.group_weight[group] = weight;
+        let weight: f64 = observations.group_weight[group_index] + 1.0;
+        let delta: f64 = response - observations.group_mean[group_index];
+        let mean: f64 = observations.group_mean[group_index] + delta / weight;
+        observations.group_variance[group_index] = observations.group_variance[group_index] + delta * (response - mean);
+        observations.group_mean[group_index] = mean;
+        observations.group_weight[group_index] = weight;
         transition { _ -> row(observations, position + 1) }
     }
     machine done() { }

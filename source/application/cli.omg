@@ -577,7 +577,10 @@ public machine cli_run_loaded_prog_psi(
     ) -> |psi|::PsiExecResult terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, efid, ens, enl, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
-            _ -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget)
+            _ -> match |chk|::verify_program_termination(prog, cs) {
+                true -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget),
+                false -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+            }
         }
     }
     machine step(
@@ -665,7 +668,9 @@ public machine cli_emit_loaded_prog_psi_mask(
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, efid, ens, enl, disable_opt_mask, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf),
-            _ -> finish_encode(prog, main_id, psi_mod, psi_buf)
+            _ -> match |chk|::verify_program_termination(prog, cs) {
+                true -> finish_encode(prog, main_id, psi_mod, psi_buf), false -> false
+            }
         }
     }
     machine step(
@@ -788,7 +793,9 @@ public machine cli_build_loaded_prog_emit_mask(
     ) -> u64 terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, efid, ens, enl, target, disable_opt_mask, ts, prog, mt, did, main_id, ir, cs, out),
-            _ -> |native|::finish_program(target, main_id, out)
+            _ -> match |chk|::verify_program_termination(prog, cs) {
+                true -> |native|::finish_program(target, main_id, out), false -> 0
+            }
         }
     }
     machine step(
@@ -886,7 +893,10 @@ public machine cli_run_source_psi(
     machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
-            _ -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget)
+            _ -> match |chk|::verify_program_termination(prog, cs) {
+                true -> run_encoded(prog, main_id, psi_mod, psi_buf, exec_st, budget),
+                false -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+            }
         }
     }
     machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer, exec_st: @mutable |psi|::PsiExecState, budget: u64) -> |psi|::PsiExecResult
@@ -938,7 +948,9 @@ public machine cli_build_emit_code(
     machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition did <= prog.decl_count && did < 512 {
             true -> step(src, target, ts, prog, mt, did, main_id, ir, cs, out),
-            _ -> |native|::finish_program(target, main_id, out)
+            _ -> match |chk|::verify_program_termination(prog, cs) {
+                true -> |native|::finish_program(target, main_id, out), false -> 0
+            }
         }
     }
     machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64

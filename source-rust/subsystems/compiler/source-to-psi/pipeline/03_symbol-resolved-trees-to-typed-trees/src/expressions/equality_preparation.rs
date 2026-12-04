@@ -1108,6 +1108,7 @@ impl Preparation<'_> {
             .insert_expression_handles(arguments);
         let receiver = self.named_operand(selected.conformance, selected.name);
         self.insert(ExpressionNode::Call(TableCallExpression {
+            authored_operator: None,
             receiver,
             target_symbol: selected.requirement,
             target: member,

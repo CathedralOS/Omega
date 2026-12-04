@@ -49,7 +49,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
             false -> reject(context, status)
         }
     }
-    machine reject(context: @mutable Main, status: u64) {
+    machine reject(context: @mutable Main, status: u64) requires status <= 10 {
         |console|::Console::write("ERROR ");
         print_integer(context, status as i64 + |numeric_policy|::Wrapping);
         |console|::Console::write_line("");

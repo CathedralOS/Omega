@@ -109,6 +109,36 @@ fn storage_is_closed(typed: &TypedTrees, storage: LayoutStorageArguments) -> boo
         && crate::source_state::domain::index_argument_is_closed(typed, storage.policy)
 }
 
+fn has_access_policy_domain(
+    typed: &TypedTrees,
+    reference: crate::source_state::types::TypeReferenceHandle,
+) -> bool {
+    use crate::source_state::types::{TypeConstraintNode, TypeReferenceNode};
+
+    let mut current = reference;
+    loop {
+        match typed.type_reference_table.type_reference(current) {
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                for constraint in typed.type_reference_table.constraints(*constraints) {
+                    if let TypeConstraintNode::Domain(domain) = constraint
+                        && typed
+                            .domain_definition(domain.symbol)
+                            .and_then(|definition| definition.access_policy.as_ref())
+                            .is_some()
+                    {
+                        return true;
+                    }
+                }
+                current = *base_type;
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// When a `LayoutStorage<T, Policy<...>>` has a closed semantic type `T` and an
 /// open const-parameterized `FixedLayout` implementation `Policy` whose `plan`
 /// machine and trait arguments never reference any of `Policy`'s const
@@ -376,6 +406,19 @@ impl<'scope> Layouts<'scope> {
                         reached_invariant_recasts.push((occurrence, storage));
                     }
                 }
+            }
+        }
+        // A checked declaration outside all deployment closures that names a
+        // placed access view (`LayoutStorage<T, L> in AccessDomain`) also
+        // needs its evaluated FixedLayout plan to build that view carrier.
+        for (occurrence, storage) in &written_storage {
+            let owner = typed.refusal_declaration(occurrence.lexical_owner);
+            let in_selection = selections.iter().any(|scope| scope.contains(owner));
+            if checked.contains(owner)
+                && !in_selection
+                && has_access_policy_domain(typed, occurrence.reference)
+            {
+                checked_storage.push((*occurrence, *storage));
             }
         }
         let mut requests = Vec::new();

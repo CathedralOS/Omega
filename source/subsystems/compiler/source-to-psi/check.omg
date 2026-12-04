@@ -2336,6 +2336,83 @@ machine check_move_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     }
 }
 
+// Return the first source slot only while it still describes the aggregate value.
+machine record_source_slot(ir: @|fir|::FlatIR, vid: u64, idx: u64, count: u64) -> u64
+requires vid < 1024 terminates? {
+    let def: u64 = ir.vals[vid].def_inst;
+    transition def > 0 && def < idx && def < 1024 && idx < 1024 && count > 0 && count <= 16 {
+        true -> from_read(ir, ir.insts[def], def, idx, count),
+        false -> 0
+    }
+    machine from_read(ir: @|fir|::FlatIR, read: |fir|::Inst, def: u64, idx: u64, count: u64) -> u64
+    requires def < 1024, count <= 16 terminates? {
+        let whole: bool = read.op == |fir|::OP_READ || read.op == |fir|::OP_DEREF_READ
+            || (read.op == |fir|::OP_MOVE && read.arg1 == |fir|::FIELD_WHOLE);
+        let projection: bool = read.op == |fir|::OP_FIELD_READ || read.op == |fir|::OP_DEREF_FIELD_READ
+            || (read.op == |fir|::OP_MOVE && read.arg1 != |fir|::FIELD_WHOLE);
+        let pid: u64 = read.arg0;
+        let first: u64 = match whole { true -> 0, false -> read.arg1 };
+        transition (whole || projection) && pid > 0 && pid < 128 && first < 128 && |fir|::observed_place_unchanged(ir, def + 1, idx) {
+            true -> {
+                let base: u64 = place_slot(ir, pid);
+                let fc: u64 = ir.places[pid].field_count;
+                // Local reference slots hold a pointer. Borrow parameters have
+                // separate checker slots for the fields of the incoming referent.
+                let deref: bool = read.op == |fir|::OP_DEREF_READ || read.op == |fir|::OP_DEREF_FIELD_READ;
+                match (!deref || ir.places[pid].kind == |fir|::PLACE_PARAM)
+                    && fc <= 16 && first + count <= fc && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0
+                    && base > 0 && base < 128 && base + first + count <= 128 {
+                    true -> base + first, false -> 0
+                }
+            },
+            false -> 0
+        }
+    }
+}
+
+machine store_scalar_bounds(slot: u64, vid: u64, cs: @mutable CheckState)
+requires slot < 128, vid < 1024 terminates? {
+    cs.place_live[slot] = 1;
+    cs.place_val[slot] = vid;
+    cs.place_lo[slot] = cs.val_lo[vid];
+    cs.place_hi[slot] = cs.val_hi[vid];
+    cs.place_lo_neg[slot] = cs.val_lo_neg[vid];
+    cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
+}
+
+// Each copied field owns its interval. Copy backwards for overlapping slots so
+// a write to the destination never supplies a later field of the same copy.
+machine write_record_bounds(dst: u64, source: u64, count: u64, k: u64, cs: @mutable CheckState) -> bool
+requires dst < 128 terminates? {
+    transition {
+        k == count -> true,
+        k < count && count <= 16 -> choose(dst, source, count, k, cs),
+        _ -> false
+    }
+    machine choose(dst: u64, source: u64, count: u64, k: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, k < count, count <= 16 terminates? {
+        let remaining: u64 = count - k;
+        let field: u64 = match source > 0 && source < dst && remaining > 0 { true -> remaining - 1, false -> k };
+        transition field < 16 && dst + field < 128 {
+            true -> copy_field(dst, source, count, k, field, dst + field, cs), false -> false
+        }
+    }
+    machine copy_field(dst: u64, source: u64, count: u64, k: u64, field: u64, d: u64, cs: @mutable CheckState) -> bool
+    requires dst < 128, k < 16, field < 16, d < 128 terminates? {
+        let s: u64 = match source > 0 && source < 128 && source + field < 128 { true -> source + field, false -> 0 };
+        let live: bool = s > 0 && s < 128 && cs.place_live[s] == 1;
+        cs.place_lo[d] = match live && s < 128 { true -> cs.place_lo[s], false -> U64_MAX };
+        cs.place_hi[d] = match live && s < 128 { true -> cs.place_hi[s], false -> U64_MAX };
+        cs.place_lo_neg[d] = match live && s < 128 { true -> cs.place_lo_neg[s], false -> 1 };
+        cs.place_hi_neg[d] = match live && s < 128 { true -> cs.place_hi_neg[s], false -> 0 };
+        cs.place_live[d] = 1;
+        cs.place_val[d] = match cs.entry_rank_arity > 0 && live && s < 128 {
+            true -> cs.place_val[s], false -> 0
+        };
+        write_record_bounds(dst, source, count, k + 1, cs)
+    }
+}
+
 machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst <= ir.place_count && ins.dst < 128 && ins.arg0 > 0 && ins.arg0 < 1024 {
         true -> resolve_slot(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
@@ -2363,7 +2440,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
             cs.place_state[pid] != PSTATE_UNINIT && !check_rw_access_policy(prog, ir.decl_id, ir.places[pid].type_id, false, true) -> reject(cs, CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             cs.loan_count > 0 && has_loan_conflict(cs, pid, all_m, true) -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             (cs.place_linear_mask[pid] & all_m) != 0 -> reject(cs, CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
-            cs.val_known[vid] == 1 && allowed -> apply_store_m16(prog, ir, pid, slot, vid, all_m, cs),
+            cs.val_known[vid] == 1 && allowed -> apply_store_m16(prog, ir, pid, slot, vid, idx, all_m, cs),
             _ -> reject(cs, CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
         }
     }
@@ -2383,7 +2460,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
             }
         }
     }
-    machine apply_store_m16(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, slot: u64, vid: u64, all_m: u64, cs: @mutable CheckState) -> bool
+    machine apply_store_m16(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, slot: u64, vid: u64, idx: u64, all_m: u64, cs: @mutable CheckState) -> bool
     requires pid < 128, slot < 128, vid < 1024 terminates? {
         match cs.place_ver[pid] < 65535 { true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; }, _ -> {} };
         match ir.has_device_op != 0 || ir.has_bounded_growth != 0 {
@@ -2395,19 +2472,19 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
             _ -> {}
         };
         match ir.places[pid].kind == |fir|::PLACE_PARAM && pid < 64 { true -> { cs.param_write_mask = cs.param_write_mask | (1u64 << pid); }, _ -> {} };
-        apply_store(prog, ir, pid, slot, vid, all_m, cs)
+        apply_store(prog, ir, pid, slot, vid, idx, all_m, cs)
     }
-    machine apply_store(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, slot: u64, vid: u64, all_m: u64, cs: @mutable CheckState) -> bool
+    machine apply_store(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, slot: u64, vid: u64, idx: u64, all_m: u64, cs: @mutable CheckState) -> bool
     requires pid < 128, slot < 128, vid < 1024 terminates? {
         let p: |fir|::Place = ir.places[pid];
         let same_type: bool = ir.vals[vid].type_id == p.type_id && cs.read_case[vid].identity != 0 && cs.val_tag_place[vid] == 0;
         cs.place_case[pid] = match same_type { true -> cs.read_case[vid], false -> CaseValue { .. } };
-        cs.place_live[slot] = 1;
-        cs.place_val[slot] = vid;
-        cs.place_lo[slot] = cs.val_lo[vid];
-        cs.place_hi[slot] = cs.val_hi[vid];
-        cs.place_lo_neg[slot] = cs.val_lo_neg[vid];
-        cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
+        let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, p.type_id), false -> p.type_id };
+        let decomposed: bool = |fir|::is_data_type(bty) && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0;
+        match decomposed {
+            true -> {},
+            false -> store_scalar_bounds(slot, vid, cs)
+        };
         cs.place_state[pid] = PSTATE_INIT;
         let sub_di: u64 = ir.vals[vid].def_inst;
         let sub_hdr: u64 = match sub_di > 0 && sub_di < 1024 && ir.insts[sub_di].op == |fir|::OP_MAKE_SUBSLICE {
@@ -2420,8 +2497,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         let pge_lhs: u64 = find_store_ge_lhs(ir, cs, pid, vid);
         cs.place_ge_val[slot] = (pge_lhs & 65535) as u16;
         invalidate_elem_cache_place(pid, cs);
-        let pbty_s: u16 = match p.type_id > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
-        cs.place_init_mask[pid] = match |fir|::is_data_type(pbty_s) && data_rec_leaf_count(prog, pbty_s, 0) > p.field_count {
+        cs.place_init_mask[pid] = match |fir|::is_data_type(bty) && data_rec_leaf_count(prog, bty, 0) > p.field_count {
             true -> U64_MAX,
             _ -> all_m
         };
@@ -2456,12 +2532,22 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
         };
         record_cmp_cg(ir, slot as u8, 0, vid, cs);
         record_match_nz_cg(ir, slot as u8, vid, cs);
-        let bty: u16 = match p.type_id > |fir|::TY_QUAL_BASE { true -> |fir|::strip_domains(prog, p.type_id), _ -> p.type_id };
         let is_ext_res: bool = cs.extent_res_val == vid && p.field_count == 2 && slot < 127;
         transition {
-            is_ext_res -> seed_ext_pair(slot, cs),
-            |fir|::is_data_type(bty) && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 -> mark_agg_fields(slot, p.field_count, 0, cs),
+            decomposed -> store_record(prog, ir, slot, vid, idx, p.field_count, bty, is_ext_res, cs),
+            is_ext_res && slot < 127 -> seed_ext_pair(slot, cs),
             _ -> true
+        }
+    }
+    machine store_record(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, slot: u64, vid: u64, idx: u64, count: u64, ty: u16, extent: bool, cs: @mutable CheckState) -> bool
+    requires slot < 128, vid < 1024 terminates? {
+        let source: u64 = match ty == |fir|::strip_domains(prog, ir.vals[vid].type_id) && !has_sum_cases(prog, ty) && data_rec_leaf_count(prog, ty, 0) == count {
+            true -> record_source_slot(ir, vid, idx, count),
+            false -> 0
+        };
+        transition extent && source == 0 && slot < 127 {
+            true -> seed_ext_pair(slot, cs),
+            false -> write_record_bounds(slot, source, count, 0, cs)
         }
     }
     machine seed_ext_pair(slot: u64, cs: @mutable CheckState) -> bool
@@ -2566,23 +2652,7 @@ machine check_store_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: 
             }
         }
     }
-    machine mark_agg_fields(base: u64, fc: u64, k: u64, cs: @mutable CheckState) -> bool
-    requires base < 128 terminates? {
-        transition k < fc && k < 128 && base + k < 128 {
-            true -> step_af(base, fc, k, base + k, cs),
-            _ -> true
-        }
-    }
-    machine step_af(base: u64, fc: u64, k: u64, s: u64, cs: @mutable CheckState) -> bool
-    requires base < 128, k < 128, s < 128 terminates? {
-        cs.place_live[s] = 1;
-        cs.place_val[s] = 0;
-        cs.place_lo[s] = U64_MAX;
-        cs.place_hi[s] = U64_MAX;
-        cs.place_lo_neg[s] = 1;
-        cs.place_hi_neg[s] = 0;
-        mark_agg_fields(base, fc, k + 1, cs)
-    }
+
 }
 
 machine check_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
@@ -2761,14 +2831,22 @@ machine check_field_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
     }
     machine apply_fw(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, mask: u64, slot: u64, vid: u64, cs: @mutable CheckState) -> bool
     requires pid < 128, slot < 128, vid < 1024 terminates? {
-        cs.place_live[slot] = 1;
-        cs.place_val[slot] = vid;
-        cs.place_lo[slot] = cs.val_lo[vid];
-        cs.place_hi[slot] = cs.val_hi[vid];
-        cs.place_lo_neg[slot] = cs.val_lo_neg[vid];
-        cs.place_hi_neg[slot] = cs.val_hi_neg[vid];
         let span: u64 = data_leaf_count_chk(prog, ins.type_id);
-        mark_span_live(slot, span, 1, cs);
+        let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+        let fc: u64 = ir.places[pid].field_count;
+        let record: bool = |fir|::is_data_type(bty) && !has_sum_cases(prog, bty) && bty == |fir|::strip_domains(prog, ir.vals[vid].type_id)
+            && span > 0 && span <= 16 && fc <= 16 && ins.arg1 <= fc && span <= fc - ins.arg1
+            && slot + span <= 128 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0;
+        match record {
+            true -> {
+                let source: u64 = record_source_slot(ir, vid, idx, span);
+                _ = write_record_bounds(slot, source, span, 0, cs);
+            },
+            false -> {
+                store_scalar_bounds(slot, vid, cs);
+                mark_span_live(slot, span, 1, cs);
+            }
+        };
         let is_arr_mid: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ARR_FIELD_INIT) != 0;
         match is_arr_mid {
             true -> {},
@@ -9005,10 +9083,11 @@ machine check_deref_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
     machine verify(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, f_idx: u64, cs: @mutable CheckState) -> bool
     requires dst < 1024, pid < 128, f_idx < 256 terminates? {
         let pty: u16 = ir.places[pid].type_id;
+        let observation: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_CONTRACT_OBSERVATION) != 0;
         let lid: u64 = cs.place_loan_id[pid] as u64;
         let mask: u64 = field_bit(f_idx);
         transition {
-            pty == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            !observation && pty == |fir|::TY_BORROW_WRITE -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !|fir|::is_borrow_type(pty) -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
             (cs.place_rest_mask[pid] & mask) != 0 -> reject(cs, CHK_RESTORE_MISSING, idx, ins.src_tok),
             lid > 0 && lid < 32 -> check_l(prog, ir, ins, idx, dst, pid, f_idx, lid, cs),
@@ -9019,12 +9098,13 @@ machine check_deref_field_read_inst(prog: @|arena|::ProgramArena, ir: @|fir|::Fl
     requires dst < 1024, pid < 128, f_idx < 256, lid < 32 terminates? {
         let act: u8 = cs.loan_active[lid];
         let erased: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+        let observation: bool = idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_CONTRACT_OBSERVATION) != 0;
         let fmask: u64 = field_bit(f_idx);
         let susp_ok: bool = act == LOAN_SUSPENDED
             && (cs.loan_field_mask[lid] & fmask) == fmask
             && !has_reborrow_conflict(cs, lid, cs.loan_root[lid] as u64, fmask, false);
         transition {
-            cs.loan_kind[lid] == (|fir|::ACCESS_WRITE as u8) -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            !observation && cs.loan_kind[lid] == (|fir|::ACCESS_WRITE as u8) -> reject(cs, CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !erased && act != LOAN_ACTIVE && act != LOAN_FROZEN && !susp_ok -> reject(cs, CHK_BORROW_CONFLICT, idx, ins.src_tok),
             true -> read_dfr_bounds(prog, ir, idx, dst, pid, f_idx, ins.imm, ins.type_id, |fir|::strip_domains(prog, ins.type_id), cs)
         }
@@ -9771,6 +9851,74 @@ machine record_term_edge(cs: @mutable CheckState, eid: u64, step: u8) terminates
     }
 }
 
+// A rank component selected from compact record storage can retain the scalar
+// expression written to its own field, including through a by-value copy.
+machine rank_component_slot(ir: @|fir|::FlatIR, v: u64, end: u64) -> u64 terminates? {
+    transition v > 0 && v < 1024 {
+        true -> from_value(ir, ir.vals[v].def_inst, end), false -> 0
+    }
+    machine from_value(ir: @|fir|::FlatIR, def: u64, end: u64) -> u64 terminates? {
+        transition def > 0 && def < end && def < 1024 && |fir|::observed_place_unchanged(ir, def + 1, end) {
+            true -> from_inst(ir, ir.insts[def]), false -> 0
+        }
+    }
+    machine from_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst) -> u64 terminates? {
+        let pid: u64 = ins.arg0;
+        transition ins.op == |fir|::OP_FIELD_READ && pid > 0 && pid < 128 && ir.places[pid].field_count <= 16
+            && ins.arg1 < ir.places[pid].field_count && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 {
+            true -> { let slot: u64 = place_slot(ir, pid); match slot < 128 && ins.arg1 < 16 { true -> slot + ins.arg1, false -> 0 } }, false -> 0
+        }
+    }
+}
+
+// A scalar selected from mutable storage is an observation at one instruction.
+// Only use read-expression identity while the selected field retains that value.
+machine rank_field_stable(ir: @|fir|::FlatIR, ev: u64, nv: u64) -> bool terminates? {
+    transition ev != nv && ev > 0 && ev < 1024 && nv > 0 && nv < 1024 {
+        true -> definitions(ir, ir.vals[ev].def_inst, ir.vals[nv].def_inst), false -> true
+    }
+    machine definitions(ir: @|fir|::FlatIR, entry: u64, next: u64) -> bool terminates? {
+        transition entry > 0 && entry < 1024 && next > 0 && next < 1024 {
+            true -> {
+                let obs: |fir|::Inst = ir.insts[entry];
+                let pid: u64 = obs.arg0;
+                match obs.op == |fir|::OP_FIELD_READ && pid > 0 && pid < 128 && ir.places[pid].mutable_flag != 0 {
+                    true -> match entry <= next {
+                        true -> unchanged(ir, pid, obs.arg1, entry + 1, next),
+                        false -> unchanged(ir, pid, obs.arg1, next + 1, entry)
+                    }, false -> true
+                }
+            }, false -> false
+        }
+    }
+    machine unchanged(ir: @|fir|::FlatIR, pid: u64, field: u64, i: u64, end: u64) -> bool terminates? {
+        transition i < end && i < 1024 {
+            true -> {
+                let op: |fir|::Inst = ir.insts[i];
+                let disjoint: bool = (op.op == |fir|::OP_STORE && op.dst != pid)
+                    || (op.op == |fir|::OP_FIELD_WRITE && (op.dst != pid || op.arg1 > field
+                        || (op.arg1 < field && |fir|::int_bit_width(op.type_id) > 0)));
+                let control: bool = op.op == |fir|::OP_BRANCH || op.op == |fir|::OP_JUMP || op.op == |fir|::OP_RANK_CAPTURE;
+                match disjoint || control || |fir|::observed_place_unchanged(ir, i, i + 1) {
+                    true -> unchanged(ir, pid, field, i + 1, end), false -> false
+                }
+            }, false -> true
+        }
+    }
+}
+
+machine stored_rank_component(ir: @|fir|::FlatIR, cs: @CheckState, slot: u64, v: u64) -> u64 terminates? {
+    transition v > 0 && v < 1024 && slot > 0 && slot < 128 && cs.place_live[slot] == 1 {
+        true -> from_slot(ir, cs, cs.place_val[slot], v), false -> v
+    }
+    machine from_slot(ir: @|fir|::FlatIR, cs: @CheckState, source: u64, v: u64) -> u64
+    requires v < 1024 terminates? {
+        transition source > 0 && source < 1024 && ir.vals[source].type_id == ir.vals[v].type_id && cs.val_known[source] == 1 {
+            true -> source, false -> v
+        }
+    }
+}
+
 machine check_rank_capture_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     let rv: u64 = ins.arg0;
     let k: u64 = ins.arg1;
@@ -9787,13 +9935,18 @@ machine check_rank_capture_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, 
             _ -> prove_val_le(cs, ir, fv, rv)
         });
         transition nn_ok {
-            true -> commit(rv, k, fv, cs),
+            true -> commit(ir, idx, rv, k, fv, cs),
             _ -> reject(cs, CHK_TERM_NONNEGATIVE, idx, ins.src_tok)
         }
     }
-    machine commit(rv: u64, k: u64, fv: u64, cs: @mutable CheckState) -> bool
+    machine commit(ir: @|fir|::FlatIR, idx: u64, rv: u64, k: u64, fv: u64, cs: @mutable CheckState) -> bool
     requires k < 4 terminates? {
-        cs.entry_rank_val[k] = rv;
+        let slot: u64 = rank_component_slot(ir, rv, idx);
+        let source: u64 = stored_rank_component(ir, cs, slot, rv);
+        match slot > 0 && slot < 128 && cs.place_live[slot] == 1 {
+            true -> { cs.place_val[slot] = source; }, false -> {}
+        };
+        cs.entry_rank_val[k] = source;
         cs.entry_rank_floor[k] = fv;
         let next_a: u8 = (k + 1) as u8;
         match next_a > cs.entry_rank_arity {
@@ -9903,9 +10056,21 @@ machine check_rank_check_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
     }
     machine do_lex(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, callee: u64, first_a: u64, ca_i: u64, eid: u64, arity: u64, k: u64, fail_code: u8, cs: @mutable CheckState) -> bool
     requires arity <= 4, k < arity, first_a < 512, ca_i < 512, first_a + arity <= 512 terminates? {
-        let nv: u64 = ir.call_args[ca_i];
+        let v: u64 = ir.call_args[ca_i];
+        let nv: u64 = stored_rank_component(ir, cs, rank_component_slot(ir, v, idx), v);
         let ev: u64 = cs.entry_rank_val[k];
+        let stable: bool = rank_field_stable(ir, ev, nv);
         transition {
+            !stable && nv < 1024 && ev < 1024 && cs.val_known[nv] == 1 && cs.val_known[ev] == 1 -> {
+                let high: SmInt = SmInt { neg: cs.val_hi_neg[nv], mag: cs.val_hi[nv] };
+                let low: SmInt = SmInt { neg: cs.val_lo_neg[ev], mag: cs.val_lo[ev] };
+                match {
+                    sm_lt(high, low) -> finish_strict(eid, cs),
+                    sm_le(high, low) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),
+                    _ -> reject(cs, fail_code, idx, ins.src_tok)
+                }
+            },
+            !stable -> reject(cs, fail_code, idx, ins.src_tok),
             prove_struct_subterm(cs, ir, nv, ev) -> finish_strict(eid, cs),
             prove_val_lt(cs, ir, nv, ev) -> finish_strict(eid, cs),
             prove_val_le(cs, ir, nv, ev) -> check_lex(ir, ins, idx, callee, first_a, eid, arity, k + 1, fail_code, cs),

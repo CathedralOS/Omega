@@ -683,6 +683,7 @@ fn runtime_source(
         let call = typed
             .expression_table
             .insert(ExpressionNode::Call(TableCallExpression {
+                authored_operator: None,
                 runtime_call: Some(binding),
                 authored_call_selection: Some(occurrence),
                 ..Default::default()

@@ -1,0 +1,215 @@
+use executable_output.omg as output;
+use {compiler_foundation}/arena_slab.omg as slab;
+use {compiler_psi_to_native}/emit.omg as emit;
+use {compiler_psi_to_native}/emit_arm64.omg as arm;
+use {compiler_psi_to_native}/pe64.omg as pe;
+use {omega}/language/core/filesystem_authority.omg as auth;
+use {system}/filesystem.omg as fs;
+
+// Emission appends batches to this open scratch file. Relocations and final image
+// assembly use positional I/O so neither can disturb the append cursor.
+public machine append(file: |fs|::File, view: @mutable |slab|::OutputView, batch: @[u8], count: u64) -> bool
+blocks? reaches |auth|::FilesystemContentWrite terminates? {
+    let start: u64 = view.len;
+    transition view.ok && view.cap <= |slab|::SLAB_MAX_IMAGE_BYTES
+        && start <= view.cap && count <= view.cap - start && count <= batch.length {
+        true -> {
+            let written: bool = blocks? |output|::write_bytes(file, @batch[0..count]);
+            match written {
+                true -> { view.len = start + count; true },
+                _ -> { view.ok = false; false }
+            }
+        },
+        _ -> { view.err_code = |slab|::SLAB_ERR_CAPACITY; view.ok = false; false }
+    }
+}
+
+public machine read_at(file: |fs|::File, at: u64, dst: @mutable [u8]) -> bool
+blocks? reaches |auth|::FilesystemContentRead terminates? {
+    transition at <= |slab|::SLAB_MAX_IMAGE_BYTES && dst.length <= 65536 {
+        true -> blocks? transfer(file, at, dst, 0),
+        _ -> false
+    }
+    machine transfer(file: |fs|::File, at: u64, dst: @mutable [u8], done: u64) -> bool
+    requires at <= |slab|::SLAB_MAX_IMAGE_BYTES, dst.length <= 65536, done <= dst.length
+    blocks? reaches |auth|::FilesystemContentRead terminates? {
+        transition done < dst.length {
+            true -> {
+                let io: |fs|::IoResult = blocks? |fs|::Filesystem::read_at(file, @mutable dst[done..dst.length], dst.length - done, (at + done) as i64);
+                match io {
+                    |fs|::IoResult::Ok { count } -> match count > 0 && count <= dst.length - done {
+                        true -> blocks? transfer(file, at, dst, done + count),
+                        _ -> false
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine write_at(file: |fs|::File, at: u64, src: @[u8]) -> bool
+blocks? reaches |auth|::FilesystemContentWrite terminates? {
+    transition at <= |slab|::SLAB_MAX_IMAGE_BYTES && src.length <= 65536 {
+        true -> blocks? transfer(file, at, src, 0),
+        _ -> false
+    }
+    machine transfer(file: |fs|::File, at: u64, src: @[u8], done: u64) -> bool
+    requires at <= |slab|::SLAB_MAX_IMAGE_BYTES, src.length <= 65536, done <= src.length
+    blocks? reaches |auth|::FilesystemContentWrite terminates? {
+        transition done < src.length {
+            true -> {
+                let io: |fs|::IoResult = blocks? |fs|::Filesystem::write_at(file, @src[done..src.length], (at + done) as i64);
+                match io {
+                    |fs|::IoResult::Ok { count } -> match count > 0 && count <= src.length - done {
+                        true -> blocks? transfer(file, at, src, done + count),
+                        _ -> false
+                    },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Sequentially copy just the linked bytes; reaching an unexpected EOF is an error.
+public machine copy_to(file: |fs|::File, code: |fs|::File, length: u64) -> bool
+blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+    mutable page: [u8; 65536];
+    blocks? pages(file, code, length, 0, @mutable page)
+    machine pages(file: |fs|::File, code: |fs|::File, length: u64, base: u64, page: @mutable [u8; 65536]) -> bool
+    blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+        transition {
+            base == length -> true,
+            base < length && length <= |slab|::SLAB_MAX_IMAGE_BYTES -> {
+                let left: u64 = length - base;
+                let n: u64 = match left < 65536 { true -> left, _ -> 65536 };
+                let ok: bool = blocks? read_at(code, base, @mutable page[0..n])
+                    && blocks? |output|::write_bytes(file, @page[0..n]);
+                match ok { true -> blocks? pages(file, code, length, base + n, page), _ -> false }
+            },
+            _ -> false
+        }
+    }
+}
+
+// A relocation can cross a 64 KiB boundary. Start each new window at the site
+// that needs it, and finish writing the previous window before loading another.
+data Window {
+    bytes: [u8; 65536];
+    base: u64;
+    length: u64;
+}
+
+machine flush(file: |fs|::File, page: @Window) -> bool
+blocks? reaches |auth|::FilesystemContentWrite terminates? {
+    let length: u64 = page.length;
+    transition length <= 65536 {
+        true -> blocks? write_at(file, page.base, @page.bytes[0..length]),
+        _ -> false
+    }
+}
+
+machine cover(file: |fs|::File, clen: u64, pos: u64, width: u64, page: @mutable Window) -> bool
+blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+    transition {
+        width == 0 || width > 5 || clen > |slab|::SLAB_MAX_IMAGE_BYTES || pos > clen || width > clen - pos -> false,
+        pos >= page.base && pos - page.base <= page.length && width <= page.length - (pos - page.base) -> true,
+        _ -> {
+            let left: u64 = clen - pos;
+            let n: u64 = match left < 65536 { true -> left, _ -> 65536 };
+            let ok: bool = blocks? flush(file, page) && blocks? read_at(file, pos, @mutable page.bytes[0..n]);
+            page.base = pos;
+            page.length = n;
+            ok
+        }
+    }
+}
+
+public machine patch_calls(file: |fs|::File, view: @|slab|::OutputView, x64: bool,
+    kinds: @[u8], positions: @[u32], targets: @[u32], offsets: @[u64], emitted: @[u8]) -> bool
+blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+    mutable page: Window;
+    let count: u64 = view.fixup_count;
+    transition view.ok && view.len <= |slab|::SLAB_MAX_IMAGE_BYTES && (x64 || (view.len & 3) == 0)
+        && count <= kinds.length && count <= positions.length && count <= targets.length {
+        true -> blocks? walk(file, view.len, x64, kinds, positions, targets, offsets, emitted, count, 0, @mutable page),
+        _ -> false
+    }
+    machine walk(file: |fs|::File, clen: u64, x64: bool, kinds: @[u8], positions: @[u32],
+        targets: @[u32], offsets: @[u64], emitted: @[u8], count: u64, i: u64, page: @mutable Window) -> bool
+    requires count <= kinds.length, count <= positions.length, count <= targets.length
+    blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+        transition i < count {
+            true -> {
+                let kind: u8 = kinds[i];
+                let pos: u64 = positions[i] as u64;
+                let ok: bool = match kind == |emit|::FIXUP_CALL || (!x64 && kind == |arm|::FIXUP_A64_BL26) {
+                    true -> blocks? cover(file, clen, pos, 4, page)
+                        && patch_site(page, clen, x64, pos, targets[i] as u64, offsets, emitted),
+                    _ -> true
+                };
+                match ok {
+                    true -> blocks? walk(file, clen, x64, kinds, positions, targets, offsets, emitted, count, i + 1, page),
+                    _ -> false
+                }
+            },
+            _ -> blocks? flush(file, page)
+        }
+    }
+    machine patch_site(page: @mutable Window, clen: u64, x64: bool, pos: u64, target: u64,
+        offsets: @[u64], emitted: @[u8]) -> bool terminates? {
+        let at: u64 = match pos >= page.base { true -> pos - page.base, _ -> 65536 };
+        transition at <= 65532 {
+            true -> match x64 {
+                true -> |pe|::patch_call_site(@mutable page.bytes[at..at + 4], pos, target, offsets, emitted),
+                _ -> |arm|::patch_call_site(@mutable page.bytes[at..at + 4], clen, pos, target, offsets, emitted)
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine patch_imports(file: |fs|::File, view: @|slab|::OutputView,
+    layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 32], kinds: @[u8], positions: @[u32], targets: @[u32]) -> bool
+blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+    mutable page: Window;
+    let count: u64 = view.fixup_count;
+    transition view.ok && layout.ok && view.len <= |pe|::PE_MAX_LINKED_CODE
+        && count <= kinds.length && count <= positions.length && count <= targets.length {
+        true -> blocks? walk(file, view.len, layout, imports, kinds, positions, targets, count, 0, @mutable page),
+        _ -> false
+    }
+    machine walk(file: |fs|::File, clen: u64, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 32],
+        kinds: @[u8], positions: @[u32], targets: @[u32], count: u64, i: u64, page: @mutable Window) -> bool
+    requires count <= kinds.length, count <= positions.length, count <= targets.length
+    blocks? reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite terminates? {
+        transition i < count {
+            true -> {
+                let kind: u8 = kinds[i];
+                let pos: u64 = positions[i] as u64;
+                let width: u64 = |pe|::import_patch_width(kind);
+                let ok: bool = match width == 0 {
+                    true -> true,
+                    _ -> blocks? cover(file, clen, pos, width, page)
+                        && patch_site(page, layout, imports, kind, pos, targets[i] as u64, width)
+                };
+                match ok {
+                    true -> blocks? walk(file, clen, layout, imports, kinds, positions, targets, count, i + 1, page),
+                    _ -> false
+                }
+            },
+            _ -> blocks? flush(file, page)
+        }
+    }
+    machine patch_site(page: @mutable Window, layout: @|pe|::Pe64LinkedLayout, imports: @[u8; 32],
+        kind: u8, pos: u64, target: u64, width: u64) -> bool terminates? {
+        let at: u64 = match pos >= page.base { true -> pos - page.base, _ -> 65536 };
+        transition at <= 65536 && width <= 5 && width <= 65536 - at {
+            true -> |pe|::patch_import_site(layout, imports, @mutable page.bytes[at..at + width], kind, pos, target),
+            _ -> false
+        }
+    }
+}

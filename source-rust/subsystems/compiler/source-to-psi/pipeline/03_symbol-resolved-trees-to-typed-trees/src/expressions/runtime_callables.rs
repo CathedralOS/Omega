@@ -969,18 +969,83 @@ impl<Node, Row: Default> ArenaAssociations<Node, Row> {
     }
 }
 
+/// Inline-first list of scope indices; avoids heap allocation for the common
+/// 0- or 1-scope case across all expressions and type references.
+struct ScopeList {
+    first: usize,
+    // Keep rare multi-scope overflow behind a thin pointer so each entry stays 16 bytes.
+    #[allow(clippy::box_collection)]
+    extra: Option<Box<Vec<usize>>>,
+}
+
+impl Default for ScopeList {
+    fn default() -> Self {
+        Self {
+            first: usize::MAX,
+            extra: None,
+        }
+    }
+}
+
+impl ScopeList {
+    fn is_empty(&self) -> bool {
+        self.first == usize::MAX
+    }
+
+    fn push(&mut self, scope: usize) {
+        if self.first == usize::MAX {
+            self.first = scope;
+        } else {
+            self.extra
+                .get_or_insert_with(|| Box::new(Vec::with_capacity(2)))
+                .push(scope);
+        }
+    }
+
+    fn insert_sorted(&mut self, scope: usize) -> bool {
+        if self.first == usize::MAX {
+            self.first = scope;
+            return true;
+        }
+        if self.first == scope {
+            return false;
+        }
+        let extra = self
+            .extra
+            .get_or_insert_with(|| Box::new(Vec::with_capacity(2)));
+        match extra.binary_search(&scope) {
+            Ok(_) => false,
+            Err(position) => {
+                extra.insert(position, scope);
+                true
+            }
+        }
+    }
+
+    fn parts(&self) -> (Option<usize>, &[usize]) {
+        let first = (self.first != usize::MAX).then_some(self.first);
+        let rest = self.extra.as_deref().map_or(&[][..], Vec::as_slice);
+        (first, rest)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        let (first, rest) = self.parts();
+        first.into_iter().chain(rest.iter().copied())
+    }
+}
+
 #[derive(Default)]
 struct ExpressionIndex {
-    state_scopes: Vec<usize>,
+    state_scopes: ScopeList,
     state_visit: Option<usize>,
-    visited_scopes: Vec<usize>,
+    visited_scopes: ScopeList,
     assigned: Option<typed::callable_values::RuntimeCallableContractHandle>,
 }
 #[derive(Default)]
 struct TypeIndex {
-    state_scopes: Vec<usize>,
+    state_scopes: ScopeList,
     state_visit: Option<usize>,
-    visited_scopes: Vec<usize>,
+    visited_scopes: ScopeList,
 }
 #[derive(Default)]
 struct StatementIndex {
@@ -1212,6 +1277,9 @@ impl typed::references::TypedReferences for StateExpressions<'_> {
     fn derived_declaration_references(&self) -> bool {
         false
     }
+    fn collects_symbols(&self) -> bool {
+        false
+    }
     fn type_reference(&mut self, reference: typed::types::TypeReferenceHandle) -> bool {
         let Some(row) = self.indexes.references.get_mut(reference) else {
             self.error.get_or_insert_with(|| {
@@ -1249,16 +1317,6 @@ impl typed::references::TypedReferences for StateExpressions<'_> {
         row.state_visit = Some(self.scope);
         row.state_scopes.push(self.scope);
         true
-    }
-}
-
-fn enter_scope(scopes: &mut Vec<usize>, scope: usize) -> bool {
-    match scopes.binary_search(&scope) {
-        Ok(_) => false,
-        Err(position) => {
-            scopes.insert(position, scope);
-            true
-        }
     }
 }
 
@@ -1312,8 +1370,7 @@ impl CallInventory<'_> {
             .expressions
             .get(expression)
             .into_iter()
-            .flat_map(|row| &row.state_scopes)
-            .copied()
+            .flat_map(|row| row.state_scopes.iter())
             .filter(|scope| self.indexes.scopes.owner(*scope).symbol() == self.owner.symbol())
             .collect::<Vec<_>>();
         if states.is_empty() {
@@ -1327,6 +1384,9 @@ impl Extend<symbols::SymbolHandle> for CallInventory<'_> {
     fn extend<T: IntoIterator<Item = symbols::SymbolHandle>>(&mut self, _: T) {}
 }
 impl typed::references::TypedReferences for CallInventory<'_> {
+    fn collects_symbols(&self) -> bool {
+        false
+    }
     fn declaration(&mut self, owner: symbols::SymbolHandle) -> bool {
         if let Some(cohort) = &self.cohort_declarations
             && !cohort.contains(owner)
@@ -1434,7 +1494,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
             });
             return false;
         };
-        if !enter_scope(&mut row.visited_scopes, self.scope) {
+        if !row.visited_scopes.insert_sorted(self.scope) {
             return false;
         }
         if reference.arena_index() as usize > self.type_frontier
@@ -1453,7 +1513,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
                 scopes.extend(
                     row.state_scopes
                         .iter()
-                        .map(|scope| self.indexes.scopes.owner(*scope))
+                        .map(|scope| self.indexes.scopes.owner(scope))
                         .filter(|owner| owner.symbol() == self.owner.symbol()),
                 );
             }
@@ -1473,7 +1533,6 @@ impl typed::references::TypedReferences for CallInventory<'_> {
             });
             return false;
         }
-        let owners = self.owners(expression);
         let Some(row) = self.indexes.expressions.get_mut(expression) else {
             self.error.get_or_insert_with(|| {
                 Diagnostic::error("runtime callable inventory encountered an unindexed expression")
@@ -1481,9 +1540,27 @@ impl typed::references::TypedReferences for CallInventory<'_> {
             });
             return false;
         };
+        if matches!(self.owner, CallOwner::Signature { .. }) {
+            return row.visited_scopes.insert_sorted(self.scope);
+        }
+        let owner_symbol = self.owner.symbol();
+        let (first, rest) = row.state_scopes.parts();
+        let mut any_matching_state = false;
         let mut entered = false;
-        for scope in owners {
-            entered |= enter_scope(&mut row.visited_scopes, scope);
+        if let Some(scope) = first
+            && self.indexes.scopes.owner(scope).symbol() == owner_symbol
+        {
+            any_matching_state = true;
+            entered |= row.visited_scopes.insert_sorted(scope);
+        }
+        for &scope in rest {
+            if self.indexes.scopes.owner(scope).symbol() == owner_symbol {
+                any_matching_state = true;
+                entered |= row.visited_scopes.insert_sorted(scope);
+            }
+        }
+        if !any_matching_state {
+            entered = row.visited_scopes.insert_sorted(self.scope);
         }
         entered
     }

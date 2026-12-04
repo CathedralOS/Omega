@@ -2260,7 +2260,7 @@ data RankTupleRes [copy] {
 }
 
 machine empty_rank_comp() -> |arena|::RankCompSpan terminates? {
-    |arena|::RankCompSpan { start: 0, len: 0, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 }
+    |arena|::RankCompSpan { projection_owner: 0, start: 0, len: 0, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 }
 }
 
 machine scan_rank_tuple(ts: @|lex|::TokenStream, lparen_i: u64) -> RankTupleRes terminates? {
@@ -2282,7 +2282,7 @@ machine scan_rank_tuple(ts: @|lex|::TokenStream, lparen_i: u64) -> RankTupleRes 
     requires end_i > cur, end_i < 4095, cnt < 4 terminates? {
         let s: u64 = tok_start(ts, cur);
         let e: u64 = tok_end(ts, end_i - 1);
-        let comp: |arena|::RankCompSpan = |arena|::RankCompSpan { start: s, len: match e >= s { true -> e - s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 };
+        let comp: |arena|::RankCompSpan = |arena|::RankCompSpan { projection_owner: 0, start: s, len: match e >= s { true -> e - s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 };
         let nc0: |arena|::RankCompSpan = match cnt == 0 { true -> comp, _ -> c0 };
         let nc1: |arena|::RankCompSpan = match cnt == 1 { true -> comp, _ -> c1 };
         let nc2: |arena|::RankCompSpan = match cnt == 2 { true -> comp, _ -> c2 };
@@ -2339,7 +2339,7 @@ machine scan_rank_view(src: @[u8], ts: @|lex|::TokenStream, arrow_i: u64) -> Ran
             span_eq_lit(src, s, l, @s_inc[..]) && tok_kind(ts, cur + 1) == |lex|::TOK_LPAREN -> scan_inc_arg(ts, cur + 2),
             span_eq_lit(src, s, l, @s_bd[..]) -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_BOUNDED_DIST, aux_s: 0, aux_l: 0 },
             span_eq_lit(src, s, l, @s_len[..]) -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_SLICE_LEN, aux_s: 0, aux_l: 0 },
-            _ -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_DESC, aux_s: 0, aux_l: 0 }
+            _ -> RankViewRes { next_tok: cur + 1, view: |arena|::RANK_VIEW_NAMED, aux_s: 0, aux_l: 0 }
         }
     }
     machine scan_inc_arg(ts: @|lex|::TokenStream, arg_i: u64) -> RankViewRes terminates? {
@@ -2430,7 +2430,7 @@ requires cur < 4092 terminates? {
     machine from_single(src: @[u8], ts: @|lex|::TokenStream, rk_s: u64, m_i: u64, allow_semi: bool, prog: @mutable |arena|::ProgramArena) -> TermScanRes terminates? {
         let end_i: u64 = scan_rank_expr_end(ts, m_i, false, allow_semi);
         let e: u64 = match end_i > m_i { true -> tok_end(ts, end_i - 1), _ -> rk_s };
-        let c0: |arena|::RankCompSpan = |arena|::RankCompSpan { start: rk_s, len: match e >= rk_s { true -> e - rk_s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 };
+        let c0: |arena|::RankCompSpan = |arena|::RankCompSpan { projection_owner: 0, start: rk_s, len: match e >= rk_s { true -> e - rk_s, _ -> 0 }, aux_start: 0, aux_len: 0, floor_start: 0, floor_len: 0 };
         transition end_i > m_i {
             true -> parse_view_and_in(src, ts, rk_s, end_i, 1, c0, empty_rank_comp(), empty_rank_comp(), empty_rank_comp(), allow_semi, prog),
             _ -> err_ts()
@@ -2444,14 +2444,22 @@ requires cur < 4092 terminates? {
         };
         let bd_bad: bool = vr.view == |arena|::RANK_VIEW_BOUNDED_DIST && arity != 2;
         let eff_arity: u8 = match vr.view == |arena|::RANK_VIEW_BOUNDED_DIST { true -> 1, _ -> arity };
-        let eff_aux_s: u64 = match vr.view == |arena|::RANK_VIEW_BOUNDED_DIST { true -> c1.start, _ -> vr.aux_s };
-        let eff_aux_l: u64 = match vr.view == |arena|::RANK_VIEW_BOUNDED_DIST { true -> c1.len, _ -> vr.aux_l };
+        let view_start: u64 = match has_arrow && after_subj < 4095 { true -> tok_start(ts, after_subj + 1), false -> 0 };
+        let view_end: u64 = match vr.next_tok > 1 { true -> tok_end(ts, vr.next_tok - 1), _ -> 0 };
+        let eff_aux_s: u64 = match {
+            vr.view == |arena|::RANK_VIEW_BOUNDED_DIST -> c1.start,
+            vr.view == |arena|::RANK_VIEW_NAMED -> view_start, _ -> vr.aux_s
+        };
+        let eff_aux_l: u64 = match {
+            vr.view == |arena|::RANK_VIEW_BOUNDED_DIST -> c1.len,
+            vr.view == |arena|::RANK_VIEW_NAMED && view_end >= view_start -> view_end - view_start, _ -> vr.aux_l
+        };
         let has_in: bool = vr.next_tok > 0 && tok_kind(ts, vr.next_tok) == |lex|::TOK_IN;
         let ir: RankInRes = match has_in {
             true -> scan_rank_in_bounds(ts, vr.next_tok, allow_semi),
             _ -> RankInRes { next_tok: vr.next_tok, floor_s: 0, floor_l: 0 }
         };
-        let nc0: |arena|::RankCompSpan = |arena|::RankCompSpan { start: c0.start, len: c0.len, aux_start: eff_aux_s, aux_len: eff_aux_l, floor_start: ir.floor_s, floor_len: ir.floor_l };
+        let nc0: |arena|::RankCompSpan = |arena|::RankCompSpan { projection_owner: 0, start: c0.start, len: c0.len, aux_start: eff_aux_s, aux_len: eff_aux_l, floor_start: ir.floor_s, floor_len: ir.floor_l };
         transition vr.next_tok > 0 && !bd_bad && ir.next_tok > 0 {
             true -> commit_comps(ts, rk_s, ir.next_tok, eff_arity, vr.view, nc0, c1, c2, c3, prog),
             _ -> err_ts()
@@ -8145,6 +8153,106 @@ data SccTermMeta {
     arity: [u8; 512];
 }
 
+// Resolve the selected measure after file ownership and data declarations are indexed.
+// A field span is separate from the expression that computes its record subject.
+machine resolve_record_ranks(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool terminates? {
+    transition prog.term.has_record_measures && did > 0 && did <= prog.decl_count && did < 512 {
+        true -> one(src, prog, did), false -> true
+    }
+    machine one(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool
+    requires did < 512 terminates? {
+        let first: u64 = prog.term.rank_comp_first[did] as u64;
+        let ok: bool = match prog.term.rank_view[did] == |arena|::RANK_VIEW_NAMED && first > 0 && first < 1024 {
+            true -> { let comp: |arena|::RankCompSpan = prog.term.rank_comps[first]; resolve(src, prog, did, comp) }, false -> true
+        };
+        transition ok { true -> resolve_record_ranks(src, prog, did + 1), false -> false }
+    }
+    machine resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan) -> bool
+    requires did < 512 terminates? {
+        transition comp.aux_start <= src.length && comp.aux_len <= src.length - comp.aux_start {
+            true -> find_view(src, prog, did, comp, comp.aux_start, comp.aux_len), false -> false
+        }
+    }
+    machine find_view(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan, vs: u64, vl: u64) -> bool
+    requires did < 512, vs <= src.length, vl <= src.length - vs terminates? {
+        mutable sel: |lex|::SmallTokenStream;
+        let parsed: bool = |lex|::lex_slice_small(@src[vs .. vs + vl], @mutable sel);
+        transition parsed && sel.count == 3 && sel.tokens[1].kind == |lex|::TOK_IDENT
+            && sel.tokens[2].kind == |lex|::TOK_COLON2 && sel.tokens[3].kind == |lex|::TOK_IDENT
+            && sel.tokens[1].start <= vl && sel.tokens[3].start <= vl {
+            true -> candidates(src, prog, did, comp, vs + sel.tokens[1].start, sel.tokens[1].len,
+                vs + sel.tokens[3].start, sel.tokens[3].len, 1), false -> true
+        }
+    }
+    machine candidates(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan,
+        os: u64, ol: u64, ns: u64, nl: u64, m: u64) -> bool
+    requires did < 512 terminates? {
+        transition m > 0 && m <= prog.decl_count && m < 512 {
+            true -> candidate(src, prog, did, comp, os, ol, ns, nl, m), false -> true
+        }
+    }
+    machine candidate(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan,
+        os: u64, ol: u64, ns: u64, nl: u64, m: u64) -> bool
+    requires did < 512, m < 512 terminates? {
+        let d: |arena|::Decl = prog.decls[m];
+        let fid: u64 = prog.decls[did].file_id;
+        let same_pkg: bool = d.file_id == fid || (d.file_id < 64 && fid < 64
+            && prog.mods.file_pkg_id[d.file_id] == prog.mods.file_pkg_id[fid]);
+        transition d.kind == |arena|::DECL_LEX_MEASURE && same_pkg && spans_eq(src, d.name_start, d.name_len, ns, nl)
+            && spans_eq(src, d.ret_type_start, d.ret_type_len, os, ol) {
+            true -> match prog.term.rank_arity[did] == 1 {
+                true -> resolve_fields(src, prog, did, comp, d),
+                false -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_MISSING_MEASURE, comp.start)
+            },
+            false -> candidates(src, prog, did, comp, os, ol, ns, nl, m + 1)
+        }
+    }
+    machine resolve_fields(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan, d: |arena|::Decl) -> bool
+    requires did < 512 terminates? {
+        let owner: u64 = |arena|::lookup_decl_scoped(src, prog, 0, d.file_id, |arena|::DECL_DATA, false, d.ret_type_start, d.ret_type_len);
+        transition owner > 0 && owner < 512 && d.body_start <= src.length && d.body_len <= src.length - d.body_start {
+            true -> lex_fields(src, prog, did, comp, d.body_start, d.body_len, owner as u16),
+            false -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_MISSING_MEASURE, comp.start)
+        }
+    }
+    machine lex_fields(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, comp: |arena|::RankCompSpan,
+        bs: u64, bl: u64, owner: u16) -> bool
+    requires did < 512, bs <= src.length, bl <= src.length - bs terminates? {
+        mutable fs: |lex|::SmallTokenStream;
+        let valid: bool = |lex|::lex_slice_small(@src[bs .. bs + bl], @mutable fs);
+        let first: u64 = (prog.term.rank_comp_count as u64) + 1;
+        let n: u64 = match fs.count <= 8 { true -> (fs.count + 1) / 2, false -> 0 };
+        transition valid && n > 0 && n <= 4 && (fs.count == n * 2 - 1 || fs.count == n * 2) && first < 1024 {
+            true -> match fields(@fs, prog, comp, bs, owner, n, 0) {
+                true -> {
+                    prog.term.rank_comp_first[did] = first as u16;
+                    prog.term.rank_arity[did] = n as u8;
+                    prog.term.rank_view[did] = |arena|::RANK_VIEW_RECORD_FIELDS;
+                    true
+                }, false -> false
+            }, false -> |arena|::fail_program_kind(prog, |arena|::CHK_TERM_MISSING_MEASURE, comp.start)
+        }
+    }
+    machine fields(fs: @|lex|::SmallTokenStream, prog: @mutable |arena|::ProgramArena, comp: |arena|::RankCompSpan,
+        base: u64, owner: u16, n: u64, k: u64) -> bool
+    requires n <= 4 terminates? {
+        transition k < n && k < 4 {
+            true -> field(fs, prog, comp, base, owner, n, k), false -> true
+        }
+    }
+    machine field(fs: @|lex|::SmallTokenStream, prog: @mutable |arena|::ProgramArena, comp: |arena|::RankCompSpan,
+        base: u64, owner: u16, n: u64, k: u64) -> bool
+    requires n <= 4, k < 4 terminates? {
+        let t: u64 = k * 2 + 1;
+        let f: |lex|::Token = fs.tokens[t];
+        let sep: bool = t == fs.count || fs.tokens[t + 1].kind == |lex|::TOK_COMMA;
+        transition f.kind == |lex|::TOK_IDENT && f.start <= 18446744073709551615 - base && sep && |arena|::push_rank_comp(prog, |arena|::RankCompSpan {
+            start: comp.start, len: comp.len, aux_start: base + f.start, aux_len: f.len,
+            floor_start: comp.floor_start, floor_len: comp.floor_len, projection_owner: owner
+        }, comp.start) > 0 { true -> fields(fs, prog, comp, base, owner, n, k + 1), false -> false }
+    }
+}
+
 machine resolve_termination(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, has_whole_ts: bool) -> bool terminates? {
     // PR #7584: termination is the uniform default, so scan call edges even when no `terminates` clause was written.
     transition prog.decl_count == 0 {
@@ -9129,10 +9237,32 @@ requires idx < 4093 terminates? {
     tok_kind(ts, idx) == |lex|::TOK_IDENT && span_eq_lit(src, ts.tokens[idx].start, ts.tokens[idx].len, @k_p[..])
 }
 
-// Top-level `measure Path::Name ... { ... }` header + brace-skip.
-machine scan_measure(ts: @|lex|::TokenStream, idx: u64, prog: @mutable |arena|::ProgramArena) -> u64
+// Index the field list and nominal owner of a package-private lexicographic measure.
+machine scan_measure(src: @[u8], ts: @|lex|::TokenStream, idx: u64, prog: @mutable |arena|::ProgramArena) -> u64
 requires idx < 4093 terminates? {
-    walk(ts, idx + 1, prog)
+    let last: u64 = walk(ts, idx + 1, prog);
+    let is_fields: bool = idx < 4089 && idx + 5 <= ts.count
+        && tok_kind(ts, idx + 1) == |lex|::TOK_IDENT && tok_kind(ts, idx + 2) == |lex|::TOK_COLON2
+        && tok_kind(ts, idx + 3) == |lex|::TOK_IDENT && tok_kind(ts, idx + 5) == |lex|::TOK_LBRACE
+        && span_eq_lit(src, tok_start(ts, idx + 4), ts.tokens[idx + 4].len, "lexicographic");
+    transition is_fields && idx < 4089 && last > idx + 5 && last < 4096 {
+        true -> register(ts, idx, last, prog), false -> last
+    }
+    machine register(ts: @|lex|::TokenStream, idx: u64, last: u64, prog: @mutable |arena|::ProgramArena) -> u64
+    requires idx < 4089, last > 0, last < 4096 terminates? {
+        let os: u64 = tok_start(ts, idx + 1);
+        let oe: u64 = tok_end(ts, idx + 1);
+        let ns: u64 = tok_start(ts, idx + 3);
+        let ne: u64 = tok_end(ts, idx + 3);
+        let bs: u64 = tok_end(ts, idx + 5);
+        let be: u64 = tok_start(ts, last - 1);
+        transition oe >= os && ne >= ns && be >= bs {
+            true -> match |arena|::push_decl(prog, |arena|::Decl {
+                kind: |arena|::DECL_LEX_MEASURE, name_start: ns, name_len: ne - ns,
+                ret_type_start: os, ret_type_len: oe - os, body_start: bs, body_len: be - bs, ..
+            }, ns) { true -> { prog.term.has_record_measures = true; last }, false -> 0 }, false -> 0
+        }
+    }
     machine walk(ts: @|lex|::TokenStream, cur: u64, prog: @mutable |arena|::ProgramArena) -> u64 terminates? {
         let k: u16 = tok_kind(ts, cur);
         transition {
@@ -9206,7 +9336,7 @@ machine loop_items_stream(src: @[u8], ts: @|lex|::TokenStream, idx: u64, prog: @
             k == |lex|::TOK_BOUNDARY && idx < 4091 && tok_kind(ts, idx + 1) == |lex|::TOK_LET -> scan_math_def(src, ts, idx + 1, 0, 1, prog),
             k == |lex|::TOK_BOUNDARY && idx < 4092 && tok_kind(ts, idx + 1) == |lex|::TOK_DATA -> scan_data(src, ts, idx + 1, |arena|::FLAG_BOUNDARY_OP, prog),
             k == |lex|::TOK_BOUNDARY && idx < 4092 && tok_kind(ts, idx + 1) == |lex|::TOK_MACHINE -> scan_top_machine(src, ts, idx + 1, |arena|::FLAG_BOUNDARY_OP, prog),
-            k == |lex|::TOK_IDENT && is_measure_kw_at(src, ts, idx) -> scan_measure(ts, idx, prog),
+            k == |lex|::TOK_IDENT && is_measure_kw_at(src, ts, idx) -> scan_measure(src, ts, idx, prog),
             k == |lex|::TOK_IDENT && is_proposition_kw_at(src, ts, idx) -> scan_proposition(ts, idx, prog),
             k == |lex|::TOK_IDENT && is_module_header_at(src, ts, idx) -> fail_zero_kind(prog, |arena|::CHK_MODULE_HEADER_RETIRED, ts.tokens[idx].start),
             k == |lex|::TOK_IDENT    -> scan_satisfies(src, ts, idx, 0, prog),
@@ -9228,7 +9358,7 @@ machine loop_items_stream(src: @[u8], ts: @|lex|::TokenStream, idx: u64, prog: @
             idx < 4091 && k == |lex|::TOK_BOUNDARY && tok_kind(ts, idx + 1) == |lex|::TOK_LET -> scan_math_def(src, ts, idx + 1, |arena|::FLAG_PUBLIC, 1, prog),
             idx < 4092 && k == |lex|::TOK_BOUNDARY && tok_kind(ts, idx + 1) == |lex|::TOK_DATA -> scan_data(src, ts, idx + 1, |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP, prog),
             idx < 4092 && k == |lex|::TOK_BOUNDARY && tok_kind(ts, idx + 1) == |lex|::TOK_MACHINE -> scan_top_machine(src, ts, idx + 1, |arena|::FLAG_PUBLIC | |arena|::FLAG_BOUNDARY_OP, prog),
-            idx < 4093 && k == |lex|::TOK_IDENT && is_measure_kw_at(src, ts, idx) -> scan_measure(ts, idx, prog),
+            idx < 4093 && k == |lex|::TOK_IDENT && is_measure_kw_at(src, ts, idx) -> fail_zero_kind(prog, |arena|::CHK_TERM_MISSING_MEASURE, tok_start(ts, idx)),
             idx < 4093 && k == |lex|::TOK_IDENT && is_proposition_kw_at(src, ts, idx) -> scan_proposition(ts, idx, prog),
             idx < 4093 && k == |lex|::TOK_IDENT && is_module_header_at(src, ts, idx) -> fail_zero_kind(prog, |arena|::CHK_MODULE_HEADER_RETIRED, tok_start(ts, idx)),
             idx < 4093 && k == |lex|::TOK_IDENT    -> scan_satisfies(src, ts, idx, |arena|::FLAG_PUBLIC, prog),
@@ -9671,6 +9801,7 @@ requires old_imp < 128, old_decl < 512 terminates? {
         && resolve_proof_decls(src, prog)
         && resolve_domains(src, prog)
         && validate_conformances(src, prog)
+        && resolve_record_ranks(src, prog, 1)
         && resolve_termination(src, ts, prog, has_whole_ts)
         && resolve_m16_decls(src, prog)
     {
@@ -9752,6 +9883,7 @@ public machine finish_stream_file_batch(
         && index_batch_decls(src, prog, 1)
         && resolve_effects(src, prog)
         && resolve_proof_decls(src, prog)
+        && resolve_record_ranks(src, prog, 1)
         && resolve_termination(src, ts, prog, false)
         && resolve_m16_decls(src, prog)
     {

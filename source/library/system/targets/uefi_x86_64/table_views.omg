@@ -1,0 +1,304 @@
+// Domain-gated `Extent in Granted` and `|access|::view_extent` table-view
+// routes for `EfiSystemTable` embedded firmware pointers (`boot_services`,
+// `console_out`, `runtime_services`).
+//
+// Per `foreign_storage.md#freestanding-table-views`, raw pointer fields inside
+// `EfiSystemTable` grant no dereference or call authority. Instead:
+// 1. An explicitly admitted `EfiSystemTableExtents` provider issues a sealed
+//    `Extent in Granted` under `EfiSystemTableView::FirmwareArrival`, the live
+//    boot session (for boot-phase tables), and non-null preconditions.
+// 2. Checked callers pass that extent to `view_boot_services_table`,
+//    `view_console_out_table`, or `view_runtime_services_table`, which project
+//    a read-only firmware table view through `|access|::view_extent` and a
+//    Build-selected `ResourceProfileSupply<EfiFirmwareTableRole>`.
+
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use targets/uefi_x86_64/tables.omg as tables;
+use uefi_x86_64_entry.omg as firmware;
+use uefi_x86_64_handoff.omg as boot;
+
+// Sealed extent domains for `EfiSystemTable` embedded table pointers.
+// `Issuance::Only` prevents ordinary code from minting these domains from raw
+// address bits or unrelated extents.
+public domain |extent|::Extent::EfiBootServicesTableExtent
+access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableExtents::boot_services_extent)>;
+
+public domain |extent|::Extent::EfiConsoleOutTableExtent
+access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableExtents::console_out_extent)>;
+
+public domain |extent|::Extent::EfiRuntimeServicesTableExtent
+access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableExtents::runtime_services_extent)>;
+
+// Explicitly admitted establishment routes that turn validated embedded pointer
+// fields of `EfiSystemTable in FirmwareArrival` into sealed `Extent in Granted`
+// values and retire them once the caller finishes with the view.
+//
+// `boot_services_extent` and `console_out_extent` require a live pre-exit
+// `@EfiBootSession in Active`; `runtime_services_extent` requires only
+// `EfiSystemTable in FirmwareArrival` because `EFI_RUNTIME_SERVICES` lives in
+// `EfiRuntimeServicesData` and survives `ExitBootServices` until
+// `SetVirtualAddressMap` (UEFI 2.11 §4.3, §7.4, §8.4).
+public boundary trait EfiSystemTableExtents {
+    machine boot_services_extent<'s, 'st>(
+        session: @'s |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+        system_table: @'st |tables|::EfiSystemTable in |firmware|::FirmwareArrival
+    ) -> |extent|::Extent
+        requires system_table.boot_services != 0u64
+        ensures
+            result in |extent|::Extent::Granted & EfiBootServicesTableExtent,
+            embed(result.base) == embed(system_table.boot_services),
+            result.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES
+        reaches |boot|::UefiBootServices
+        crashes? Trap crashes? Abort;
+
+    machine console_out_extent<'s, 'st>(
+        session: @'s |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+        system_table: @'st |tables|::EfiSystemTable in |firmware|::FirmwareArrival
+    ) -> |extent|::Extent
+        requires system_table.console_out != 0u64
+        ensures
+            result in |extent|::Extent::Granted & EfiConsoleOutTableExtent,
+            embed(result.base) == embed(system_table.console_out),
+            result.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES
+        reaches |boot|::UefiBootServices
+        crashes? Trap crashes? Abort;
+
+    machine runtime_services_extent<'st>(
+        system_table: @'st |tables|::EfiSystemTable in |firmware|::FirmwareArrival
+    ) -> |extent|::Extent
+        requires system_table.runtime_services != 0u64
+        ensures
+            result in |extent|::Extent::Granted & EfiRuntimeServicesTableExtent,
+            embed(result.base) == embed(system_table.runtime_services),
+            result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
+        reaches none
+        crashes? Trap crashes? Abort;
+
+    machine release_boot_services_extent(
+        storage: |extent|::Extent in |extent|::Extent::Granted & EfiBootServicesTableExtent
+    ) reaches none;
+
+    machine release_console_out_extent(
+        storage: |extent|::Extent in |extent|::Extent::Granted & EfiConsoleOutTableExtent
+    ) reaches none;
+
+    machine release_runtime_services_extent(
+        storage: |extent|::Extent in |extent|::Extent::Granted & EfiRuntimeServicesTableExtent
+    ) reaches none;
+}
+
+public machine boot_services_extent<'s, 'st>(
+    session: @'s |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+    system_table: @'st |tables|::EfiSystemTable in |firmware|::FirmwareArrival
+) -> |extent|::Extent in |extent|::Extent::Granted & EfiBootServicesTableExtent
+requires system_table.boot_services != 0u64
+ensures
+    embed(result.base) == embed(system_table.boot_services),
+    result.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES
+reaches |boot|::UefiBootServices
+invokes EfiSystemTableExtents
+crashes? Trap crashes? Abort
+{
+    EfiSystemTableExtents::boot_services_extent(session, system_table)
+        as + |extent|::Extent::Granted + EfiBootServicesTableExtent
+}
+
+public machine console_out_extent<'s, 'st>(
+    session: @'s |firmware|::EfiBootSession in |firmware|::EfiBootSession::Active,
+    system_table: @'st |tables|::EfiSystemTable in |firmware|::FirmwareArrival
+) -> |extent|::Extent in |extent|::Extent::Granted & EfiConsoleOutTableExtent
+requires system_table.console_out != 0u64
+ensures
+    embed(result.base) == embed(system_table.console_out),
+    result.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES
+reaches |boot|::UefiBootServices
+invokes EfiSystemTableExtents
+crashes? Trap crashes? Abort
+{
+    EfiSystemTableExtents::console_out_extent(session, system_table)
+        as + |extent|::Extent::Granted + EfiConsoleOutTableExtent
+}
+
+public machine runtime_services_extent<'st>(
+    system_table: @'st |tables|::EfiSystemTable in |firmware|::FirmwareArrival
+) -> |extent|::Extent in |extent|::Extent::Granted & EfiRuntimeServicesTableExtent
+requires system_table.runtime_services != 0u64
+ensures
+    embed(result.base) == embed(system_table.runtime_services),
+    result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
+reaches none
+invokes EfiSystemTableExtents
+crashes? Trap crashes? Abort
+{
+    EfiSystemTableExtents::runtime_services_extent(system_table)
+        as + |extent|::Extent::Granted + EfiRuntimeServicesTableExtent
+}
+
+machine readonly_field_entry<'text>(field: |reflect|::FieldInfo<'text>) -> |layout|::AccessFieldEntry<'text>
+reaches none {
+    |layout|::AccessFieldEntry {
+        field: field,
+        access: |layout|::FieldAccess::Stable {
+            read: true,
+            take: false,
+            write: false,
+            swap: false,
+            exposure: |layout|::Exposure::Exported,
+        },
+    }
+}
+
+// Read-only observation-backed access policies for the three firmware tables.
+public EfiBootServicesTableAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::raise_tpl));
+        plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::restore_tpl));
+        plan.fields[2] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::allocate_pages));
+        plan.fields[3] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::free_pages));
+        plan.fields[4] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::get_memory_map));
+        plan.fields[5] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::allocate_pool));
+        plan.fields[6] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::free_pool));
+        plan.fields[7] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::create_event));
+        plan.fields[8] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::set_timer));
+        plan.fields[9] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::wait_for_event));
+        plan.fields[10] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::signal_event));
+        plan.fields[11] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::close_event));
+        plan.fields[12] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::check_event));
+        plan.fields[13] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::install_protocol_interface));
+        plan.fields[14] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::reinstall_protocol_interface));
+        plan.fields[15] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::uninstall_protocol_interface));
+        plan.fields[16] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::handle_protocol));
+        plan.fields[17] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::reserved));
+        plan.fields[18] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::register_protocol_notify));
+        plan.fields[19] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::locate_handle));
+        plan.fields[20] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::locate_device_path));
+        plan.fields[21] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::install_configuration_table));
+        plan.fields[22] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::load_image));
+        plan.fields[23] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::start_image));
+        plan.fields[24] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::exit));
+        plan.fields[25] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::unload_image));
+        plan.fields[26] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::exit_boot_services));
+        plan.field_count = 27;
+        plan
+    }
+}
+
+public domain |tables|::EfiBootServicesFields::EfiBootServicesFirmwareTable access EfiBootServicesTableAccess;
+
+public EfiTextOutputProtocolAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::reset));
+        plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::output_string));
+        plan.fields[2] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::test_string));
+        plan.fields[3] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::query_mode));
+        plan.fields[4] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::set_mode));
+        plan.fields[5] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::set_attribute));
+        plan.fields[6] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::clear_screen));
+        plan.fields[7] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::set_cursor_position));
+        plan.fields[8] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::enable_cursor));
+        plan.fields[9] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::mode));
+        plan.field_count = 10;
+        plan
+    }
+}
+
+public domain |tables|::EfiTextOutputProtocolFields::EfiTextOutputFirmwareTable access EfiTextOutputProtocolAccess;
+
+public EfiRuntimeServicesTableAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::get_time));
+        plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::set_time));
+        plan.fields[2] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::get_wakeup_time));
+        plan.fields[3] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::set_wakeup_time));
+        plan.fields[4] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::set_virtual_address_map));
+        plan.fields[5] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::convert_pointer));
+        plan.fields[6] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::get_variable));
+        plan.fields[7] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::get_next_variable_name));
+        plan.fields[8] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::set_variable));
+        plan.fields[9] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::get_next_high_monotonic_count));
+        plan.fields[10] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::reset_system));
+        plan.fields[11] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::update_capsule));
+        plan.fields[12] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::query_capsule_capabilities));
+        plan.fields[13] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::query_variable_info));
+        plan.field_count = 14;
+        plan
+    }
+}
+
+public domain |tables|::EfiRuntimeServicesFields::EfiRuntimeServicesFirmwareTable access EfiRuntimeServicesTableAccess;
+
+// Resource profile role and read-only firmware-table profile supply for
+// `|access|::view_extent`. Build selects `EfiFirmwareTableProfileSupply` (or a
+// target-specific supply) for `ResourceProfileSupply<EfiFirmwareTableRole>`.
+public data EfiFirmwareTableRole {}
+
+public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<EfiFirmwareTableRole> {
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
+    reaches none {
+        let services: [u64; 32];
+        mutable regions: [|layout|::ResourceRegion; 32];
+        regions[0] = |layout|::ResourceRegion {
+            range: |layout|::RelativeRange { offset: 0, length: storage.length },
+            peer: |layout|::PeerWritability::Exclusive,
+            stable: |layout|::StableCapability::Read,
+            external: |layout|::ExternalCapability::None,
+            atomic: |layout|::AtomicCapability::None,
+            reach: |layout|::BoundaryReach { services: services, service_count: 0 },
+        };
+        |layout|::ResourceProfile { regions: regions, region_count: 1 }
+    }
+}
+
+// Checked `|access|::view_extent` projection routes for the three embedded
+// `EfiSystemTable` firmware pointers. Each requires the matching sealed table
+// extent domain in addition to `Extent::Granted`.
+public machine view_boot_services_table<'storage>(
+    storage: @'storage |extent|::Extent in |extent|::Extent::Granted & EfiBootServicesTableExtent
+) -> |layout|::AccessOutcome<
+    @'storage |tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable,
+    |layout|::AccessBorrowReturn,
+    |layout|::AccessInitializationFailure
+>
+{
+    |access|::view_extent::<
+        |tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable,
+        EfiFirmwareTableRole
+    >(storage as = |extent|::Extent::Granted - EfiBootServicesTableExtent)
+}
+
+public machine view_console_out_table<'storage>(
+    storage: @'storage |extent|::Extent in |extent|::Extent::Granted & EfiConsoleOutTableExtent
+) -> |layout|::AccessOutcome<
+    @'storage |tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable,
+    |layout|::AccessBorrowReturn,
+    |layout|::AccessInitializationFailure
+>
+{
+    |access|::view_extent::<
+        |tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable,
+        EfiFirmwareTableRole
+    >(storage as = |extent|::Extent::Granted - EfiConsoleOutTableExtent)
+}
+
+public machine view_runtime_services_table<'storage>(
+    storage: @'storage |extent|::Extent in |extent|::Extent::Granted & EfiRuntimeServicesTableExtent
+) -> |layout|::AccessOutcome<
+    @'storage |tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable,
+    |layout|::AccessBorrowReturn,
+    |layout|::AccessInitializationFailure
+>
+{
+    |access|::view_extent::<
+        |tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable,
+        EfiFirmwareTableRole
+    >(storage as = |extent|::Extent::Granted - EfiRuntimeServicesTableExtent)
+}

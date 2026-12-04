@@ -298,6 +298,41 @@ impl Program<'_> {
                 text.push_text(&language_core::PLACE_MEMBER_SEPARATOR.to_string());
                 text.push_text(member.member.as_str());
             }
+            ExpressionNode::Call(call) if call.authored_operator.is_some() => {
+                use language_core::operator_spelling::OperatorSpelling;
+                let spelling = call.authored_operator.unwrap();
+                let arguments = table.expression_handles(call.arguments);
+                match arguments {
+                    [operand] => {
+                        text.push_text(spelling.symbol());
+                        text.push_text("(");
+                        self.write_clause_text(slots, *operand, text);
+                        text.push_text(")");
+                    }
+                    [collection, index] if spelling == OperatorSpelling::Index => {
+                        self.write_clause_text(slots, *collection, text);
+                        text.push_text("[");
+                        self.write_clause_text(slots, *index, text);
+                        text.push_text("]");
+                    }
+                    [collection, start, end] if spelling == OperatorSpelling::Range => {
+                        self.write_clause_text(slots, *collection, text);
+                        text.push_text("[");
+                        self.write_clause_text(slots, *start, text);
+                        text.push_text("..");
+                        self.write_clause_text(slots, *end, text);
+                        text.push_text("]");
+                    }
+                    [left, right] => {
+                        self.write_clause_text(slots, *left, text);
+                        text.push_text(" ");
+                        text.push_text(spelling.symbol());
+                        text.push_text(" ");
+                        self.write_clause_text(slots, *right, text);
+                    }
+                    _ => unreachable!("typed operator retains its operand count"),
+                }
+            }
             // Retain the type argument and static receiver in the diagnostic.
             // The callee display shared with runtime calls prints receiver
             // methods with a dot and package-qualified targets with "::".

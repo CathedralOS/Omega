@@ -42,6 +42,7 @@ pub struct SampleProject {
     package_workflow: PackageWorkflow,
     psi_work_budget: Option<std::num::NonZeroU64>,
     pub source_inputs: Vec<String>, // The same explicit caller inventory for preparation and execution.
+    pub cli_args: Vec<String>,
     pub(crate) output_files: file_outputs::Declarations,
     pub rejection: Vec<String>,
     pub rejection_any: Vec<String>,
@@ -239,6 +240,7 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
                 .collect::<Result<Vec<_>, _>>()?
         }
     };
+    let cli_args = parse_cli_args(meta.get("cli_args"), &role, &meta_path)?;
 
     let native_rejection =
         optional_text(&directory.join(NATIVE_REJECTION_FILE))?.map(|text| fragment_lines(&text));
@@ -251,6 +253,7 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         package_workflow,
         psi_work_budget,
         source_inputs,
+        cli_args,
         output_files: file_outputs::declarations(meta.get("output_files"), &meta_path)?,
         rejection,
         rejection_any,
@@ -459,6 +462,383 @@ fn retain_accepted_inputs(sample_dir: &Path, evidence: &Path) -> Result<(), Stri
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CliCommand {
+    Check,
+    Build,
+    PackageUpdate,
+    Run,
+}
+
+#[derive(Clone, Copy)]
+struct CliFlagSpec {
+    name: &'static str,
+    arity: usize,
+    check: bool,
+    build: bool,
+    package_update: bool,
+    run: bool,
+    requires_check_role: bool,
+    forbids_check_role: bool,
+}
+
+impl CliFlagSpec {
+    const fn allows(self, kind: CliCommand) -> bool {
+        match kind {
+            CliCommand::Check => self.check,
+            CliCommand::Build => self.build,
+            CliCommand::PackageUpdate => self.package_update,
+            CliCommand::Run => self.run,
+        }
+    }
+}
+
+const fn flag(
+    name: &'static str,
+    arity: usize,
+    check: bool,
+    build: bool,
+    package_update: bool,
+    run: bool,
+    requires_check_role: bool,
+    forbids_check_role: bool,
+) -> CliFlagSpec {
+    CliFlagSpec {
+        name,
+        arity,
+        check,
+        build,
+        package_update,
+        run,
+        requires_check_role,
+        forbids_check_role,
+    }
+}
+
+const CLI_FLAG_SPECS: &[CliFlagSpec] = &[
+    // Check-only flags.
+    flag("--floor-only", 0, true, false, false, false, true, false),
+    flag("--verify", 0, true, false, false, false, true, false),
+    // Build grants.
+    flag("--allow", 1, true, true, true, false, false, false),
+    flag("--program", 2, true, true, true, false, false, false),
+    flag("--program-read", 1, true, true, true, false, false, false),
+    flag("--program-write", 1, true, true, true, false, false, false),
+    flag(
+        "--program-timeout",
+        1,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+    ),
+    flag("--network-peer", 1, true, true, true, false, false, false),
+    flag(
+        "--network-max-datagram",
+        1,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+    ),
+    // Build-only flags.
+    flag("--compare-tests", 0, false, true, false, false, false, true),
+    flag(
+        "--bootstrap-assumptions",
+        1,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+    ),
+    flag(
+        "--interrupt-delivery-assumptions",
+        1,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+    ),
+    // Offline flag.
+    flag("--offline", 0, true, true, true, false, false, false),
+    // Shared compile flags.
+    flag("--timings", 0, true, true, false, false, false, false),
+    flag("--timings-tsv", 0, true, true, false, false, false, false),
+    flag("--validator", 1, true, true, false, false, false, false),
+    flag(
+        "--every-validator",
+        0,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+    ),
+    flag(
+        "--disable-optimization",
+        1,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+    ),
+    // Build directory mappings.
+    flag(
+        "--build-directories-readonly",
+        1,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false,
+    ),
+    flag(
+        "--build-directories-readwrite",
+        1,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false,
+    ),
+    // Run-only flags.
+    flag("--run-allow", 1, false, false, false, true, false, true),
+    flag("--run-program", 2, false, false, false, true, false, true),
+    flag(
+        "--run-program-read",
+        1,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+    ),
+    flag(
+        "--run-program-write",
+        1,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+    ),
+    flag(
+        "--run-program-timeout",
+        1,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+    ),
+    flag(
+        "--run-directories-readonly",
+        1,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+    ),
+    flag(
+        "--run-directories-readwrite",
+        1,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+    ),
+    flag("--entry-ram", 1, false, false, false, true, false, true),
+    flag("--keep", 0, false, false, false, true, false, true),
+    // Global flag.
+    flag("--verbose", 0, true, true, true, true, false, false),
+];
+
+const FORBIDDEN_CLI_FLAGS: &[&str] = &[
+    "--engine",
+    "--both",
+    "--target",
+    "--check",
+    "--build-dir",
+    "--report-file",
+    "--outputs",
+    "--inputs",
+    "--input",
+    "--build-input",
+    "--optional-build-input",
+    "--psi-work-budget",
+    "--project",
+    "--resume",
+    "--discard-review",
+    "--dangerously-accept-all",
+    "--emit-psi",
+    "--trusted-artifact",
+    "--max-psi-input-bytes",
+    "--max-psi-output-bytes",
+    "--help",
+    "-h",
+    "--version",
+    "-V",
+    "--cli",
+];
+
+fn lookup_cli_flag(token: &str) -> Option<CliFlagSpec> {
+    CLI_FLAG_SPECS
+        .iter()
+        .copied()
+        .find(|spec| spec.name == token)
+}
+
+fn parse_cli_args(
+    value: Option<&serde_json::Value>,
+    role: &str,
+    meta_path: &Path,
+) -> Result<Vec<String>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .filter(|items| !items.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "{}: cli_args requires a nonempty array of non-empty strings",
+                meta_path.display()
+            )
+        })?;
+    let mut tokens = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let s = entry
+            .as_str()
+            .filter(|s| !s.is_empty() && !s.trim().is_empty() && !s.contains('\0'))
+            .ok_or_else(|| {
+                format!(
+                    "{}: cli_args entries must be non-empty, non-whitespace strings without NUL",
+                    meta_path.display()
+                )
+            })?;
+        tokens.push(s.to_owned());
+    }
+
+    let is_check_role = matches!(role, "check-only" | "intended-invalid" | "library");
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = tokens[i].as_str();
+        if token == "--" {
+            return Err(format!(
+                "{}: cli_args cannot contain `--`",
+                meta_path.display()
+            ));
+        }
+        if !token.starts_with('-') {
+            return Err(format!(
+                "{}: cli_args cannot contain bare positional token `{token}`",
+                meta_path.display()
+            ));
+        }
+        let flag_name = token.split_once('=').map_or(token, |(name, _)| name);
+        if FORBIDDEN_CLI_FLAGS.contains(&flag_name) {
+            return Err(format!(
+                "{}: cli_args cannot pass gate-owned or forbidden flag `{flag_name}`",
+                meta_path.display()
+            ));
+        }
+        let Some(spec) = lookup_cli_flag(token) else {
+            return Err(format!(
+                "{}: cli_args contains unsupported flag `{token}`",
+                meta_path.display()
+            ));
+        };
+        if spec.requires_check_role && !is_check_role {
+            return Err(format!(
+                "{}: cli_args `{token}` requires role check-only, intended-invalid, or library (got `{role}`)",
+                meta_path.display()
+            ));
+        }
+        if spec.forbids_check_role && is_check_role {
+            return Err(format!(
+                "{}: cli_args `{token}` cannot be used with role `{role}`",
+                meta_path.display()
+            ));
+        }
+        if i + spec.arity >= tokens.len() {
+            return Err(format!(
+                "{}: cli_args flag `{token}` requires {} argument(s)",
+                meta_path.display(),
+                spec.arity
+            ));
+        }
+        for offset in 1..=spec.arity {
+            let arg = tokens[i + offset].as_str();
+            if arg.starts_with('-') {
+                return Err(format!(
+                    "{}: cli_args flag `{token}` expected an argument, found option `{arg}`",
+                    meta_path.display()
+                ));
+            }
+        }
+        i += 1 + spec.arity;
+    }
+
+    Ok(tokens)
+}
+
+fn has_check_only_arg(args: &[String]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let token = args[i].as_str();
+        if let Some(spec) = lookup_cli_flag(token) {
+            if spec.requires_check_role {
+                return true;
+            }
+            i += 1 + spec.arity;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+pub(super) fn with_cli_args<'command>(
+    command: &'command mut Command,
+    args: &[String],
+    kind: CliCommand,
+) -> &'command mut Command {
+    let mut i = 0;
+    while i < args.len() {
+        let token = args[i].as_str();
+        if let Some(spec) = lookup_cli_flag(token) {
+            let end = (i + 1 + spec.arity).min(args.len());
+            if spec.allows(kind) {
+                command.args(&args[i..end]);
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    command
+}
+
 fn with_source_inputs<'command>(
     command: &'command mut Command,
     inputs: &[String],
@@ -493,19 +873,17 @@ fn settle_review(
     target: &str,
     evidence: &Path,
     source_inputs: &[String],
+    cli_args: &[String],
 ) -> Result<(), String> {
-    let out = execution::output(
-        with_source_inputs(
-            cli.command()
-                .args(["packages", "update", "--project"])
-                .arg(sample_dir)
-                .args(["--target", target])
-                .stdin(Stdio::null()),
-            source_inputs,
-        ),
-        evidence,
-        "update",
-    )?;
+    let mut update = cli.command();
+    update
+        .args(["packages", "update", "--project"])
+        .arg(sample_dir)
+        .args(["--target", target]);
+    with_cli_args(&mut update, cli_args, CliCommand::PackageUpdate);
+    with_source_inputs(&mut update, source_inputs);
+    update.stdin(Stdio::null());
+    let out = execution::output(&mut update, evidence, "update")?;
     let review_path = sample_dir
         .join("build/package-manager")
         .join(format!("review-{target}.txt"));
@@ -532,15 +910,14 @@ fn settle_review(
                 "sha256": execution::digest(&review_path)?, "modified_unix_nanos": fs::metadata(&review_path).and_then(|m| m.modified()).map_err(|e| e.to_string())?
                     .duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos()}),
             )?;
-            let resume = execution::output(
-                cli.command()
-                    .args(["packages", "update", "--project"])
-                    .arg(sample_dir)
-                    .arg("--resume")
-                    .stdin(Stdio::null()),
-                evidence,
-                "resume",
-            )?;
+            let mut resume_cmd = cli.command();
+            resume_cmd
+                .args(["packages", "update", "--project"])
+                .arg(sample_dir)
+                .arg("--resume");
+            with_cli_args(&mut resume_cmd, cli_args, CliCommand::PackageUpdate);
+            resume_cmd.stdin(Stdio::null());
+            let resume = execution::output(&mut resume_cmd, evidence, "resume")?;
             if !resume.status.success() {
                 return Err(format!(
                     "resume-failed ({}): {}{}",
@@ -591,25 +968,21 @@ fn verify_native_rejection(
     fragments: &[String],
     evidence: &Path,
     source_inputs: &[String],
+    cli_args: &[String],
     reviewed: bool,
 ) -> Result<String, String> {
     if fragments.is_empty() {
         return Err(format!("{NATIVE_REJECTION_FILE} pins no fragment"));
     }
     if !reviewed {
-        verify_check_accepts(cli, source_entry, evidence, source_inputs)?;
+        verify_check_accepts(cli, source_entry, evidence, source_inputs, cli_args)?;
     }
-    let build = execution::output(
-        with_source_inputs(
-            cli.command()
-                .args(["--target", target])
-                .arg(product_entry)
-                .stdin(Stdio::null()),
-            source_inputs,
-        ),
-        evidence,
-        "compile",
-    )?;
+    let mut build_cmd = cli.command();
+    build_cmd.args(["--target", target]);
+    with_cli_args(&mut build_cmd, cli_args, CliCommand::Build);
+    with_source_inputs(&mut build_cmd, source_inputs);
+    build_cmd.arg(product_entry).stdin(Stdio::null());
+    let build = execution::output(&mut build_cmd, evidence, "compile")?;
     if build.status.success() {
         return Err("native build succeeded; expected native admission to refuse it".to_owned());
     }
@@ -634,18 +1007,14 @@ fn verify_check_accepts(
     source_entry: &Path,
     evidence: &Path,
     source_inputs: &[String],
+    cli_args: &[String],
 ) -> Result<(), String> {
-    let check = execution::output(
-        with_source_inputs(
-            cli.command()
-                .arg("--check")
-                .arg(source_entry)
-                .stdin(Stdio::null()),
-            source_inputs,
-        ),
-        evidence,
-        "check",
-    )?;
+    let mut check_cmd = cli.command();
+    check_cmd.arg("--check");
+    with_cli_args(&mut check_cmd, cli_args, CliCommand::Check);
+    with_source_inputs(&mut check_cmd, source_inputs);
+    check_cmd.arg(source_entry).stdin(Stdio::null());
+    let check = execution::output(&mut check_cmd, evidence, "check")?;
     if !check.status.success() {
         return Err(format!(
             "check-fail before native admission: {}{}",
@@ -843,17 +1212,12 @@ fn verify_sample_in_mode(
     };
     if project.role == "intended-invalid" {
         expectations_usable(project)?;
-        let out = execution::output(
-            with_source_inputs(
-                cli.command()
-                    .args(["--check", "--target", target])
-                    .arg(entry)
-                    .stdin(Stdio::null()),
-                &project.source_inputs,
-            ),
-            evidence,
-            "check",
-        )?;
+        let mut cmd = cli.command();
+        cmd.args(["--check", "--target", target]);
+        with_cli_args(&mut cmd, &project.cli_args, CliCommand::Check);
+        with_source_inputs(&mut cmd, &project.source_inputs);
+        cmd.arg(entry).stdin(Stdio::null());
+        let out = execution::output(&mut cmd, evidence, "check")?;
         judge_rejection(
             project,
             out.status.code(),
@@ -877,10 +1241,11 @@ fn verify_sample_in_mode(
             target,
             evidence,
             &project.source_inputs,
+            &project.cli_args,
         )?;
         // Review already checked the candidate for the requested target. A separate
         // whole-Product check may require policies for every target in the Build.
-        if mode == GateMode::CheckOnly {
+        if mode == GateMode::CheckOnly && !has_check_only_arg(&project.cli_args) {
             return Ok("reviewed".to_owned());
         }
     }
@@ -901,6 +1266,7 @@ fn verify_sample_in_mode(
             fragments,
             evidence,
             &project.source_inputs,
+            &project.cli_args,
             mode != GateMode::SourceOnly && project.package_workflow == PackageWorkflow::Locked,
         );
     }
@@ -916,17 +1282,12 @@ fn verify_sample_in_mode(
         } else {
             product_entry
         };
-        let out = execution::output(
-            with_source_inputs(
-                cli.command()
-                    .args(["--check", "--target", target])
-                    .arg(check_entry)
-                    .stdin(Stdio::null()),
-                &project.source_inputs,
-            ),
-            evidence,
-            "check",
-        )?;
+        let mut cmd = cli.command();
+        cmd.args(["--check", "--target", target]);
+        with_cli_args(&mut cmd, &project.cli_args, CliCommand::Check);
+        with_source_inputs(&mut cmd, &project.source_inputs);
+        cmd.arg(check_entry).stdin(Stdio::null());
+        let out = execution::output(&mut cmd, evidence, "check")?;
         if !out.status.success() {
             return Err(format!("check-fail: {}", captured_text(&out)));
         }
@@ -942,17 +1303,12 @@ fn verify_sample_in_mode(
         if project.rel_path.split('/').any(|p| p == "probes") {
             return Ok("no-oracle".to_owned());
         }
-        let out = execution::output(
-            with_source_inputs(
-                cli.command()
-                    .args(["--target", target])
-                    .arg(product_entry)
-                    .stdin(Stdio::null()),
-                &project.source_inputs,
-            ),
-            evidence,
-            "compile",
-        )?;
+        let mut cmd = cli.command();
+        cmd.args(["--target", target]);
+        with_cli_args(&mut cmd, &project.cli_args, CliCommand::Build);
+        with_source_inputs(&mut cmd, &project.source_inputs);
+        cmd.arg(product_entry).stdin(Stdio::null());
+        let out = execution::output(&mut cmd, evidence, "compile")?;
         if !out.status.success() {
             return Err(format!("no-native-build: {}", captured_text(&out)));
         }
@@ -1557,6 +1913,7 @@ mod tests {
                 &project,
                 host_target(),
                 &evidence,
+                &[],
                 &[],
             )
             .unwrap_err();
@@ -2271,6 +2628,595 @@ esac
             b"# header\ndecision row 0123abcd accept\nother line\n"
         );
     }
+
+    #[test]
+    fn cli_args_parses_valid_flags_and_rejects_malformed_or_forbidden_entries() {
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let main_omg = directory.join("main.omg");
+        fs::write(&main_omg, "public machine main() {}\n").unwrap();
+        let meta = directory.join("sample.json");
+
+        // Absent cli_args -> empty vec.
+        assert!(
+            project_at(&directory, &directory)
+                .unwrap()
+                .cli_args
+                .is_empty()
+        );
+
+        // Valid check-role flags.
+        for (json, expected) in [
+            (
+                r#"{"role":"check-only","cli_args":["--floor-only"]}"#,
+                vec!["--floor-only"],
+            ),
+            (
+                r#"{"role":"intended-invalid","cli_args":["--floor-only"]}"#,
+                vec!["--floor-only"],
+            ),
+            (
+                r#"{"role":"library","cli_args":["--verify","--offline","--verbose"]}"#,
+                vec!["--verify", "--offline", "--verbose"],
+            ),
+            (
+                r#"{"role":"check-only","cli_args":["--allow","ProgramLaunch","--program","/tools/p","./p","--program-read","in.txt","--program-write","out.txt","--program-timeout","5000"]}"#,
+                vec![
+                    "--allow",
+                    "ProgramLaunch",
+                    "--program",
+                    "/tools/p",
+                    "./p",
+                    "--program-read",
+                    "in.txt",
+                    "--program-write",
+                    "out.txt",
+                    "--program-timeout",
+                    "5000",
+                ],
+            ),
+            (
+                r#"{"role":"check-only","cli_args":["--allow","Network","--network-peer","127.0.0.1:9000","--network-max-datagram","512","--timings","--timings-tsv","--validator","V","--every-validator","--disable-optimization","O","--build-directories-readonly","h::/g","--build-directories-readwrite","w::/gw"]}"#,
+                vec![
+                    "--allow",
+                    "Network",
+                    "--network-peer",
+                    "127.0.0.1:9000",
+                    "--network-max-datagram",
+                    "512",
+                    "--timings",
+                    "--timings-tsv",
+                    "--validator",
+                    "V",
+                    "--every-validator",
+                    "--disable-optimization",
+                    "O",
+                    "--build-directories-readonly",
+                    "h::/g",
+                    "--build-directories-readwrite",
+                    "w::/gw",
+                ],
+            ),
+        ] {
+            fs::write(&meta, json).unwrap();
+            let parsed = project_at(&directory, &directory).unwrap();
+            assert_eq!(parsed.cli_args, expected, "{json}");
+        }
+
+        // Valid program-role flags.
+        fs::write(
+            &meta,
+            r#"{"role":"program","cli_args":["--allow","ProgramLaunch","--compare-tests","--bootstrap-assumptions","b.rec","--interrupt-delivery-assumptions","i.rec","--run-allow","ProgramLaunch","--run-program","/r/p","./rp","--run-program-read","ri","--run-program-write","ro","--run-program-timeout","100","--run-directories-readonly","rh::/rg","--run-directories-readwrite","rw::/rw","--entry-ram","0=0102","--keep","--verbose"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            project_at(&directory, &directory).unwrap().cli_args.len(),
+            26
+        );
+
+        // Malformed shapes, NUL, whitespace, positional, "--", unknown, missing args, flags in value position.
+        for (json, fragment) in [
+            (r#"{"cli_args":[]}"#, "nonempty array"),
+            (r#"{"cli_args":"--floor-only"}"#, "nonempty array"),
+            (r#"{"cli_args":123}"#, "nonempty array"),
+            (r#"{"cli_args":[1]}"#, "without NUL"),
+            (r#"{"cli_args":[""]}"#, "without NUL"),
+            (r#"{"cli_args":["   "]}"#, "without NUL"),
+            (r#"{"cli_args":["\t\n"]}"#, "without NUL"),
+            (r#"{"cli_args":["--allow\u0000"]}"#, "without NUL"),
+            (r#"{"cli_args":["main.omg"]}"#, "bare positional token"),
+            (r#"{"cli_args":["run"]}"#, "bare positional token"),
+            (
+                r#"{"role":"check-only","cli_args":["--floor-only","main.omg"]}"#,
+                "bare positional token",
+            ),
+            (r#"{"cli_args":["--"]}"#, "cannot contain `--`"),
+            (
+                r#"{"role":"check-only","cli_args":["--floor-only","--"]}"#,
+                "cannot contain `--`",
+            ),
+            (r#"{"cli_args":["--flor-only"]}"#, "unsupported flag"),
+            (
+                r#"{"cli_args":["--allow=ProgramLaunch"]}"#,
+                "unsupported flag",
+            ),
+            (r#"{"cli_args":["--allow"]}"#, "requires 1 argument"),
+            (r#"{"cli_args":["--program","/a"]}"#, "requires 2 argument"),
+            (
+                r#"{"cli_args":["--allow","--verbose"]}"#,
+                "expected an argument, found option",
+            ),
+            (
+                r#"{"cli_args":["--allow","-h"]}"#,
+                "expected an argument, found option",
+            ),
+            (
+                r#"{"cli_args":["--program","/a","--verbose"]}"#,
+                "expected an argument, found option",
+            ),
+        ] {
+            fs::write(&meta, json).unwrap();
+            let err = project_at(&directory, &directory).unwrap_err();
+            assert!(err.contains(fragment), "{json} -> {err}");
+        }
+
+        // Retired and gate-owned/mode-hijacking flags (both --flag and --flag=val).
+        for forbidden in FORBIDDEN_CLI_FLAGS {
+            for token in [*forbidden, &format!("{forbidden}=value")] {
+                let json = serde_json::json!({
+                    "role": "program",
+                    "cli_args": [token],
+                })
+                .to_string();
+                fs::write(&meta, &json).unwrap();
+                let err = project_at(&directory, &directory).unwrap_err();
+                assert!(
+                    err.contains("gate-owned or forbidden flag"),
+                    "{token} -> {err}"
+                );
+            }
+        }
+
+        // Role-compatibility checks.
+        for (role, flag_tokens) in [
+            ("program", vec!["--floor-only"]),
+            ("example", vec!["--verify"]),
+            ("check-only", vec!["--compare-tests"]),
+            ("intended-invalid", vec!["--bootstrap-assumptions", "b.rec"]),
+            ("library", vec!["--interrupt-delivery-assumptions", "i.rec"]),
+            ("check-only", vec!["--run-allow", "ProgramLaunch"]),
+            ("intended-invalid", vec!["--run-program", "/a", "./a"]),
+            ("library", vec!["--run-program-read", "a"]),
+            ("check-only", vec!["--run-program-write", "a"]),
+            ("check-only", vec!["--run-program-timeout", "10"]),
+            ("check-only", vec!["--run-directories-readonly", "h::/g"]),
+            ("check-only", vec!["--run-directories-readwrite", "h::/g"]),
+            ("intended-invalid", vec!["--entry-ram", "0=00"]),
+            ("library", vec!["--keep"]),
+        ] {
+            let json = serde_json::json!({
+                "role": role,
+                "cli_args": flag_tokens,
+            })
+            .to_string();
+            fs::write(&meta, &json).unwrap();
+            let err = project_at(&directory, &directory).unwrap_err();
+            assert!(
+                err.contains("requires role") || err.contains("cannot be used with role"),
+                "{json} -> {err}"
+            );
+        }
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn cli_args_routes_tokens_by_command_kind_without_leaking_values() {
+        let args: Vec<String> = [
+            "--floor-only",
+            "--verify",
+            "--allow",
+            "ProgramLaunch",
+            "--program",
+            "/tools/p",
+            "./p",
+            "--program-read",
+            "in.txt",
+            "--program-write",
+            "out.txt",
+            "--program-timeout",
+            "5000",
+            "--allow",
+            "Network",
+            "--network-peer",
+            "127.0.0.1:9000",
+            "--network-max-datagram",
+            "512",
+            "--compare-tests",
+            "--bootstrap-assumptions",
+            "boot.rec",
+            "--interrupt-delivery-assumptions",
+            "intr.rec",
+            "--offline",
+            "--timings",
+            "--timings-tsv",
+            "--validator",
+            "V",
+            "--every-validator",
+            "--disable-optimization",
+            "Opt",
+            "--build-directories-readonly",
+            "bh::/bg",
+            "--build-directories-readwrite",
+            "bw::/bw",
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/run/p",
+            "./rp",
+            "--run-program-read",
+            "rin.txt",
+            "--run-program-write",
+            "rout.txt",
+            "--run-program-timeout",
+            "1000",
+            "--run-directories-readonly",
+            "rh::/rg",
+            "--run-directories-readwrite",
+            "rw::/rw",
+            "--entry-ram",
+            "0=0102",
+            "--keep",
+            "--verbose",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+        let routed = |kind: CliCommand| -> Vec<String> {
+            let mut cmd = Command::new("omega");
+            with_cli_args(&mut cmd, &args, kind);
+            cmd.get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+
+        assert_eq!(
+            routed(CliCommand::Check),
+            vec![
+                "--floor-only",
+                "--verify",
+                "--allow",
+                "ProgramLaunch",
+                "--program",
+                "/tools/p",
+                "./p",
+                "--program-read",
+                "in.txt",
+                "--program-write",
+                "out.txt",
+                "--program-timeout",
+                "5000",
+                "--allow",
+                "Network",
+                "--network-peer",
+                "127.0.0.1:9000",
+                "--network-max-datagram",
+                "512",
+                "--offline",
+                "--timings",
+                "--timings-tsv",
+                "--validator",
+                "V",
+                "--every-validator",
+                "--disable-optimization",
+                "Opt",
+                "--build-directories-readonly",
+                "bh::/bg",
+                "--build-directories-readwrite",
+                "bw::/bw",
+                "--verbose",
+            ]
+        );
+
+        assert_eq!(
+            routed(CliCommand::Build),
+            vec![
+                "--allow",
+                "ProgramLaunch",
+                "--program",
+                "/tools/p",
+                "./p",
+                "--program-read",
+                "in.txt",
+                "--program-write",
+                "out.txt",
+                "--program-timeout",
+                "5000",
+                "--allow",
+                "Network",
+                "--network-peer",
+                "127.0.0.1:9000",
+                "--network-max-datagram",
+                "512",
+                "--compare-tests",
+                "--bootstrap-assumptions",
+                "boot.rec",
+                "--interrupt-delivery-assumptions",
+                "intr.rec",
+                "--offline",
+                "--timings",
+                "--timings-tsv",
+                "--validator",
+                "V",
+                "--every-validator",
+                "--disable-optimization",
+                "Opt",
+                "--build-directories-readonly",
+                "bh::/bg",
+                "--build-directories-readwrite",
+                "bw::/bw",
+                "--verbose",
+            ]
+        );
+
+        assert_eq!(
+            routed(CliCommand::PackageUpdate),
+            vec![
+                "--allow",
+                "ProgramLaunch",
+                "--program",
+                "/tools/p",
+                "./p",
+                "--program-read",
+                "in.txt",
+                "--program-write",
+                "out.txt",
+                "--program-timeout",
+                "5000",
+                "--allow",
+                "Network",
+                "--network-peer",
+                "127.0.0.1:9000",
+                "--network-max-datagram",
+                "512",
+                "--offline",
+                "--verbose",
+            ]
+        );
+
+        let run_args = routed(CliCommand::Run);
+        assert_eq!(
+            run_args,
+            vec![
+                "--build-directories-readonly",
+                "bh::/bg",
+                "--build-directories-readwrite",
+                "bw::/bw",
+                "--run-allow",
+                "ProgramLaunch",
+                "--run-program",
+                "/run/p",
+                "./rp",
+                "--run-program-read",
+                "rin.txt",
+                "--run-program-write",
+                "rout.txt",
+                "--run-program-timeout",
+                "1000",
+                "--run-directories-readonly",
+                "rh::/rg",
+                "--run-directories-readwrite",
+                "rw::/rw",
+                "--entry-ram",
+                "0=0102",
+                "--keep",
+                "--verbose",
+            ]
+        );
+        assert!(
+            !run_args
+                .iter()
+                .any(|a| a == "--allow" || a == "--floor-only")
+        );
+        assert!(
+            !run_args
+                .iter()
+                .any(|a| a == "/tools/p" || a == "./p" || a == "Network")
+        );
+
+        assert!(has_check_only_arg(&["--floor-only".to_owned()]));
+        assert!(has_check_only_arg(&[
+            "--allow".to_owned(),
+            "ProgramLaunch".to_owned(),
+            "--verify".to_owned(),
+        ]));
+        assert!(!has_check_only_arg(&[
+            "--allow".to_owned(),
+            "ProgramLaunch".to_owned(),
+            "--verbose".to_owned(),
+        ]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_args_routes_end_to_end_across_sample_modes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let cli = directory.join("compiler");
+        let library = directory.join("library");
+        let log = directory.join("invocations.log");
+        fs::create_dir(&library).unwrap();
+        fs::write(
+            &cli,
+            format!(
+                r#"#!/bin/sh
+printf '%s\n' "$*" >> "{log}"
+case "$1" in
+  packages)
+    case "$*" in
+      *--floor-only*|*--timings*) echo 'unexpected check/compile flag in packages update' >&2; exit 64;;
+    esac
+    case "$*" in
+      *"--allow ProgramLaunch"*) ;;
+      *) echo 'missing --allow ProgramLaunch in packages update' >&2; exit 64;;
+    esac
+    exit 0
+    ;;
+  --check)
+    case "$*" in
+      *invalid.omg*) echo 'beyond the required automatic discharge floor' >&2; exit 1;;
+      *) exit 0;;
+    esac
+    ;;
+  --build-dir)
+    case "$*" in
+      *"--allow ProgramLaunch"*) ;;
+      *) echo 'missing --allow ProgramLaunch in native build' >&2; exit 64;;
+    esac
+    case "$*" in
+      *--run-allow*|*--floor-only*) echo 'unexpected run/check flag in native build' >&2; exit 64;;
+    esac
+    mkdir "$2" || exit 95
+    printf '#!/bin/sh\nexit 0\n' > "$2/program"
+    chmod +x "$2/program"
+    printf 'published native output to %s/program\nprocess-exit-excluded\ntrap-presentation: signal 4\n' "$2" > "$4"
+    exit 0
+    ;;
+  run)
+    case "$*" in
+      *--allow*|*--floor-only*) echo 'build/check flag leaked to omega run' >&2; exit 64;;
+    esac
+    case "$*" in
+      *"--run-allow ProgramLaunch"*) ;;
+      *) echo 'missing --run-allow ProgramLaunch in omega run' >&2; exit 64;;
+    esac
+    mkdir "$3" || exit 95
+    : > "$3/stdout"
+    : > "$3/stderr"
+    printf 'psi\treturn\n' > "$3/termination.tsv"
+    exit 0
+    ;;
+  --target)
+    case "$*" in
+      *"--allow ProgramLaunch"*) exit 0;;
+      *) echo 'missing --allow ProgramLaunch in no-oracle build' >&2; exit 64;;
+    esac
+    ;;
+  *) exit 92;;
+esac
+"#,
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let compiler = SampleCompiler {
+            path: &cli,
+            library: &library,
+            workers: None,
+        };
+
+        // 1. Locked check-only sample with --floor-only must still run --check in GateMode::CheckOnly.
+        let locked_check = directory.join("locked_check");
+        fs::create_dir(&locked_check).unwrap();
+        fs::write(locked_check.join("main.omg"), "machine main() {}\n").unwrap();
+        fs::write(
+            locked_check.join("sample.json"),
+            r#"{"role":"check-only","cli_args":["--allow","ProgramLaunch","--floor-only","--timings"]}"#,
+        )
+        .unwrap();
+        let locked_proj = project_at(&locked_check, &directory).unwrap();
+        assert_eq!(
+            verify_sample_in_mode(
+                compiler,
+                &locked_proj,
+                host_target(),
+                &directory.join("ev_locked_check"),
+                GateMode::CheckOnly,
+            )
+            .unwrap(),
+            "checked"
+        );
+
+        // 2. Intended-invalid sample with --floor-only forwards --floor-only to --check.
+        let inv = directory.join("invalid");
+        fs::create_dir(&inv).unwrap();
+        fs::write(inv.join("invalid.omg"), "machine main() {}\n").unwrap();
+        fs::write(
+            inv.join("sample.json"),
+            r#"{"role":"intended-invalid","entry":"invalid.omg","cli_args":["--floor-only"],"rejection_contains":["beyond the required automatic discharge floor"]}"#,
+        )
+        .unwrap();
+        let inv_proj = project_at(&inv, &directory).unwrap();
+        assert_eq!(
+            verify_sample(
+                &cli,
+                &library,
+                &inv_proj,
+                host_target(),
+                &directory.join("ev_inv"),
+            )
+            .unwrap(),
+            "rejected"
+        );
+
+        // 3. No-oracle sample with --allow ProgramLaunch forwards it to native build.
+        let no_oracle = directory.join("no_oracle");
+        fs::create_dir(&no_oracle).unwrap();
+        fs::write(no_oracle.join("main.omg"), "public machine main() {}\n").unwrap();
+        fs::write(
+            no_oracle.join("sample.json"),
+            r#"{"role":"program","package_workflow":"staged","cli_args":["--allow","ProgramLaunch"]}"#,
+        )
+        .unwrap();
+        let no_oracle_proj = project_at(&no_oracle, &directory).unwrap();
+        assert_eq!(
+            verify_sample(
+                &cli,
+                &library,
+                &no_oracle_proj,
+                host_target(),
+                &directory.join("ev_no_oracle"),
+            )
+            .unwrap(),
+            "no-oracle"
+        );
+
+        // 4. Oracle sample with both --allow and --run-allow routes Build vs Run cleanly.
+        let compared = directory.join("compared");
+        fs::create_dir(&compared).unwrap();
+        fs::write(
+            compared.join("main.omg"),
+            "// Expected exit: 0\npublic machine main() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            compared.join("sample.json"),
+            r#"{"role":"program","package_workflow":"staged","cli_args":["--allow","ProgramLaunch","--run-allow","ProgramLaunch"]}"#,
+        )
+        .unwrap();
+        let compared_proj = project_at(&compared, &directory).unwrap();
+        assert!(
+            verify_sample(
+                &cli,
+                &library,
+                &compared_proj,
+                host_target(),
+                &directory.join("ev_compared"),
+            )
+            .unwrap()
+            .starts_with("pass")
+        );
+
+        let recorded = fs::read_to_string(&log).unwrap();
+        assert!(
+            recorded.contains("--check") && recorded.contains("--floor-only"),
+            "{recorded}"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -2292,6 +3238,7 @@ mod result_file_tests {
             package_workflow: PackageWorkflow::Locked,
             psi_work_budget: None,
             source_inputs: Vec::new(),
+            cli_args: Vec::new(),
             output_files: Default::default(),
             rejection: Vec::new(),
             rejection_any: Vec::new(),
