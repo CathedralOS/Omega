@@ -35,11 +35,12 @@ GENERATED = {
 }
 
 
-def generate(rust, root):
+def generate(rust, root, released):
     project = FIXTURES.parent / "authoring/private_atomic_retry/build.omg"
     inputs, outputs = root / "selectors", root / "programs"
     inputs.mkdir()
-    for name in GENERATED:
+    selectors = [*GENERATED, "released"]
+    for name in selectors:
         (inputs / f"{name}.stdin").write_bytes(name.encode("ascii"))
     subprocess.run(
         [rust, "run", "--inputs", inputs, "--outputs", outputs, project],
@@ -47,7 +48,7 @@ def generate(rust, root):
     )
     with (outputs / "results.tsv").open(newline="") as report:
         rows = list(csv.DictReader(report, delimiter="\t"))
-    assert sorted(row["case"] for row in rows) == sorted(GENERATED), rows
+    assert sorted(row["case"] for row in rows) == sorted(selectors), rows
     sources = {}
     for row in rows:
         name = row["case"]
@@ -57,6 +58,9 @@ def generate(rust, root):
         source = (outputs / f"{name}.stdout").read_bytes()
         assert source, name
         sources[name] = source
+    # The other variants edit this same lock protocol. Keep its authored
+    # baseline tied to the shared single-worker program used by both CLIs.
+    assert sources.pop("released") == released, "generated lock differs from private_atomic_lock/main.omg"
     return sources
 
 
@@ -107,14 +111,14 @@ def main():
     parser.add_argument("omega", type=Path)
     args = parser.parse_args()
     rust, omega = args.rust.resolve(strict=True), args.omega.resolve(strict=True)
+    released = (FIXTURES / "private_atomic_lock/main.omg").read_bytes()
     with tempfile.TemporaryDirectory(prefix="omega-atomic-programs-") as generated:
-        programs = generate(rust, Path(generated))
+        programs = generate(rust, Path(generated), released)
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         ordered = (FIXTURES / "sequential_lock_orders/main.omg").read_bytes()
         check(rust, omega, directory, ordered, False)
         run_single_worker(rust, omega, directory)
-        released = (FIXTURES / "private_atomic_lock/main.omg").read_bytes()
         check(rust, omega, directory, released, False)
         for name, expected in GENERATED.items():
             check(rust, omega, directory, programs[name], held=expected == "deadlock")

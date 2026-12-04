@@ -33,11 +33,16 @@ def main():
     rust, omega = args.rust.resolve(strict=True), args.omega.resolve(strict=True)
 
     for name, mismatch in (("other_state", False), ("invalid_other_state", True)):
-        check(rust, omega, CORE / "domain_carrier_identity" / name, mismatch)
+        original = CORE / "domain_carrier_identity" / name
+        check(rust, omega, original, mismatch)
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             tier = "fail" if mismatch else "pass"
-            (directory / "main.omg").write_bytes((DOMAINS / tier / "qualified_scalar_contract/main.omg").read_bytes())
+            qualified = (DOMAINS / tier / "qualified_scalar_contract/main.omg").read_bytes()
+            spelling = b"requires value in u16::Small"
+            assert qualified.count(spelling) == 1
+            assert qualified.replace(spelling, b"requires value in Small") == (original / "main.omg").read_bytes()
+            (directory / "main.omg").write_bytes(qualified)
             check(rust, omega, directory, mismatch)
 
     for name in ("const_name", "field", "local", "match_join", "other_state", "parameter"):
