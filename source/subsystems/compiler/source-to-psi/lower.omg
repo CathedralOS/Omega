@@ -11385,7 +11385,10 @@ machine pratt_after_atom(
             // Chain same-polarity short-circuit &&/|| onto the shared res_p & join_blk (1 block per op).
             same_sc && st.tok < 4095 -> shift_sc_chain(st, top.op == 1, bp, top.val_id, tok_abs_start(ts, st.tok, base), stk, ir),
             // Reduce top frame if its bp >= incoming bp (left-assoc & unary `!`).
-            top.kind != FRM_PAREN && top.bp >= bp -> pop_and_reduce(prog, top, top_i, st, stk, ir),
+            top.kind != FRM_PAREN && top.bp >= bp -> {
+                stk.sp = top_i;
+                pratt_reduce_frame(prog, top, st, ir)
+            },
             // Close grouping `)` when top is FRM_PAREN and no infix op follows inside.
             top.kind == FRM_PAREN && bp == 0 && k == |lex|::TOK_RPAREN && st.tok < 4095
                 -> close_paren(src, prog, ts, top_i, st, outer_exp, base, stk, ir),
@@ -11395,11 +11398,6 @@ machine pratt_after_atom(
             bp > 0 && st.tok < 4095 -> shift_op(prog, ts, st, k, bp, base, stk, ir),
             _ -> fail_st(ir, top.pos)
         }
-    }
-
-    machine pop_and_reduce(prog: @mutable |arena|::ProgramArena, top: ExprFrame, top_i: u64, st: PrattState, stk: @mutable ExprStack, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
-        stk.sp = top_i;
-        pratt_reduce_frame(prog, top, st, ir)
     }
 
     machine close_paren(
