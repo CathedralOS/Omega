@@ -250,7 +250,8 @@ impl<'a> Analysis<'a> {
             // still has to pass the reference checker's restoration rules.
             let available = if inline {
                 let block = self.position.map(|(block, _)| block);
-                let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+                let mut rel =
+                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
                 state.regions[index(root.get())?]
                     .as_ref()
                     .is_some_and(|region| region.available_with(&captured, &mut rel))
@@ -364,7 +365,8 @@ impl<'a> Analysis<'a> {
             for (root, path) in backing.targets() {
                 let (region, _) = self.observed(*root, path)?;
                 let block = self.position.map(|(block, _)| block);
-                let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+                let mut rel =
+                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
                 if !state.regions[index(root.get())?]
                     .as_ref()
                     .is_some_and(|stored| stored.available_with(&region, &mut rel))
@@ -529,8 +531,12 @@ impl<'a> Analysis<'a> {
                         // still needs the scalar fields it passes to its successor.
                         let block = self.position.map(|(block, _)| block);
                         let (tag_ok, initializing) = {
-                            let mut rel =
-                                Self::relation_fn(&mut self.index_relations, self.body, block);
+                            let mut rel = Self::relation_fn(
+                                &mut self.index_relations,
+                                self.body,
+                                self.module,
+                                block,
+                            );
                             state
                                 .regions
                                 .get(index(source.get())?)
@@ -755,7 +761,7 @@ impl<'a> Analysis<'a> {
                 if !selectors.is_empty() {
                     let relations = self
                         .index_relations
-                        .get_or_insert_with(|| IndexRelations::new(machine));
+                        .get_or_insert_with(|| IndexRelations::with_module(machine, self.module));
                     for selector in selectors {
                         if !relations.survives_into(selector, target) {
                             return Err(Error::unsupported(

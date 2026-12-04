@@ -45,16 +45,33 @@ pub(super) fn record_owned_consumption(
     step: &mut DescriptorFlowStep,
 ) -> Option<()> {
     let mut consume = |argument: &StructuralArgument| {
-        let consumed = descriptor_location(
+        let root_type = machine.structural_place_type(argument.place)?;
+        if let Some(consumed) = descriptor_location(
             &module.types.structural_types,
             argument.place,
-            machine.structural_place_type(argument.place)?,
+            root_type,
             &argument.path,
             None,
+        ) {
+            step.definitions.push(consumed.clone());
+            step.consumed.push(consumed);
+            return Some(());
+        }
+        // Moving a runtime-indexed element that carries no descriptors,
+        // references, or hidden borrowing contents consumes no descriptor
+        // locations.
+        let tip = crate::runtime_structural_path_tip(
+            module.types.structural_types.iter(),
+            root_type,
+            &argument.path,
         )?;
-        step.definitions.push(consumed.clone());
-        step.consumed.push(consumed);
-        Some(())
+        let types = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
+        let carries_descriptor = types.any_with_id(tip.id, |ty| {
+            ty.shape.is_borrowed_descriptor() || ty.shape.carries_hidden_contents()
+        });
+        (!carries_descriptor).then_some(())
     };
     let retained = |argument: &StructuralArgument| {
         if argument.access != StructuralAccess::Owned {

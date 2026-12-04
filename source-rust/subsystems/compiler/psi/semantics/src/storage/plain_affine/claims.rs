@@ -137,6 +137,14 @@ impl ClaimsState {
         if argument.access != StructuralAccess::Owned {
             return Ok(Vec::new());
         }
+        if self.at(argument.place).next().is_none()
+            && !self
+                .windows
+                .iter()
+                .any(|(window, _)| *window == argument.place)
+        {
+            return Ok(Vec::new());
+        }
         if argument
             .path
             .iter()
@@ -1414,6 +1422,7 @@ impl<'types> Flow<'types> {
             claims,
         })
     }
+    #[cfg(test)]
     pub fn operation(
         &mut self,
         state: &mut ClaimsState,
@@ -1423,6 +1432,43 @@ impl<'types> Flow<'types> {
         window: Option<&(PlaceId, Vec<Path>)>,
         settled: bool,
     ) -> Result<(), Error> {
+        self.operation_with_indices(state, operation, types, roots, window, settled, |_| None)
+    }
+
+    pub fn operation_with_indices(
+        &mut self,
+        state: &mut ClaimsState,
+        operation: &Operation,
+        types: &[StructuralTypeDeclaration],
+        roots: &[Option<super::Root>],
+        window: Option<&(PlaceId, Vec<Path>)>,
+        settled: bool,
+        mut fixed_index: impl FnMut(semantic_vocabulary::ValueId) -> Option<u64>,
+    ) -> Result<(), Error> {
+        let mut resolve_path = |path: &[Path]| -> Vec<Path> {
+            path.iter()
+                .map(|part| match part {
+                    Path::RuntimeIndex { index, .. } => fixed_index(*index)
+                        .map(Path::FixedIndex)
+                        .unwrap_or_else(|| part.clone()),
+                    other => other.clone(),
+                })
+                .collect()
+        };
+        let mut resolve_argument = |argument: &StructuralArgument| -> StructuralArgument {
+            if !argument
+                .path
+                .iter()
+                .any(|part| matches!(part, Path::RuntimeIndex { .. }))
+            {
+                return argument.clone();
+            }
+            StructuralArgument {
+                place: argument.place,
+                path: resolve_path(&argument.path),
+                access: argument.access,
+            }
+        };
         let root = |place: PlaceId| {
             roots
                 .get(super::index(place.get())?)
@@ -1445,7 +1491,8 @@ impl<'types> Flow<'types> {
         // Releasing an activation claim consumes exactly the one claim its
         // owned descriptor holds (resources/activation_storage.md, "Custody").
         if let Op::ReleaseActivationClaim { source, claim } = &operation.kind {
-            let taken = state.take(source)?;
+            let source = resolve_argument(source);
+            let taken = state.take(&source)?;
             let [released] = taken.as_slice() else {
                 return Err(Error::malformed(
                     "activation release must consume exactly one claim",
@@ -1497,11 +1544,12 @@ impl<'types> Flow<'types> {
         if is_call {
             self.snapshot(site, state, settled);
             let held = state.live().cloned().collect::<Vec<_>>();
-            let mut transfers = Vec::new();
-            for (ordinal, argument) in terminal_psi::call_structural_arguments(&operation.kind)
+            let call_arguments = terminal_psi::call_structural_arguments(&operation.kind)
                 .iter()
-                .enumerate()
-            {
+                .map(&mut resolve_argument)
+                .collect::<Vec<_>>();
+            let mut transfers = Vec::new();
+            for (ordinal, argument) in call_arguments.iter().enumerate() {
                 for claim in state.take(argument)? {
                     transfers.push(ClaimTransfer {
                         claim: claim.identity,
@@ -1513,7 +1561,7 @@ impl<'types> Flow<'types> {
             }
             transfers.sort_by_key(|row| row.claim);
             crate::owned_structure::validate_claim_transfers(
-                terminal_psi::call_structural_arguments(&operation.kind),
+                &call_arguments,
                 held.iter()
                     .map(|claim| (claim.identity, claim.place, claim.path.as_slice())),
                 transfers
@@ -1617,7 +1665,8 @@ impl<'types> Flow<'types> {
                 }
                 Op::MoveStructuralValue { source } | Op::TransformContent { source, .. } => {
                     if let Some(result) = operation.result.as_structural() {
-                        Self::relocate(state, source, result.place, &[])?;
+                        let source = resolve_argument(source);
+                        Self::relocate(state, &source, result.place, &[])?;
                     }
                 }
                 Op::MoveStructuralField {
@@ -1656,7 +1705,12 @@ impl<'types> Flow<'types> {
                         return self.record_result(operation, state);
                     }
                     if state.at(source).next().is_some() {
-                        let selected = super::field_path(types, root_type(source)?, path, *field)?;
+                        let selected = resolve_path(&super::field_path(
+                            types,
+                            root_type(source)?,
+                            path,
+                            *field,
+                        )?);
                         Self::relocate(
                             state,
                             &StructuralArgument {
@@ -1676,6 +1730,7 @@ impl<'types> Flow<'types> {
                     value,
                     ..
                 } => {
+                    let value = resolve_argument(value);
                     let carried = state.at(value.place).next().is_some();
                     let (destination, path) = match backing(*destination, path, window) {
                         Some(found) => found,
@@ -1689,13 +1744,17 @@ impl<'types> Flow<'types> {
                     if lent_input(destination)? {
                         // The checked store restores the caller's storage. Its
                         // replacement claims leave this activation with it.
-                        state.take(value)?;
+                        state.take(&value)?;
                         return Ok(());
                     }
                     if carried {
-                        let selected =
-                            super::field_path(types, root_type(destination)?, path, *field)?;
-                        Self::relocate(state, value, destination, &selected)?;
+                        let selected = resolve_path(&super::field_path(
+                            types,
+                            root_type(destination)?,
+                            path,
+                            *field,
+                        )?);
+                        Self::relocate(state, &value, destination, &selected)?;
                     }
                 }
                 Op::EstablishRecord { fields } | Op::EstablishStructuralCase { fields, .. } => {
@@ -1724,7 +1783,8 @@ impl<'types> Flow<'types> {
                                 Vec::with_capacity(1 + usize::from(namespace.is_some()));
                             prefix.extend(namespace.map(Path::Case));
                             prefix.push(Path::Field(member.identity));
-                            Self::relocate(state, argument, result.place, &prefix)?;
+                            let argument = resolve_argument(argument);
+                            Self::relocate(state, &argument, result.place, &prefix)?;
                         }
                         if members.next().is_some() {
                             return Err(Error::malformed(
@@ -1751,9 +1811,10 @@ impl<'types> Flow<'types> {
                 Op::EstablishStructuralArray { elements } => {
                     if let Some(result) = operation.result.as_structural() {
                         for (index, argument) in elements.iter().enumerate() {
+                            let argument = resolve_argument(argument);
                             Self::relocate(
                                 state,
-                                argument,
+                                &argument,
                                 result.place,
                                 &[Path::FixedIndex(u64::try_from(index).map_err(|_| {
                                     Error::malformed("claim array index overflows")
