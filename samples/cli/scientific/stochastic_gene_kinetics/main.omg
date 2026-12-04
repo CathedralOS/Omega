@@ -12,21 +12,21 @@ data Main {
     replicate: u64; sum_x: u64; sum_x2: u64; sum_y: u64; sum_y2: u64;
     zero: u64; one: u64; two: u64; three_plus: u64;
 }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let first: |console|::ByteRead = blocks? |console|::Console::read_byte();
-    transition first { |console|::ByteRead::Byte { value } -> digit(main, value), _ -> invalid(main) }
-    machine digit(main: @mutable Main, value: i32) {
-        transition value >= 48 && value <= 57 { true -> newline(main, value), _ -> invalid(main) }
+    transition first { |console|::ByteRead::Byte { value } -> blocks? digit(main, value), _ -> invalid(main) }
+    machine digit(main: @mutable Main, value: i32) blocks? terminates? {
+        transition value >= 48 && value <= 57 { true -> blocks? newline(main, value), _ -> invalid(main) }
     }
-    machine newline(main: @mutable Main, value: i32) requires value >= 48 && value <= 57 blocks? {
+    machine newline(main: @mutable Main, value: i32) terminates? requires value >= 48 && value <= 57 blocks? {
         main.mode = (value - 48) as u64;
-        let ending: |console|::ByteRead = blocks? |console|::Console::read_byte();
-        transition ending { |console|::ByteRead::Byte { value } -> ending(main, value), _ -> invalid(main) }
+        let following: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition following { |console|::ByteRead::Byte { value as byte } -> ending(main, byte), _ -> invalid(main) }
     }
-    machine ending(main: @mutable Main, value: i32) {
+    machine ending(main: @mutable Main, value: i32) terminates? {
         transition value == 10 { true -> configure(main), _ -> invalid(main) }
     }
-    machine configure(main: @mutable Main) {
+    machine configure(main: @mutable Main) terminates? {
         main.model.seed = 1;
         main.model.birth = 2.0; main.model.translation = 0.0;
         main.model.decay_x = 1.0; main.model.decay_y = 0.0;
@@ -43,31 +43,31 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> begin(main)
         }
     }
-    machine gene(main: @mutable Main) {
+    machine gene(main: @mutable Main) terminates? {
         main.model.translation = 1.0; main.model.decay_y = 0.5;
         transition { _ -> begin(main) }
     }
-    machine negative_rate(main: @mutable Main) { main.model.birth = -1.0; transition { _ -> begin(main) } }
-    machine negative_decay(main: @mutable Main) { main.model.decay_x = -0.5; transition { _ -> begin(main) } }
-    machine negative_population(main: @mutable Main) { main.initial_x = -1; transition { _ -> begin(main) } }
-    machine overflow_case(main: @mutable Main) { main.initial_x = 100000; main.model.seed = 100000; main.model.decay_x = 0.0; transition { _ -> begin(main) } }
-    machine budget_case(main: @mutable Main) { main.model.budget = 0; main.model.seed = 100000; transition { _ -> begin(main) } }
-    machine alternate_seed(main: @mutable Main) { main.model.seed = 314159; transition { _ -> begin(main) } }
-    machine begin(main: @mutable Main) {
+    machine negative_rate(main: @mutable Main) terminates? { main.model.birth = -1.0; transition { _ -> begin(main) } }
+    machine negative_decay(main: @mutable Main) terminates? { main.model.decay_x = -0.5; transition { _ -> begin(main) } }
+    machine negative_population(main: @mutable Main) terminates? { main.initial_x = -1; transition { _ -> begin(main) } }
+    machine overflow_case(main: @mutable Main) terminates? { main.initial_x = 100000; main.model.seed = 100000; main.model.decay_x = 0.0; transition { _ -> begin(main) } }
+    machine budget_case(main: @mutable Main) terminates? { main.model.budget = 0; main.model.seed = 100000; transition { _ -> begin(main) } }
+    machine alternate_seed(main: @mutable Main) terminates? { main.model.seed = 314159; transition { _ -> begin(main) } }
+    machine begin(main: @mutable Main) terminates? {
         let accepted: bool = |kinetics|::valid(@main.model, main.initial_x);
         transition accepted { true -> initialize(main), _ -> invalid_model(main) }
     }
-    machine initialize(main: @mutable Main) {
+    machine initialize(main: @mutable Main) terminates? {
         main.model.x = |numeric_conversion|::narrow_i64_to_u64_saturating(main.initial_x);
         transition { _ -> select(main) }
     }
-    machine select(main: @mutable Main) {
+    machine select(main: @mutable Main) terminates? {
         transition main.mode == 2 || main.mode == 8 { true -> trace(main), _ -> select_test(main) }
     }
-    machine select_test(main: @mutable Main) {
+    machine select_test(main: @mutable Main) terminates? {
         transition main.mode == 5 || main.mode == 6 { true -> single_step(main), _ -> ensemble(main) }
     }
-    machine single_step(main: @mutable Main) {
+    machine single_step(main: @mutable Main) terminates? {
         |kinetics|::advance(@mutable main.model);
         transition main.model.status {
             2 -> exhausted(main),
@@ -76,19 +76,19 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine failed(main: @mutable Main) { |console|::Console::write_line("unexpected control result"); |process_exit|::ProcessExit::exit_process(5); }
-    machine trace(main: @mutable Main) {
+    machine trace(main: @mutable Main) terminates? {
         main.model.budget = 20; main.model.seed = 100000;
         transition main.mode == 8 { true -> gene_header(main), _ -> immigration_header(main) }
     }
-    machine gene_header(main: @mutable Main) {
+    machine gene_header(main: @mutable Main) terminates? {
         |console|::Console::write_line("trajectory seed=100000 model=gene_expression");
         transition { _ -> trace_step(main) }
     }
-    machine immigration_header(main: @mutable Main) {
+    machine immigration_header(main: @mutable Main) terminates? {
         |console|::Console::write_line("trajectory seed=100000 model=immigration_death");
         transition { _ -> trace_step(main) }
     }
-    machine trace_step(main: @mutable Main) {
+    machine trace_step(main: @mutable Main) terminates? {
         |kinetics|::advance(@mutable main.model);
         transition main.model.status {
             0 -> trace_event(main),
@@ -97,7 +97,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> overflow(main)
         }
     }
-    machine trace_event(main: @mutable Main) {
+    machine trace_event(main: @mutable Main) terminates? {
         |console|::Console::write("event="); |format|::integer(main.model.events);
         |console|::Console::write(" time="); |format|::number(main.model.time);
         |console|::Console::write(" channel="); |format|::integer(main.model.channel);
@@ -106,21 +106,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("");
         transition { _ -> trace_step(main) }
     }
-    machine trace_done(main: @mutable Main) {
+    machine trace_done(main: @mutable Main) terminates? {
         |console|::Console::write("final time="); |format|::number(main.model.time);
         |console|::Console::write(" x="); |format|::integer(main.model.x);
         |console|::Console::write_line(""); |process_exit|::ProcessExit::exit_process(0);
     }
-    machine ensemble(main: @mutable Main) { transition { _ -> replicate(main) } }
-    machine replicate(main: @mutable Main) {
+    machine ensemble(main: @mutable Main) terminates? { transition { _ -> replicate(main) } }
+    machine replicate(main: @mutable Main) terminates? {
         transition main.replicate < 1024 { true -> reset(main), _ -> summarize(main) }
     }
-    machine reset(main: @mutable Main) {
+    machine reset(main: @mutable Main) terminates? {
         main.model.time = 0.0; main.model.x = 0; main.model.y = 0;
         main.model.events = 0; main.model.status = 0;
         transition { _ -> step(main) }
     }
-    machine step(main: @mutable Main) {
+    machine step(main: @mutable Main) terminates? {
         |kinetics|::advance(@mutable main.model);
         transition main.model.status {
             0 -> step(main),
@@ -129,7 +129,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> overflow(main)
         }
     }
-    machine collect(main: @mutable Main) {
+    machine collect(main: @mutable Main) terminates? {
         let sum_x_next: u64 in |numeric_policy|::Saturating = (main.sum_x as u64 + |numeric_policy|::Saturating) + (main.model.x as u64 + |numeric_policy|::Saturating); main.sum_x = sum_x_next as - |numeric_policy|::Saturating;
         let sum_x2_next: u64 in |numeric_policy|::Saturating = (main.sum_x2 as u64 + |numeric_policy|::Saturating) + (main.model.x as u64 + |numeric_policy|::Saturating) * (main.model.x as u64 + |numeric_policy|::Saturating); main.sum_x2 = sum_x2_next as - |numeric_policy|::Saturating;
         let sum_y_next: u64 in |numeric_policy|::Saturating = (main.sum_y as u64 + |numeric_policy|::Saturating) + (main.model.y as u64 + |numeric_policy|::Saturating); main.sum_y = sum_y_next as - |numeric_policy|::Saturating;
@@ -141,12 +141,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> bucket_three(main)
         }
     }
-    machine bucket_zero(main: @mutable Main) { let zero_next: u64 in |numeric_policy|::Saturating = (main.zero as u64 + |numeric_policy|::Saturating) + 1; main.zero = zero_next as - |numeric_policy|::Saturating; transition { _ -> next(main) } }
-    machine bucket_one(main: @mutable Main) { let one_next: u64 in |numeric_policy|::Saturating = (main.one as u64 + |numeric_policy|::Saturating) + 1; main.one = one_next as - |numeric_policy|::Saturating; transition { _ -> next(main) } }
-    machine bucket_two(main: @mutable Main) { let two_next: u64 in |numeric_policy|::Saturating = (main.two as u64 + |numeric_policy|::Saturating) + 1; main.two = two_next as - |numeric_policy|::Saturating; transition { _ -> next(main) } }
-    machine bucket_three(main: @mutable Main) { let three_plus_next: u64 in |numeric_policy|::Saturating = (main.three_plus as u64 + |numeric_policy|::Saturating) + 1; main.three_plus = three_plus_next as - |numeric_policy|::Saturating; transition { _ -> next(main) } }
-    machine next(main: @mutable Main) { let replicate_next: u64 in |numeric_policy|::Saturating = (main.replicate as u64 + |numeric_policy|::Saturating) + 1; main.replicate = replicate_next as - |numeric_policy|::Saturating; transition { _ -> replicate(main) } }
-    machine summarize(main: @mutable Main) {
+    machine bucket_zero(main: @mutable Main) terminates? { let zero_next: u64 in |numeric_policy|::Saturating = (main.zero as u64 + |numeric_policy|::Saturating) + 1; main.zero = zero_next as - |numeric_policy|::Saturating; transition { _ -> next(main) } }
+    machine bucket_one(main: @mutable Main) terminates? { let one_next: u64 in |numeric_policy|::Saturating = (main.one as u64 + |numeric_policy|::Saturating) + 1; main.one = one_next as - |numeric_policy|::Saturating; transition { _ -> next(main) } }
+    machine bucket_two(main: @mutable Main) terminates? { let two_next: u64 in |numeric_policy|::Saturating = (main.two as u64 + |numeric_policy|::Saturating) + 1; main.two = two_next as - |numeric_policy|::Saturating; transition { _ -> next(main) } }
+    machine bucket_three(main: @mutable Main) terminates? { let three_plus_next: u64 in |numeric_policy|::Saturating = (main.three_plus as u64 + |numeric_policy|::Saturating) + 1; main.three_plus = three_plus_next as - |numeric_policy|::Saturating; transition { _ -> next(main) } }
+    machine next(main: @mutable Main) terminates? { let replicate_next: u64 in |numeric_policy|::Saturating = (main.replicate as u64 + |numeric_policy|::Saturating) + 1; main.replicate = replicate_next as - |numeric_policy|::Saturating; transition { _ -> replicate(main) } }
+    machine summarize(main: @mutable Main) terminates? {
         |console|::Console::write("ensemble n="); |format|::integer(main.replicate);
         |console|::Console::write(" seed_end="); |format|::integer(main.model.seed);
         |console|::Console::write_line("");
@@ -169,7 +169,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

@@ -5,35 +5,35 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-public machine number(value: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
+public machine number(value: u64 in |numeric_policy|::Wrapping) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     transition { _ -> digit(value, 10000000000000000000 as + |numeric_policy|::Wrapping, false) }
-    machine digit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, started: bool) {
+    machine digit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, started: bool) terminates? {
         transition divisor > 0 {
             true -> calculate(value, divisor, started),
             _ -> stop()
         }
     }
-    machine calculate(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, started: bool) {
+    machine calculate(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, started: bool) terminates? {
         let current: u64 in |numeric_policy|::Wrapping = value / divisor;
         transition current > 0 || started || divisor == 1 {
             true -> write(value, divisor, current),
             _ -> next(value, divisor, false)
         }
     }
-    machine write(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, current: u64 in |numeric_policy|::Wrapping) {
+    machine write(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, current: u64 in |numeric_policy|::Wrapping) terminates? {
         transition current < 10 {
             true -> write_digit(value, divisor, current),
             _ -> stop()
         }
     }
-    machine write_digit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, current: u64 in |numeric_policy|::Wrapping) {
+    machine write_digit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, current: u64 in |numeric_policy|::Wrapping) terminates? {
         let byte: u64 in |numeric_policy|::Wrapping = current + 48;
         |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(byte as - |numeric_policy|::Wrapping));
         transition { _ -> next(value % divisor, divisor, true) }
     }
-    machine next(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, started: bool) {
+    machine next(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, started: bool) terminates? {
         transition divisor > 1 {
             true -> digit(value, divisor / 10, started),
             _ -> stop()
@@ -47,7 +47,7 @@ invokes |console|::Console
 public machine newline() reaches |process_authority|::StandardOutput
 invokes |console|::Console
 { |console|::Console::write_byte(10); }
-public machine bases(sequence: @|sequence|::Sequence) reaches |process_authority|::StandardOutput
+public machine bases(sequence: @|sequence|::Sequence) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     transition sequence.length == 0 {
@@ -55,13 +55,13 @@ invokes |console|::Console
         _ -> base(sequence, 0 as + |numeric_policy|::Wrapping)
     }
     machine empty() { |console|::Console::write_byte(45); }
-    machine base(sequence: @|sequence|::Sequence, index: u64 in |numeric_policy|::Wrapping) {
+    machine base(sequence: @|sequence|::Sequence, index: u64 in |numeric_policy|::Wrapping) terminates? {
         transition index < sequence.length {
             true -> read(sequence, index),
             _ -> stop()
         }
     }
-    machine read(sequence: @|sequence|::Sequence, index: u64 in |numeric_policy|::Wrapping) {
+    machine read(sequence: @|sequence|::Sequence, index: u64 in |numeric_policy|::Wrapping) terminates? {
         let value: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(sequence, index);
         transition value {
             1 -> write(sequence, index, 65),
@@ -71,13 +71,13 @@ invokes |console|::Console
             _ -> write(sequence, index, 63)
         }
     }
-    machine write(sequence: @|sequence|::Sequence, index: u64 in |numeric_policy|::Wrapping, character: i32) {
+    machine write(sequence: @|sequence|::Sequence, index: u64 in |numeric_policy|::Wrapping, character: i32) terminates? {
         |console|::Console::write_byte(character);
         transition { _ -> base(sequence, index + 1) }
     }
     machine stop() { }
 }
-public machine variant_row(variant: @|normalization|::Variant) reaches |process_authority|::StandardOutput
+public machine variant_row(variant: @|normalization|::Variant) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     number(variant.contig); separator(); number(variant.position); separator();

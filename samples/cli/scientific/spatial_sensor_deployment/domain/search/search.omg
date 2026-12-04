@@ -3,18 +3,18 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Exhaust each of 8 deployments and 256 demand assignments. No greedy coverage
 // shortcut: capacities couple demand choices. Assignment digit 0 means unserved.
 machine evaluate(problem: @|model|::Problem, work: @mutable |model|::Evaluation,
-                 mask: u64 in |numeric_policy|::Wrapping, code: u64 in |numeric_policy|::Wrapping) -> bool {
-    work.loads[0] = 0; work.loads[1] = 0; work.loads[2] = 0; work.score = 0;
-    transition { _ -> demand(problem, work, mask, code, 0) }
+                 mask: u64 in |numeric_policy|::Wrapping, code: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
+    work.loads[0] = 0 as + |numeric_policy|::Wrapping; work.loads[1] = 0 as + |numeric_policy|::Wrapping; work.loads[2] = 0 as + |numeric_policy|::Wrapping; work.score = 0 as + |numeric_policy|::Wrapping;
+    transition { _ -> demand(problem, work, mask, code, 0 as + |numeric_policy|::Wrapping) }
     machine demand(problem: @|model|::Problem, work: @mutable |model|::Evaluation, mask: u64 in |numeric_policy|::Wrapping,
-                 remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) -> bool {
+                 remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position < 4 {
             true -> digit(problem, work, mask, remaining, position),
             false -> true
         }
     }
     machine digit(problem: @|model|::Problem, work: @mutable |model|::Evaluation, mask: u64 in |numeric_policy|::Wrapping,
-                remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) -> bool {
+                remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
         let assigned: u64 in |numeric_policy|::Wrapping = remaining % 4;
         transition assigned > 0 && assigned <= 3 {
             true -> bounds(problem, work, mask, remaining, position, assigned - 1),
@@ -23,7 +23,7 @@ machine evaluate(problem: @|model|::Problem, work: @mutable |model|::Evaluation,
     }
     machine bounds(problem: @|model|::Problem, work: @mutable |model|::Evaluation, mask: u64 in |numeric_policy|::Wrapping,
                  remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping,
-                 site: u64 in |numeric_policy|::Wrapping) -> bool {
+                 site: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position < 4 && site < 3 {
             true -> geometric(problem, work, mask, remaining, position, site),
             false -> false
@@ -31,11 +31,11 @@ machine evaluate(problem: @|model|::Problem, work: @mutable |model|::Evaluation,
     }
     machine geometric(problem: @|model|::Problem, work: @mutable |model|::Evaluation, mask: u64 in |numeric_policy|::Wrapping,
                     remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping,
-                    site: u64 in |numeric_policy|::Wrapping) -> bool {
-        let divisor: u64 in |numeric_policy|::Wrapping = problem.powers[site];
-        let dx: i32 in |numeric_policy|::Wrapping = problem.sites[site].x - problem.demands[position].x;
-        let dy: i32 in |numeric_policy|::Wrapping = problem.sites[site].y - problem.demands[position].y;
-        let radius: i32 in |numeric_policy|::Wrapping = problem.sites[site].radius;
+                    site: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
+        let divisor: u64 in |numeric_policy|::Wrapping = problem.powers[site as - |numeric_policy|::Wrapping];
+        let dx: i32 in |numeric_policy|::Wrapping = problem.sites[site as - |numeric_policy|::Wrapping].x - problem.demands[position as - |numeric_policy|::Wrapping].x;
+        let dy: i32 in |numeric_policy|::Wrapping = problem.sites[site as - |numeric_policy|::Wrapping].y - problem.demands[position as - |numeric_policy|::Wrapping].y;
+        let radius: i32 in |numeric_policy|::Wrapping = problem.sites[site as - |numeric_policy|::Wrapping].radius;
         transition divisor > 0 {
             true -> selected(problem, work, mask, remaining, position, site, divisor, dx * dx + dy * dy, radius * radius),
             false -> false
@@ -44,7 +44,7 @@ machine evaluate(problem: @|model|::Problem, work: @mutable |model|::Evaluation,
     machine selected(problem: @|model|::Problem, work: @mutable |model|::Evaluation, mask: u64 in |numeric_policy|::Wrapping,
                    remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping,
                    site: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping,
-                   distance: i32 in |numeric_policy|::Wrapping, radius: i32 in |numeric_policy|::Wrapping) -> bool {
+                   distance: i32 in |numeric_policy|::Wrapping, radius: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position < 4 && site < 3 && divisor > 0 {
             true -> admissible(problem, work, mask, remaining, position, site, divisor, distance, radius),
             false -> false
@@ -53,16 +53,16 @@ machine evaluate(problem: @|model|::Problem, work: @mutable |model|::Evaluation,
     machine admissible(problem: @|model|::Problem, work: @mutable |model|::Evaluation, mask: u64 in |numeric_policy|::Wrapping,
                      remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping,
                      site: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping,
-                     distance: i32 in |numeric_policy|::Wrapping, radius: i32 in |numeric_policy|::Wrapping) -> bool {
+                     distance: i32 in |numeric_policy|::Wrapping, radius: i32 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition (mask / divisor) % 2 == 1 && distance <= radius
-                   && work.loads[site] < problem.sites[site].capacity {
+                   && work.loads[site as - |numeric_policy|::Wrapping] < problem.sites[site as - |numeric_policy|::Wrapping].capacity {
             true -> serve(problem, work, mask, remaining, position, site),
             false -> false
         }
     }
     machine serve(problem: @|model|::Problem, work: @mutable |model|::Evaluation, mask: u64 in |numeric_policy|::Wrapping,
                 remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping,
-                site: u64 in |numeric_policy|::Wrapping) -> bool {
+                site: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
         transition position < 4 && site < 3 {
             true -> store(problem, work, mask, remaining, position, site),
             false -> false
@@ -70,65 +70,65 @@ machine evaluate(problem: @|model|::Problem, work: @mutable |model|::Evaluation,
     }
     machine store(problem: @|model|::Problem, work: @mutable |model|::Evaluation, mask: u64 in |numeric_policy|::Wrapping,
                 remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping,
-                site: u64 in |numeric_policy|::Wrapping) -> bool {
-        work.loads[site] = work.loads[site] + 1;
-        work.score = work.score + problem.demands[position].weight;
+                site: u64 in |numeric_policy|::Wrapping) -> bool terminates? {
+        work.loads[site as - |numeric_policy|::Wrapping] = work.loads[site as - |numeric_policy|::Wrapping] + 1;
+        work.score = work.score + problem.demands[position as - |numeric_policy|::Wrapping].weight;
         transition { _ -> demand(problem, work, mask, remaining / 4, position + 1) }
     }
 }
 
-machine deployment_cost(problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    transition { _ -> scan(problem, mask, 0, 0) }
+machine deployment_cost(problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
+    transition { _ -> scan(problem, mask, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     machine scan(problem: @|model|::Problem, remaining: u64 in |numeric_policy|::Wrapping, site: u64 in |numeric_policy|::Wrapping,
-               cost: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+               cost: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition site < 3 {
             true -> item(problem, remaining, site, cost),
             false -> cost
         }
     }
     machine item(problem: @|model|::Problem, remaining: u64 in |numeric_policy|::Wrapping, site: u64 in |numeric_policy|::Wrapping,
-               cost: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+               cost: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition remaining % 2 == 1 {
             true -> add(problem, remaining, site, cost),
             false -> scan(problem, remaining / 2, site + 1, cost)
         }
     }
     machine add(problem: @|model|::Problem, remaining: u64 in |numeric_policy|::Wrapping, site: u64 in |numeric_policy|::Wrapping,
-              cost: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
+              cost: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping terminates? {
         transition site < 3 {
-            true -> scan(problem, remaining / 2, site + 1, cost + problem.sites[site].cost),
+            true -> scan(problem, remaining / 2, site + 1, cost + problem.sites[site as - |numeric_policy|::Wrapping].cost),
             false -> cost
         }
     }
 }
 
-public machine solve(search: @mutable |model|::Search, problem: @|model|::Problem) {
-    search.mask = 0; search.cost = 0; search.score = 0; search.code = 0; search.ties = 0;
-    transition { _ -> subset(search, problem, 0) }
-    machine subset(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) {
+public machine solve(search: @mutable |model|::Search, problem: @|model|::Problem) terminates? {
+    search.mask = 0 as + |numeric_policy|::Wrapping; search.cost = 0 as + |numeric_policy|::Wrapping; search.score = 0 as + |numeric_policy|::Wrapping; search.code = 0 as + |numeric_policy|::Wrapping; search.ties = 0 as + |numeric_policy|::Wrapping;
+    transition { _ -> subset(search, problem, 0 as + |numeric_policy|::Wrapping) }
+    machine subset(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
         transition mask < 8 {
             true -> initialize(search, problem, mask),
             false -> done()
         }
     }
-    machine initialize(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) {
+    machine initialize(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
         let cost: u64 in |numeric_policy|::Wrapping = deployment_cost(problem, mask);
-        search.rows[mask].cost = cost; search.rows[mask].score = 0;
-        search.rows[mask].feasible = 0; search.rows[mask].code = 0;
+        search.rows[mask as - |numeric_policy|::Wrapping].cost = cost; search.rows[mask as - |numeric_policy|::Wrapping].score = 0 as + |numeric_policy|::Wrapping;
+        search.rows[mask as - |numeric_policy|::Wrapping].feasible = 0 as + |numeric_policy|::Wrapping; search.rows[mask as - |numeric_policy|::Wrapping].code = 0 as + |numeric_policy|::Wrapping;
         transition cost <= problem.budget {
-            true -> assignment(search, problem, mask, 0),
+            true -> assignment(search, problem, mask, 0 as + |numeric_policy|::Wrapping),
             false -> subset(search, problem, mask + 1)
         }
     }
     machine assignment(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping,
-                     code: u64 in |numeric_policy|::Wrapping) {
+                     code: u64 in |numeric_policy|::Wrapping) terminates? {
         transition code < 256 && mask < 8 {
             true -> test(search, problem, mask, code),
             false -> compare(search, problem, mask)
         }
     }
     machine test(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping,
-               code: u64 in |numeric_policy|::Wrapping) {
+               code: u64 in |numeric_policy|::Wrapping) terminates? {
         let mutable work: |model|::Evaluation;
         let valid: bool = evaluate(problem, @mutable work, mask, code);
         transition valid {
@@ -137,65 +137,65 @@ public machine solve(search: @mutable |model|::Search, problem: @|model|::Proble
         }
     }
     machine count(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping,
-                code: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) {
+                code: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) terminates? {
         transition mask < 8 {
             true -> tally(search, problem, mask, code, score),
             false -> done()
         }
     }
     machine tally(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping,
-                code: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) {
-        search.rows[mask].feasible = search.rows[mask].feasible + 1;
-        transition score > search.rows[mask].score {
+                code: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) terminates? {
+        search.rows[mask as - |numeric_policy|::Wrapping].feasible = search.rows[mask as - |numeric_policy|::Wrapping].feasible + 1;
+        transition score > search.rows[mask as - |numeric_policy|::Wrapping].score {
             true -> improve(search, problem, mask, code, score),
             false -> assignment(search, problem, mask, code + 1)
         }
     }
     machine improve(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping,
-                  code: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) {
+                  code: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) terminates? {
         transition mask < 8 {
             true -> save(search, problem, mask, code, score),
             false -> done()
         }
     }
     machine save(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping,
-               code: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) {
-        search.rows[mask].score = score; search.rows[mask].code = code;
+               code: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) terminates? {
+        search.rows[mask as - |numeric_policy|::Wrapping].score = score; search.rows[mask as - |numeric_policy|::Wrapping].code = code;
         transition { _ -> assignment(search, problem, mask, code + 1) }
     }
-    machine compare(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) {
+    machine compare(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
         transition mask < 8 {
             true -> rank(search, problem, mask),
             false -> done()
         }
     }
-    machine rank(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) {
-        let score: u64 in |numeric_policy|::Wrapping = search.rows[mask].score;
-        let cost: u64 in |numeric_policy|::Wrapping = search.rows[mask].cost;
+    machine rank(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
+        let score: u64 in |numeric_policy|::Wrapping = search.rows[mask as - |numeric_policy|::Wrapping].score;
+        let cost: u64 in |numeric_policy|::Wrapping = search.rows[mask as - |numeric_policy|::Wrapping].cost;
         transition score > search.score || (score == search.score && cost < search.cost) {
             true -> winner(search, problem, mask),
             false -> tied(search, problem, mask, score, cost)
         }
     }
-    machine winner(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) {
+    machine winner(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
         transition mask < 8 {
             true -> publish(search, problem, mask),
             false -> done()
         }
     }
-    machine publish(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) {
-        search.mask = mask; search.cost = search.rows[mask].cost;
-        search.score = search.rows[mask].score; search.code = search.rows[mask].code; search.ties = 1;
+    machine publish(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
+        search.mask = mask; search.cost = search.rows[mask as - |numeric_policy|::Wrapping].cost;
+        search.score = search.rows[mask as - |numeric_policy|::Wrapping].score; search.code = search.rows[mask as - |numeric_policy|::Wrapping].code; search.ties = 1 as + |numeric_policy|::Wrapping;
         transition { _ -> subset(search, problem, mask + 1) }
     }
     machine tied(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping,
-               score: u64 in |numeric_policy|::Wrapping, cost: u64 in |numeric_policy|::Wrapping) {
+               score: u64 in |numeric_policy|::Wrapping, cost: u64 in |numeric_policy|::Wrapping) terminates? {
         transition score == search.score && cost == search.cost {
             true -> tie(search, problem, mask),
             false -> subset(search, problem, mask + 1)
         }
     }
-    machine tie(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) {
+    machine tie(search: @mutable |model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
         search.ties = search.ties + 1;
         transition { _ -> subset(search, problem, mask + 1) }
     }

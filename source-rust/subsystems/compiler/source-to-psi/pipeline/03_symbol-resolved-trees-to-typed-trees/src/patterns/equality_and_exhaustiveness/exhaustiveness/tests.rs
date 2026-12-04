@@ -246,6 +246,19 @@ fn constants_boolean_captures_and_builtin_indices_keep_coverage() {
 }
 
 #[test]
+fn a_boolean_element_at_a_parameter_index_has_two_values() {
+    for text in [
+        "machine covered(items: @[bool; 2], index: u64) requires index < 2 { transition items[index] { true -> {}, false -> {} } }",
+        "data Flags { used: [bool; 8]; } machine covered(flags: @Flags, index: u64) requires index < 8 { transition flags.used[index] { true -> {}, false -> {} } }",
+        "data Flags { used: [bool; 8]; } machine covered(flags: @mutable Flags, index: u64) requires index < 8 { transition flags.used[index] { true -> {}, false -> {} } }",
+    ] {
+        let program = resolve(text);
+        crate::lower_symbol_resolved_trees(&program)
+            .unwrap_or_else(|error| panic!("{text}: {error:?}"));
+    }
+}
+
+#[test]
 fn an_authored_indexer_is_an_effectful_guard_evaluation() {
     let program = resolve(
         "data Buffer { flag: bool; } machine [] select(buffer: @mutable Buffer, index: u64) -> bool { buffer.flag = true; false } machine uncovered(buffer: @mutable Buffer) { transition { buffer.flag == true -> {}, buffer[0u64] -> {}, buffer.flag == false -> {} } }",

@@ -12,7 +12,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // One complete line is the transaction. Full input is rejected rather than
 // solving a silently truncated prefix. No external solver or runtime fixture.
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable bytes: [u8; 256];
     let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable bytes[..]);
     transition result {
@@ -20,13 +20,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::LineReadResult::EndOfInput { count } -> parse(main, @bytes, count),
         _ -> malformed(main)
     }
-    machine parse(main: @mutable Main, bytes: @[u8; 256], count: u64) {
+    machine parse(main: @mutable Main, bytes: @[u8; 256], count: u64) terminates? {
         transition count < bytes.length {
             true -> decode(main, bytes[..count]),
             false -> malformed(main)
         }
     }
-    machine decode(main: @mutable Main, bytes: @[u8]) {
+    machine decode(main: @mutable Main, bytes: @[u8]) terminates? {
         let mutable input: |input|::TransportInput;
         let valid: bool = |input|::parse_transport(bytes, @mutable input);
         transition valid {
@@ -34,14 +34,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> malformed(main)
         }
     }
-    machine margins(main: @mutable Main, input: @|input|::TransportInput) {
+    machine margins(main: @mutable Main, input: @|input|::TransportInput) terminates? {
         let valid: bool = |input|::valid_margins(input);
         transition valid {
             true -> balanced(main, input),
             false -> malformed(main)
         }
     }
-    machine balanced(main: @mutable Main, input: @|input|::TransportInput) {
+    machine balanced(main: @mutable Main, input: @|input|::TransportInput) terminates? {
         let supply: i32 in |numeric_policy|::Wrapping = (input.values[0] as i32 + |numeric_policy|::Wrapping)
             + (input.values[1] as i32 + |numeric_policy|::Wrapping) + (input.values[2] as i32 + |numeric_policy|::Wrapping);
         let demand: i32 in |numeric_policy|::Wrapping = (input.values[3] as i32 + |numeric_policy|::Wrapping)
@@ -51,7 +51,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> infeasible(main, supply, demand)
         }
     }
-    machine optimize(main: @mutable Main, input: @|input|::TransportInput) {
+    machine optimize(main: @mutable Main, input: @|input|::TransportInput) terminates? {
         let mutable plan: |solver|::TransportPlan;
         let found: bool = |solver|::solve_transport(input, @mutable plan);
         transition found {
@@ -59,11 +59,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> internal_error(main)
         }
     }
-    machine emit(main: @mutable Main, plan: @|solver|::TransportPlan) {
+    machine emit(main: @mutable Main, plan: @|solver|::TransportPlan) terminates? {
         |output|::emit_plan(plan);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine infeasible(main: @mutable Main, supply: i32 in |numeric_policy|::Wrapping, demand: i32 in |numeric_policy|::Wrapping) {
+    machine infeasible(main: @mutable Main, supply: i32 in |numeric_policy|::Wrapping, demand: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_line("INFEASIBLE: unequal totals");
         |console|::Console::write("supply ");
         |output|::emit_integer(supply);
@@ -82,7 +82,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

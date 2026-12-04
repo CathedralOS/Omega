@@ -22,8 +22,8 @@ public machine residual(web: @Web, node: u64) -> i32 in |numeric_policy|::Satura
     web.external[node] * 100 + web.assimilated[node] - web.maintenance[node] * 100 - web.outgoing[node]
 }
 public machine deficit(balance: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
-    transition balance < 0 { true -> (0 - balance), false -> (0) }
+    transition balance < 0 { true -> (0 - balance), false -> (0 as + |numeric_policy|::Saturating) }
 }
 public machine surplus(balance: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
-    transition balance > 0 { true -> (balance), false -> (0) }
+    transition balance > 0 { true -> (balance), false -> (0 as + |numeric_policy|::Saturating) }
 }

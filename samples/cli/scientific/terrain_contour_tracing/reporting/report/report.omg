@@ -49,7 +49,8 @@ public machine report(context: @mutable Main) reaches |process_authority|::Stand
     machine header(context: @mutable Main, path: u64) requires path < 8 {
         |console|::Console::write("PATH ");
         number(|numeric_conversion|::narrow_u64_to_i32_wrapping(path) as i32 + |numeric_policy|::Wrapping, context);
-        transition context.paths.closed[path] { true -> closed(context, path), false -> open(context, path) }
+        let is_closed: bool = context.paths.closed[path];
+        transition is_closed { true -> closed(context, path), false -> open(context, path) }
     }
     machine closed(context: @mutable Main, path: u64) { |console|::Console::write(" closed"); transition { _ -> vertex(context, path, 0) } }
     machine open(context: @mutable Main, path: u64) { |console|::Console::write(" open"); transition { _ -> vertex(context, path, 0) } }

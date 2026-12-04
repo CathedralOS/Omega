@@ -5,18 +5,18 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Prints nonnegative i64 values through existing Console byte providers.
 // Largest reachable element total is 64*INT32_MAX (<10^12).
-machine number(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
+machine number(value: i64 in |numeric_policy|::Wrapping) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     transition { _ -> place(value, 1000000000000 as + |numeric_policy|::Wrapping, false) }
-    machine place(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) {
+    machine place(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) terminates? {
         transition divisor > 0 {
             true -> digit(value, divisor, started),
             false -> done()
         }
     }
     machine digit(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor > 0 {
+    terminates? requires divisor > 0 {
         let digit: i64 in |numeric_policy|::Wrapping = value / divisor;
         transition started || digit > 0 || divisor == 1 {
             true -> emit(value, divisor, digit),
@@ -24,7 +24,7 @@ invokes |console|::Console
         }
     }
     machine emit(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, digit: i64 in |numeric_policy|::Wrapping)
-    requires divisor > 0 {
+    terminates? requires divisor > 0 {
         let byte: i32 = |numeric_conversion|::narrow_i64_to_i32_wrapping((digit + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_byte(byte);
         transition { _ -> place(value % divisor, divisor / 10, true) }
@@ -32,14 +32,14 @@ invokes |console|::Console
     machine done() { }
 }
 
-machine line_number(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
+machine line_number(value: i64 in |numeric_policy|::Wrapping) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     number(value);
     |console|::Console::write_line("");
 }
 
-machine line_four(values: @[i64 in |numeric_policy|::Wrapping; 4]) reaches |process_authority|::StandardOutput
+machine line_four(values: @[i64 in |numeric_policy|::Wrapping; 4]) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     number(values[0]);
