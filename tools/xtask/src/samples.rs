@@ -551,16 +551,18 @@ fn settle_review(
             }
         } else if !out.status.success() {
             return Err(format!(
-                "update failed ({}): {}",
+                "update failed ({}): {}{}",
                 out.status,
-                captured_text(&out)
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
             ));
         }
     } else if !out.status.success() {
         return Err(format!(
-            "update failed ({}): {}",
+            "update failed ({}): {}{}",
             out.status,
-            captured_text(&out)
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
         ));
     }
     retain_accepted_inputs(sample_dir, evidence)
@@ -926,10 +928,7 @@ fn verify_sample_in_mode(
             "check",
         )?;
         if !out.status.success() {
-            return Err(format!(
-                "check-fail: {}",
-                captured_text(&out)
-            ));
+            return Err(format!("check-fail: {}", captured_text(&out)));
         }
         return Ok("checked".to_owned());
     }
@@ -955,10 +954,7 @@ fn verify_sample_in_mode(
             "compile",
         )?;
         if !out.status.success() {
-            return Err(format!(
-                "no-native-build: {}",
-                captured_text(&out)
-            ));
+            return Err(format!("no-native-build: {}", captured_text(&out)));
         }
         return Ok("no-oracle".to_owned());
     }
@@ -1584,6 +1580,23 @@ mod tests {
             }
         }
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A compiler diagnostic starts with a blank line; the one-line failure
+    /// report must begin with the diagnostic itself.
+    #[cfg(unix)]
+    #[test]
+    fn captured_failure_text_starts_with_the_diagnostic() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = std::process::Output {
+            status: std::process::ExitStatus::from_raw(256),
+            stdout: Vec::new(),
+            stderr: b"\n  error: native function table needs provenance\n".to_vec(),
+        };
+        assert_eq!(
+            captured_text(&out),
+            "error: native function table needs provenance"
+        );
     }
 
     #[test]
