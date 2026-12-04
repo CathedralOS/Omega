@@ -1332,12 +1332,35 @@ impl<'a> Analysis<'a> {
             }
             return Ok(actions);
         }
-        let residuals = crate::partial_affine_residuals_in_regions(
-            self.types,
+        let moved_missing = missing(held)?;
+        let joined_missing = missing(joined)?;
+        let machine_id = self.body.map(|body| body.id);
+        let at = self.position;
+        let successor = self.successor;
+        let types = self.types;
+        let residuals = crate::partial_affine_residuals_in_regions_with_cases(
+            types,
             info.structural_type,
-            &missing(held)?,
-            &missing(joined)?,
+            &moved_missing,
+            &joined_missing,
             max_residuals,
+            &mut |path, case| {
+                let (Some(references), Some(machine), Some(at)) =
+                    (self.references.as_mut(), machine_id, at)
+                else {
+                    return false;
+                };
+                let Some(subject) = crate::descriptor_lifetimes::descriptor_location(
+                    types,
+                    place,
+                    info.structural_type,
+                    path,
+                    None,
+                ) else {
+                    return false;
+                };
+                references.established_case(machine, at, successor, &subject) == Some(case)
+            },
         )
         .ok_or(Error::malformed(
             "affine reconvergence partition exceeds its output or has no typed complement",
