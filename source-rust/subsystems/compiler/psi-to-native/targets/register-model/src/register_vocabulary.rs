@@ -76,17 +76,17 @@ pub trait Sha256RegisterDigest {
     fn raw(&mut self, bytes: &[u8]);
 }
 
-impl Sha256RegisterDigest for sha2::Sha256 {
+impl Sha256RegisterDigest for blake3::Hasher {
     fn byte(&mut self, value: u8) {
-        sha2::Digest::update(self, [value]);
+        self.update(&[value]);
     }
 
     fn u64(&mut self, value: u64) {
-        sha2::Digest::update(self, value.to_le_bytes());
+        self.update(&value.to_le_bytes());
     }
 
     fn raw(&mut self, bytes: &[u8]) {
-        sha2::Digest::update(self, bytes);
+        self.update(bytes);
     }
 }
 

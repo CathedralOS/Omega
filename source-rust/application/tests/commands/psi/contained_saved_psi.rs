@@ -237,8 +237,9 @@ impl Saved {
         let lock = project.path().join("approved.lock");
         std::fs::rename(source.join("omega.lock"), &lock).unwrap();
         let approval = {
-            use sha2::{Digest, Sha256};
-            format!("{:x}", Sha256::digest(std::fs::read(&lock).unwrap()))
+            blake3::hash(&std::fs::read(&lock).unwrap())
+                .to_hex()
+                .to_string()
         };
         let consumer = project.path().join("consumer");
         std::fs::create_dir(&consumer).unwrap();
@@ -258,7 +259,7 @@ impl Saved {
         command
             .env("OMEGA_LIBRARY_ROOT", self.consumer.join("absent-sdk"))
             .env("OMEGA_HOST_PACKAGE_LOCK", &self.lock)
-            .env("OMEGA_HOST_PACKAGE_LOCK_SHA256", &self.approval)
+            .env("OMEGA_HOST_PACKAGE_LOCK_BLAKE3", &self.approval)
             .args(arguments)
             .current_dir(&self.consumer)
             .stdin(std::process::Stdio::null());

@@ -12,7 +12,6 @@ use package_compilation::{PackageBuildHandoff, PackageDependencyAcquisition};
 use project_build::PlannedProduct;
 use psi_authorization::{HostProducerTrust, authorize_terminal_artifact};
 use semantic_vocabulary::PackageKeyIdentity;
-use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell, collections::BTreeMap, fs, path::Path, process::Command, rc::Rc, sync::Arc,
     time::Instant,
@@ -119,7 +118,7 @@ impl ComponentSuppliers for DeclaredSupplier<'_> {
         }
         let refuse = |reason: String| vec![Diagnostic::error(reason)];
         let bytes = fs::read(self.path).map_err(|e| refuse(e.to_string()))?;
-        if <[u8; 32]>::from(Sha256::digest(&bytes)) != self.expected_bytes {
+        if <[u8; 32]>::from(blake3::hash(&bytes)) != self.expected_bytes {
             return Err(refuse("different bytes from the declared producer".into()));
         }
         let received = Arc::new(
@@ -222,7 +221,7 @@ fn images(output: &Path) -> BTreeMap<std::ffi::OsString, [u8; 32]> {
         {
             result.insert(
                 path.file_name().unwrap().to_owned(),
-                Sha256::digest(fs::read(path).unwrap()).into(),
+                blake3::hash(&fs::read(path).unwrap()).into(),
             );
         }
     }
@@ -281,7 +280,7 @@ machine main() reaches |signals|::Samples crashes? Trap {{
     let publication = planned.publish(original.request.package, TARGET).unwrap();
     let artifact_path = dir.path().join("declared-supplier.psi");
     let bytes = publication.authorization.artifact().to_bytes();
-    let expected_bytes = Sha256::digest(&bytes).into();
+    let expected_bytes = blake3::hash(&bytes).into();
     fs::write(&artifact_path, &bytes).unwrap();
     eprintln!(
         "supplier_manifest={} supplier_bytes={}",

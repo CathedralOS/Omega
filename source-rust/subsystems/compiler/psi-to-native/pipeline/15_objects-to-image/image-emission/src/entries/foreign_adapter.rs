@@ -2,7 +2,6 @@ use crate::object::component_shared_image::emit_shared_function_container;
 use diagnostics::Diagnostic;
 use image::FinalImageInput;
 use published_object::NativeForeignBridge;
-use sha2::{Digest, Sha256};
 
 #[derive(Debug)]
 pub struct NativeForeignAdapterImage {
@@ -131,7 +130,7 @@ pub fn emit_native_foreign_adapter(
             locator,
             application,
             export,
-            image_digest: Sha256::digest(container.contents()).into(),
+            image_digest: blake3::hash(container.contents()).into(),
             container,
         }),
         Err(diagnostic) => Err(Box::new(NativeForeignAdapterEmissionError {
