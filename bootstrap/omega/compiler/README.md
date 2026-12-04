@@ -96,6 +96,12 @@ Every arm and the fallback must meet that bound. When a predicate selects
 an arm, the checker may use its truth value to bound that arm's result.
 A literal-pattern comparison introduces no predicate fact. [Match bounds](../../../tests/fixtures/bootstrap/compiler_cases/match_bounds)
 
+Inside a transition block, `env.depth > 0` can justify
+`env.depth = env.depth - 1`. The guard applies while the assignment evaluates
+its operands. A write ends a guard over mutable storage, and an effectful
+operand ends it before the operand runs. Guards over immutable scalar inputs
+survive later writes. [Block guard cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_block_guards)
+
 ### Private helper arrivals
 
 A private nested helper with no authored `requires` can infer one unsigned
@@ -170,10 +176,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,808,835 bytes with SHA-256
-`5b605a6ec9972f2f8fdd6b91221d17dc430d85ab8cd9144a0d9f1f4a3c39faa5`.
+The manifest materializes 1,811,233 bytes with SHA-256
+`034ea4e45e502bc0b70ef8afdf90354ba4cfec5274bda500bf95e0f5aa1bad1f`.
 The manifest itself is 11,099 bytes, SHA-256
-`472e371d046661c74ea7e4fbc5ab5e576fd058e3d36d8c0fb60813808d9b117d`;
+`cbb4b48d0fe4f42d3169589bce8dd180f73c33c2d740bda21a4a50add1c641ec`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
