@@ -697,6 +697,8 @@ data OmegaStatementSyntax {
 }
 
 data OmegaCallStatementSyntax {
+    // A specialized type receiver has its own type root. Plain paths use -1.
+    owner_type: i32;
     acknowledgements: i32;
     name_member_count: i32;
     first_receiver_member: i32;
@@ -1281,6 +1283,7 @@ data OmegaCallParseContext {
 }
 
 data OmegaCallParseFrame {
+    owner_type: i32;
     acknowledgements: i32;
     first_machine_argument: i32;
     machine_argument_count: i32;
@@ -1631,6 +1634,7 @@ data OmegaParser {
     statement_path_member_count: i32;
     statement_name_member_count: i32;
     statement_starts_at_self: i32;
+    call_owner_type: i32;
     call_first_machine_argument: i32;
     call_machine_argument_count: i32;
     call_first_argument: i32;

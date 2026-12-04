@@ -258,7 +258,7 @@ machine OmegaScalarCompiler::forwards_exit_status(
     }
     machine call(row: OmegaCallStatementSyntax) {
         let name: OmegaRelativeSpan = self.parser.members[row.target_member];
-        transition (row.acknowledgements == 0) && (row.receiver_starts_at_self == 0) &&
+        transition (row.owner_type < 0) && (row.acknowledgements == 0) && (row.receiver_starts_at_self == 0) &&
             (row.receiver_member_count + 1 == row.name_member_count) && (row.machine_argument_count == 0) &&
             (row.argument_count == 1) && (self.forwarded_primitive(source, self.parser.members[row.first_receiver_member].start,
                 name.end) == 1) {

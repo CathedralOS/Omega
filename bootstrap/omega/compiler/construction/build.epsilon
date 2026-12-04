@@ -533,6 +533,9 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
     }
     machine recorded(offset: i32) { self.build.registered = 1; transition true { true -> next(offset + 1) } }
     machine call(offset: i32, site: OmegaCallStatementSyntax) {
+        transition site.owner_type < 0 { true -> named_call(offset, site) _ -> finish(0) }
+    }
+    machine named_call(offset: i32, site: OmegaCallStatementSyntax) {
         transition site.name_member_count {
             1 -> local(offset, site, self.parser.members[site.target_member])
             _ -> after(offset, self.run_build_operation(source, handle, site, execute))
