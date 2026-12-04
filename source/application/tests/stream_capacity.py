@@ -54,6 +54,7 @@ def expected_image():
 def check_large_project(root, selfhost):
     # Each module emits about 325 KiB. The first build fits in the 10 MiB
     # code limit and the second adds one module to the same output path.
+    # Zero-argument machines keep the declaration-index parameter table empty.
     project = root / "large"
     project.mkdir()
     (project / "source").symlink_to(SOURCE, target_is_directory=True)
@@ -62,15 +63,15 @@ def check_large_project(root, selfhost):
     statements = "".join(f"    value = value ^ {n};\n" for n in range(1, 225))
     for unit in range(33):
         (project / f"unit{unit}.omg").write_text("".join(
-            f"public machine value_{unit}_{n}(seed: u64) -> u64 {{\n"
-            f"    let mutable value: u64 = seed;\n{statements}    value\n}}\n"
+            f"public machine value_{unit}_{n}() -> u64 {{\n"
+            f"    let mutable value: u64 = 7;\n{statements}    value\n}}\n"
             for n in range(128)
         ))
 
     output = project / "large.elf"
     for units in (32, 33):
         imports = "".join(f"use unit{i}.omg as unit_{i};\n" for i in range(units))
-        calls = "".join(f"    _ = |unit_{i}|::value_{i}_0(7);\n" for i in range(units))
+        calls = "".join(f"    _ = |unit_{i}|::value_{i}_0();\n" for i in range(units))
         (project / "main.omg").write_text(
             "use {omega}/language/core/process_exit.omg;\n" + imports
             + "machine entry_start() reaches |process_exit|::ProcessExit {\n" + calls
