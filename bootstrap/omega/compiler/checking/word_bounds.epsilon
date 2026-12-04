@@ -61,7 +61,15 @@ machine OmegaScalarCompiler::prove_word_ceiling(
                 self.value_payloads[expression], maximum, cap_high, guard, truth)
             OmegaCheckedValueKind::Literal -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
             OmegaCheckedValueKind::WideLiteral -> return self.literal_below_ceiling(expression, maximum, cap_high, 0)
+            OmegaCheckedValueKind::ExactWordArithmetic -> scale()
+            OmegaCheckedValueKind::WidthBoundArithmetic -> scale()
             _ -> small()
+        }
+    }
+    machine scale() {
+        transition (self.cell_types[49152 + expression] == 32) && (cap_high == 0) && (self.scaled_word_fits(source, state_index, before,
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0], maximum, guard, truth) == 1) {
+            true -> return 1 _ -> small()
         }
     }
     machine small() {
