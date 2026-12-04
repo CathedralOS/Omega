@@ -1598,3 +1598,124 @@ machine consume(p: @Plan, x: @[u8]) {}
             .any(|row| row.statement.contains("index is within length"))
     );
 }
+
+/// A machine that receives an array by value keeps what its caller knew of
+/// each element. `finish` owes `need` the bound on the one element the
+/// caller guarded, whether that element is named by a literal or by an
+/// index argument. A guard on another element proves neither call.
+#[test]
+fn a_guard_on_an_array_element_reaches_a_helper_that_receives_the_array_by_value() {
+    for (requirement, argument) in [
+        ("row.cells[2] <= 80", "r"),
+        ("index < 4 && row.cells[index] <= 80", "r, 2"),
+    ] {
+        for (guarded, accepted) in [("row.cells[2]", true), ("row.cells[1]", false)] {
+            let parameters = if argument == "r" {
+                "row: Row"
+            } else {
+                "row: Row, index: u64"
+            };
+            let source = format!(
+                "data Row [copy] {{ cells: [u64; 4]; }}
+                machine need({parameters}) -> u64
+                requires {requirement} {{ 0u64 }}
+                machine entry(first: u64, second: u64) -> u64 {{
+                    let row: Row = Row {{ cells: [10, first, second, 80] }};
+                    transition {guarded} <= 80 {{ true -> finish(row), false -> (0) }}
+                    machine finish(r: Row) -> u64 {{ need({argument}) }}
+                }}"
+            );
+            match judge_source_arrivals(&source, &["finish"]) {
+                RouteVerdict::Accepted(proved) if accepted => {
+                    proved.publish_invocation().unwrap();
+                }
+                RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                    unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+                    "{guarded}: {unproved:?}"
+                ),
+                verdict => panic!(
+                    "a guard on {guarded} decides `{requirement}`: {verdict:?}"
+                ),
+            }
+        }
+    }
+}
+
+/// A record built from literals and passed by value tells the receiving
+/// state what each element holds, with no guard on the way. `need` asks for
+/// `row.cells[2] <= limit`, and the element is 50.
+#[test]
+fn a_literal_array_element_reaches_a_helper_that_receives_the_array_by_value() {
+    for (limit, accepted) in [(80, true), (49, false)] {
+        let source = format!(
+            "data Row [copy] {{ cells: [u64; 4]; }}
+            machine need(row: Row, index: u64) -> u64
+            requires index < 4 && row.cells[index] <= {limit} {{ 0u64 }}
+            machine entry() -> u64 {{
+                let row: Row = Row {{ cells: [10, 20, 50, 80] }};
+                transition {{ _ -> finish(row) }}
+                machine finish(r: Row) -> u64 {{ need(r, 2) }}
+            }}"
+        );
+        match judge_source_arrivals(&source, &["finish"]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                proved.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                unproved
+                    .iter()
+                    .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+                "{limit}: {unproved:?}"
+            ),
+            verdict => panic!("element 50 decides a limit of {limit}: {verdict:?}"),
+        }
+    }
+}
+
+/// A helper that returns `80 - row.cells[index]` tells its caller so, because
+/// its `requires` already reads that element: the caller of `spare(row, 2)`
+/// with `cells[2] == 50` knows the result is 30. The same holds for a plain
+/// field. A body that overwrites the element or field first returns the new
+/// value, and its summary must not claim the one the caller passed.
+#[test]
+fn a_result_summary_names_the_input_observation_its_requires_reads() {
+    for (parameters, read, argument) in [
+        ("row: Row, index: u64", "row.cells[index]", "row, 2"),
+        ("row: Row", "row.weight", "row"),
+    ] {
+        let guard = if read == "row.weight" {
+            String::from("row.weight <= 80")
+        } else {
+            format!("index < 4 && {read} <= 80")
+        };
+        for (body, expected, accepted) in [
+            (format!("80u64 - {read}"), 30, true),
+            (format!("80u64 - {read}"), 31, false),
+            (format!("{read} = 5; 80u64 - {read}"), 30, false),
+        ] {
+            let source = format!(
+                "data Row [copy] {{ cells: [u64; 4]; weight: u64; }}
+                machine spare(mutable {parameters}) -> u64 requires {guard} {{ {body} }}
+                machine check(value: u64) -> u64 requires value == {expected} {{ value }}
+                machine entry() -> u64 {{
+                    let row: Row = Row {{ cells: [10, 20, 50, 80], weight: 50 }};
+                    check(spare({argument}))
+                }}"
+            );
+            match judge_source_arrivals(&source, &[]) {
+                RouteVerdict::Accepted(proved) if accepted => {
+                    proved.publish_invocation().unwrap();
+                }
+                RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                    unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+                    "{body}: {unproved:?}"
+                ),
+                verdict => panic!("`{body}` decides a result of {expected}: {verdict:?}"),
+            }
+        }
+    }
+}
