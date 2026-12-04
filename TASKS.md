@@ -204,7 +204,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 1 sample: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `nested_machine_invocation` 1.
   - 9 samples: "not supported yet: declaration holding a call whose static arguments no pass specializes yet: closed requirement operand omits a nominal telescope". Families: `foreign_nested_record_backing` 9.
   - 9 samples: "this value has scalar carrier … but the machine's result requires …: there is no implicit scalar conversion at a receiving type". Families: `nested_machine_invocation` 9.
-  - 9 samples: "this value has scalar carrier … but the parameter it is passed for requires …: there is no implicit scalar conversion at a receiving type". Families: `generic_requirement_statement_call` 9.
   - 8 samples: "call … has no observation-free, reach-free, crash-free value denotation". Families: `provider_contract_endpoint` 8.
   - 8 samples: "cannot prove the value of this cast is in the domain it adds". Families: `fixed_layout_bit_observation` 8.
   - 8 samples: "not supported yet: contract clause application has no record in scope". Families: `provider_contract_endpoint` 8.

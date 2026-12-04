@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "state `record` expects `@T`"
+    "this value has scalar carrier `u64` but the parameter it is passed for requires `i32`"
   ]
 }

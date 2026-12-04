@@ -25,8 +25,8 @@ counters read 9 and 5. `Counting::record` ignores the borrowed value and stores
 `label` through `hits`, so the observation proves the call reached the selected
 provider with its own arguments and with each instantiation of `T`.
 
-Each twin changes only the explicit operand from `T` to `u64`. The substituted
-formal is then `@u64` and the argument is `@T`.
+Each twin changes only the borrowed argument from the caller's `@T` value to
+`@label`, a `@u64`. The requirement's substituted formal is `@T`.
 
 | Place | Positive | Reject twin |
 | --- | --- | --- |
@@ -46,11 +46,14 @@ arm reads the wrong counter. The target-body place selects four named
 implementations of `Mark`, one per hosted target, through `Build` rows; the
 bodies differ in their binder spellings and write the same label.
 
-Each twin passes `@label` where the substituted formal is `@T`. The repaired
-checker rejects it in the generic template with ``argument `value` for state
-`record` expects `@T` ``. Before the repair the twin reported only the two
-instantiated copies, ``expects `@i32` `` and ``expects `@u8` ``, so the open-`T`
-fragment pins the repair.
+Each twin passes `@label` where the substituted formal is `@T`. The
+lowered-form checker reads `notify` once per closed application, so it rejects
+the `i32` copy first with ``this value has scalar carrier `u64` but the
+parameter it is passed for requires `i32` `` (and the `u8` copy the same way).
+The retired tree checker also rejected the open template itself with
+``argument `value` for state `record` expects `@T` ``; the current compiler
+reads an uncalled generic body but refuses that mismatch there as "not
+supported yet" rather than rejecting it.
 
 On Windows x86_64, with the optimized producer built from `0402685c2f2` plus this change,
 all nine positives report native exit 0 and interpreter exit 0 from the native/Psi comparison,
