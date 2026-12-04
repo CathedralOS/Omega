@@ -190,6 +190,7 @@ impl Analysis<'_> {
             &path[field_position..],
         );
         let selected = self.affine_path(place, &path)?;
+        let selected = self.resolve_affine_indices(&selected);
         match accessor.kind {
             Kind::Read => {
                 if value.is_some_and(|value| !value.is_copyable()) {

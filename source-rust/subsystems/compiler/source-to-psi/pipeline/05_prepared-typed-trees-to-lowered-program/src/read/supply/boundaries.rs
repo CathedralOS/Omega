@@ -276,6 +276,11 @@ impl Program<'_> {
         target: SymbolHandle,
     ) -> Checked<Option<(BoundaryMachineId, Signature)>> {
         let typed = self.typed;
+        // The mathematical signature states a claim as an assumed law that
+        // its citations name, as they name a proved one.
+        if self.mathematical && self.is_admission_claim(target) {
+            return Ok(None);
+        }
         let target = typed
             .machine_by_own_or_state_symbol(target)
             .filter(|machine| {
@@ -284,6 +289,7 @@ impl Program<'_> {
                         machine.supply_mode,
                         source_declarations::MachineSupplyMode::Boundary
                             | source_declarations::MachineSupplyMode::TopLevelRequirement
+                            | source_declarations::MachineSupplyMode::AdmissionClaim
                             | source_declarations::MachineSupplyMode::ExternalRealization { .. }
                             | source_declarations::MachineSupplyMode::CompilerProvided
                     )
@@ -494,8 +500,11 @@ impl Program<'_> {
         }
         if let Some(machine) = typed.machine_by_symbol(target).filter(|machine| {
             !machine.body_is_present
-                && machine.supply_mode
-                    == source_declarations::MachineSupplyMode::TopLevelRequirement
+                && matches!(
+                    machine.supply_mode,
+                    source_declarations::MachineSupplyMode::TopLevelRequirement
+                        | source_declarations::MachineSupplyMode::AdmissionClaim
+                )
         }) {
             let Some([state]) = typed.machine_states(machine).as_array() else {
                 return Err(crate::read::unavailable(

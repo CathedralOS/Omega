@@ -97,6 +97,8 @@ pub const X86_64_PACKED_FMA_F32X4: Key = Key::instruction(964);
 pub const X86_64_PACKED_DOT1_F32X8: Key = Key::instruction(1030);
 pub const X86_64_PACKED_DOT1_F32X64: Key = Key::instruction(1031);
 pub const X86_64_PACKED_DOT4_F32X1024X2048: Key = Key::instruction(1032);
+pub const X86_64_PACKED_STEPUP_F32X64: Key = Key::instruction(1053);
+pub const X86_64_PACKED_SINCDOT2_F32X8: Key = Key::instruction(1054);
 pub const X86_64_PACKED_ADD_F32X4_REG: Key = Key::instruction(965);
 pub const X86_64_SCALAR_FLOAT_BINARY_REG: Key = Key::instruction(1040);
 pub const X86_64_SCALAR_FLOAT_UNARY_REG: Key = Key::instruction(1041);
@@ -285,7 +287,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 223] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 225] = [
     X86_64_PACKED_ADD_I16X8,
     X86_64_PACKED_SUB_I16X8,
     X86_64_PACKED_MUL_I16X8,
@@ -332,6 +334,8 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 223] = [
     X86_64_PACKED_DOT1_F32X8,
     X86_64_PACKED_DOT1_F32X64,
     X86_64_PACKED_DOT4_F32X1024X2048,
+    X86_64_PACKED_STEPUP_F32X64,
+    X86_64_PACKED_SINCDOT2_F32X8,
     X86_64_PACKED_ADD_F32X4_REG,
     X86_64_SCALAR_FLOAT_BINARY_REG,
     X86_64_SCALAR_FLOAT_UNARY_REG,

@@ -5,26 +5,26 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Signed integers in 1e-12 units preserve more than the acceptance precision.
-public machine number(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console {
+public machine number(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console terminates? {
     let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000000000.0);
     let integer: i64 in |numeric_policy|::Wrapping = scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
     |console|::Console::write(" ");
     transition integer < 0 { true -> negative(integer), false -> positive(integer) }
-    machine negative(value: i64 in |numeric_policy|::Wrapping) { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000, false) } }
-    machine positive(value: i64 in |numeric_policy|::Wrapping) { transition { _ -> digit(value, 1000000000000000000, false) } }
-    machine digit(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool) requires place > 0 {
+    machine negative(value: i64 in |numeric_policy|::Wrapping) terminates? { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000 as + |numeric_policy|::Wrapping, false) } }
+    machine positive(value: i64 in |numeric_policy|::Wrapping) terminates? { transition { _ -> digit(value, 1000000000000000000 as + |numeric_policy|::Wrapping, false) } }
+    machine digit(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool) requires place > 0 terminates? {
         let character: i64 in |numeric_policy|::Wrapping = value / place;
         transition character != 0 || started || place == 1 { true -> write(value, place, character), false -> advance(value, place, false) }
     }
-    machine write(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, character: i64 in |numeric_policy|::Wrapping) requires place > 0 {
+    machine write(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, character: i64 in |numeric_policy|::Wrapping) requires place > 0 terminates? {
         |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((character + 48) as - |numeric_policy|::Wrapping)); transition { _ -> advance(value, place, true) }
     }
-    machine advance(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool) requires place > 0 {
+    machine advance(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool) requires place > 0 terminates? {
         transition place >= 10 { true -> digit(value % place, place / 10, started), false -> done() }
     }
     machine done() { }
 }
-public machine emit(problem: @|registration|::Problem) reaches |process_authority|::StandardOutput invokes |console|::Console {
+public machine emit(problem: @|registration|::Problem) reaches |process_authority|::StandardOutput invokes |console|::Console terminates? {
     |console|::Console::write_line("status fitted; numbers in 1e-12 units");
     |console|::Console::write("rotation");
     number(problem.rotation.values[0]);
@@ -41,10 +41,10 @@ public machine emit(problem: @|registration|::Problem) reaches |process_authorit
     number(problem.translation[1]);
     number(problem.translation[2]);
     |console|::Console::write_line(""); transition { _ -> points(problem, 0, 0.0) }
-    machine points(problem: @|registration|::Problem, index: u64, objective: f64) {
+    machine points(problem: @|registration|::Problem, index: u64, objective: f64) terminates? {
         transition index < problem.count && index < 16 { true -> row(problem, index, objective), false -> total(problem, objective) }
     }
-    machine row(problem: @|registration|::Problem, index: u64, objective: f64) requires index < 16 {
+    machine row(problem: @|registration|::Problem, index: u64, objective: f64) requires index < 16 terminates? {
         let transformed0: f64 = problem.translation[0] + problem.rotation.values[0] * problem.source[index * 3] + problem.rotation.values[1] * problem.source[index * 3 + 1] + problem.rotation.values[2] * problem.source[index * 3 + 2];
         let residual0: f64 = transformed0 - problem.target[index * 3 + 0];
         let transformed1: f64 = problem.translation[1] + problem.rotation.values[3] * problem.source[index * 3] + problem.rotation.values[4] * problem.source[index * 3 + 1] + problem.rotation.values[5] * problem.source[index * 3 + 2];
@@ -57,5 +57,5 @@ public machine emit(problem: @|registration|::Problem) reaches |process_authorit
         number(weighted * residual0); number(weighted * residual1); number(weighted * residual2); number(|float_operations|::F64::square_root(squared)); |console|::Console::write_line("");
         transition { _ -> points(problem, index + 1, objective + squared) }
     }
-    machine total(problem: @|registration|::Problem, objective: f64) { |console|::Console::write("rms"); number(|float_operations|::F64::square_root(objective / problem.total_weight)); |console|::Console::write_line(""); }
+    machine total(problem: @|registration|::Problem, objective: f64) terminates? { |console|::Console::write("rms"); number(|float_operations|::F64::square_root(objective / problem.total_weight)); |console|::Console::write_line(""); }
 }

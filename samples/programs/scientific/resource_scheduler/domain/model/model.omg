@@ -17,9 +17,9 @@ public data Schedule {
     feasible: bool;
 }
 public machine reset_schedule(schedule: @mutable Schedule) {
-    schedule.starts = [0 - 1, 0 - 1, 0 - 1, 0 - 1];
-    schedule.ends = [0, 0, 0, 0];
-    schedule.makespan = 0;
+    schedule.starts = [(0 - 1) as + |numeric_policy|::Wrapping, (0 - 1) as + |numeric_policy|::Wrapping, (0 - 1) as + |numeric_policy|::Wrapping, (0 - 1) as + |numeric_policy|::Wrapping];
+    schedule.ends = [0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping];
+    schedule.makespan = 0 as + |numeric_policy|::Wrapping;
     schedule.feasible = false;
 }
 // Integer division decodes one predecessor bit without an imported bitset.

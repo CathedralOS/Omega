@@ -386,7 +386,7 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
     let mut result = DescriptorLocation::whole(root);
     let mut tip = Some(root_type);
     let mut case_fields = None;
-    for segment in path {
+    for (position, segment) in path.iter().enumerate() {
         if let StructuralPathSegment::RepresentationView {
             structural_type,
             stored_scalar,
@@ -430,6 +430,28 @@ fn descriptor_location_with<'a, L: crate::StructuralDeclarations<'a>>(
             StructuralPathSegment::FixedIndex(index) if case_fields.is_none() => {
                 tip = fixed_element(&declaration.shape, *index)?;
                 DescriptorPathSegment::FixedIndex(*index)
+            }
+            // A literal window of a fixed array (a window recast), possibly
+            // presented as its target, names storage inside the array; its
+            // descriptor location is the array itself.
+            StructuralPathSegment::FixedRange { start, end }
+                if case_fields.is_none()
+                    && final_field.is_none()
+                    && path[position + 1..].iter().all(|segment| {
+                        matches!(segment, StructuralPathSegment::RepresentationView { .. })
+                    }) =>
+            {
+                let StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                    ..
+                } = declaration.shape
+                else {
+                    return None;
+                };
+                if start > end || *end > length {
+                    return None;
+                }
+                return Some(result);
             }
             StructuralPathSegment::Case(id) if case_fields.is_none() => {
                 let cases = declaration.shape.sum_cases()?;

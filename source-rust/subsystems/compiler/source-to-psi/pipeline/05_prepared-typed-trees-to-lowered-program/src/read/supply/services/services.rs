@@ -133,22 +133,22 @@ pub(in crate::read) fn invocations(
     Ok(targets)
 }
 
+/// A source termination guarantee as an envelope. Progress premises are
+/// not repeated here: the signature reader publishes them on the lowered
+/// contract (`termination_premises`, termination.md "Opaque progress
+/// profiles"), and the membership analysis instantiates them at each call
+/// from that contract.
 pub(in crate::read) fn termination(
     context: MachineId,
     guarantee: &TerminationGuarantee,
 ) -> Checked<TerminalCallableTermination> {
-    match guarantee {
-        TerminationGuarantee::NoGuarantee => Ok(TerminalCallableTermination::NotGuaranteed),
-        TerminationGuarantee::Terminates { premises } if premises.is_empty() => {
-            Ok(TerminalCallableTermination::Terminates {
-                premises: Vec::new(),
-            })
-        }
-        TerminationGuarantee::Terminates { .. } => Err(unavailable(
-            context,
-            "callable termination premises need retained lowered progress subjects",
-        )),
-    }
+    let _ = context;
+    Ok(match guarantee {
+        TerminationGuarantee::NoGuarantee => TerminalCallableTermination::NotGuaranteed,
+        TerminationGuarantee::Terminates { .. } => TerminalCallableTermination::Terminates {
+            premises: Vec::new(),
+        },
+    })
 }
 
 /// Extract per-cause crash permissions (`[Trap, Abort]`) and termination promise

@@ -4,9 +4,7 @@
 use super::*;
 use crate::read::refuse_at;
 use crate::source_state::data::TypeParameterKind;
-use crate::source_state::static_applications::{
-    StaticMachineApplicationHandle, StaticMachineBinding, StaticMachineBindingValue,
-};
+use crate::source_state::static_applications::{StaticMachineBinding, StaticMachineBindingValue};
 use crate::source_state::type_identity::TypeIdentityRequest;
 use source_text::SourceSpan;
 use symbols::SymbolKind;
@@ -21,14 +19,70 @@ impl Program<'_> {
         call: &TableCallExpression,
         copied: TypeReferenceHandle,
         applied: bool,
-    ) -> Checked<Option<(TypeReferenceHandle, StaticMachineApplicationHandle)>> {
+    ) -> Checked<Option<(TypeReferenceHandle, Vec<StaticMachineBinding>)>> {
         let typed = self.typed;
         let expressions = &typed.expression_table;
         for instance in [owner, typed.symbols.get(owner).parent] {
-            let Some(instantiation) = typed.machine_instantiation(instance).ok().flatten() else {
-                continue;
+            // A machine instantiation, or a trait requirement closed at an
+            // implementation's arguments: both copy the template's call with
+            // its binders replaced by their application's bindings.
+            let mut pending = Vec::new();
+            let mut trait_arguments = Vec::new();
+            let (template, application) = match typed.machine_instantiation(instance).ok().flatten()
+            {
+                Some(instantiation) => (
+                    instantiation.template(),
+                    instantiation.binding_application(),
+                ),
+                None => match typed.closed_requirement_application(instance) {
+                    Some(closed) => {
+                        // The requirement's own signature writes the call.
+                        if let Some(original) = typed
+                            .trait_definition_by_symbol(closed.declaring_trait)
+                            .and_then(|declaration| {
+                                typed
+                                    .trait_machine_signature_by_symbol(declaration, closed.template)
+                            })
+                        {
+                            for contract in
+                                typed.signature_contracts.span_or_empty(original.contracts)
+                            {
+                                pending.extend(
+                                    typed
+                                        .proof_facts
+                                        .span_or_empty(contract.facts)
+                                        .iter()
+                                        .filter_map(|fact| fact.as_expression().copied()),
+                                );
+                            }
+                        }
+                        // The trait's own binders take the arguments
+                        // the implementation supplies.
+                        if let Some(scope) = self
+                                .witness_conformance
+                                .and_then(|conformance| typed.conformance_by_symbol(conformance))
+                                .and_then(|conformance| {
+                                    crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                                        typed,
+                                        conformance,
+                                    )
+                                })
+                                .and_then(|root| root.declaring_scope(typed, closed.declaring_trait))
+                            {
+                                for parameter in typed.trait_type_parameters(scope.declaration) {
+                                    if parameter.kind == TypeParameterKind::Type {
+                                        trait_arguments.push((
+                                            parameter.symbol,
+                                            scope.parameter_argument(typed, parameter.symbol),
+                                        ));
+                                    }
+                                }
+                            }
+                        (closed.template, closed.application)
+                    }
+                    None => continue,
+                },
             };
-            let template = instantiation.template();
             let declarations = typed
                 .machine_by_symbol(template)
                 .into_iter()
@@ -39,7 +93,6 @@ impl Program<'_> {
                         .map(move |state| (machine, state))
                 })
                 .chain(typed.machine_states_named(template));
-            let mut pending = Vec::new();
             for (machine, state) in declarations {
                 for contracts in [machine.contracts, state.contracts] {
                     for contract in typed.signature_contracts.span_or_empty(contracts) {
@@ -65,7 +118,6 @@ impl Program<'_> {
                     && typed.contains_type_reference(argument.type_reference)
                 {
                     let authored = argument.type_reference;
-                    let application = instantiation.binding_application();
                     let substitutions: Vec<_> = expressions
                         .static_machine_application_bindings(application)
                         .iter()
@@ -75,6 +127,7 @@ impl Program<'_> {
                             }
                             _ => None,
                         })
+                        .chain(trait_arguments.iter().copied())
                         .collect();
                     // A bare binder has no declaration-selection row. Its
                     // actual must come from this specialization's bindings.
@@ -97,7 +150,18 @@ impl Program<'_> {
                             ),
                         ));
                     }
-                    return Ok(Some((authored, application)));
+                    let bindings = expressions
+                        .static_machine_application_bindings(application)
+                        .iter()
+                        .cloned()
+                        .chain(trait_arguments.iter().map(|&(parameter, supplied)| {
+                            StaticMachineBinding {
+                                parameter,
+                                value: StaticMachineBindingValue::Type(supplied),
+                            }
+                        }))
+                        .collect();
+                    return Ok(Some((authored, bindings)));
                 }
                 typed.expression_children(node, |child| pending.push(child));
             }

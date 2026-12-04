@@ -634,6 +634,7 @@ pub(crate) fn prepare_discharge<'l>(
     identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
     activity: &mut ProofSearchActivity,
 ) -> Checked<PreparedDischarge<'l>> {
+    crate::static_contracts::forward_binder_suppliers(elaboration);
     for boundary in &elaboration.module.interfaces.boundary_machines {
         terminal_semantics::closed_conformances::validate_boundary_result_lifetimes(
             &elaboration.module,

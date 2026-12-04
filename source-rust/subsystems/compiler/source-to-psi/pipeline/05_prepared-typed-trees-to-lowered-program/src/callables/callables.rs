@@ -208,6 +208,16 @@ impl CallableNamespace {
                     })
                 }
             };
+            // A callable type's progress premises are its contract's
+            // (termination.md, "Opaque progress profiles").
+            let mut envelope = services.envelope(context, &contract.envelope)?;
+            progress_termination(
+                &header.parameter_order,
+                &header.structural_parameters,
+                &proof.termination_premises,
+                &mut envelope,
+            )
+            .map_err(refuse)?;
             catalog.contracts.push(TerminalCallableContract {
                 id,
                 identity: qualifications.identities.intern(&contract.identity),
@@ -227,7 +237,7 @@ impl CallableNamespace {
                 result_reference_regions: Vec::new(),
                 proof,
                 evidence_contract: Vec::new(),
-                envelope: services.envelope(context, &contract.envelope)?,
+                envelope,
             });
         }
         catalog.machine_envelopes = self
@@ -238,9 +248,9 @@ impl CallableNamespace {
                     .as_ref()
                     .map(|envelope| {
                         // Each machine resolves its own applied reach rows.
-                        services
-                            .envelope(machine, envelope)
-                            .map(|envelope| TerminalMachineEnvelope { machine, envelope })
+                        let mut envelope = services.envelope(machine, envelope)?;
+                        conditional_termination(module, machine, &mut envelope).map_err(refuse)?;
+                        Ok(TerminalMachineEnvelope { machine, envelope })
                     })
                     .transpose()
             })
@@ -311,4 +321,47 @@ impl CallableNamespace {
         }
         Ok(())
     }
+}
+
+/// A named machine whose termination depends on progress premises publishes
+/// them on its callable envelope, taken from its lowered contract, so a
+/// callable value of it carries the same condition (termination.md,
+/// "Opaque progress profiles").
+fn conditional_termination(
+    module: &TerminalModule,
+    machine: MachineId,
+    envelope: &mut terminal_psi::TerminalCallableEnvelope,
+) -> Result<(), &'static str> {
+    let Some(contract) = module.machine(machine).map(|body| &body.contract) else {
+        return Ok(());
+    };
+    progress_termination(
+        &contract.parameter_order,
+        &contract.structural_parameters,
+        &contract.termination_premises,
+        envelope,
+    )
+}
+
+/// Publish a contract's progress premises on its terminating envelope.
+fn progress_termination(
+    parameter_order: &[terminal_psi::BoundaryParameterKind],
+    structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+    termination_premises: &[terminal_psi::RuntimeDomainMembership],
+    envelope: &mut terminal_psi::TerminalCallableEnvelope,
+) -> Result<(), &'static str> {
+    if termination_premises.is_empty() {
+        return Ok(());
+    }
+    let terminal_psi::TerminalCallableTermination::Terminates { premises } =
+        &mut envelope.termination
+    else {
+        return Ok(());
+    };
+    *premises = terminal_semantics::callable_envelopes::contract_progress_premises(
+        parameter_order,
+        structural_parameters,
+        termination_premises,
+    )?;
+    Ok(())
 }

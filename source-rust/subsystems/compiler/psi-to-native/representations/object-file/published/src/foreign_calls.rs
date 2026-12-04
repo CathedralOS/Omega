@@ -22,6 +22,9 @@ pub struct ObjectForeignCall {
     pub x86_floating_control: Option<machine_code::ForeignCallFloatingControlRecord>,
     pub aarch64_floating_control: Option<machine_code::ForeignCallFloatingControlRecord>,
     pub text_offset: usize,
+    /// Text-section offset of the byte after the call instruction: the
+    /// return address a host stack trace shows for a frame inside the callee.
+    pub return_text_offset: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +199,11 @@ pub fn place_foreign_call(
     let text_offset =
         usize::try_from(field.map_or(call_span.section_offset, |field| field.field_section_offset))
             .map_err(|_| invalid("native instruction offset is not addressable"))?;
+    let return_text_offset = call_span
+        .section_offset
+        .checked_add(call_span.byte_count)
+        .and_then(|end| usize::try_from(end).ok())
+        .ok_or_else(|| invalid("native call end is not addressable"))?;
     let scalar_arguments = plan
         .arguments
         .iter()
@@ -275,6 +283,7 @@ pub fn place_foreign_call(
         x86_floating_control,
         aarch64_floating_control,
         text_offset,
+        return_text_offset,
     })
 }
 

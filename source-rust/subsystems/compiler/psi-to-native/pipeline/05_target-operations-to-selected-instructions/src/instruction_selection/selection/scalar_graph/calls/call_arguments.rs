@@ -699,6 +699,7 @@ pub(crate) fn emit_call(
         call: call.clone(),
         effect,
         ownership,
+        inlined_from_callee: false,
     });
     builder.emit(kind, key, operands, provenance)
 }

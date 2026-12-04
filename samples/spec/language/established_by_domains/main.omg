@@ -1,8 +1,11 @@
 // `established by` provenance on domains: `File::Writable` names
 // the boundary machine that grants it (`Filesystem::open`);
-// `Folder::Writable` names TWO establishers across trait and
-// provider machines. The domain is ungrantable by ordinary code —
-// only the named boundary routes mint it.
+// `Folder::Writable` names TWO establishers: a boundary requirement
+// and an exact machine. The domain is ungrantable by ordinary code —
+// only the named routes mint it. A declared conformer runs only
+// through its requirement, so a policy names the requirement, never
+// the conformer; the exact machine establishes its result with a
+// written `as +Writable` cast.
 //
 //   * `established by A::m, B::m` multi-route rosters.
 //   * `public boundary trait` + `public data` + `public domain` trio.
@@ -37,7 +40,7 @@ public boundary trait Filesystem {
 }
 
 public domain Folder::Writable
-access |layout|::IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(desktop_provider_choose_folder)]>;
+access |layout|::IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(default_folder)]>;
 
 public boundary trait Desktop {
     machine choose_folder(prompt: @[u8] in Utf8) -> Folder
@@ -45,6 +48,14 @@ public boundary trait Desktop {
         result in Folder::Writable
     reaches
         Desktop;
+}
+
+machine default_folder() -> Folder
+ensures
+    result in Folder::Writable
+{
+    let issued: Folder in Writable = Folder {} as +Writable;
+    issued as -Writable
 }
 
 data DesktopProvider {

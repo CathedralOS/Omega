@@ -138,6 +138,7 @@ fn kernel_call(profile: TargetProfile) -> image_emission::ObjectForeignCall {
         x86_floating_control: None,
         aarch64_floating_control: None,
         text_offset: 64,
+        return_text_offset: 68,
     }
 }
 

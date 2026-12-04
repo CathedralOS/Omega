@@ -40,10 +40,10 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     machine store(bytes: @mutable [u8; 21],
                 remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
         let digit: i32 = |numeric_conversion|::narrow_i64_to_i32_trapping((remaining % 10 + 48) as - |numeric_policy|::Wrapping);
-        bytes[position] = |numeric_conversion|::narrow_i32_to_u8_trapping(digit);
+        bytes[position as - |numeric_policy|::Wrapping] = |numeric_conversion|::narrow_i32_to_u8_trapping(digit);
         transition { _ -> digits(bytes, remaining / 10, position - 1) }
     }
-    machine emit(bytes: @[u8; 21]) { |console|::Console::write_line(bytes); }
+    machine emit(bytes: @[u8; 21]) { |console|::Console::write_line(@bytes[..]); }
 }
 public machine report(observations: @|model|::Observations, fit: @|model|::Fit) reaches |process_authority|::StandardOutput
 invokes |console|::Console
@@ -74,7 +74,7 @@ crashes? Trap
         |console|::Console::write("sse="); number(fit.candidate.sse);
         |console|::Console::write("sigma="); number(observations.sigma);
         |console|::Console::write("profile_cutoff="); number(fit.cutoff);
-        |console|::Console::write("iterations="); number(|float_operations|::F64::from_i32(fit.candidate.iterations as i32));
+        |console|::Console::write("iterations="); number(|float_operations|::F64::from_i32(fit.candidate.iterations as - |numeric_policy|::Wrapping as i32));
         |console|::Console::write("lowdose_asymptote_lower="); number(fit.lower[0]);
         |console|::Console::write("lowdose_asymptote_upper="); number(fit.upper[0]);
         |console|::Console::write("highdose_asymptote_lower="); number(fit.lower[1]);
@@ -95,7 +95,7 @@ crashes? Trap
     }
     machine endpoint(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write("profile_endpoint_sse_"); |console|::Console::write_byte((position + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
-        number(fit.endpoint_sse[position]);
+        number(fit.endpoint_sse[position as - |numeric_policy|::Wrapping]);
         transition { _ -> endpoints(observations, fit, position + 1) }
     }
     machine samples(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
@@ -107,7 +107,7 @@ crashes? Trap
     machine sample(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write("prediction_"); |console|::Console::write_byte((position / 10 + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_byte((position % 10 + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
-        number(fit.reconstruction[position]);
+        number(fit.reconstruction[position as - |numeric_policy|::Wrapping]);
         |console|::Console::write("residual_"); |console|::Console::write_byte((position / 10 + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_byte((position % 10 + 48) as - |numeric_policy|::Wrapping); |console|::Console::write("=");
         number(fit.residual[position]);

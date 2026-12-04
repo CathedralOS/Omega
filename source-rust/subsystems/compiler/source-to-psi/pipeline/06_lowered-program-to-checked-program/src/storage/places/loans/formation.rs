@@ -207,6 +207,33 @@ impl<'a> Storage<'a> {
                 }
             };
             if !compatible {
+                // A window recast names its bytes explicitly, so a window that
+                // does not fit the target is the author's error (recasts.md).
+                // One borrowed element grants no access to its siblings: a
+                // wider target names the window it covers instead.
+                match source.path.last() {
+                    Some(terminal_psi::StructuralPathSegment::FixedRange { .. })
+                        if storage.is_some() =>
+                    {
+                        return Err(crate::refusal(
+                            RefusalReason::Violation,
+                            self.machine,
+                            concerns,
+                            "the recast window does not match its target's size or proved alignment",
+                        ));
+                    }
+                    Some(terminal_psi::StructuralPathSegment::FixedIndex(_))
+                        if storage.is_some() =>
+                    {
+                        return Err(crate::refusal(
+                            RefusalReason::Violation,
+                            self.machine,
+                            concerns,
+                            "a recast of one array element views only that element; name the window the target covers, such as `@items[i..j] as @T`",
+                        ));
+                    }
+                    _ => {}
+                }
                 return Err(self.foreign(
                     concerns,
                     "reference formation changes its captured referent type",
@@ -238,6 +265,105 @@ impl<'a> Storage<'a> {
             from,
             permitted,
         })
+    }
+
+    /// When a newly established element view place is only measured for length
+    /// (with pure scalar endpoint ops) and immediately narrowed by one subslice
+    /// in the same block, with no other descriptor flow uses anywhere in the
+    /// machine, return that subslice's `(start, end, position)`.
+    pub(super) fn immediate_exclusive_subslice(
+        &self,
+        place: PlaceId,
+        at: DescriptorPosition,
+        flow: &std::collections::BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    ) -> Checked<
+        Option<(
+            semantic_vocabulary::ValueId,
+            semantic_vocabulary::ValueId,
+            u32,
+        )>,
+    > {
+        let block = self.block(at.0)?;
+        let start_idx = (at.1 as usize).saturating_add(1);
+        let mut length_positions = Vec::new();
+        for (offset, op) in block.operations.iter().enumerate().skip(start_idx) {
+            match &op.kind {
+                OperationKind::ElementViewLength { source }
+                | OperationKind::ByteSequenceLength { source }
+                    if source.place == place && source.path.is_empty() =>
+                {
+                    length_positions.push((at.0, crate::position(offset, self.machine)?));
+                    continue;
+                }
+                OperationKind::ElementViewSubslice {
+                    source, start, end, ..
+                }
+                | OperationKind::ByteSequenceSubslice {
+                    source, start, end, ..
+                } if source.place == place && source.path.is_empty() => {
+                    let sub_pos = crate::position(offset, self.machine)?;
+                    let sub_at = (at.0, sub_pos);
+                    let step_uses_place = |step: &DescriptorFlowStep| {
+                        step.observed_inputs().any(|loc| loc.root == place)
+                            || step.derivations.iter().any(|(src, _)| src.root == place)
+                            || step
+                                .authority_derivations
+                                .iter()
+                                .any(|(src, _)| src.root == place)
+                            || step
+                                .value_transfers
+                                .iter()
+                                .any(|(src, _)| src.root == place)
+                            || step
+                                .byte_write
+                                .as_ref()
+                                .is_some_and(|query| query.root == place)
+                            || step
+                                .invocation_addresses
+                                .iter()
+                                .any(|loc| loc.root == place)
+                    };
+                    let used_elsewhere = flow.iter().any(|(&pos, step)| {
+                        if pos == at || pos == sub_at || length_positions.contains(&pos) {
+                            return false;
+                        }
+                        if self
+                            .block(pos.0)
+                            .ok()
+                            .and_then(|b| b.operations.get(pos.1 as usize))
+                            .is_some_and(|op| {
+                                matches!(
+                                    &op.kind,
+                                    OperationKind::ReleaseReference { source, path }
+                                        if *source == place && path.is_empty()
+                                )
+                            })
+                        {
+                            return false;
+                        }
+                        step_uses_place(step)
+                            || step.successors.iter().any(|edge| {
+                                edge.effects.iter().any(|(_, eff)| step_uses_place(eff))
+                            })
+                    }) || self.lowered.blocks.iter().any(|b| {
+                        b.terminator
+                            .successor_block_arguments()
+                            .into_iter()
+                            .flatten()
+                            .any(|arg| arg.place == place)
+                    });
+                    if used_elsewhere {
+                        return Ok(None);
+                    }
+                    return Ok(Some((*start, *end, sub_pos)));
+                }
+                OperationKind::IntegerConstant { .. } | OperationKind::BooleanConstant { .. } => {
+                    continue;
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
     }
 
     fn raw_address_formation(
@@ -317,17 +443,16 @@ impl<'a> Storage<'a> {
             address,
         );
         if origin.expired {
-            if origin.only_expired_storage() {
-                return Err(crate::refusal(
-                    RefusalReason::Violation,
-                    self.machine,
-                    concerns,
-                    "a native borrow cannot use storage owned by a machine that already returned",
-                ));
-            }
-            return Err(self.unsupported(
+            let detail = if origin.only_expired_storage() {
+                "a native borrow cannot use storage owned by a machine that already returned"
+            } else {
+                "a native address may refer to storage owned by a machine that already returned"
+            };
+            return Err(crate::refusal(
+                RefusalReason::Violation,
+                self.machine,
                 concerns,
-                "a native address may refer to storage owned by a machine that already returned",
+                detail,
             ));
         }
         if terminal_semantics::storage::native_borrows::receives_expired_address(

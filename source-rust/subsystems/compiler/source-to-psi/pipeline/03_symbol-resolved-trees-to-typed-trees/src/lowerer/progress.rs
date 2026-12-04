@@ -82,13 +82,23 @@ pub(crate) fn normalize_machine_progress_premises(
                 .first()
                 .map(|state| program.state_parameters(state))
                 .unwrap_or_default();
-            let interface = TerminationInterface::Published(TerminationGuarantee::Terminates {
-                premises: authored_premises(
-                    program,
-                    program.machine_contracts(machine),
-                    parameters,
-                )?,
-            });
+            let contracts = program.machine_contracts(machine);
+            // An implementation that writes no `requires` clause inherits
+            // its requirement's, and with them the requirement's progress
+            // premises on the corresponding formals (termination.md).
+            let inherits = !contracts
+                .iter()
+                .any(|contract| contract.kind == typed::signature::SignatureContractKind::Requires);
+            let premises = match inherits
+                .then(|| inherited_guarantee(program, machine))
+                .transpose()?
+                .flatten()
+            {
+                Some(TerminationGuarantee::Terminates { premises }) => premises,
+                _ => authored_premises(program, contracts, parameters)?,
+            };
+            let interface =
+                TerminationInterface::Published(TerminationGuarantee::Terminates { premises });
             Ok((machine.symbol, interface))
         })
         .collect::<Result<Vec<_>, Diagnostic>>()?;

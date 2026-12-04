@@ -78,7 +78,7 @@ machine main() crashes? Trap {
     let b: u8 = (socket_reader.read)(socket_reader.state);
     transition a == 17u8 && b == 42u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     Program::of(source).judged(|_| ()).accepted();
@@ -776,7 +776,7 @@ machine main() crashes? Trap {
     update(@mutable reader);
     transition observe(reader) == 42u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 machine old(state: @File) -> u8 reaches none { 11u8 }
 machine read_file(state: @File) -> u8 reaches none { state.byte }
@@ -800,7 +800,7 @@ machine mixed(reader: @mutable Reader, other: @Reader) {{ reader.read = other.fa
     assert!(
         refusal
             .message
-            .contains("a dependent field update must preserve the package's current witness"),
+            .contains("updating a dependent field must preserve the package's hidden type"),
         "{refusal:?}"
     );
 }

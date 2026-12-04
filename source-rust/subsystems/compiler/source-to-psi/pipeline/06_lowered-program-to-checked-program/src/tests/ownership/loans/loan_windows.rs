@@ -51,3 +51,57 @@ fn a_record_passed_on_while_its_lent_field_breaks_the_domain_is_refused() {
 fn lending_a_field_the_domain_does_not_read_keeps_it() {
     assert_eq!(run(&span("spare", "")), COMPLETE);
 }
+
+#[test]
+fn disjoint_mutable_windows_accept_nonoverlapping_and_refuse_overlapping() {
+    let program = |split: u64| {
+        format!(
+            r#"
+machine exercise(items: @mutable [i32]) -> bool
+requires items.length == 4
+{{
+    let split: u64 = {split};
+    let a: @mutable [i32] = @mutable items[0..2];
+    let b: @mutable [i32] = @mutable items[split..4];
+    a[0] = 11;
+    b[1] = 41;
+    a[0] == 11 && b[1] == 41
+}}
+machine entry() crashes? Trap {{
+    let mutable entries: [i32; 4] = [10, 20, 30, 40];
+    let written: bool = exercise(@mutable entries[..]);
+    transition written && entries[0] == 11 && entries[1] == 20
+        && entries[2] == 30 && entries[3] == 41 {{ true -> done(), false -> wrong() }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#
+        )
+    };
+    assert_eq!(run(&program(2)), COMPLETE);
+    let refused = run(&program(1)).unwrap_err();
+    assert!(refused.contains("TwiceExclusive"), "{refused}");
+
+    let literal_reborrow = r#"
+data Holder { entries: [i32; 4]; }
+machine exercise(holder: @mutable Holder) crashes? Trap {
+    holder.entries = [10, 20, 30, 40];
+    let items: @mutable [i32] = @mutable holder.entries[..];
+    let a: @mutable [i32] = @mutable items[0..2];
+    let b: @mutable [i32] = @mutable items[2..4];
+    a[0] = 11;
+    b[1] = 41;
+    transition a.length == 2 && b.length == 2 && holder.entries[0] == 11 && holder.entries[3] == 41 {
+        true -> ok(),
+        _ -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+machine entry() crashes? Trap {
+    let mutable holder: Holder;
+    exercise(@mutable holder);
+}
+"#;
+    assert_eq!(run(literal_reborrow), COMPLETE);
+}

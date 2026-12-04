@@ -503,6 +503,33 @@ impl PreparedBuildMachineProgram {
         )>,
         supplies: &[crate::source_state::trait_definition::Supply],
     ) -> Result<PreparedBuildMachineEntry, Vec<Diagnostic>> {
+        self.prepare_call_with_providers(
+            requester,
+            declaration,
+            request,
+            request_expression,
+            arguments,
+            selected,
+            supplies,
+            Default::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_call_with_providers(
+        &self,
+        requester: SymbolHandle,
+        declaration: crate::source_state::callable_signature_shapes::CallableDeclaration<'_>,
+        request: &crate::source_state::expression::TableCallExpression,
+        request_expression: crate::source_state::expression::ExpressionHandle,
+        arguments: &[crate::compile_time_invocations::BuildTimeValue],
+        selected: Option<(
+            &crate::source_state::expression::StaticMachineArgument,
+            SymbolHandle,
+        )>,
+        supplies: &[crate::source_state::trait_definition::Supply],
+        providers: crate::driver::prepare_typed_source::InvocationProviders<'_>,
+    ) -> Result<PreparedBuildMachineEntry, Vec<Diagnostic>> {
         let mut probe = TypedTrees::clone(&self.source);
         let typed = self.add_caller(
             &mut probe,
@@ -518,7 +545,7 @@ impl PreparedBuildMachineProgram {
             .judge(
                 self.caller_compilation(&[typed.caller], supplies),
                 self.publication,
-                Default::default(),
+                providers,
             )
             .map_err(|failure| failure.diagnostics)?
             .accepted;
@@ -626,6 +653,31 @@ impl PreparedBuildMachineProgram {
         plan: &PlannedCall,
     ) -> Result<PreparedBuildMachineEntry, Vec<Diagnostic>> {
         self.planned_judgment(plan)()
+    }
+
+    pub(super) fn prepare_planned_with_providers(
+        &self,
+        plan: &PlannedCall,
+        targets: &[&str],
+        overrides: &[provider_choice_inputs::ProviderSelection],
+        defaults: &[provider_choice_inputs::ProviderSelection],
+    ) -> Result<PreparedBuildMachineEntry, Vec<Diagnostic>> {
+        self.prepare_call_with_providers(
+            plan.requester,
+            plan.declaration(&self.source)?,
+            &plan.call,
+            crate::source_state::expression::ExpressionHandle::invalid(),
+            &plan.arguments,
+            plan.selected
+                .as_ref()
+                .map(|(selection, owner)| (selection, *owner)),
+            &[],
+            crate::driver::prepare_typed_source::InvocationProviders {
+                targets,
+                overrides,
+                defaults,
+            },
+        )
     }
 
     /// Reserve the frozen caller in demand order. The returned job can judge

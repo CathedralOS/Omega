@@ -95,6 +95,7 @@ machine Main::construct_standalone(@mutable self, deployment: @[u8]) {
 // Roots are supplied by the embedding alongside the exact deployment. Each
 // root owns its verified Product and Build source bytes in the fixed snapshot.
 machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8]) {
+    self.compiler.dependency_reach.active = 0;
     self.compiler.build.product_parse_failed = 0;
     self.has_builds = 0;
     self.build_count = 0;
@@ -591,9 +592,18 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
         }
     }
     machine matched(edge: i32, supplier: i32, index: i32, result: i32) {
-        transition result { 1 -> registrations(edge + 1) _ -> find(edge, supplier, index + 1) }
+        transition result {
+            1 -> keep_edge(edge, index)
+            _ -> find(edge, supplier, index + 1)
+        }
+    }
+    machine keep_edge(edge: i32, index: i32) {
+        self.compiler.dependency_reach.ceilings[edge] = self.compiler.build.ceilings[index];
+        transition true { true -> registrations(edge + 1) }
     }
     machine root_choices() {
+        self.compiler.dependency_reach.sites = self.compiler.build.services;
+        self.compiler.dependency_reach.service_count = self.compiler.build.service_count;
         self.deployment_entry = self.compiler.build.entry_definition;
         self.deployment_exit_targets = 0;
         self.deployment_console_targets = 0;
@@ -621,6 +631,7 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
         self.compiler.build.provider_definition = self.deployment_provider;
         self.compiler.build.primitive_definition = self.deployment_primitive;
         self.compiler.build.console_installed = self.deployment_console_targets & 1;
+        self.compiler.dependency_reach.active = 1;
         return 1;
     }
 }

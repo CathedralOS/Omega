@@ -1565,9 +1565,14 @@ impl Program<'_> {
             return Ok(term);
         }
         let bodyless = match table.expression(expression) {
-            ExpressionNode::Call(call) if !call.receiver.is_valid() => typed
-                .bodyless_machine_signature(call.target_symbol)
-                .map_err(unavailable)?,
+            // A call the template left open is selected when it is unfolded.
+            ExpressionNode::Call(call)
+                if !call.receiver.is_valid() && call.target_symbol.is_valid() =>
+            {
+                typed
+                    .bodyless_machine_signature(call.target_symbol)
+                    .map_err(unavailable)?
+            }
             _ => None,
         };
         // A row of the implementation being read, named by its requirement,
@@ -1593,7 +1598,14 @@ impl Program<'_> {
                         .iter()
                         .any(|(req, _)| *req == call.target_symbol)
         );
+        let selected_boundary_provider = match table.expression(expression) {
+            ExpressionNode::Call(call) => {
+                self.selected_boundary_provider_call(id, Some(table.source_span(expression)), call)?
+            }
+            _ => None,
+        };
         let abstract_application = !substituted_sibling
+            && selected_boundary_provider.is_none()
             && (bodyless.is_some()
                 || sibling
                 || matches!(table.expression(expression), ExpressionNode::Call(call)
@@ -1649,6 +1661,9 @@ impl Program<'_> {
         let operands = match &mut usage {
             ClauseUse::Operand(expected, values) => Some((Some(*expected), &mut **values)),
             ClauseUse::Value(_) if reading_scalar => Some((None, &mut inferred)),
+            ClauseUse::InferredOperand(values) if abstract_application => {
+                Some((None, &mut **values))
+            }
             _ => None,
         };
         if let Some((mut expected, values)) = operands {
@@ -2062,9 +2077,18 @@ impl Program<'_> {
                         Some(*signature)
                     } else if let Some(supplier) = supplier {
                         let lexical = typed.symbols.get(supplier).parent;
+                        // A law cited through a record of the citing
+                        // machine (`Agreement::encode_valid` with `Encode`
+                        // for its binder) reads that machine's record in the
+                        // machine's own scope.
+                        let record_scope = if lexical != owner && self.clause_supplier.is_some() {
+                            lexical
+                        } else {
+                            owner
+                        };
                         if receiver.is_some()
                             && typed
-                                .static_record_parameter_schema(owner, supplier)
+                                .static_record_parameter_schema(record_scope, supplier)
                                 .map_err(|_| {
                                     unavailable("clause application uses a foreign record")
                                 })?
@@ -2112,7 +2136,26 @@ impl Program<'_> {
                     .ok_or_else(|| {
                         unavailable("clause application has no requirement signature")
                     })?;
-                    let envelope = self.static_envelope(id, signature, false)?;
+                    let mut envelope = self.static_envelope(id, signature, false)?;
+                    // A selected member that writes no `reaches` is bounded
+                    // by its requirement's written ceiling, whose row
+                    // `closed_conformance_requirement` already carries.
+                    if realization.is_some()
+                        && matches!(
+                            envelope.service_reach,
+                            crate::callables::static_contracts::SourceServiceCeiling::Open
+                        )
+                        && crate::publication::reach::has_authored_ceiling(typed, id, target)?
+                    {
+                        envelope.service_reach =
+                            crate::callables::static_contracts::SourceServiceCeiling::Closed(
+                                crate::read::services::finite_reach(
+                                    typed,
+                                    id,
+                                    signature.service_reach_row,
+                                )?,
+                            );
+                    }
                     // A machine parameter of a mathematical machine takes
                     // and returns data that has no layout, so no machine
                     // that fits it runs anywhere: it reaches no service and
@@ -2888,14 +2931,62 @@ impl Program<'_> {
             table.expression_handles(call.arguments),
             call,
         )?;
+        if !call.target_symbol.is_valid()
+            && let Some(occurrence) = call.authored_call_selection
+        {
+            // The template left this call open; this alternative's read
+            // selected it, and the template's occurrence names that choice.
+            let owner = typed
+                .unique_machine_by_entry_state_symbol(scope.owner)
+                .map_or(scope.owner, |(declaration, _)| declaration.symbol);
+            self.completed_operators
+                .record_call(owner, expression, occurrence, unfolded.machine);
+        }
         let retain_inputs = matches!(usage, ClauseUse::Proposition);
         self.within_clause_call(id, source, unfolded, retain_inputs, |program, callee, body, expected, actual_places| {
             let value = match usage {
                 ClauseUse::Proposition => ClauseTerm::Proposition(program.predicate_body(id,callee,body,expected)?),
                 ClauseUse::Value(_) => {
-                    let value = program.clause_term(id, callee, body.ok_or_else(|| unavailable("called value machine in a clause is not one expression"))?,
-                        ClauseUse::Value(Some(expected)))?;
-                    if matches!(value, ClauseTerm::Constructed(..)) || expected.qualification() != Qualification::NONE {
+                    let (expr, premise) = match body {
+                        Some(body) => (body, None),
+                        None => {
+                            let (expr, premise) = program
+                                .closed_value_dispatch(id, callee, callee.owner)?
+                                .ok_or_else(|| {
+                                    unavailable(
+                                        "called value machine in a clause is not one expression",
+                                    )
+                                })?;
+                            (expr, Some(premise))
+                        }
+                    };
+                    let reading_dispatch = premise.is_some();
+                    if let Some(premise) = premise {
+                        program.enclosing_requires.push(premise);
+                        program
+                            .unfolding_calls
+                            .last_mut()
+                            .expect("dispatch unfolds its owner")
+                            .reading_dispatch = true;
+                    }
+                    let read = program.clause_term(
+                        id,
+                        callee,
+                        expr,
+                        ClauseUse::Value(Some(expected)),
+                    );
+                    if reading_dispatch {
+                        program
+                            .unfolding_calls
+                            .last_mut()
+                            .expect("dispatch unfolds its owner")
+                            .reading_dispatch = false;
+                        program.enclosing_requires.pop();
+                    }
+                    let value = read?;
+                    if matches!(value, ClauseTerm::Constructed(..))
+                        || expected.qualification() != Qualification::NONE
+                    {
                         program.machine(callee.owner)?;
                     }
                     value
@@ -3068,6 +3159,22 @@ impl Program<'_> {
                     // Following premises and the callee body may use this
                     // requirement only after its own question was emitted.
                     program.enclosing_requires.push(req_prop);
+                }
+                for &guard_expr in &unfolded.crash_guards {
+                    let guard = program.clause(id, &callee, guard_expr)?;
+                    let decided = proof_admission::closed_guard(&guard, &mut Default::default())
+                        .ok()
+                        .flatten();
+                    if decided != Some(false) {
+                        return Err(crate::reject(
+                            id,
+                            crate::SourceOrigin::of(source),
+                            format!(
+                                "call `{}` has no observation-free, reach-free, crash-free value denotation",
+                                program.typed.symbols.display_path(unfolded_machine, "::")
+                            ),
+                        ));
+                    }
                 }
                 let body_calls_before = program.reading_clause_calls.as_ref().map_or(0, Vec::len);
                 let body_premises_before = program.enclosing_requires.len();

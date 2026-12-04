@@ -8,15 +8,15 @@ From this directory, publish the selected Build with the bundled library.
 omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
 ```
 
-The compiler published this fixture under `blake3-structural-commitments` (57 source files, BLAKE3 structural commitments). Two independent compilations produced identical bytes. `OMEGA_LIBRARY_ROOT` selected `source/library`.
+The compiler republished this fixture at `06049e71b63` (main `2145318170241`) under proof-system marker 11 and format marker 321 (57 source files, BLAKE3 structural commitments), after #8738 and #8849 retired the earlier markers. Two independent compilations produced identical bytes. `OMEGA_LIBRARY_ROOT` selected `source/library`.
 
 | Input or receipt | Digest (BLAKE3) |
 | --- | --- |
-| Canonical artifact manifest | `919a3f1cf7c4b961a9cecae7a6bf8203e4dc0d68e0c69bf470d08ff3d741c16f` |
-| Saved file BLAKE3, 192634 bytes | `142b2a910814fddd4ae08c9bd8404f3aeb3ddde395f3c10d1d68d69aed504e24` |
+| Canonical artifact manifest | `5e14d3d106dc18a53c57ba5d0c183ac347879018349da88e6ae787fa174d7154` |
+| Saved file BLAKE3, 185536 bytes | `9cd650395878d70093be2994cbc1c3022cfd0b1c8e769a5e5f3c2a560108ed90` |
 | main.omg BLAKE3 | `ea3cf2a2f58e6c0f3d0d9d77732a3f66b283ed5bb309d01d7dad66ee9a858dec` |
 | build.omg BLAKE3 | `c6671a79100921271f350cf5f8ff886fc6a4f5d11b0bec872fdb7c2575fd5b1e` |
-| `source/library/system/targets/linux_x86_64/entry.omg` BLAKE3 | `6f10bdcab6d7ce278ed22d49bc07a123deb170bc7f730f2d332da77664148fdb` |
+| `source/library/system/targets/linux_x86_64/entry.omg` BLAKE3 | `f412e109f682bc5ad0410529ce8cd526f95a5a03af6030fe4b6abe59c7b98ee4` |
 
 ## Historical wire specimen
 

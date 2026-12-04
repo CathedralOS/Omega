@@ -226,6 +226,11 @@ pub(super) fn encode_proposition(bytes: &mut CanonicalBytes, proposition: &Propo
                         }
                         bytes.slice(arguments, |bytes, argument| bytes.u32(*argument));
                     }
+                    ClauseOperand::CaseTest { case, subject } => {
+                        bytes.u8(8);
+                        bytes.id(*case);
+                        bytes.u32(*subject);
+                    }
                     ClauseOperand::FloatMeaning(row) => {
                         use semantic_vocabulary::{
                             FloatMeaningClauseOperand as Operand, FloatMeaningClauseValue as Value,

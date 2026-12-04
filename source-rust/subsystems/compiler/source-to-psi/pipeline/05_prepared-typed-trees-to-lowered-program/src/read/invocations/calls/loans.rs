@@ -80,6 +80,7 @@ impl<'t> Program<'t> {
                         access: formal.access,
                         place: Box::new(view),
                         home: None,
+                        window: None,
                     },
                     source,
                 },
@@ -270,6 +271,7 @@ impl<'t> Program<'t> {
                         access: formal.access,
                         place: Box::new(place),
                         home: None,
+                        window: None,
                     },
                     source,
                 },
@@ -289,6 +291,7 @@ impl<'t> Program<'t> {
                     access: ref_access,
                     place: inner,
                     home: None,
+                    window: None,
                 } if ref_access.forms(formal.access) && self.same_type(inner.result, referent)
             ) {
                 let ExpressionKind::Borrow {
@@ -507,6 +510,7 @@ impl<'t> Program<'t> {
                     access,
                     place: Box::new(place),
                     home: home.take(),
+                    window: None,
                 },
                 source,
             };
@@ -543,6 +547,7 @@ impl<'t> Program<'t> {
                     access: formal.access,
                     place: Box::new(place),
                     home,
+                    window: None,
                 },
                 source,
             },

@@ -12,8 +12,7 @@ mod program;
 use program::{Program, Verdict};
 use terminal_check_tables::RefusalReason;
 
-const CONVERSION: &str =
-    include_str!("../../../../../../../../source/library/core/conversion.omg");
+const CONVERSION: &str = include_str!("../../../../../../../../source/library/core/conversion.omg");
 
 /// `WriteSame` implements only `TryFrom`, and its `reaches none` fits the
 /// refinement's `machine * reaches none`. `use_it` calls it through the
@@ -90,7 +89,76 @@ fn a_refinement_binder_refuses_a_base_implementation_that_reaches_further() {
         },
     };
     assert!(
-        message.contains("implementation exceeds the static requirement's authored service ceiling"),
+        message
+            .contains("implementation exceeds the static requirement's authored service ceiling"),
         "{message}"
     );
+}
+
+const FOUNDATION: &str = include_str!("../../../../../../../../source/library/core/foundation.omg");
+
+/// A trait law that calls through its refinement-bounded evidence binder,
+/// and an implementation that discharges it at a selected base record.
+/// The law is a template: each implementation reads it at its own
+/// arguments, so `Encode::try_from` becomes `Write::try_from` there.
+const LAW: &str = r#"use {omega}/language/core/conversion.omg;
+use {omega}/language/core/foundation.omg as proof;
+
+data Pair [copy] { first: u8; last: u8; }
+data Frame [copy] { tag: u8; first: u8; last: u8; }
+data Failure [copy] { case InvalidTag; }
+
+trait ValueConversion<Source, Destination, Error> = |conversion|::TryFrom<Source, Destination, Error> {
+    machine * reaches none;
+}
+trait Agreement<Encoded, const Encode: ValueConversion<Pair, Encoded, Failure>> {
+    machine stable(value: Pair, other: Pair) reaches none
+    ensures |proof|::Identity::<|conversion|::Result<Encoded, Failure>>(Encode::try_from(value), Encode::try_from(value));
+}
+
+Write satisfies |conversion|::TryFrom<Pair, Frame, Failure> {
+    machine try_from(source: Pair) -> |conversion|::Result<Frame, Failure> reaches none {
+        |conversion|::Result::Ok { value: Frame { tag: 1u8, first: source.first, last: source.last } }
+    }
+}
+
+Agreed satisfies Agreement<Frame, Write> {
+    machine stable(value: Pair, other: Pair) reaches none
+    ensures |proof|::Identity::<|conversion|::Result<Frame, Failure>>(Write::try_from(value), Write::try_from(value)) { }
+}
+
+machine main() { }
+"#;
+
+fn law_program(source: &str) -> Program {
+    Program::try_of(&[
+        ("product/main.omg", source),
+        ("core/conversion.omg", CONVERSION),
+        ("core/foundation.omg", FOUNDATION),
+    ])
+    .unwrap_or_else(|refusal| panic!("{refusal:?}"))
+}
+
+#[test]
+fn a_law_through_a_refinement_binder_holds_at_its_selected_record() {
+    law_program(LAW).judged(|_| ()).accepted();
+}
+
+/// The same law, but stated over two different inputs. Nothing relates
+/// `try_from(value)` to `try_from(other)`, so the obligation is unproved
+/// in the trait's own form and in the implementation.
+#[test]
+fn a_law_through_a_refinement_binder_is_not_assumed() {
+    let unrelated = LAW
+        .replace(
+            "(Encode::try_from(value), Encode::try_from(value))",
+            "(Encode::try_from(value), Encode::try_from(other))",
+        )
+        .replace(
+            "(Write::try_from(value), Write::try_from(value))",
+            "(Write::try_from(value), Write::try_from(other))",
+        );
+    assert_ne!(unrelated, LAW);
+    let rejection = law_program(&unrelated).judged(|_| ()).rejected();
+    assert!(!rejection.unproved.is_empty(), "{rejection:?}");
 }

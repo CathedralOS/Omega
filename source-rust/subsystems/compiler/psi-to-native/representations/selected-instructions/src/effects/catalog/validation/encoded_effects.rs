@@ -235,6 +235,7 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedSubF32x4
             | MachineSemanticKind::PackedMulF32x4
             | MachineSemanticKind::PackedDot1F32x8
+            | MachineSemanticKind::PackedStepUpF32x64
             | MachineSemanticKind::PackedAbsDiffI16x8
             | MachineSemanticKind::PackedMulI16x8
             | MachineSemanticKind::PackedTblU8x16
@@ -268,6 +269,7 @@ pub(super) fn validate_encoded_effects(
         MachineSemanticKind::PackedFmaF32x4
             | MachineSemanticKind::PackedDot1F32x64
             | MachineSemanticKind::PackedDot4F32x1024x2048
+            | MachineSemanticKind::PackedSincDot2F32x8
     ) && (declaration.memory != crate::MachineMemoryEffect::PackedTernary16BytesV1
             || !matches!(
                 encoded.memory,

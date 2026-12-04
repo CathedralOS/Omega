@@ -139,6 +139,7 @@ pub(crate) fn reload(
             match admitted.width {
                 SpillWidth::Word => SelectedInstructionKind::Load64 { byte_offset: 0 },
                 SpillWidth::Packed128 => SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                SpillWidth::Packed256 => SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
             },
             admitted.load,
             &[address_register, loaded],
@@ -188,7 +189,7 @@ pub(crate) fn store(
     next_instruction: &mut u32,
     next_register: &mut u32,
 ) -> Result<Store, RuntimeSpillError> {
-    if admitted.width == SpillWidth::Packed128 {
+    if admitted.width.is_packed() {
         let address_instruction = SelectedInstructionId(fresh(next_instruction)?);
         let store_instruction = SelectedInstructionId(fresh(next_instruction)?);
         let address_register = VirtualRegisterId(fresh(next_register)?);
@@ -218,7 +219,10 @@ pub(crate) fn store(
             )),
             store: crate::allocation::rewrites::instruction(
                 store_instruction,
-                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                match admitted.width {
+                    SpillWidth::Packed256 => SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    _ => SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                },
                 admitted.store,
                 &[address_register, stored],
             ),

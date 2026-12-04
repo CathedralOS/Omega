@@ -182,3 +182,23 @@ and [42200336267](https://github.com/CathedralOS/Omega/actions/runs/42200336267)
 They keep their original programs and compiler identities. This migration does
 not close broader Build-owned target selection or termination acceptance, and
 does not restamp the separate owned-arrival productions above.
+
+## Inherited and callable-parameter premises
+
+Two further pairs cover the other ways a call can carry a progress premise
+([opaque progress profiles](../../../../wiki/spec/language/termination.md#opaque-progress-profiles)).
+
+- [`inherited`](inherited/main.omg): the `StepContract::step` requirement
+  declares `requires value in Token::Fair`. `consume` implements it without
+  restating the clause and inherits the premise. The generic `walk` calls
+  its `Step` binder under its own `Fair` premise on the same subject, and
+  `main` covers both calls with tokens from `Grants::grant`. Expected exit 0.
+- [`callable_parameter`](callable_parameter/main.omg): the callable type
+  `Step` publishes the same premise. `walk` calls its `step` parameter under
+  its own premise, and `main` passes `consume`, whose premise `Step`
+  publishes. Expected exit 0.
+
+Each twin ([`invalid_inherited`](invalid_inherited/main.omg),
+[`invalid_callable_parameter`](invalid_callable_parameter/main.omg)) removes
+only `walk`'s `requires value in Token::Fair` and is refused with `published
+termination contract does not cover that exact subject`.

@@ -373,6 +373,32 @@ impl ExpressionTable {
         self.metadata_mut(handle).authored_selection_occurrences = retained;
     }
 
+    /// A copied expression that selects its own declaration names its own
+    /// occurrence in place of the one the template shares with every copy.
+    pub fn replace_authored_selection_occurrence(
+        &mut self,
+        handle: ExpressionHandle,
+        shared: AuthoredDeclarationSelectionOccurrenceId,
+        own: AuthoredDeclarationSelectionOccurrenceId,
+    ) {
+        let replaced = self
+            .authored_selection_occurrences(handle)
+            .map(|occurrence| {
+                if occurrence == shared {
+                    own
+                } else {
+                    occurrence
+                }
+            })
+            .collect::<Vec<_>>();
+        let retained = self.authored_selection_occurrence_ids.insert_many(
+            replaced
+                .into_iter()
+                .map(StoredAuthoredSelectionOccurrenceId::new),
+        );
+        self.metadata_mut(handle).authored_selection_occurrences = retained;
+    }
+
     pub fn authored_selection_occurrences(
         &self,
         handle: ExpressionHandle,

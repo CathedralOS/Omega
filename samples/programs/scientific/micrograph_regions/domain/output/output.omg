@@ -33,52 +33,52 @@ machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_author
 
 public machine render(image: @|input|::Image)
 invokes |console|::Console
-reaches |process_authority|::StandardOutput {
+reaches |process_authority|::StandardOutput terminates? {
     |console|::Console::write_line("P2");
     |console|::Console::write_line("# micrograph region labels; zero is background");
     number(image.width); |console|::Console::write(" "); number(image.height); |console|::Console::write_line("");
     |console|::Console::write_line("64");
-    transition { _ -> pixel(image, 0) }
-    machine pixel(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
+    transition { _ -> pixel(image, 0 as + |numeric_policy|::Wrapping) }
+    machine pixel(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) terminates? {
         transition position >= 0 && position < 64 && position < image.length {
             true -> emit(image, position),
             false -> heading(image)
         }
     }
-    machine emit(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
+    machine emit(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) terminates? {
         transition image.width > 0 {
             true -> emit_pixel(image, position),
             false -> stopped()
         }
     }
-    machine emit_pixel(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
-        let label: i32 in |numeric_policy|::Wrapping = image.labels[position] as i32 + |numeric_policy|::Wrapping;
+    machine emit_pixel(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) terminates? {
+        let label: i32 in |numeric_policy|::Wrapping = image.labels[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         number(label);
         transition (position + 1) % image.width == 0 {
             true -> newline(image, position),
             false -> space(image, position)
         }
     }
-    machine newline(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
+    machine newline(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_line("");
         transition { _ -> pixel(image, position + 1) }
     }
-    machine space(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
+    machine space(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write(" ");
         transition { _ -> pixel(image, position + 1) }
     }
-    machine heading(image: @|input|::Image) {
+    machine heading(image: @|input|::Image) terminates? {
         |console|::Console::write("regions "); number(image.components); |console|::Console::write_line("");
         |console|::Console::write_line("label area centroid_x centroid_y min_x min_y max_x max_y");
-        transition { _ -> region(image, 1) }
+        transition { _ -> region(image, 1 as + |numeric_policy|::Wrapping) }
     }
-    machine region(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping) {
+    machine region(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping) terminates? {
         transition label <= image.components {
             true -> report(image, label),
             false -> stopped()
         }
     }
-    machine report(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping) {
+    machine report(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping) terminates? {
         let mutable measured: |regions|::Region;
         |regions|::measure(image, label, @mutable measured);
         number(label); |console|::Console::write(" "); number(measured.area);

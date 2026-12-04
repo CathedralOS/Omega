@@ -4,6 +4,8 @@
 /dist/
 /build/
 /samples/**/build/
+# `samples/spec/build/` mirrors `wiki/spec/build/`; it holds sample sources.
+!/samples/spec/build/
 /samples/*/build_win/
 # Fixture projects use <feature>/<tier>/<project>, or just <tier>/<project>.
 **/tests/fixtures/*/*/build/

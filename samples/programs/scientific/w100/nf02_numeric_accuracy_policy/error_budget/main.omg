@@ -101,5 +101,5 @@ machine main() crashes? Trap {
         _ -> incorrect()
     }
     machine done() {}
-    machine incorrect() { crash Trap; }
+    machine incorrect() crashes Trap { crash Trap; }
 }

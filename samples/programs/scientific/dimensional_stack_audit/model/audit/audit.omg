@@ -35,25 +35,25 @@ public data Audit [copy] {
 public machine bounded(value: i32 in |numeric_policy|::Saturating, limit: i32 in |numeric_policy|::Saturating) -> bool {
     value >= 0 - limit && value <= limit
 }
-public machine valid(assembly: @Assembly) -> bool {
-    transition bounded(assembly.temperature_low, 100) && bounded(assembly.temperature_high, 100)
+public machine valid(assembly: @Assembly) -> bool terminates? {
+    transition bounded(assembly.temperature_low, 100 as + |numeric_policy|::Saturating) && bounded(assembly.temperature_high, 100 as + |numeric_policy|::Saturating)
         && assembly.temperature_low <= assembly.temperature_high
-        && bounded(assembly.gauge_a_low, 10) && bounded(assembly.gauge_a_high, 10)
+        && bounded(assembly.gauge_a_low, 10 as + |numeric_policy|::Saturating) && bounded(assembly.gauge_a_high, 10 as + |numeric_policy|::Saturating)
         && assembly.gauge_a_low <= assembly.gauge_a_high
-        && bounded(assembly.gauge_b_low, 10) && bounded(assembly.gauge_b_high, 10)
+        && bounded(assembly.gauge_b_low, 10 as + |numeric_policy|::Saturating) && bounded(assembly.gauge_b_high, 10 as + |numeric_policy|::Saturating)
         && assembly.gauge_b_low <= assembly.gauge_b_high
-        && bounded(assembly.fit_low, 1000) && bounded(assembly.fit_high, 1000)
+        && bounded(assembly.fit_low, 1000 as + |numeric_policy|::Saturating) && bounded(assembly.fit_high, 1000 as + |numeric_policy|::Saturating)
         && assembly.fit_low <= assembly.fit_high {
         true -> scan(assembly, 0),
         false -> (false)
     }
-    machine scan(assembly: @Assembly, index: u32) -> bool {
+    machine scan(assembly: @Assembly, index: u32) -> bool terminates? {
         transition index < 3 { true -> item(assembly, index), false -> (true) }
     }
-    machine item(assembly: @Assembly, index: u32) -> bool requires index < 3 {
+    machine item(assembly: @Assembly, index: u32) -> bool requires index < 3 terminates? {
         let value: Contributor = assembly.contributors[index];
-        transition bounded(value.nominal, 1000) && value.tolerance >= 0 && value.tolerance <= 100
-            && bounded(value.thermal, 10) && bounded(value.gauge_a, 10) && bounded(value.gauge_b, 10) {
+        transition bounded(value.nominal, 1000 as + |numeric_policy|::Saturating) && value.tolerance >= 0 && value.tolerance <= 100
+            && bounded(value.thermal, 10 as + |numeric_policy|::Saturating) && bounded(value.gauge_a, 10 as + |numeric_policy|::Saturating) && bounded(value.gauge_b, 10 as + |numeric_policy|::Saturating) {
             true -> scan(assembly, index + 1),
             false -> (false)
         }
@@ -81,22 +81,22 @@ requires embed(contributors.length) == 3
 public machine upper_choice(coefficient: i32 in |numeric_policy|::Saturating, low: i32 in |numeric_policy|::Saturating, high: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
     transition coefficient >= 0 { true -> (high), false -> (low) }
 }
-public machine calculate(assembly: @Assembly, audit: @mutable Audit) {
+public machine calculate(assembly: @Assembly, audit: @mutable Audit) terminates? {
     let span: u32 = contributor_span(@assembly.contributors);
     transition span == 3 { true -> begin(assembly, audit), false -> uncounted(audit) }
-    machine begin(assembly: @Assembly, audit: @mutable Audit) {
-        audit.nominal = 0;
-        audit.radius = 0;
-        audit.thermal = 0;
-        audit.gauge_a = 0;
-        audit.gauge_b = 0;
+    machine begin(assembly: @Assembly, audit: @mutable Audit) terminates? {
+        audit.nominal = 0 as + |numeric_policy|::Saturating;
+        audit.radius = 0 as + |numeric_policy|::Saturating;
+        audit.thermal = 0 as + |numeric_policy|::Saturating;
+        audit.gauge_a = 0 as + |numeric_policy|::Saturating;
+        audit.gauge_b = 0 as + |numeric_policy|::Saturating;
         transition { _ -> scan(assembly, audit, 0) }
     }
     machine uncounted(audit: @mutable Audit) { audit.status = 0; }
-    machine scan(assembly: @Assembly, audit: @mutable Audit, index: u32) {
+    machine scan(assembly: @Assembly, audit: @mutable Audit, index: u32) terminates? {
         transition index < 3 { true -> add(assembly, audit, index), false -> endpoints(assembly, audit) }
     }
-    machine add(assembly: @Assembly, audit: @mutable Audit, index: u32) requires index < 3 {
+    machine add(assembly: @Assembly, audit: @mutable Audit, index: u32) requires index < 3 terminates? {
         let value: Contributor = assembly.contributors[index];
         audit.nominal = audit.nominal + value.nominal;
         audit.radius = audit.radius + value.tolerance;

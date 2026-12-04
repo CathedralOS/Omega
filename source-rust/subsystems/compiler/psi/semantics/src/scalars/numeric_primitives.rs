@@ -262,6 +262,25 @@ pub fn ensures(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static s
         )?;
         return Ok(vec![Proposition::DeclarationIdentity(clause)]);
     }
+    if let Some(predicate) = float_boolean_predicate(meaning) {
+        let result = Proposition::Equal(
+            ScalarTerm::value(
+                ValueId::new(2).expect("fixed scalar result"),
+                ScalarType::Boolean,
+            ),
+            ScalarTerm::Boolean(true),
+        );
+        return Ok(vec![
+            Proposition::Implication {
+                premise: Box::new(result.clone()),
+                conclusion: Box::new(predicate.clone()),
+            },
+            Proposition::Implication {
+                premise: Box::new(predicate),
+                conclusion: Box::new(result),
+            },
+        ]);
+    }
     let comparison = Comparison::from_meaning(meaning)?;
     let input = |raw| {
         ScalarTerm::value(
@@ -289,6 +308,101 @@ pub fn ensures(meaning: NumericIntrinsic) -> Result<Vec<Proposition>, &'static s
             conclusion: Box::new(result),
         },
     ])
+}
+
+fn float_boolean_predicate(meaning: NumericIntrinsic) -> Option<Proposition> {
+    use language_core::BuiltinFunction;
+    let NumericIntrinsic::Builtin { function, format } = meaning else {
+        return None;
+    };
+    let ieee_format = match format {
+        numeric_literals::FloatFormat::F32 => semantic_vocabulary::IeeeFloatFormat::Binary32,
+        numeric_literals::FloatFormat::F64 => semantic_vocabulary::IeeeFloatFormat::Binary64,
+    };
+    let input = ScalarTerm::value(
+        ValueId::new(1).expect("fixed scalar formal"),
+        ScalarType::IeeeFloat(ieee_format),
+    );
+    let literal = |f32_val: f32, f64_val: f64| {
+        ScalarTerm::IeeeFloatLiteral(match ieee_format {
+            semantic_vocabulary::IeeeFloatFormat::Binary32 => {
+                semantic_vocabulary::IeeeFloatValue::Binary32(f32_val.to_bits())
+            }
+            semantic_vocabulary::IeeeFloatFormat::Binary64 => {
+                semantic_vocabulary::IeeeFloatValue::Binary64(f64_val.to_bits())
+            }
+        })
+    };
+    let cmp = |kind: IeeeFloatComparisonKind, mut left: ScalarTerm, mut right: ScalarTerm| {
+        if kind.is_symmetric() && left > right {
+            std::mem::swap(&mut left, &mut right);
+        }
+        Proposition::ScalarIeeeFloatComparison {
+            kind,
+            format: ieee_format,
+            left,
+            right,
+        }
+    };
+    let neg_inf = literal(f32::NEG_INFINITY, f64::NEG_INFINITY);
+    let pos_inf = literal(f32::INFINITY, f64::INFINITY);
+    let neg_min_pos = literal(-f32::MIN_POSITIVE, -f64::MIN_POSITIVE);
+    let pos_min_pos = literal(f32::MIN_POSITIVE, f64::MIN_POSITIVE);
+    let zero = literal(0.0, 0.0);
+    // Conjunction and disjunction members are ordered by `psi-declaration-encoding`'s
+    // canonical proposition wire key: `LessThan` (3) < `LessOrEqual` (4),
+    // `ScalarTerm::Value` (1) < `ScalarTerm::IeeeFloatLiteral` (37), and
+    // little-endian float bits (`0.0` < `pos_min_pos`, `pos_inf` < `neg_inf`).
+    match function {
+        BuiltinFunction::FloatIsFinite => Some(Proposition::Conjunction(vec![
+            cmp(IeeeFloatComparisonKind::LessThan, input.clone(), pos_inf),
+            cmp(IeeeFloatComparisonKind::LessThan, neg_inf, input),
+        ])),
+        BuiltinFunction::FloatIsNan => {
+            Some(cmp(IeeeFloatComparisonKind::NotEqual, input.clone(), input))
+        }
+        BuiltinFunction::FloatIsInfinite => Some(Proposition::Disjunction(vec![
+            cmp(IeeeFloatComparisonKind::Equal, input.clone(), pos_inf),
+            cmp(IeeeFloatComparisonKind::Equal, input, neg_inf),
+        ])),
+        BuiltinFunction::FloatIsNormal => Some(Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                cmp(IeeeFloatComparisonKind::LessThan, input.clone(), pos_inf),
+                cmp(
+                    IeeeFloatComparisonKind::LessOrEqual,
+                    pos_min_pos,
+                    input.clone(),
+                ),
+            ]),
+            Proposition::Conjunction(vec![
+                cmp(IeeeFloatComparisonKind::LessThan, neg_inf, input.clone()),
+                cmp(IeeeFloatComparisonKind::LessOrEqual, input, neg_min_pos),
+            ]),
+        ])),
+        BuiltinFunction::FloatIsSubnormal => Some(Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                cmp(
+                    IeeeFloatComparisonKind::LessThan,
+                    input.clone(),
+                    zero.clone(),
+                ),
+                cmp(
+                    IeeeFloatComparisonKind::LessThan,
+                    neg_min_pos,
+                    input.clone(),
+                ),
+            ]),
+            Proposition::Conjunction(vec![
+                cmp(
+                    IeeeFloatComparisonKind::LessThan,
+                    input.clone(),
+                    pos_min_pos,
+                ),
+                cmp(IeeeFloatComparisonKind::LessThan, zero, input),
+            ]),
+        ])),
+        _ => None,
+    }
 }
 
 fn scalar_formals(
@@ -888,5 +1002,29 @@ mod tests {
                 },
             });
         assert!(checked_float_machine_candidate(&module, boundary, expected).is_err());
+    }
+
+    #[test]
+    fn unary_float_boolean_predicates_produce_bidirectional_ieee_contracts() {
+        use numeric_literals::FloatFormat;
+        use numerics::intrinsics::FloatBuiltin;
+        for format in [FloatFormat::F32, FloatFormat::F64] {
+            for name in [
+                "is_finite",
+                "is_nan",
+                "is_infinite",
+                "is_normal",
+                "is_subnormal",
+            ] {
+                let meaning = FloatBuiltin::from_name(name).unwrap().intrinsic(format);
+                let clauses = ensures(meaning).unwrap();
+                assert_eq!(clauses.len(), 2, "{format:?}::{name}");
+                for clause in &clauses {
+                    clause.validate().unwrap();
+                }
+                assert!(matches!(clauses[0], Proposition::Implication { .. }));
+                assert!(matches!(clauses[1], Proposition::Implication { .. }));
+            }
+        }
     }
 }

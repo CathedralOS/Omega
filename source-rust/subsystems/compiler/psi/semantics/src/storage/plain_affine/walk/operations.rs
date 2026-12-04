@@ -44,7 +44,16 @@ impl<'a> Analysis<'a> {
                     subject,
                     self.claim_flow.as_ref().is_some_and(|flow| flow.verifies()),
                 )
-                .map_err(Error::unsupported)?;
+                .map_err(|detail| {
+                    if std::ptr::eq(
+                        detail,
+                        crate::content_transformations::partition::UNCONSERVED_OPENING,
+                    ) {
+                        Error::Violation { detail, site: None }
+                    } else {
+                        Error::unsupported(detail)
+                    }
+                })?;
                 if entry
                     && self.claim_flow.is_some()
                     && !state.claims.original_content_at(machine, subject)
@@ -113,13 +122,25 @@ impl<'a> Analysis<'a> {
             _ => None,
         };
         if let Some(flow) = &mut self.claim_flow {
-            flow.operation(
+            let body = self.body;
+            let module = self.module;
+            let block = self.position.map(|(block, _)| block);
+            let index_relations = &mut self.index_relations;
+            flow.operation_with_indices(
                 &mut state.claims,
                 operation,
                 self.types,
                 &self.roots,
                 window.as_ref(),
                 settled,
+                |selector| {
+                    let (Some(body), Some(block)) = (body, block) else {
+                        return None;
+                    };
+                    let relations = index_relations
+                        .get_or_insert_with(|| IndexRelations::with_module(body, module));
+                    relations.fixed_value(block, selector)
+                },
             )?;
         }
         if matches!(operation.kind, Op::DecomposeStructuralValue { .. }) {
@@ -310,6 +331,7 @@ impl<'a> Analysis<'a> {
                     // needs that element's home live.
                     let (path, observation) =
                         self.observed_field(*destination, path, Some(*field))?;
+                    let path = self.resolve_affine_indices(&path);
                     let exact = observation == super::analysis_access::Observation::Exact;
                     if state.regions[index(destination.get())?].is_none() {
                         self.read(state, *destination, &path, site)?;
@@ -517,6 +539,8 @@ impl<'a> Analysis<'a> {
                         self.read(state, *destination, path, site)?;
                     } else {
                         let root_type = root.structural_type;
+                        let resolved = self.resolve_affine_indices(path);
+                        let path = resolved.as_slice();
                         let block = self.position.map(|(block, _)| block);
                         let mut rel = Self::relation_fn(
                             &mut self.index_relations,

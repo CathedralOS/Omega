@@ -33,6 +33,27 @@ fn operational(envelope: &StaticCallableEnvelope) -> CallableOperationalView<'_>
         termination: &envelope.termination,
     }
 }
+/// A required termination guarantee with the progress premises its applied
+/// contract publishes.
+fn required_progress(
+    termination: &terminal_psi::TerminalCallableTermination,
+    header: &CallableHeader,
+) -> Result<terminal_psi::TerminalCallableTermination, &'static str> {
+    let terminal_psi::TerminalCallableTermination::Terminates { premises } = termination else {
+        return Ok(termination.clone());
+    };
+    let mut premises = premises.clone();
+    for premise in terminal_semantics::callable_envelopes::contract_progress_premises(
+        &header.parameter_order,
+        &header.structural_parameters,
+        &header.proof.termination_premises,
+    )? {
+        if !premises.contains(&premise) {
+            premises.push(premise);
+        }
+    }
+    Ok(terminal_psi::TerminalCallableTermination::Terminates { premises })
+}
 /// The contract view refinement compares, for a required or supplied header.
 pub(crate) fn view(header: &CallableHeader) -> CallableContractView<'_> {
     CallableContractView {
@@ -868,9 +889,21 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                 )
             }
         };
-        callable_operational_refines(operational(&question.envelope), operations)
-            .map_err(|detail| Refusal::at(RefusalReason::Conflict, site, detail))?;
         let header = captured::checking_header(elaboration, question, supplied)?;
+        let header = forwarded_binder_header(elaboration, question, index, header);
+        // A requirement's progress premises are its contract's
+        // `termination_premises` (termination.md, "Opaque progress
+        // profiles"); a selection may need only premises it publishes.
+        let required_termination = required_progress(&question.envelope.termination, &header)
+            .map_err(|detail| fault(site, detail))?;
+        callable_operational_refines(
+            CallableOperationalView {
+                termination: &required_termination,
+                ..operational(&question.envelope)
+            },
+            operations,
+        )
+        .map_err(|detail| Refusal::at(RefusalReason::Conflict, site, detail))?;
         let required = view(&header);
         let context =
             contract_refinement_context(required).map_err(|detail| fault(site, detail))?;
@@ -919,6 +952,151 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
         }
     }
     Ok(())
+}
+
+/// A generic body that forwards its own record binder to a callee's binder
+/// supplies the callee's requirement with the forwarded binder's members.
+/// The callee's requirement row names its own binder's operations, so read it
+/// with that binder renamed to the forwarded one before comparing: a law the
+/// callee requires of its binder is then the same law over the caller's.
+fn forwarded_binder_header<'a>(
+    elaboration: &Elaboration,
+    question: &terminal_check_tables::contracts::StaticConformanceQuestion,
+    index: usize,
+    header: std::borrow::Cow<'a, CallableHeader>,
+) -> std::borrow::Cow<'a, CallableHeader> {
+    let StaticImplementation::Parameter(parameter) = question.implementation else {
+        return header;
+    };
+    // The call that supplies this question names the callee's requirement row.
+    let mut pending = elaboration
+        .static_reach_applications
+        .iter()
+        .flat_map(|call| call.arguments.iter().map(move |argument| (call, argument)))
+        .collect::<Vec<_>>();
+    let mut selection = None;
+    while let Some((call, argument)) = pending.pop() {
+        if argument.conformance as usize == index {
+            selection = Some((call, argument));
+            break;
+        }
+        pending.extend(argument.arguments.iter().map(|nested| (call, nested)));
+    }
+    let Some((call, argument)) = selection else {
+        return header;
+    };
+    let Some(own) = elaboration.binder_renaming(argument.requirement, parameter.requirement) else {
+        return header;
+    };
+    // The row also names the callee's other binders, which the same call
+    // forwards from the caller's.
+    let mut renamed = vec![own];
+    for (caller, site, from, to) in elaboration.forwarded_binders() {
+        if caller == call.caller
+            && site == call.site
+            && !renamed.iter().any(|(known, _)| *known == from)
+        {
+            renamed.push((from, to));
+        }
+    }
+    let mut header = header.into_owned();
+    let proof = &mut header.proof;
+    for proposition in proof
+        .requires
+        .iter_mut()
+        .chain(&mut proof.source_checked_requires)
+        .chain(
+            proof
+                .ensures
+                .iter_mut()
+                .map(|clause| &mut clause.proposition),
+        )
+        .chain(
+            proof
+                .outcome_specific_ensures
+                .iter_mut()
+                .map(|ensure| &mut ensure.proposition),
+        )
+    {
+        rename_binders(proposition, &renamed);
+    }
+    std::borrow::Cow::Owned(header)
+}
+
+/// A generic call that forwards the caller's own record binders to the
+/// callee's states the callee's clauses over the forwarded binders. Record,
+/// per call site, each callee binder renamed to the caller binder it receives,
+/// so a call's `requires` and `ensures` name the binders the caller's facts
+/// name.
+pub(crate) fn forward_binder_suppliers(elaboration: &mut Elaboration) {
+    for (caller, site, from, to) in elaboration.forwarded_binders() {
+        if let Some(tables) = elaboration.tables.machines.get_mut(caller)
+            && !tables.forwarded_suppliers.contains(&(site, from, to))
+        {
+            tables.forwarded_suppliers.push((site, from, to));
+        }
+    }
+}
+
+/// `proposition` with every callee binder that `site` forwards renamed to
+/// the caller binder it receives.
+pub(crate) fn forwarded_at_site(
+    tables: &terminal_check_tables::MachineTables,
+    site: semantic_vocabulary::InvocationSite,
+    proposition: &semantic_vocabulary::Proposition,
+) -> semantic_vocabulary::Proposition {
+    let mut renamed = proposition.clone();
+    let at_site: Vec<_> = tables
+        .forwarded_suppliers
+        .iter()
+        .filter(|(at, ..)| *at == site)
+        .map(|(_, from, to)| (*from, *to))
+        .collect();
+    if !at_site.is_empty() {
+        rename_binders(&mut renamed, &at_site);
+    }
+    renamed
+}
+
+/// Rename each abstract supplier `from` to its `to`, at once, in every
+/// Identity of `proposition`. A clause names a binder's operations only
+/// through Identity applications.
+fn rename_binders(
+    proposition: &mut semantic_vocabulary::Proposition,
+    renamed: &[((u32, u32), (u32, u32))],
+) {
+    use semantic_vocabulary::{ClauseDeclaration, ClauseOperand, Proposition};
+    match proposition {
+        Proposition::DeclarationIdentity(identity) => {
+            for value in &mut identity.values {
+                if let ClauseOperand::Application {
+                    declaration: ClauseDeclaration::Source { supplier, .. },
+                    ..
+                } = &mut value.operand
+                    && let Some((_, to)) = renamed.iter().find(|(from, _)| Some(*from) == *supplier)
+                {
+                    *supplier = Some(*to);
+                }
+            }
+        }
+        Proposition::IsMere(inner) | Proposition::Boxed(inner) | Proposition::Squash(inner) => {
+            rename_binders(inner, renamed)
+        }
+        Proposition::Universal { body, .. } => rename_binders(body, renamed),
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            for part in parts {
+                rename_binders(part, renamed);
+            }
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            rename_binders(premise, renamed);
+            rename_binders(conclusion, renamed);
+        }
+        _ => {}
+    }
 }
 
 /// Form the final catalog once, after the complete compilation discharged
