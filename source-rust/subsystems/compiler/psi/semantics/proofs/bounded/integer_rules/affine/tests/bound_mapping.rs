@@ -1432,6 +1432,13 @@ fn wide_bitwise_bounds_replay_embedded_and_landed_literals() {
         } else {
             wide.shl_bits(1).sub(&one)
         };
+        let inline = operation(ty, root.clone(), literal(wide.clone())).unwrap();
+        let witness = affine_witness(root.clone(), inline.clone(), Vec::new(), Vec::new());
+        let form = check_integer_affine_witness(&context, &[], &witness).unwrap();
+        assert_eq!(
+            map_integer_affine_bound(&form, &root_bound),
+            Ok(Proposition::LessOrEqual(inline, literal(maximum.clone())))
+        );
         for landed in [false, true] {
             let mask = literal(wide.clone());
             let (mut axioms, operand, landing) = if landed {

@@ -116,61 +116,13 @@ pub(super) fn apply_definition(
             };
             (Some(coefficient), Some(offset), used_landing, step)
         }
-        ScalarTerm::IntegerBitwiseAnd {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == integer_type
-            && integer_type.carrier() == IntegerCarrier::Fixed
-            && (left.as_ref() == current || right.as_ref() == current) =>
-        {
-            let sibling = if left.as_ref() == current {
-                right
-            } else {
-                left
-            };
-            let (literal, used_landing) = literal_operand(sibling, landed);
-            let (actual_type, mask) = literal.integer_big()?;
-            if actual_type != integer_type {
-                return None;
-            }
-            if mask.is_negative() {
-                return Some(Err(IntegerAffineWitnessError::NegativeBitwiseAndMask));
-            }
-            (
-                Some(coefficient),
-                Some(offset),
-                used_landing,
-                CheckedIntegerEndpointStep::BitwiseAndMask(mask),
-            )
-        }
-        ScalarTerm::IntegerBitwiseOr {
-            scalar_type,
-            left,
-            right,
-        } if *scalar_type == integer_type
-            && integer_type.carrier() == IntegerCarrier::Fixed
-            && (left.as_ref() == current || right.as_ref() == current) =>
-        {
-            let sibling_operand = if left.as_ref() == current {
-                right
-            } else {
-                left
-            };
-            let (literal, used_landing) = literal_operand(sibling_operand, landed);
-            let (actual_type, sibling) = literal.integer_big()?;
-            if actual_type != integer_type {
-                return None;
-            }
-            if sibling.is_negative() {
-                return Some(Err(IntegerAffineWitnessError::NegativeBitwiseOrSibling));
-            }
-            (
-                Some(coefficient),
-                Some(offset),
-                used_landing,
-                CheckedIntegerEndpointStep::BitwiseOrLiteralImage(sibling),
-            )
+        ScalarTerm::IntegerBitwiseAnd { .. } | ScalarTerm::IntegerBitwiseOr { .. } => {
+            let (used_landing, step) =
+                match literal_bitwise_step(expression, current, integer_type, landed)? {
+                    Ok(step) => step,
+                    Err(error) => return Some(Err(error)),
+                };
+            (Some(coefficient), Some(offset), used_landing, step)
         }
         ScalarTerm::WrappingIntegerAdd {
             scalar_type,
@@ -231,6 +183,58 @@ pub(super) fn apply_definition(
         )),
         _ => Err(IntegerAffineWitnessError::CoefficientOverflow),
     })
+}
+
+pub(super) fn literal_bitwise_step(
+    expression: &ScalarTerm,
+    current: &ScalarTerm,
+    integer_type: IntegerType,
+    landed: Option<&LandedInteger>,
+) -> Option<Result<(bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>> {
+    if integer_type.carrier() != IntegerCarrier::Fixed {
+        return None;
+    }
+    let (actual_type, left, right, and) = match expression {
+        ScalarTerm::IntegerBitwiseAnd {
+            scalar_type,
+            left,
+            right,
+        } => (*scalar_type, left, right, true),
+        ScalarTerm::IntegerBitwiseOr {
+            scalar_type,
+            left,
+            right,
+        } => (*scalar_type, left, right, false),
+        _ => return None,
+    };
+    if actual_type != integer_type {
+        return None;
+    }
+    let sibling = if left.as_ref() == current {
+        right
+    } else if right.as_ref() == current {
+        left
+    } else {
+        return None;
+    };
+    let (literal, used_landing) = literal_operand(sibling, landed);
+    let (actual_type, mask) = literal.integer_big()?;
+    if actual_type != integer_type {
+        return None;
+    }
+    if mask.is_negative() {
+        return Some(Err(if and {
+            IntegerAffineWitnessError::NegativeBitwiseAndMask
+        } else {
+            IntegerAffineWitnessError::NegativeBitwiseOrSibling
+        }));
+    }
+    let step = if and {
+        CheckedIntegerEndpointStep::BitwiseAndMask(mask)
+    } else {
+        CheckedIntegerEndpointStep::BitwiseOrLiteralImage(mask)
+    };
+    Some(Ok((used_landing, step)))
 }
 
 pub(super) fn apply_shift_definition(

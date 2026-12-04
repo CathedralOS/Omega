@@ -328,14 +328,12 @@ impl Prover<'_> {
         })
     }
 
-    /// A bound on `subject`, the output of the operation `expression` that
-    /// axiom `axiom` defines, through a one-step endpoint chain from the
-    /// operand that is not a literal. Both of the root's bounds are tried,
-    /// because a step may reverse the order (a negative divisor) or give the
-    /// same image from either (a mask).
+    /// Bound an expression or its named result by replaying one operation from
+    /// an operand's bound. Try both ends because an operation may reverse
+    /// their order or return the same bound from either end.
     pub(in crate::proofs::prove) fn chain_step(
         &mut self,
-        axiom: usize,
+        axiom: Option<usize>,
         subject: &ScalarTerm,
         integer: IntegerType,
         expression: &ScalarTerm,
@@ -346,7 +344,7 @@ impl Prover<'_> {
             if !matches!(root, ScalarTerm::Value { .. }) {
                 continue;
             }
-            let Some(witness) = self.step_witness(root, sibling, subject, Some(axiom)) else {
+            let Some(witness) = self.step_witness(root, sibling, subject, axiom) else {
                 continue;
             };
             let Ok(form) = check_integer_affine_witness(self.context, self.axioms, &witness) else {

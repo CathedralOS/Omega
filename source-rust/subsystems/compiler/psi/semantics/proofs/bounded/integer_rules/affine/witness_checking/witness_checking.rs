@@ -353,8 +353,7 @@ pub fn check_integer_affine_witness(
         return Err(IntegerAffineWitnessError::TargetTypeMismatch);
     }
     if witness.definition_axioms.is_empty()
-        && apply_policy_expression_target(&witness.target, &witness.root, integer_type, 1, 0)
-            .is_none()
+        && apply_expression_target(&witness.target, &witness.root, integer_type, 1, 0).is_none()
     {
         return Err(IntegerAffineWitnessError::EmptyDefinitionChain);
     }
@@ -452,14 +451,9 @@ pub fn check_integer_affine_witness(
         endpoint_steps.push(endpoint_step);
     }
     if current != witness.target {
-        let (next_coefficient, next_offset, endpoint_step) = apply_policy_expression_target(
-            &witness.target,
-            &current,
-            integer_type,
-            coefficient,
-            offset,
-        )
-        .ok_or(IntegerAffineWitnessError::TargetMismatch)??;
+        let (next_coefficient, next_offset, endpoint_step) =
+            apply_expression_target(&witness.target, &current, integer_type, coefficient, offset)
+                .ok_or(IntegerAffineWitnessError::TargetMismatch)??;
         coefficient = next_coefficient;
         offset = next_offset;
         endpoint_steps.push(endpoint_step);
@@ -492,13 +486,16 @@ fn policy_add_step(
     }
 }
 
-fn apply_policy_expression_target(
+fn apply_expression_target(
     target: &ScalarTerm,
     current: &ScalarTerm,
     integer_type: IntegerType,
     coefficient: i128,
     offset: i128,
 ) -> Option<Result<(i128, i128, CheckedIntegerEndpointStep), IntegerAffineWitnessError>> {
+    if let Some(step) = literal_bitwise_step(target, current, integer_type, None) {
+        return Some(step.map(|(_, step)| (coefficient, offset, step)));
+    }
     let (operand, literal) = match target {
         ScalarTerm::WrappingIntegerAdd {
             scalar_type,

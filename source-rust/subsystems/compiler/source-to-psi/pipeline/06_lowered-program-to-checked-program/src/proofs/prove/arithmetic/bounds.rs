@@ -22,18 +22,21 @@ impl<'a> Prover<'a> {
             .ok_or("image bound is outside the comparison type")
     }
 
-    /// Bounds a bitwise AND term via the kernel's pointwise bitwise relation
-    /// (`ClosedIntegerRelation`):
+    /// Bound an OR with a literal by replaying the operation in the kernel.
+    /// For AND the pointwise bitwise relation can also bound a runtime mask:
     /// - Upper: `(a & b) <= a` and `(a & b) <= b` whenever the kernel accepts
     ///   the order, chained to each operand's literal or upper bound.
     /// - Lower: `0 <= (a & b)` whenever the kernel accepts it (such as a signed
     ///   mask with a nonnegative literal).
-    pub(in crate::proofs::prove) fn bitwise_and_bound(
+    pub(in crate::proofs::prove) fn bitwise_bound(
         &mut self,
         term: &ScalarTerm,
         integer: IntegerType,
         direction: Direction,
     ) -> Option<Bound> {
+        if matches!(term, ScalarTerm::IntegerBitwiseOr { .. }) {
+            return self.chain_step(None, term, integer, term, direction);
+        }
         let ScalarTerm::IntegerBitwiseAnd {
             scalar_type,
             left,
@@ -67,7 +70,7 @@ impl<'a> Prover<'a> {
                     } else if matches!(operand, ScalarTerm::Value { .. }) {
                         self.through(le_operand, operand, Direction::Upper)
                     } else if matches!(operand, ScalarTerm::IntegerBitwiseAnd { .. }) {
-                        self.bitwise_and_bound(operand, integer, Direction::Upper)
+                        self.bitwise_bound(operand, integer, Direction::Upper)
                             .and_then(|inner| {
                                 Some(Bound {
                                     literal: inner.literal,
@@ -1021,7 +1024,7 @@ impl<'a> Prover<'a> {
         // runtime masks and tightening against either operand's bound.
         if matches!(expression, ScalarTerm::IntegerBitwiseAnd { .. }) {
             let bitwise = (|| {
-                let expr_bound = self.bitwise_and_bound(expression, integer, direction)?;
+                let expr_bound = self.bitwise_bound(expression, integer, direction)?;
                 let eq_proof = self.facts[index].proof(&self.facts);
                 let relation = match direction {
                     Direction::Upper => weaken(eq_proof).ok()?,
@@ -1352,7 +1355,7 @@ impl<'a> Prover<'a> {
                         .ok()
                 })
                 .or_else(|| prover.direct_policy_or_divide_bound(limit_side, integer, direction))
-                .or_else(|| prover.bitwise_and_bound(limit_side, integer, direction))?;
+                .or_else(|| prover.bitwise_bound(limit_side, integer, direction))?;
             let literal = bound.literal.compact()?;
             if !improves_direct(literal, order.strict()) {
                 return None;
