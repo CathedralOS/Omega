@@ -865,10 +865,24 @@ fn contribution(
             let header = module
                 .boundary_machine(boundary)
                 .ok_or_else(|| unavailable("a call's boundary contract"))?;
-            let declaration = header
-                .declaration
-                .as_ref()
-                .ok_or_else(|| unavailable("the checked boundary operational contract"))?;
+            let operational = match &header.declaration {
+                Some(declaration) => [
+                    declaration.source.published_may_suspend,
+                    declaration.source.published_may_block,
+                ],
+                // A generated field accessor (`layout::read`, `write`,
+                // `take`, `swap` on a placed view) has no source
+                // declaration. It runs directly and neither suspends nor
+                // blocks: the rule the accepted operational judgment
+                // applies to the same call (`static_reach`).
+                None if terminal_semantics::static_reach::is_generated_accessor_boundary(
+                    module, boundary,
+                ) =>
+                {
+                    [false, false]
+                }
+                None => return Err(unavailable("the checked boundary operational contract")),
+            };
             // A boundary contributes its public rows, not its owning trait
             // name. This is the same rule as the accepted ceiling judgment.
             Ok((
@@ -876,10 +890,7 @@ fn contribution(
                     &header.published_service_ceiling,
                     &header.published_synchronous_entries,
                 ],
-                [
-                    declaration.source.published_may_suspend,
-                    declaration.source.published_may_block,
-                ],
+                operational,
             ))
         }
     }
