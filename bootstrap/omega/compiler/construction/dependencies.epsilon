@@ -6,6 +6,7 @@ machine OmegaScalarCompiler::build_prelude_name(@mutable self, source: @[u8], na
         (self.build_spelling(source, name, "BuildPlan") == 1) ||
         (self.build_spelling(source, name, "BuildProduct") == 1) ||
         (self.build_spelling(source, name, "Source") == 1) ||
+        (self.build_spelling(source, name, "BoundaryServiceReference") == 1) ||
         (self.build_spelling(source, name, "DependencyDescription") == 1) ||
         (self.build_spelling(source, name, "DependencyRegistration") == 1);
 }
@@ -17,20 +18,20 @@ machine OmegaScalarCompiler::build_dependency_import(@mutable self, source: @[u8
         (self.build_spelling(source, row.file_path, "build/dependency.omg") == 1);
 }
 
-machine OmegaScalarCompiler::build_dependency_description(@mutable self, source: @[u8], expression: i32) -> i32 {
+machine OmegaScalarCompiler::build_dependency_operation(@mutable self, source: @[u8], expression: i32, operation: @[u8], arity: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind { OmegaExpressionKind::Call -> call(row.payload0) _ -> return -1 }
     machine call(index: i32) {
         let row: OmegaCallExpressionSyntax = self.parser.call_expressions[index];
         transition (row.acknowledgements == 0) && (row.has_receiver == 0) && (row.name_member_count == 1) &&
-            (row.machine_argument_count == 0) && (row.argument_count == 1) && (source[row.target.start] == '|') {
+            (row.machine_argument_count == 0) && (row.argument_count == arity) && (source[row.target.start] == '|') {
             true -> selected(index, row.target)
             _ -> return -1
         }
     }
     machine selected(index: i32, name: OmegaRelativeSpan) {
         transition (self.parser.file_selected_name(source[0..name.end], name.start) == 1) &&
-            (self.parser.scan.token_end == name.end) && (self.build_spelling(source, self.parser.selector_member, "from_source") == 1) {
+            (self.parser.scan.token_end == name.end) && (self.build_spelling(source, self.parser.selector_member, operation) == 1) {
             true -> binding(index, self.file_import_named(source, self.parser.sources.unit_at(name.start), self.parser.selector_alias))
             _ -> return -1
         }
@@ -43,17 +44,17 @@ machine OmegaScalarCompiler::build_dependency_description(@mutable self, source:
     }
 }
 
-// Match the scoped receiver and separator, arity and absence of any static
-// argument before consuming the call. A value projection, alternate namespace
+// Match the scoped receiver, separator, and both arities before consuming
+// the call. A value projection, alternate namespace
 // or same-spelled method on an ordinary receiver cannot issue a registration.
-machine OmegaScalarCompiler::build_dependency_call(@mutable self, source: @[u8], expression: i32) -> i32 {
+machine OmegaScalarCompiler::build_intrinsic_call(@mutable self, source: @[u8], expression: i32, operation: @[u8], arity: i32, statics: i32) -> i32 {
     let row: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition row.kind { OmegaExpressionKind::Call -> call(row.payload0) _ -> return -1 }
     machine call(index: i32) {
         let row: OmegaCallExpressionSyntax = self.parser.call_expressions[index];
         transition (row.acknowledgements == 0) && (row.has_receiver == 1) && (row.name_member_count == 2) &&
-            (row.machine_argument_count == 0) && (row.argument_count == 2) &&
-            (self.build_spelling(source, row.target, "dependency") == 1) &&
+            (row.machine_argument_count == statics) && (row.argument_count == arity) &&
+            (self.build_spelling(source, row.target, operation) == 1) &&
             (self.read_query(source, row.start, row.target.end) == 2) {
             true -> receiver(index, self.parser.expressions[row.receiver])
             _ -> return -1
@@ -95,11 +96,35 @@ machine OmegaScalarCompiler::build_prior_local(@mutable self, source: @[u8], bod
 
 machine OmegaScalarCompiler::build_value_matches(@mutable self, source: @[u8], annotation: i32, value: GroundBuildValue) -> i32 {
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[annotation];
-    transition row.kind { OmegaTypeReferenceKind::Named -> named(row.payload0, row.payload1) _ -> return 0 }
+    transition row.kind {
+        OmegaTypeReferenceKind::Named -> named(row.payload0, row.payload1)
+        OmegaTypeReferenceKind::FixedArray -> array(row)
+        _ -> return 0
+    }
+    machine array(row: OmegaTypeReferenceSyntax) {
+        transition value { GroundBuildValue::ServiceArray{first, count} -> element(row, count) _ -> return 0 }
+    }
+    machine element(row: OmegaTypeReferenceSyntax, count: i32) {
+        let ty: OmegaTypeReferenceSyntax = self.parser.type_references[row.payload0];
+        transition ty.kind {
+            OmegaTypeReferenceKind::Named -> length(row, ty, count)
+            _ -> return 0
+        }
+    }
+    machine length(row: OmegaTypeReferenceSyntax, ty: OmegaTypeReferenceSyntax, count: i32) {
+        transition self.span_equals(source, ty.payload0, ty.payload1, "BoundaryServiceReference") {
+            1 -> magnitude(omega_natural_magnitude(source, row.payload1, row.payload2), count)
+            _ -> return 0
+        }
+    }
+    machine magnitude(size: OmegaNaturalMagnitude, count: i32) {
+        transition size { OmegaNaturalMagnitude::Value{low, high} -> return (high == 0) && (low == count) _ -> return 0 }
+    }
     machine named(start: i32, end: i32) {
         transition value {
             GroundBuildValue::Source{selection} -> return self.span_equals(source, start, end, "Source")
             GroundBuildValue::Description{selection} -> return self.span_equals(source, start, end, "DependencyDescription")
+            GroundBuildValue::Service{coordinate} -> return self.span_equals(source, start, end, "BoundaryServiceReference")
             GroundBuildValue::Registration -> return self.span_equals(source, start, end, "DependencyRegistration")
             _ -> return 0
         }
@@ -112,7 +137,9 @@ machine OmegaScalarCompiler::ground_value(@mutable self, source: @[u8], body: Om
     transition row.kind {
         OmegaExpressionKind::Path -> path(row)
         OmegaExpressionKind::StructLiteral -> return self.build_source_value(source, row.payload0)
-        OmegaExpressionKind::Call -> call(self.build_dependency_call(source, expression))
+        OmegaExpressionKind::Call -> call(self.build_intrinsic_call(source, expression, "dependency", 2, 0))
+        OmegaExpressionKind::ArrayLiteral -> array(row.payload0, row.payload1, self.build.service_count)
+        OmegaExpressionKind::Borrow -> shared(row)
         _ -> return GroundBuildValue::Invalid
     }
     machine path(row: OmegaExpressionSyntax) {
@@ -127,33 +154,125 @@ machine OmegaScalarCompiler::ground_value(@mutable self, source: @[u8], body: Om
     machine local(index: i32) {
         transition index >= 0 { true -> return self.build.locals[index] _ -> return GroundBuildValue::Invalid }
     }
+    machine array(first: i32, count: i32, base: i32) {
+        transition count <= 16384 - base { true -> reserve(first, count, base) _ -> return GroundBuildValue::Invalid }
+    }
+    machine reserve(first: i32, count: i32, base: i32) {
+        self.build.service_count = base + count;
+        transition true { true -> element(first, count, base, 0) }
+    }
+    machine element(first: i32, count: i32, base: i32, i: i32) {
+        transition i < count {
+            true -> service_element(first, count, base, i,
+                self.ground_value(source, body, handle, offset, self.parser.call_arguments[first + i], execute))
+            _ -> return GroundBuildValue::ServiceArray(base, count)
+        }
+    }
+    machine service_element(first: i32, count: i32, base: i32, i: i32, value: GroundBuildValue) {
+        transition value { GroundBuildValue::Service{coordinate} -> keep_service(first, count, base, i, coordinate) _ -> return GroundBuildValue::Invalid }
+    }
+    machine keep_service(first: i32, count: i32, base: i32, i: i32, coordinate: i32) {
+        self.build.services[base + i] = coordinate;
+        transition true { true -> element(first, count, base, i + 1) }
+    }
+    machine shared(row: OmegaExpressionSyntax) {
+        transition row.payload1 == 0 { true -> view(self.parser.expressions[row.payload0]) _ -> return GroundBuildValue::Invalid }
+    }
+    machine view(row: OmegaExpressionSyntax) {
+        transition row.kind { OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[row.payload0]) _ -> return GroundBuildValue::Invalid }
+    }
+    machine indexed(row: OmegaIndexedExpressionSyntax) {
+        let bounds: OmegaExpressionSyntax = self.parser.expressions[row.index];
+        transition bounds.kind { OmegaExpressionKind::Range -> range(row.base, self.parser.range_expressions[bounds.payload0]) _ -> return GroundBuildValue::Invalid }
+    }
+    machine range(base: i32, bounds: OmegaRangeExpressionSyntax) {
+        transition (bounds.has_start == 0) && (bounds.has_end == 0) && (bounds.end_inclusive == 0) {
+            true -> borrowed_array(self.ground_value(source, body, handle, offset, base, execute))
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine borrowed_array(value: GroundBuildValue) {
+        transition value { GroundBuildValue::ServiceArray{first, count} -> return GroundBuildValue::SharedServices(first, count) _ -> return GroundBuildValue::Invalid }
+    }
     machine call(registration: i32) {
         transition registration >= 0 {
-            true -> arguments(self.parser.call_expressions[registration].first_argument)
-            _ -> description(self.build_dependency_description(source, expression))
+            true -> arguments(self.parser.call_expressions[registration].first_argument, 2)
+            _ -> other(self.parser.call_expressions[self.parser.expressions[expression].payload0])
         }
     }
-    machine arguments(first: i32) {
+    machine other(row: OmegaCallExpressionSyntax) {
+        transition row.argument_count {
+            1 -> reflected(self.build_intrinsic_call(source, expression, "service", 1, 1))
+            2 -> add(2)
+            3 -> add(3)
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine reflected(index: i32) {
+        transition index >= 0 {
+            true -> reflect(self.parser.call_expressions[index])
+            _ -> description(self.build_dependency_operation(source, expression, "from_source", 1))
+        }
+    }
+    machine reflect(row: OmegaCallExpressionSyntax) {
+        let argument: i32 = self.build_path_argument(row.first_argument, 1);
+        transition (argument >= 0) && (self.parser.sources.equal_name(source, handle, self.parser.members[argument]) == 1) {
+            true -> service_operand(self.parser.static_machine_arguments[row.first_machine_argument])
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine service_operand(slot: OmegaStaticMachineArgumentSyntax) {
+        transition self.provider_path(source, handle, slot) {
+            1 -> resolved(self.resolve_declaration(source, slot.start, slot.end, OmegaDeclarationKind::Service))
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine resolved(index: i32) {
+        transition index >= 0 { true -> monomorphic(index) _ -> return GroundBuildValue::Invalid }
+    }
+    machine monomorphic(index: i32) {
+        transition self.parser.boundary_traits[index].static_parameter_count == 0 {
+            true -> canonical(self.declaration_name(OmegaDeclarationKind::Service, index))
+            _ -> return GroundBuildValue::Invalid
+        }
+    }
+    machine canonical(name: OmegaRelativeSpan) { return GroundBuildValue::Service(name.start); }
+    machine add(arity: i32) {
+        let index: i32 = self.build_dependency_operation(source, expression, "add", arity);
+        transition index >= 0 { true -> arguments(self.parser.call_expressions[index].first_argument, arity) _ -> return GroundBuildValue::Invalid }
+    }
+    machine arguments(first: i32, arity: i32) {
         let member: i32 = self.build_path_argument(first, 1);
         transition (member >= 0) && (self.parser.sources.equal_name(source, handle, self.parser.members[member]) == 1) {
-            true -> register_value(self.ground_value(source, body, handle, offset, self.parser.call_arguments[first + 1], execute))
+            true -> register_value(first, arity, self.ground_value(source, body, handle, offset, self.parser.call_arguments[first + 1], execute))
             _ -> return GroundBuildValue::Invalid
         }
     }
-    machine register_value(value: GroundBuildValue) {
+    machine register_value(first: i32, arity: i32, value: GroundBuildValue) {
         transition value {
-            GroundBuildValue::Description{selection} -> register(selection)
+            GroundBuildValue::Description{selection} -> ceiling(first, arity, selection)
             _ -> return GroundBuildValue::Invalid
         }
     }
-    machine register(selection: GroundSource) {
-        transition execute { 0 -> return GroundBuildValue::Registration _ -> capacity(selection) }
+    machine ceiling(first: i32, arity: i32, selection: GroundSource) {
+        transition arity {
+            2 -> register(selection, 0, 0)
+            _ -> list(selection, self.ground_value(source, body, handle, offset, self.parser.call_arguments[first + 2], execute))
+        }
     }
-    machine capacity(selection: GroundSource) {
-        transition self.build.registration_count < 256 { true -> record(selection) _ -> return GroundBuildValue::Invalid }
+    machine list(selection: GroundSource, value: GroundBuildValue) {
+        transition value { GroundBuildValue::SharedServices{first, count} -> register(selection, first, count) _ -> return GroundBuildValue::Invalid }
     }
-    machine record(selection: GroundSource) {
+    machine register(selection: GroundSource, first: i32, count: i32) {
+        transition execute { 0 -> return GroundBuildValue::Registration _ -> capacity(selection, first, count) }
+    }
+    machine capacity(selection: GroundSource, first: i32, count: i32) {
+        transition self.build.registration_count < 256 { true -> record(selection, first, count) _ -> return GroundBuildValue::Invalid }
+    }
+    machine record(selection: GroundSource, first: i32, count: i32) {
         self.build.registrations[self.build.registration_count] = selection;
+        self.build.ceilings[self.build.registration_count].first = first;
+        self.build.ceilings[self.build.registration_count].count = count;
         self.build.registration_count = self.build.registration_count + 1;
         return GroundBuildValue::Registration;
     }
