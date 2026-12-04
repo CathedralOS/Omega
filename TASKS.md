@@ -16,7 +16,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 ## Lowering, checker, and data-flow
 
-- **ATOMIC-PUBLICATION-SEQUENCES.** Specify when a reader can rely on a publication through an intervening atomic operation. A producer writes a payload and stores 1 to a flag with `Publish`. A second participant changes 1 to 2 with a `NoOrdering` read-modify-write. A third loads 2 with `Receive`. Record the [pending owner ruling](OWNER_QUESTIONS.md#atomic-publication-sequences) for that execution and for the variant where the second participant uses a `NoOrdering` atomic store of 2. Check the allowed outcomes against the x86-64 and AArch64 implementations. [Atomic ordering rules](wiki/spec/language/concurrency.md#fences-and-participants) · [Compiler coverage](source-rust/subsystems/compiler/foundation/language-core/atomic_operations.md)
+- **ATOMIC-PUBLICATION-SEQUENCES.** Check the ratified publication-sequence rule (consecutive successful RMWs of any ordering continue a `Publish` release sequence; a separate plain `NoOrdering` store breaks it) against the x86-64 and AArch64 atomic encoders and the protocol/event checker. [Atomic ordering rules](wiki/spec/language/concurrency.md#fences-and-participants) · [Compiler coverage](source-rust/subsystems/compiler/foundation/language-core/atomic_operations.md)
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
 
