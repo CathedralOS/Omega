@@ -68,6 +68,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     }
     machine item(index: i32, row: OmegaStatementSyntax) {
         transition row.kind {
+            OmegaStatementKind::Call -> call(index)
             OmegaStatementKind::LocalData -> local(index, row.item_index, self.parser.local_data_statements[row.item_index])
             OmegaStatementKind::Assignment -> store(index, self.parser.assignment_statements[row.item_index])
             OmegaStatementKind::MatchTest -> test(index, row.item_index)
@@ -76,6 +77,19 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
             OmegaStatementKind::ArmJoin -> statement(index + 1)
             OmegaStatementKind::ArmResult -> result(index, row.item_index)
             _ -> unsupported()
+        }
+    }
+    machine call(index: i32) {
+        transition stable { 1 -> invoke(index) _ -> invalidate(index) }
+    }
+    machine invalidate(index: i32) {
+        self.value_guard.condition = -1;
+        transition true { true -> invoke(index) }
+    }
+    machine invoke(index: i32) {
+        transition self.check_statement_call(source, owner, state, index, 0) {
+            OmegaStatementCallFlow::Returns -> statement(index + 1)
+            _ -> return 0
         }
     }
     machine advance(index: i32, ok: i32) {
