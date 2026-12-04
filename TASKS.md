@@ -205,7 +205,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-SECTOR-UNCLAIMED.** 635 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
   - 4 samples now get past the call-argument loan refusal after reading the field into a local before passing the `@mutable` reference: `layered_particle_settling`, `blackbody_band_radiometry` and `orbital_dynamics` stop at "recursive machine-call cycle has no ordinary termination proof" from `entry_start`, and `stage_vector_match` at "dependency `system` exceeds its reach ceiling".
-  - 17 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `reference_arrival_handoff` 2, `stamped_message_dispatch` 1.
   - 21 samples: "machine … has an uncovered Trap crash; publish a same-cause … route whose guard covers this site". Families: `build_target_provider` 9, `disk_collision_lab` 5, `returned_write_destination` 4, `mold_front_vent_analysis` 2, `inferred_record_equation_call` 1.
   - 11 samples: "root grant subject … must name one visible provider or admitted machine declaration". Families: `selected_value_application` 8, `write_only_reference_store` 1, `sealed_requirement_member` 1, `selected_crash_formal` 1.
   - 6 samples: "storage is observed outside its live exclusive reference (conflicting loans)". Families: `match_computed_root` 4, `selected_window_replacement` 1, `spatial_sensor_deployment` 1.
