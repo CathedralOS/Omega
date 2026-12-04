@@ -80,8 +80,7 @@ impl<'a> Storage<'a> {
                         None => Err(self.unsupported(
                             concerns,
                             &format!(
-                                "a byte view stored into a field of a byte domain has no \
-                                 reconstructed source predicates: {source:?}",
+                                "internal compiler error: byte view stored in a byte-domain field is missing source predicates: {source:?}",
                             ),
                         )),
                     };
@@ -128,8 +127,7 @@ impl<'a> Storage<'a> {
             return Err(self.unsupported(
                 concerns,
                 &format!(
-                    "byte literal qualifications do not name exact pure primitive byte domains: \
-                     carrier {structural_type:?}, domains {qualifications:?}",
+                    "internal compiler error: byte literal qualifications are not pure primitive byte domains: type {structural_type:?}, domains {qualifications:?}",
                 ),
             ));
         }

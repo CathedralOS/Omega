@@ -63,7 +63,7 @@ impl ScalarApplicationCompletion {
                     .is_some_and(|selected| selected.target() == target)
             })
         }) {
-            return Err("scalar completion extension names another authored target".into());
+            return Err("internal compiler error: scalar completion extension names a different source target".into());
         }
         let mut scopes = self.scopes.into_iter().map(Some).collect::<Vec<_>>();
         let mut records = Vec::new();
@@ -157,7 +157,10 @@ fn complete_scopes(
         let scope = scope.as_deref();
         let selected = select(scope)?;
         if selected.targets.as_ref().map(|targets| targets.target()) != scope {
-            return Err("scalar evaluation selected a different authored scope".into());
+            return Err(
+                "internal compiler error: scalar evaluation selected a different source scope"
+                    .into(),
+            );
         }
         let mut observations = ScalarApplicationObservations::new(
             artifact.view(),

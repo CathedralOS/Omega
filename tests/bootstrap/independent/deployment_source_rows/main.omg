@@ -1,0 +1,82 @@
+use stream.omg;
+use {omega}/language/core/process_authority.omg as process;
+use {omega}/language/core/process_exit.omg;
+
+// The two source tables use the same five words in a version-two deployment.
+// Hold only their descriptors until the complete declared byte arena is read.
+data SourceRow { owner: u32; lo: u32; hi: u32; path_lo: u32; path_hi: u32; }
+data Tables { rows: [SourceRow; 1024]; }
+
+machine main() blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit {
+    let zero: u32 = blocks? |stream|::word();
+    let version: u32 = blocks? |stream|::word();
+    let packages: u32 = blocks? |stream|::word();
+    let edges: u32 = blocks? |stream|::word();
+    let units: u32 = blocks? |stream|::word();
+    blocks? |stream|::skip(12u32);
+    let size: u32 = blocks? |stream|::word();
+    let builds: u32 = blocks? |stream|::word();
+    transition zero == 0u32 && version == 2u32 && packages > 0u32 && packages <= 64u32 && edges <= 256u32 && units > 0u32 && units <= 512u32 && builds > 0u32 && builds <= 512u32 {
+        true -> blocks? read(packages, edges, units, builds, size),
+        _ -> |stream|::reject("unsupported deployment header")
+    }
+    machine read(packages: u32, edges: u32, units: u32, builds: u32, size: u32) blocks? terminates?
+    requires packages <= 64u32, edges <= 256u32, units <= 512u32, builds <= 512u32 {
+        let mutable tables: Tables;
+        let rows: u32 = units + builds;
+        blocks? |stream|::skip(packages * 12u32 + edges * 16u32);
+        blocks? read_rows(@mutable tables, 0u32, units, packages, size);
+        blocks? |stream|::skip(packages * 8u32);
+        blocks? read_rows(@mutable tables, units, rows, packages, size);
+        blocks? |stream|::skip(size);
+        blocks? |stream|::finish();
+        |stream|::emit(packages);
+        |stream|::emit(size);
+        publish(@tables, rows);
+    }
+}
+
+machine read_rows(tables: @mutable Tables, first: u32, end: u32, packages: u32, size: u32) blocks? terminates?
+reaches |process|::StandardInput + |process|::StandardError + |process_exit|::ProcessExit {
+    transition { _ -> blocks? scan(tables, first, end, packages, size) }
+    machine scan(tables: @mutable Tables, index: u32, end: u32, packages: u32, size: u32) blocks? terminates? {
+        transition index < end && index < 1024u32 { true -> blocks? row(tables, index, end, packages, size), _ -> done() }
+    }
+    machine row(tables: @mutable Tables, index: u32, end: u32, packages: u32, size: u32)
+    requires index < 1024u32 blocks? terminates? {
+        let owner: u32 = blocks? |stream|::word();
+        let lo: u32 = blocks? |stream|::word();
+        let hi: u32 = blocks? |stream|::word();
+        let path_lo: u32 = blocks? |stream|::word();
+        let path_hi: u32 = blocks? |stream|::word();
+        transition owner < packages && lo <= hi && hi <= size && path_lo < path_hi && path_hi <= size {
+            true -> blocks? save(tables, index, end, packages, size, SourceRow { owner: owner, lo: lo, hi: hi, path_lo: path_lo, path_hi: path_hi }),
+            _ -> |stream|::reject("invalid source row")
+        }
+    }
+    machine save(tables: @mutable Tables, index: u32, end: u32, packages: u32, size: u32, value: SourceRow)
+    requires index < 1024u32 blocks? terminates? {
+        tables.rows[index] = value;
+        transition { _ -> blocks? scan(tables, index + 1u32, end, packages, size) }
+    }
+    machine done() {}
+}
+
+machine publish(tables: @Tables, end: u32) reaches |process|::StandardOutput {
+    transition { _ -> scan(tables, end, 0u32, 1024u32) }
+    machine scan(tables: @Tables, end: u32, index: u32, remaining: u32) terminates by remaining {
+        transition index < end && index < 1024u32 && remaining > 0u32 { true -> emit(tables, end, index, remaining), _ -> done() }
+    }
+    machine emit(tables: @Tables, end: u32, index: u32, remaining: u32)
+    requires index < 1024u32, remaining > 0u32 terminates by remaining {
+        let row: @SourceRow = @tables.rows[index];
+        |stream|::emit(row.owner);
+        |stream|::emit(row.lo);
+        |stream|::emit(row.hi);
+        |stream|::emit(row.path_lo);
+        |stream|::emit(row.path_hi);
+        transition { _ -> scan(tables, end, index + 1u32, remaining - 1u32) }
+    }
+    machine done() {}
+}

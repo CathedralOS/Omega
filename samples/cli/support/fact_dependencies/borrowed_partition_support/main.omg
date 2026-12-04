@@ -9,13 +9,25 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 
 public data ByteUnit {}
 public data Region [linear] dropped by drop_region { length: u64; }
-public domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(issue)>;
+public domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;
+// Fresh `Owned` content enters only through this admitted provider, which the Build selects.
+public boundary trait RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result in Owned, result.length == root.length;
+}
+public TestRegionRoots satisfies RegionRoots {
+    machine grant(root: Region) -> Region
+    reaches none
+    ensures result.length == root.length
+    { root }
+}
 public machine Owned::content(region: @Region) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: embed(region.length) as |nat|::Nat }
 }
 public machine issue() -> Region in Owned ensures result.length == 48 {
-    Region { length: 48 } as +Owned
+    RegionRoots::grant(Region { length: 48 }) as +Owned
 }
 public machine drop_region(region: Region) { let Region { length as _ } = move region; }
 public data Parts { taken: Region in Owned; rest: Region in Owned; }

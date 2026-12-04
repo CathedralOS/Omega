@@ -18,6 +18,31 @@ use terminal_check_tables::{
     UnprovedCause,
 };
 
+/// Whether a knowledge row defines a value the way an operation's equation
+/// does. A callee guarantee `result == expression` over the call's own
+/// result is such a definition: two calls with that guarantee and the same
+/// arguments return equal values, and a bound on one expression is a bound
+/// on every value it defines. The expression must not name the result, and a
+/// guarantee that the result is another value stays an ordinary equality.
+pub(crate) fn is_definition(
+    tables: &MachineTables,
+    row: &terminal_check_tables::values::KnowledgeRow,
+) -> bool {
+    match row.justification {
+        Justification::OperationSemantics(_) => true,
+        Justification::CalleeGuarantee { .. } => matches!(
+            &tables.propositions.get(row.proposition),
+            Some(Proposition::Equal(ScalarTerm::Value { id, .. }, definition))
+                if matches!(
+                    tables.values.get(*id).map(|value| value.origin),
+                    Some(terminal_check_tables::values::ValueOrigin::Operation(_))
+                ) && !matches!(definition, ScalarTerm::Value { .. })
+                    && !definition.any_value_id(|value| value == *id)
+        ),
+        _ => false,
+    }
+}
+
 pub(crate) enum NarrowedKnowledge {
     Narrowed(Hypotheses),
     All(Hypotheses),
@@ -176,10 +201,7 @@ impl<'a> SharedKnowledgeIndex<'a> {
             let row_idx = u32::try_from(row_pos).unwrap_or(u32::MAX);
             row_ids.push(row);
             row_points.push(knowledge_row.available_from);
-            row_is_axiom.push(matches!(
-                knowledge_row.justification,
-                Justification::OperationSemantics(_)
-            ));
+            row_is_axiom.push(is_definition(tables, knowledge_row));
             let inputs = tables
                 .propositions
                 .value_inputs(knowledge_row.proposition)
@@ -925,7 +947,7 @@ impl<'a> KnowledgeIndex<'a> {
                 tables
                     .propositions
                     .checked(row.proposition, id, Construct::Machine)?;
-            if matches!(row.justification, Justification::OperationSemantics(_)) {
+            if is_definition(tables, row) {
                 axioms.push(proposition);
             } else {
                 assumptions.push(proposition);
@@ -973,7 +995,7 @@ impl<'a> KnowledgeIndex<'a> {
                 continue;
             }
             let row = tables.knowledge.get(row_id).expect("indexed bad row");
-            let premises = if matches!(row.justification, Justification::OperationSemantics(_)) {
+            let premises = if is_definition(tables, row) {
                 &mut axioms
             } else {
                 &mut assumptions

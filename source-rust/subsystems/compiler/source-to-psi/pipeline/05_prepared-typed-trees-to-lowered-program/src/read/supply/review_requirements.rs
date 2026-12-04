@@ -17,22 +17,22 @@ impl Program<'_> {
         module: &TerminalModule,
     ) -> Vec<RequirementReview> {
         // Read closed schemas from the primary form and generic declarations
-        // from their bodyless forms. Generic body instances can repeat headers
+        // from their bodyless forms: a requirement's own header, or the schema
+        // row its generic trait's check form reads because other forms defer
+        // the requirement to it. Generic body instances can repeat headers
         // and must not contribute a second account of the declaration.
-        let mut signatures: Vec<(SymbolHandle, &Signature, Option<MachineId>)> = if self.rigid {
-            Vec::new()
-        } else {
-            self.static_contracts
-                .schemas
-                .iter()
-                .flat_map(|schema| &schema.requirements)
-                .filter_map(|row| {
-                    row.signature
-                        .as_ref()
-                        .map(|signature| (row.declaration, signature, None))
-                })
-                .collect()
-        };
+        let mut signatures: Vec<(SymbolHandle, &Signature, Option<MachineId>)> = self
+            .static_contracts
+            .schemas
+            .iter()
+            .flat_map(|schema| &schema.requirements)
+            .filter(|row| !self.rigid || self.owned_schema_requirements.contains(&row.declaration))
+            .filter_map(|row| {
+                row.signature
+                    .as_ref()
+                    .map(|signature| (row.declaration, signature, None))
+            })
+            .collect();
         if !self.rigid || module.entry.is_none() {
             signatures.extend(self.declared_requirement_headers().filter_map(
                 |(declaration, machine)| {
@@ -308,24 +308,17 @@ impl Program<'_> {
                     .ok_or("an arithmetic policy needs a scalar carrier")?;
                 parameter_policies.push((position, carrier, Policy::domain(Some(policy))));
             }
-            let is_closed_application = self
-                .typed
-                .closed_requirement_application(source.symbol)
-                .is_some();
             for domain in qualification.domains.members() {
                 if structural {
-                    // Public structural preconditions carry nominal declarations;
-                    // closed applied requirements retain exact domain application
-                    // coordinates alongside their closed `parameter_types`.
-                    let definition = self.typed.domain_definition(domain.declaration).ok_or(
+                    // Public structural preconditions carry nominal declarations.
+                    // The exact application is in `parameter_types`: closed for
+                    // a closed applied requirement, and over the declaration's
+                    // own type parameters for an indexed domain such as
+                    // `Payload in Tagged<Value>` on a requirement of
+                    // `Identity<Value>`.
+                    self.typed.domain_definition(domain.declaration).ok_or(
                         "public requirement qualification lost its exact domain declaration",
                     )?;
-                    if !is_closed_application
-                        && (!definition.type_parameters.is_empty()
-                            || !definition.index_arguments.is_empty())
-                    {
-                        return Err("public requirement review needs its complete domain application arguments".to_owned());
-                    }
                 }
                 parameter_qualifications.push((position, domain));
             }

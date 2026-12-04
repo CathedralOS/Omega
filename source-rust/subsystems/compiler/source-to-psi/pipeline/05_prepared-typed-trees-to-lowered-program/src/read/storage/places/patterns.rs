@@ -679,6 +679,15 @@ impl Program<'_> {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        // An omitted erased field whose type has one reachable nullary
+        // constructor is supplied by it, with or without `..`
+        // (data_and_literals.md: "That rule does not require or derive
+        // from `..`").
+        for (slot, position) in erased.iter().enumerate() {
+            if !erased_seen[slot] && self.erased_field_determined(id, record, *position)? {
+                erased_seen[slot] = true;
+            }
+        }
         if erased_seen.contains(&false) {
             return Err(if literal.zero_omitted_fields {
                 unserved("record literal that leaves an erased field to `..`")
@@ -686,8 +695,9 @@ impl Program<'_> {
                 crate::reject(
                     id,
                     source,
-                    "this literal omits an erased field: a literal supplies every field, and \
-                     no zero value stands in for an erased term",
+                    "this literal omits an erased field: a literal supplies every field, no \
+                     zero value stands in for an erased term, and only a type with exactly one \
+                     constructor, taking no fields, supplies its own",
                 )
             });
         }

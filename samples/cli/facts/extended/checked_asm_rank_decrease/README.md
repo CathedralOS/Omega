@@ -2,10 +2,10 @@
 
 sub records the decreased register, and the backedge reads that record.
 
-The seed-2 mov/sub/jnz countdown is unchanged. This machine adds the ranked
-decrease `terminates by eax -> Nat::Descending`. The countdown fact's label
-contracts `loop requires eax > 0` and `done requires eax == 0` are ordinary
-edge obligations. They are not this termination promise.
+The seed-2 mov/sub/jnz countdown is unchanged. Its `asm machine loop` block
+adds the ranked decrease `terminates by eax -> |nat|::Nat::Descending`. The
+countdown fact's label contracts `loop requires eax > 0` and `done requires
+eax == 0` are ordinary edge obligations. They are not this termination promise.
 
 Owning item: checked assembly. The nine places bind
 `linux_x86_64`, `windows_x86_64`, and `macos_x86_64`. On Windows x86_64 both
@@ -36,6 +36,11 @@ Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
 
-## Open owner question
+## Loop ranking
 
-These programs wait on [OWNER_QUESTIONS.md question 3](../../../../../OWNER_QUESTIONS.md): how a machine ranks a loop inside its assembly block. Termination is the default, so the backward jump owes a ranked decrease, and no specification page says how a `terminates by` clause names a register.
+The machine promises termination, so each cyclic `asm machine` block ranks its
+loop with its own register: `terminates by eax -> |nat|::Nat::Descending` on
+x86-64 and `terminates by w0 -> |nat|::Nat::Descending` on AArch64
+([checked assembly, contracts and clobbers](../../../../../wiki/spec/language/assembly.md#contracts-and-clobbers)).
+Each backedge proves the register strictly smaller, from the block's
+`requires eax > 0` and the `sub`.

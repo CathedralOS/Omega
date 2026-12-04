@@ -1178,3 +1178,139 @@ fn a_mixed_roster_of_every_branch_shape_reaches_one_fixed_point() {
         "sweeps=2 commits=9 branches=7501 7201 7c01 7580 e903000000 7501 7560 755e 755c 755a"
     );
 }
+
+fn threading_fixture(has_move: bool, cycle: bool) -> machine_code::ResolvedMachineLayout {
+    use machine_code::ResolvedBranchEvidence::Jump;
+    let mut f = jump_across_branch_function(3);
+    let mut intermediate = f.blocks[0].clone();
+    let relay = SelectedBlockId(17);
+    intermediate.block = relay;
+    let outgoing = &mut intermediate.instructions[0];
+    outgoing.instruction = SelectedInstructionId(17);
+    let Some(Jump(edge)) = outgoing.branch.as_deref_mut() else {
+        unreachable!()
+    };
+    edge.source_block = relay;
+    if cycle {
+        edge.target_block = SelectedBlockId(0);
+    }
+    if has_move {
+        intermediate.instructions.insert(
+            0,
+            return_row(SelectedInstructionId(18), 0, vec![0x89, 0xd8]),
+        );
+    }
+    let Some(Jump(entry)) = f.blocks[0].instructions[0].branch.as_deref_mut() else {
+        unreachable!()
+    };
+    entry.target_block = relay;
+    conditional_branch_mut(&mut f, 1, 0).when_taken_block = relay;
+    f.blocks.push(intermediate);
+    reflow_production_functions(std::slice::from_mut(&mut f), physical()).unwrap();
+    baseline(vec![f])
+}
+
+#[test]
+fn jump_threading_redirects_taken_edges_and_rejects_forged_branch_bytes() {
+    let before = threading_fixture(false, false);
+    let forms =
+        [
+            machine_code::EncodedControlIndex::new(&control_rows(&before.functions, physical()))
+                .unwrap(),
+        ];
+    let mut result = before.clone();
+    let budget = sweep_budget();
+    let usage = crate::jump_threading::thread(&mut result.functions, &forms, budget).unwrap();
+    assert_eq!(usage.commits, 2);
+    let check = |layout: &machine_code::ResolvedMachineLayout| {
+        encoding_admission::layout::jump_threading::validate(&before, layout, &forms, budget, usage)
+    };
+    check(&result).unwrap();
+    let rows = &result.functions[0].blocks;
+    let Some(machine_code::ResolvedBranchEvidence::Jump(jump)) =
+        rows[0].instructions[0].branch.as_deref()
+    else {
+        unreachable!()
+    };
+    assert_eq!(jump.target_block, SelectedBlockId(3));
+    let cond = rows[1].instructions[0]
+        .branch
+        .as_deref()
+        .unwrap()
+        .as_conditional()
+        .unwrap();
+    assert_eq!(cond.when_taken_block, SelectedBlockId(3));
+    assert_eq!(cond.when_fallthrough_block, SelectedBlockId(2));
+    result.functions[0].blocks[0].instructions[0].bytes[1] ^= 1;
+    assert!(check(&result).is_err());
+}
+
+#[test]
+fn jump_threading_preserves_blocks_with_a_move_and_branches_entering_cycles() {
+    for (has_move, cycle) in [(true, false), (false, true)] {
+        let before = threading_fixture(has_move, cycle);
+        let forms =
+            [
+                machine_code::EncodedControlIndex::new(&control_rows(
+                    &before.functions,
+                    physical(),
+                ))
+                .unwrap(),
+            ];
+        let mut result = before.clone();
+        let budget = sweep_budget();
+        let usage = crate::jump_threading::thread(&mut result.functions, &forms, budget).unwrap();
+        assert_eq!(usage.commits, 0);
+        assert_eq!(before, result);
+        encoding_admission::layout::jump_threading::validate(
+            &before, &result, &forms, budget, usage,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn elision_preserves_the_edge_and_reflows_only_a_jump_to_the_next_block() {
+    use machine_code::ResolvedBranchEvidence::Jump;
+    let mut function = jump_across_branch_function(3);
+    let Some(Jump(jump)) = function.blocks[0].instructions[0].branch.as_deref_mut() else {
+        unreachable!()
+    };
+    jump.target_block = SelectedBlockId(1);
+    reflow_production_functions(std::slice::from_mut(&mut function), physical()).unwrap();
+    let before = baseline(vec![function, jump_across_branch_function(3)]);
+    let controls: Vec<_> = before
+        .functions
+        .iter()
+        .map(|function| {
+            machine_code::EncodedControlIndex::new(&control_rows(
+                std::slice::from_ref(function),
+                physical(),
+            ))
+            .unwrap()
+        })
+        .collect();
+    let mut after = before.clone();
+    let budget = sweep_budget();
+    let usage = crate::x86_fallthrough::elide(&mut after.functions, &controls, budget).unwrap();
+    assert_eq!(usage.commits, 1);
+    assert_eq!(after.functions[1], before.functions[1]);
+    let function = &after.functions[0];
+    assert_eq!(function.byte_count + 5, before.functions[0].byte_count);
+    assert_eq!(function.blocks[0].byte_count, 0);
+    let row = &function.blocks[0].instructions[0];
+    let Some(Jump(jump)) = row.branch.as_deref() else {
+        unreachable!()
+    };
+    assert_eq!(jump.target_edge, Some(EdgeId::new(3).unwrap()));
+    assert_eq!(row.offset, function.blocks[1].offset);
+    let check = |layout: &machine_code::ResolvedMachineLayout| {
+        encoding_admission::layout::x86_fallthrough::validate(
+            &before, layout, &controls, budget, usage,
+        )
+    };
+    check(&after).unwrap();
+    assert!(check(&before).is_err());
+    after.functions[0].blocks[1].instructions[0].bytes[2] ^= 1;
+    assert!(check(&after).is_err());
+}

@@ -8,13 +8,13 @@ requires replacement <= 60
 ensures $slot <= 60
 { $slot = replacement; }
 machine run(main: @mutable Main) crashes? Trap {
-    main.hits = 0;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     let total: i32 = 70 + main.counter.value;
     transition total <= 130 {
         true -> pass(main),
         false -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
     machine fail(main: @mutable Main) crashes? Trap { crash Trap; }
 }
 machine entry_start() crashes? Trap {

@@ -1,5 +1,5 @@
-//! Gather authored provider declarations and validate each provider row against
-//! its target boundary requirement and checked realization.
+//! Collect authored provider declarations and validate each method row against
+//! its boundary requirement and checked implementation.
 
 use super::crash_and_callables::crash_routes_within;
 use super::projection::{PreparedProvider, PreparedRow};
@@ -111,8 +111,7 @@ impl PolicySource<'_> {
         }
         let mut authored = Vec::new();
         for supply in supplies {
-            // Individual source requirements and numeric operators have different
-            // settlement paths; only a schema supply can match this plan key.
+            // Skip non-boundary traits; only boundary schemas match provider plans.
             if source
                 .trait_definition_by_symbol(supply.slot)
                 .is_none_or(|d| !d.is_boundary)
@@ -288,12 +287,10 @@ impl PolicySource<'_> {
             {
                 Ok(index) => index,
                 Err(_) => {
-                    // Unreached generic boundary requirements (such as an uncalled
-                    // generic method on a selected provider) have no monomorphized
-                    // realization in Terminal Psi and are omitted from closed
-                    // provider plans by `logical_providers`. Verify the omitted
-                    // entry is genuinely an uninstantiated generic template with no
-                    // required instances or checked candidates for this provider.
+                    // Uncalled generic boundary methods have no monomorphized
+                    // implementation in Terminal Psi and are omitted by
+                    // `logical_providers`. Confirm the missing row is an unused
+                    // generic template with no required instances or candidates.
                     if !canonical.contains("$T") {
                         return Err(unavailable("one selected row for the exact service method"));
                     }
@@ -308,10 +305,10 @@ impl PolicySource<'_> {
                                     == method.requirement_owner_package_identity)
                                 .then_some(symbol)
                         })
-                        .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                        .ok_or_else(|| unavailable("a single declared service requirement"))?;
                     let (_, signature) = signatures
                         .remove(&omitted_symbol)
-                        .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                        .ok_or_else(|| unavailable("a single declared service requirement"))?;
                     let has_required_instance = module
                         .interfaces
                         .provider_instance_requirements
@@ -357,9 +354,9 @@ impl PolicySource<'_> {
                 let (declaring, signature) = signatures
                     .get(&template)
                     .copied()
-                    .ok_or_else(|| unavailable("one exact authored service requirement"))?;
+                    .ok_or_else(|| unavailable("a single declared service requirement"))?;
                 if retired.is_some_and(|known| known != template) {
-                    return Err(unavailable("one exact authored service requirement"));
+                    return Err(unavailable("a single declared service requirement"));
                 }
                 retired = Some(template);
                 let owner = declaring.declaration;
@@ -391,9 +388,8 @@ impl PolicySource<'_> {
                     {
                         return Err(unavailable("the selected provider's exact applied method"));
                     }
-                    // Several checked instances of one generic method share
-                    // one plan row; the review then records its declared
-                    // signature rather than any single instance.
+                    // When multiple instantiations share a plan row, record the
+                    // generic method's declared signature instead of one instance.
                     if selected.candidates.len() > 1
                         && !closed.local_arguments.is_empty()
                         && declaring.keeps_declared_signatures(source)
@@ -427,9 +423,11 @@ impl PolicySource<'_> {
                     self.nominal(owner.symbol)?,
                     Some(&expected_service),
                     declarations,
+                    selected.candidates.len() > 1
+                        && application.is_some_and(|closed| !closed.local_arguments.is_empty()),
                 )?;
-                // Each checked instance of a generic method realizes the same
-                // schema method and provider body; the review records it once.
+                // Multiple generic instantiations map to one schema method;
+                // ensure they match and record the row once.
                 match &selected_method {
                     None => selected_method = Some((projected, row)),
                     Some((first, first_row)) if *first == projected && *first_row == row => {}
@@ -507,17 +505,16 @@ impl PolicySource<'_> {
         while let Some(receipt) = self
             .typed()
             .machine_instantiation(realization)
-            .map_err(|_| unavailable("the selected provider's authored declaration"))?
+            .map_err(|_| unavailable("the selected provider's declaration"))?
         {
             if seen.contains(&realization) {
-                return Err(unavailable("a non-cyclic authored provider realization"));
+                return Err(unavailable("a non-cyclic provider realization"));
             }
             seen.push(realization);
             realization = receipt.template();
         }
-        // The selected method publishes both ceilings. The exact checked
-        // realization may use a subset of each, regardless of whether the
-        // reach ceiling is fixed or settled at installation.
+        // Allow the implementation to use any subset of the boundary's
+        // declared service reach and synchronous-entry ceilings.
         let outside_reach = reach
             .iter()
             .chain(&body.contract.published_service_ceiling)
@@ -541,9 +538,8 @@ impl PolicySource<'_> {
             .as_ref()
             .ok_or_else(|| unavailable("the selected provider's checked boundary declaration"))?
             .source;
-        // An unconditional route covers its whole cause, including narrower body
-        // guards. A guarded route covers a body guard only when it states the
-        // same predicate over the same formal positions.
+        // An unconditional crash route covers any narrower body guard for that
+        // cause; a guarded route covers only a matching predicate on the same params.
         let outside_crash = !crash_routes_within(body, boundary);
         if outside_reach
             || outside_invocations
@@ -553,7 +549,7 @@ impl PolicySource<'_> {
             || ((may_block || body.contract.published_may_block) && !ceiling.published_may_block)
         {
             return Err(unavailable(
-                "provider effects within the selected requirement's checked ceiling",
+                "provider effects within the selected requirement's checked limit",
             ));
         }
         Ok(PreparedRow {

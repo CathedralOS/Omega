@@ -1,0 +1,1 @@
+data Result = Byte; machine id(v:Byte)->Result{v}machine main()->u8{id(42)} data Byte=u8;

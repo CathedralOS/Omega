@@ -69,9 +69,7 @@ fn parse_statement_handle<'tokens, 'source>(
 
     if input.at_contextual("relax") {
         return Err(input.error_here(
-            "`relax` is retired: invariant windows (ch11) supersede it -- write \
-             plainly; a momentary violation opens a window that must close before \
-             any read, call, or terminal exit",
+            "`relax` has been removed; mutate fields directly and restore the invariant before any read, call, or exit",
         ));
     }
 
@@ -79,9 +77,7 @@ fn parse_statement_handle<'tokens, 'source>(
         let after_spawn = input.take_contextual("spawn")?;
         if after_spawn.at_punctuation(PunctuationKind::LeftBrace) {
             return Err(input.error_here(
-                "statement `spawn { ... }` is retired: task activation requires an \
-                 explicit runtime capability and returns a linear `Task<T>` that must \
-                 be settled or transferred; implicit detach is not supported",
+                "`spawn { ... }` was removed; spawn tasks through an explicit runtime capability that returns a linear `Task<T>`",
             ));
         }
     }
@@ -158,7 +154,7 @@ fn parse_statement_handle<'tokens, 'source>(
             )?;
             input.take_punctuation(PunctuationKind::Semicolon, ";")?;
         }
-        if let Some(uses) = input.file_qualifiers
+        if let Some(uses) = input.file_qualifiers()
             && let Ok(binding) =
                 syntax_trees::root_bindings::root_binding_declaration(syntax_trees, call)
         {

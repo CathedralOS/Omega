@@ -383,7 +383,7 @@ fn relaxation_action(
     })
 }
 
-fn reflow_production_functions(
+pub(super) fn reflow_production_functions(
     functions: &mut [ResolvedSelectedFunctionLayout],
     controls: &[EncodedControlIndex],
 ) -> Result<(), OptimizedX86BranchRelaxationError> {
@@ -407,6 +407,18 @@ fn reflow_production_functions(
                         )?;
                         let end = advance(row.offset, row.bytes.len())?;
                         let displacement = checked_delta(target, end)?;
+                        if row.bytes.is_empty() {
+                            if displacement != 0 {
+                                return Err(
+                                    OptimizedX86BranchRelaxationError::BranchFallthroughMismatch(
+                                        row.instruction,
+                                    ),
+                                );
+                            }
+                            jump.target_offset = target;
+                            jump.byte_displacement = 0;
+                            continue;
+                        }
                         let template = controls
                             .get(row.instruction)
                             .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
@@ -501,7 +513,7 @@ fn total_bytes(
     })
 }
 
-fn charge(
+pub(super) fn charge(
     usage: &mut u64,
     limit: u64,
     axis: X86BranchRelaxationWorkAxis,

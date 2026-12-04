@@ -39,7 +39,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine construction_item(index: i32) {
-        transition (self.construction.service_kinds[index] == 0) && (self.construction.service_has_parents[index] == 0) {
+        transition (self.construction.service_requirement_counts[index] == 0) && (self.construction.service_has_parents[index] == 0) {
             true -> stream_marker(index, self.declaration_name(OmegaDeclarationKind::Service, index))
             _ -> load_service(index)
         }
@@ -51,6 +51,12 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         }
     }
     machine shape(index: i32, row: OmegaBoundaryTraitSyntax) {
+        transition row.static_parameter_count {
+            0 -> parents(index, row)
+            _ -> unsupported(self.parser.static_parameters[row.first_static_parameter].name.start)
+        }
+    }
+    machine parents(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition (row.parent_count == 0) || (self.check_service_parents(source, index, row) == 1) {
             true -> local_requirements(index, row)
             _ -> return 0
@@ -144,7 +150,21 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine check_console(index: i32, row: OmegaBoundaryTraitSyntax) {
         transition self.declares_console_service(source, index) {
             1 -> name(index, row.name)
-            _ -> unsupported(row.boundary_keyword.start)
+            _ -> abstract(index, row)
+        }
+    }
+    machine abstract(index: i32, row: OmegaBoundaryTraitSyntax) {
+        // A recognized host interface must retain its complete physical contract.
+        transition (self.core_root_name(source, row.name, "ProcessExit") == 1) ||
+            ((row.is_public == 1) && (self.package_root_name(source, row.name, 2, "Console") == 1)) {
+            true -> unsupported(row.boundary_keyword.start)
+            _ -> declaration(index, row)
+        }
+    }
+    machine declaration(index: i32, row: OmegaBoundaryTraitSyntax) {
+        transition self.check_abstract_service(source, row) {
+            1 -> name(index, row.name)
+            _ -> return 0
         }
     }
     machine name(index: i32, name: OmegaRelativeSpan) {
@@ -285,8 +305,8 @@ machine OmegaScalarCompiler::terminal_promises(
         }
     }
     machine reach(offset: i32, seen: i32, row: OmegaMachineClauseSyntax) {
-        transition (row.member_count == 1) && ((seen & 1) == 0) {
-            true -> reach_name(offset, seen, self.parser.members[row.first_member])
+        transition (self.parser.single_named_reach(row) == 1) && ((seen & 1) == 0) {
+            true -> reach_name(offset, seen, self.parser.reach_operands[row.first_reach_operand].name)
             _ -> return 0
         }
     }
@@ -434,8 +454,8 @@ machine OmegaScalarCompiler::declares_console_service(
         }
     }
     machine read_byte_reach(cursor: i32, limit: i32, seen: i32, data_idx: i32, c: i32, c_end: i32, bits: i32, cl: OmegaMachineClauseSyntax) {
-        transition cl.member_count == 1 {
-            true -> read_byte_reach_name(cursor, limit, seen, data_idx, c, c_end, bits, self.parser.members[cl.first_member])
+        transition self.parser.single_named_reach(cl) == 1 {
+            true -> read_byte_reach_name(cursor, limit, seen, data_idx, c, c_end, bits, self.parser.reach_operands[cl.first_reach_operand].name)
             _ -> return 0
         }
     }
@@ -492,8 +512,8 @@ machine OmegaScalarCompiler::declares_console_service(
         }
     }
     machine write_byte_reach(cursor: i32, limit: i32, seen: i32, byte_read: i32, c: i32, c_end: i32, bits: i32, cl: OmegaMachineClauseSyntax) {
-        transition cl.member_count == 1 {
-            true -> write_byte_reach_name(cursor, limit, seen, byte_read, c, c_end, bits, self.parser.members[cl.first_member])
+        transition self.parser.single_named_reach(cl) == 1 {
+            true -> write_byte_reach_name(cursor, limit, seen, byte_read, c, c_end, bits, self.parser.reach_operands[cl.first_reach_operand].name)
             _ -> return 0
         }
     }
@@ -796,4 +816,12 @@ machine OmegaScalarCompiler::check_callback_destinations(@mutable self, source: 
         }
     }
     machine reject_at(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+}
+
+// Native host operations require one monomorphic service identity.
+machine OmegaParser::single_named_reach(@mutable self, row: OmegaMachineClauseSyntax) -> i32 {
+    transition row.reach_operand_count == 1 {
+        true -> return self.reach_operands[row.first_reach_operand].application < 0
+        _ -> return 0
+    }
 }

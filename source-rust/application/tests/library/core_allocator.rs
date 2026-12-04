@@ -322,6 +322,12 @@ machine main() {}
         stderr.contains("cannot prove requires clause 1"),
         "{stderr}"
     );
+    // The boundary requirement's clause is stated over the call's actuals
+    // and as authored, as an ordinary callee's is.
+    assert!(
+        stderr.contains(": 0 > 0 (needs fact `align > 0` here"),
+        "{stderr}"
+    );
 
     // Negative 2: missing Allocator reach is rejected.
     let missing_reach = source.replace(

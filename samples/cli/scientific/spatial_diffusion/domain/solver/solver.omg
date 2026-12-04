@@ -32,7 +32,7 @@ machine multiply(grid:@mutable |grid|::Grid, direction:bool) terminates? {
   grid.image[(index%144) as - |numeric_policy|::Saturating]=grid.image[(index%144) as - |numeric_policy|::Saturating]+grid.values[(position%720) as - |numeric_policy|::Saturating]*grid.solution[column%144];
   transition { _ -> csr_entry(grid,false,index,position+1) }
  }
- machine done() { }
+ machine done() terminates? { }
 }
 machine true_residual(grid:@mutable |grid|::Grid) terminates? {
  multiply(grid,false);
@@ -46,7 +46,7 @@ machine true_residual(grid:@mutable |grid|::Grid) terminates? {
   let difference:f64=grid.right[(index%144) as - |numeric_policy|::Saturating]-grid.image[(index%144) as - |numeric_policy|::Saturating];
   transition |grid|::finite(difference) { true -> finite_measure(grid,index,difference), false -> nonfinite(grid) }
  }
- machine nonfinite(grid:@mutable |grid|::Grid) { let zero:f64=0.0; let one:f64=1.0; grid.norm=one/zero; }
+ machine nonfinite(grid:@mutable |grid|::Grid) terminates? { let zero:f64=0.0; let one:f64=1.0; grid.norm=one/zero; }
  machine finite_measure(grid:@mutable |grid|::Grid,index:u64 in |numeric_policy|::Saturating,difference:f64) requires grid.n > 0 terminates? {
   let x:f64=(|float_operations|::F64::from_u64((index%grid.n) as - |numeric_policy|::Saturating)+0.5)/ |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
   let y:f64=(|float_operations|::F64::from_u64((index/grid.n) as - |numeric_policy|::Saturating)+0.5)/ |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating);
@@ -54,7 +54,7 @@ machine true_residual(grid:@mutable |grid|::Grid) terminates? {
   grid.error=|float_operations|::F64::maximum(grid.error,|grid|::magnitude(grid.solution[(index%144) as - |numeric_policy|::Saturating]- |grid|::exact(grid.linear,x,y)));
   transition { _ -> row(grid,index+1) }
  }
- machine done() { }
+ machine done() terminates? { }
 }
 public machine solve(grid:@mutable |grid|::Grid) -> i32 terminates? {
  transition |grid|::valid(grid) {

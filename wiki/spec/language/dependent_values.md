@@ -170,8 +170,6 @@ installed restrictions stay in force for their governed lifetime.
 
 #### Lent storage retains its declared domains
 
-Named clarification: `lender-domain-restoration`, ratified 2026-11-03.
-
 A local declared `value: T in D` owes restoration of `D` just like a field
 declared with that qualification. Lending it does not convert that debt into an
 expiring input fact. Any mutable loan—even a view whose displayed type drops `D`
@@ -200,8 +198,8 @@ cast can bypass.
 
 ### Contract-based repair
 
-Ratified 2026-11-05: ordinary `requires` and `ensures` compose repairs of a
-lender's named qualification, with no new repair syntax. A receiving machine
+Ordinary `requires` and `ensures` compose repairs of a lender's named
+qualification, with no separate repair syntax. A receiving machine
 must satisfy its own parameter, default-domain, and entry requirements from the
 current contents. It may accept a weaker view while the owner's stronger domain
 remains owed, as long as exclusive custody and the restoration debt stay tied to
@@ -236,7 +234,7 @@ frame; invalidated facts need fresh evidence.
 
 ### Collection invariants
 
-For `per-element-array-bounds`, write an ordinary pure, total, terminating
+To express per-element array bounds, write an ordinary pure, total, terminating
 machine over the collection and call it in `requires`. Its body walks elements
 using ordinary recursive machines; Omega adds no `forall`, `foreach`, or
 bracketed scalar-range suffix.
@@ -314,7 +312,6 @@ that outcome.
 
 ## Mutation frames
 
-Named decision: `published-write-frames`, settled 2026-11-10.
 A call's frame is the existing storage it may write. A caller's fact about
 current storage survives the call whenever its storage dependencies are provably
 disjoint from that frame, accounting for aliases. For a checked body, the
@@ -415,5 +412,3 @@ projections cannot regain finer precision without fresh evidence. Any
 unrepresentable origin or incomplete recursive summary falls back to the
 conservative ownership ceiling, never an empty write set. Frame inference grants
 no borrow authority and cannot preserve facts across unmodeled external writes.
-Implementation analysis limits belong beside the lowered-form checker, not in
-the language's dependent-value specification.

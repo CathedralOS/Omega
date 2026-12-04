@@ -88,6 +88,8 @@ The specification and consuming layers are covered as follows:
   subtraction would cancel it. An unused carrier mismatch rejects. A skipped
   pure crashing call remains unexecuted. Its demanded twin selects the crashing
   arm and `main` reads `BAD`, so evaluation admission rejects the Trap route.
+  `controls/crashing_helper` adds the crashing call unconditionally and reads
+  `BAD` the same way, with the same refusal.
   `main` must read the constant: under
   [`demand-driven-layout-formation`](../../../../../wiki/spec/layouts/plans.md#layout-demand-and-validation)
   a target-layout constant that nothing reads stays deferred, and its crash is

@@ -162,15 +162,12 @@ whitelist edit.
 
 ## Provider contracts and migration
 
-`Build::assume_binding_contract` is retired. Provider selection requires the
-selected implementation to satisfy the caller-facing contract, directly or
-through a checked adapter: a provider promising zero cannot be installed as one
-promising one. Only a domain's authorized issuance route can establish its
-qualification. These operations grant no arbitrary proposition, provider
+Provider selection requires the selected implementation to satisfy the
+caller-facing contract, directly or through a checked adapter: a provider
+promising zero cannot be installed as one promising one. Only a domain's
+authorized issuance route can establish its qualification. Native borrow and
+mutability-upgrade operations grant no arbitrary proposition, provider
 conformance, domain membership, or permission to execute bytes.
 
-The compiler rejects legacy registrations in source and requires explicit
-migration. A version 4 acceptance row grants no admission to any new operation.
-Review each existing use against its actual contract, keeping foreign
-assumptions, terminal permissions, and independent domain and provider checks
-under their own rules.
+Foreign assumptions, terminal permissions, and domain and provider checks each
+remain governed by their own independent rules.

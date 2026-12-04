@@ -7,115 +7,156 @@ use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0 with bounded input.txt; complete numerical oracle in validation/.
 data Main {
- protocol: |protocol|::Protocol; model: |model|::Model; best_time: f64; best_branch: i32 in |numeric_policy|::Wrapping;
+ protocol: |protocol|::Protocol; model: |model|::Model; best_time: f64; best_branch: i32;
 }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
  let valid: bool = blocks? |protocol|::read(@mutable main.protocol);
  transition valid && main.protocol.position >= 2 { true -> header(main), false -> syntax(main) }
- machine header(main: @mutable Main) terminates? {
+ machine header(main: @mutable Main) crashes? Trap terminates? {
   let layers: f64 = main.protocol.fields[0]; let offsets: f64 = main.protocol.fields[1];
   transition layers >= 1.0 && layers <= 4.0 && offsets >= 0.0 && offsets <= 16.0 {
    true -> counts(main, layers, offsets), false -> range(main)
   }
  }
  machine counts(main: @mutable Main, layers: f64, offsets: f64)
+ crashes? Trap terminates?
  requires layers >= 1.0 && layers <= 4.0
- requires offsets >= 0.0 && offsets <= 16.0 terminates? {
-  main.model.layers = |float_operations|::I32::from_f64(layers) as i32 + |numeric_policy|::Wrapping;
-  main.model.offsets = |float_operations|::I32::from_f64(offsets) as i32 + |numeric_policy|::Wrapping;
-  let layer_value: f64 = main.model.layers as - |numeric_policy|::Wrapping as f64; let offset_value: f64 = main.model.offsets as - |numeric_policy|::Wrapping as f64;
-  transition layers == layer_value && offsets == offset_value && main.protocol.position == 1 + 2 * main.model.layers + main.model.offsets {
-   true -> velocity(main, 0 as + |numeric_policy|::Wrapping, 0.0), false -> syntax(main)
+ requires offsets >= 0.0 && offsets <= 16.0 {
+  let layer_count: i32 = |float_operations|::I32::from_f64(layers) as - |numeric_policy|::Trapping;
+  let offset_count: i32 = |float_operations|::I32::from_f64(offsets) as - |numeric_policy|::Trapping;
+  transition layer_count >= 1 && layer_count <= 4 && offset_count >= 0 && offset_count <= 16 {
+   true -> counts_check(main, layers, offsets, layer_count, offset_count),
+   false -> range(main)
   }
  }
- machine velocity(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, previous: f64) terminates? {
+ machine counts_check(main: @mutable Main, layers: f64, offsets: f64, layer_count: i32, offset_count: i32)
+ crashes? Trap terminates?
+ requires layer_count >= 1 && layer_count <= 4
+ requires offset_count >= 0 && offset_count <= 16 {
+  main.model.layers = layer_count;
+  main.model.offsets = offset_count;
+  let layer_value: f64 = layer_count as f64; let offset_value: f64 = offset_count as f64;
+  transition layers == layer_value && offsets == offset_value && main.protocol.position == 1 + 2 * layer_count + offset_count {
+   true -> velocity(main, 0, 0.0), false -> syntax(main)
+  }
+ }
+ machine velocity(main: @mutable Main, index: i32, previous: f64) crashes? Trap terminates? {
   transition index >= 0 && index < main.model.layers && index < 4 {
-   true -> velocity_record(main, index, previous), false -> thickness(main, 0 as + |numeric_policy|::Wrapping)
+   true -> velocity_record(main, index, previous), false -> thickness(main, 0)
   }
  }
- machine velocity_record(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, previous: f64)
- requires index >= 0 && index < 4 terminates? {
-  let value: f64 = main.protocol.fields[(2 + index) as - |numeric_policy|::Wrapping];
+ machine velocity_record(main: @mutable Main, index: i32, previous: f64)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 4 {
+  let value: f64 = main.protocol.fields[2 + index];
   transition value >= 0.000001 && value <= 1000000.0 && value > previous {
    true -> store_velocity(main, index, value), false -> range(main)
   }
  }
- machine store_velocity(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: f64)
- requires index >= 0 && index < 4 terminates? {
-  main.model.velocities[index as - |numeric_policy|::Wrapping] = value;
-  main.model.numerators[index as - |numeric_policy|::Wrapping] = main.protocol.numerators[(2 + index) as - |numeric_policy|::Wrapping];
-  main.model.scales[index as - |numeric_policy|::Wrapping] = main.protocol.scales[(2 + index) as - |numeric_policy|::Wrapping];
+ machine store_velocity(main: @mutable Main, index: i32, value: f64)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 4 {
+  main.model.velocities[index] = value;
+  main.model.numerators[index] = main.protocol.numerators[2 + index];
+  main.model.scales[index] = main.protocol.scales[2 + index];
   transition { _ -> velocity(main, index + 1, value) }
  }
- machine thickness(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) terminates? {
-  let position: i32 in |numeric_policy|::Wrapping = 2 + main.model.layers + index;
-  transition index >= 0 && index < main.model.layers - 1 && index < 3 && position >= 0 && position < 25 {
-   true -> thickness_record(main, index, position), false -> prepare(main, 1 as + |numeric_policy|::Wrapping)
+ machine thickness(main: @mutable Main, index: i32) crashes? Trap terminates? {
+  let layers: i32 = main.model.layers;
+  transition layers >= 1 && layers <= 4 && index >= 0 && index < layers - 1 && index < 3 {
+   true -> thickness_at(main, index, 2 + layers + index), false -> prepare(main, 1)
   }
  }
- machine thickness_record(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping)
+ machine thickness_at(main: @mutable Main, index: i32, position: i32)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 3 {
+  transition position >= 0 && position < 25 {
+   true -> thickness_record(main, index, position), false -> prepare(main, 1)
+  }
+ }
+ machine thickness_record(main: @mutable Main, index: i32, position: i32)
+ crashes? Trap terminates?
  requires index >= 0 && index < 3
- requires position >= 0 && position < 25 terminates? {
-  let value: f64 = main.protocol.fields[position as - |numeric_policy|::Wrapping];
+ requires position >= 0 && position < 25 {
+  let value: f64 = main.protocol.fields[position];
   transition value >= 0.000001 && value <= 1000000.0 {
    true -> store_thickness(main, index, value), false -> range(main)
   }
  }
- machine store_thickness(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: f64)
- requires index >= 0 && index < 3 terminates? {
-  main.model.thicknesses[index as - |numeric_policy|::Wrapping] = value;
+ machine store_thickness(main: @mutable Main, index: i32, value: f64)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 3 {
+  main.model.thicknesses[index] = value;
   transition { _ -> thickness(main, index + 1) }
  }
- machine prepare(main: @mutable Main, refractor: i32 in |numeric_policy|::Wrapping) terminates? {
+ machine prepare(main: @mutable Main, refractor: i32) crashes? Trap terminates? {
   transition refractor >= 1 && refractor < main.model.layers && refractor < 4 {
-   true -> compute_branch(main, refractor), false -> offset(main, 0 as + |numeric_policy|::Wrapping)
+   true -> compute_branch(main, refractor), false -> offset(main, 0)
   }
  }
- machine compute_branch(main: @mutable Main, refractor: i32 in |numeric_policy|::Wrapping)
- requires refractor >= 1 && refractor < 4 terminates? {
+ machine compute_branch(main: @mutable Main, refractor: i32)
+ crashes? Trap terminates?
+ requires refractor >= 1 && refractor < 4 {
   |model|::branch(@mutable main.model, refractor);
   |console|::Console::write("B "); |protocol|::integer(@mutable main.protocol, refractor);
-  |console|::Console::write(" "); |protocol|::number(@mutable main.protocol, main.model.critical[refractor as - |numeric_policy|::Wrapping]);
-  |console|::Console::write(" "); |protocol|::number(@mutable main.protocol, main.model.intercept[refractor as - |numeric_policy|::Wrapping]);
+  |console|::Console::write(" "); |protocol|::number(@mutable main.protocol, main.model.critical[refractor]);
+  |console|::Console::write(" "); |protocol|::number(@mutable main.protocol, main.model.intercept[refractor]);
   |console|::Console::write_line("");
   transition { _ -> prepare(main, refractor + 1) }
  }
- machine offset(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) terminates? {
-  let position: i32 in |numeric_policy|::Wrapping = 1 + 2 * main.model.layers + index;
-  transition index >= 0 && index < main.model.offsets && index < 16 && position >= 0 && position < 25 {
+ machine offset(main: @mutable Main, index: i32) crashes? Trap terminates? {
+  let layers: i32 = main.model.layers;
+  transition layers >= 1 && layers <= 4 && index >= 0 && index < main.model.offsets && index < 16 {
+   true -> offset_at(main, index, 1 + 2 * layers + index), false -> success(main)
+  }
+ }
+ machine offset_at(main: @mutable Main, index: i32, position: i32)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 16 {
+  transition position >= 0 && position < 25 {
    true -> offset_record(main, index, position), false -> success(main)
   }
  }
- machine offset_record(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping)
- requires position >= 0 && position < 25 terminates? {
-  let distance: f64 = main.protocol.fields[position as - |numeric_policy|::Wrapping];
+ machine offset_record(main: @mutable Main, index: i32, position: i32)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 16
+ requires position >= 0 && position < 25 {
+  let distance: f64 = main.protocol.fields[position];
   transition distance >= 0.0 && distance <= 1000000.0 {
    true -> direct(main, index, distance), false -> range(main)
   }
  }
- machine direct(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, distance: f64) terminates? {
+ machine direct(main: @mutable Main, index: i32, distance: f64)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 16 {
   let offset: f64 in |model|::f64::SurfaceOffset = distance as + |model|::f64::SurfaceOffset;
   let speed: f64 in |model|::f64::Velocity = main.model.velocities[0] as + |model|::f64::Velocity;
   let duration: f64 in |model|::f64::TravelTime = |model|::direct_time(offset, speed);
-  main.best_time = duration as f64; main.best_branch = 0 as + |numeric_policy|::Wrapping;
+  main.best_time = duration as - |model|::f64::TravelTime; main.best_branch = 0;
   let time: f64 = main.best_time;
-  emit(main, "R ", index, 0 as + |numeric_policy|::Wrapping, distance, time);
-  transition { _ -> head(main, index, distance, 1 as + |numeric_policy|::Wrapping) }
+  emit(main, "R ", index, 0, distance, time);
+  transition { _ -> head(main, index, distance, 1) }
  }
- machine head(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, distance: f64, refractor: i32 in |numeric_policy|::Wrapping) terminates? {
+ machine head(main: @mutable Main, index: i32, distance: f64, refractor: i32)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 16 {
   transition refractor >= 1 && refractor < main.model.layers && refractor < 4 {
    true -> admissible(main, index, distance, refractor), false -> first(main, index, distance)
   }
  }
- machine admissible(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, distance: f64, refractor: i32 in |numeric_policy|::Wrapping)
- requires refractor >= 1 && refractor < 4 terminates? {
-  transition distance >= main.model.critical[refractor as - |numeric_policy|::Wrapping] {
+ machine admissible(main: @mutable Main, index: i32, distance: f64, refractor: i32)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 16
+ requires refractor >= 1 && refractor < 4 {
+  transition distance >= main.model.critical[refractor] {
    true -> arrival(main, index, distance, refractor), false -> head(main, index, distance, refractor + 1)
   }
  }
- machine arrival(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, distance: f64, refractor: i32 in |numeric_policy|::Wrapping)
- requires refractor >= 1 && refractor < 4 terminates? {
-  let time: f64 = main.model.intercept[refractor as - |numeric_policy|::Wrapping] + distance / main.model.velocities[refractor as - |numeric_policy|::Wrapping];
+ machine arrival(main: @mutable Main, index: i32, distance: f64, refractor: i32)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 16
+ requires refractor >= 1 && refractor < 4 {
+  let time: f64 = main.model.intercept[refractor] + distance / main.model.velocities[refractor];
   emit(main, "R ", index, refractor, distance, time);
   // Ascending branches keep the lowest ID on numerical equality. Tolerance
   // absorbs roundoff at analytic crossovers without changing reported times.
@@ -124,12 +165,17 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
    true -> improve(main, index, distance, refractor, time), false -> head(main, index, distance, refractor + 1)
   }
  }
- machine improve(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, distance: f64, refractor: i32 in |numeric_policy|::Wrapping, time: f64) terminates? {
+ machine improve(main: @mutable Main, index: i32, distance: f64, refractor: i32, time: f64)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 16
+ requires refractor >= 1 && refractor < 4 {
   main.best_time = time; main.best_branch = refractor;
   transition { _ -> head(main, index, distance, refractor + 1) }
  }
- machine first(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, distance: f64) terminates? {
-  let identifier: i32 in |numeric_policy|::Wrapping = main.best_branch; let time: f64 = main.best_time;
+ machine first(main: @mutable Main, index: i32, distance: f64)
+ crashes? Trap terminates?
+ requires index >= 0 && index < 16 {
+  let identifier: i32 = main.best_branch; let time: f64 = main.best_time;
   emit(main, "F ", index, identifier, distance, time);
   transition { _ -> offset(main, index + 1) }
  }
@@ -137,7 +183,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
  machine syntax(main: @mutable Main) { |console|::Console::write_line("ERROR syntax"); |process_exit|::ProcessExit::exit_process(64); }
  machine range(main: @mutable Main) { |console|::Console::write_line("ERROR range"); |process_exit|::ProcessExit::exit_process(65); }
 }
-machine emit(main: @mutable Main, prefix: @[u8], index: i32 in |numeric_policy|::Wrapping, identifier: i32 in |numeric_policy|::Wrapping, distance: f64, time: f64) reaches |process_authority|::StandardOutput terminates? {
+machine emit(main: @mutable Main, prefix: @[u8], index: i32, identifier: i32, distance: f64, time: f64)
+crashes? Trap terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
  |console|::Console::write(prefix); |protocol|::integer(@mutable main.protocol, index);
  |console|::Console::write(" "); |protocol|::integer(@mutable main.protocol, identifier);
  |console|::Console::write(" "); |protocol|::number(@mutable main.protocol, distance);
@@ -146,7 +193,7 @@ machine emit(main: @mutable Main, prefix: @[u8], index: i32 in |numeric_policy|:
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

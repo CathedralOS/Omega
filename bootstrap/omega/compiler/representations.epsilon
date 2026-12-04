@@ -313,6 +313,8 @@ data OmegaConstSyntax {
 // The carrier and predicate handles point into the ordinary type and expression
 // arenas. The domain keyword and name keep separate source coordinates.
 data OmegaDomainSyntax {
+    // The applied domain name and ordered indices, or -1 for an unindexed declaration.
+    application: i32;
     access_policy: i32;
     first_static_parameter: i32;
     static_parameter_count: i32;
@@ -329,6 +331,8 @@ data OmegaDomainSyntax {
 // Each boundary requirement belongs to exactly one trait. Its parameter,
 // predicate, type and clause handles use the ordinary signature arenas.
 data OmegaBoundaryTraitSyntax {
+    first_static_parameter: i32;
+    static_parameter_count: i32;
     first_parent: i32;
     parent_count: i32;
     name: OmegaRelativeSpan;
@@ -372,7 +376,18 @@ data OmegaStaticParameterKind {
     case Const;
 }
 
+data OmegaMultiplicitySyntax {
+    case Unspecified;
+    case Specified(multiplicity: OmegaDataMultiplicity);
+}
+
+data OmegaPropertyOwner {
+    case Data;
+    case TypeParameter(slot: i32);
+}
+
 data OmegaStaticParameterSyntax {
+    property: OmegaMultiplicitySyntax;
     kind: OmegaStaticParameterKind;
     name: OmegaRelativeSpan;
     type_reference: i32;
@@ -631,6 +646,8 @@ data OmegaMachineClauseKind {
     case Reaches;
     case MayCrash;
     case MustCrash;
+    case MaySuspend;
+    case MustSuspend;
     case Blocks;
     case BlocksFalse;
     case Terminates;
@@ -653,7 +670,17 @@ data OmegaExternalBindingKind {
 // public termination guarantee. EventualTermination retains that bare keyword
 // on a bodyless boundary requirement. All forms reuse the path-member arena and
 // preserve one source-ordered machine-clause ledger.
+// Each reach names a service. An applied service also owns its complete type
+// in the ordinary static-operand arena, independently of neighboring reaches.
+data OmegaReachOperand {
+    name: OmegaRelativeSpan;
+    application: i32;
+    end: i32;
+}
+
 data OmegaMachineClauseSyntax {
+    first_reach_operand: i32;
+    reach_operand_count: i32;
     kind: OmegaMachineClauseKind;
     first_member: i32;
     member_count: i32;
@@ -683,6 +710,8 @@ data OmegaStatementKind {
     case MatchOtherwise;
     case MatchEnd;
     case JoinedResult;
+    // The match supplies the result of its containing arm.
+    case ArmJoin;
     case Discard;
     case Assembly;
 }
@@ -697,6 +726,8 @@ data OmegaStatementSyntax {
 }
 
 data OmegaCallStatementSyntax {
+    // A specialized type receiver has its own type root. Plain paths use -1.
+    owner_type: i32;
     acknowledgements: i32;
     name_member_count: i32;
     first_receiver_member: i32;
@@ -766,7 +797,20 @@ data OmegaAssignmentStatementSyntax {
     end: i32;
 }
 
+data OmegaLocalPatternPhase {
+    case Outside;
+    case Fields;
+    case Initializer;
+}
+
+data OmegaLocalBindingRole {
+    case Declared;
+    case Subject(pattern: OmegaPatternSyntax);
+    case Field(subject: i32, pattern_field: i32);
+}
+
 data OmegaLocalDataStatementSyntax {
+    role: OmegaLocalBindingRole;
     arm_scope: i32;
     name: OmegaRelativeSpan;
     type_reference: i32;
@@ -916,6 +960,7 @@ data OmegaBinaryExpressionSyntax {
 }
 
 data OmegaUnaryOperatorKind {
+    case Move;
     case BitwiseNot;
     case LogicalNot;
     case Negate;
@@ -995,6 +1040,12 @@ data OmegaValueMatchArm {
 }
 
 // Each unfinished match owns its subject and arms until its closing brace.
+data OmegaMatchPosition {
+    case Value;
+    case Statement;
+    case OtherwiseValue;
+}
+
 data OmegaMatchExpressionFrame {
     consumer: OmegaExpressionConsumer;
     enclosing_has_subject: i32;
@@ -1009,7 +1060,7 @@ data OmegaMatchExpressionFrame {
     first_arm: i32;
     last_arm: i32;
     reading_false_arm: i32;
-    at_statement_start: i32;
+    position: OmegaMatchPosition;
     block_test: i32;
     enclosing_arm: i32;
 }
@@ -1281,6 +1332,7 @@ data OmegaCallParseContext {
 }
 
 data OmegaCallParseFrame {
+    owner_type: i32;
     acknowledgements: i32;
     first_machine_argument: i32;
     machine_argument_count: i32;
@@ -1436,6 +1488,9 @@ data OmegaParser {
     machine_items: [OmegaMachineSyntax; 4096];
     machine_states: [OmegaMachineStateSyntax; 4096];
     machine_parameters: [OmegaMachineParameterSyntax; 16384];
+    reach_operands: [OmegaReachOperand; 16384];
+    reach_operand_count: i32;
+    machine_first_reach_operand: i32;
     machine_clauses: [OmegaMachineClauseSyntax; 16384];
     statements: [OmegaStatementSyntax; 16384];
     // The opener of a statement arm records the exclusive end of its local scope.
@@ -1586,6 +1641,7 @@ data OmegaParser {
     assembly_first_member: i32;
     state_first_static_parameter: i32;
     active_static_first: i32;
+    property_owner: OmegaPropertyOwner;
     static_list_owner: OmegaStaticParameterOwner;
     static_parameter_kind: OmegaStaticParameterKind;
     state_first_parameter: i32;
@@ -1631,6 +1687,7 @@ data OmegaParser {
     statement_path_member_count: i32;
     statement_name_member_count: i32;
     statement_starts_at_self: i32;
+    call_owner_type: i32;
     call_first_machine_argument: i32;
     call_machine_argument_count: i32;
     call_first_argument: i32;
@@ -1694,6 +1751,9 @@ data OmegaParser {
     local_data_type_reference: i32;
     local_data_has_initial_value: i32;
     local_data_initial_value: i32;
+    local_pattern_phase: OmegaLocalPatternPhase;
+    local_pattern: OmegaPatternSyntax;
+    enclosing_pattern: OmegaPatternSyntax;
     local_data_end: i32;
     cast_value_expression: i32;
     cast_result_consumer: OmegaExpressionConsumer;

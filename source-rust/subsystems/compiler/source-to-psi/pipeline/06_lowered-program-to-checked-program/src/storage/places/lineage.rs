@@ -33,6 +33,9 @@ pub(in crate::storage::places) enum CallWriteAccess {
     Ordinary,
     BorrowUpgrade,
     SharedAtomic,
+    /// Every argument that lends the destination is write-only, so the
+    /// callee replaces it without observing the descriptors it held.
+    WriteOnly,
 }
 
 /// Descriptor storage and the payload it permits access to are different

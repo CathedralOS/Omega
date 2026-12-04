@@ -11,7 +11,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 2. Empty stdin is invalid; valid problems return 0.
 // Expected output contains: INVALID quantum input
 data Main { reader: |input|::Reader; problem: |model|::Problem; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let count: |input|::Number = blocks? |input|::number(@mutable main.reader);
     let spacing: |input|::Number = blocks? |input|::number(@mutable main.reader);
     let timestep: |input|::Number = blocks? |input|::number(@mutable main.reader);
@@ -25,10 +25,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     transition count.valid && count.integer && spacing.valid && timestep.valid && steps.valid && steps.integer && count.value == |float_operations|::F64::from_i32(main.problem.cells) && steps.value == |float_operations|::F64::from_i32(main.problem.steps) && main.problem.cells >= 8 && main.problem.cells <= 32 && main.problem.steps >= 0 && main.problem.steps <= 256 && spacing.value > 0.0 && timestep.value > 0.0 {
         true -> blocks? read(main, 0), false -> invalid(main)
     }
-    machine read(main: @mutable Main, row: i32) blocks? crashes? Trap terminates? {
+    machine read(main: @mutable Main, row: i32) terminates? blocks? {
         transition row >= 0 && row < main.problem.cells && row < 32 { true -> blocks? cell(main, row), false -> blocks? finish(main) }
     }
-    machine cell(main: @mutable Main, row: i32) requires row >= 0 && row < 32 blocks? crashes? Trap terminates? {
+    machine cell(main: @mutable Main, row: i32) requires row >= 0 && row < 32 terminates? blocks? {
         let potential: |input|::Number = blocks? |input|::number(@mutable main.reader);
         let real: |input|::Number = blocks? |input|::number(@mutable main.reader);
         let imaginary: |input|::Number = blocks? |input|::number(@mutable main.reader);
@@ -36,7 +36,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.problem.amplitude[row] = |complex|::Complex { real: real.value, imaginary: imaginary.value };
         transition potential.valid && real.valid && imaginary.valid { true -> blocks? read(main, row + 1), false -> invalid(main) }
     }
-    machine finish(main: @mutable Main) blocks? crashes? Trap terminates? {
+    machine finish(main: @mutable Main) terminates? blocks? {
         let complete: bool = blocks? |input|::ended(@mutable main.reader);
         let norm: f64 = probability_norm(@main.problem);
         transition complete && norm > 0.0 { true -> conditioning(main, 0, norm), false -> invalid(main) }
@@ -52,7 +52,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let stiffness: f64 = main.problem.timestep * (1.0 / (main.problem.spacing * main.problem.spacing) + magnitude);
         transition stiffness <= 1000.0 { true -> conditioning(main, row + 1, norm), false -> refused(main) }
     }
-    machine refused(main: @mutable Main) { |console|::Console::write_line("REFUSED quantum conditioning"); |process_exit|::ProcessExit::exit_process(3); }
+    machine refused(main: @mutable Main) terminates? { |console|::Console::write_line("REFUSED quantum conditioning"); |process_exit|::ProcessExit::exit_process(3); }
     machine normalize(main: @mutable Main, row: i32, factor: f64) terminates? {
         transition row >= 0 && row < main.problem.cells && row < 32 { true -> normalized(main, row, factor), false -> prepare(main) }
     }
@@ -88,7 +88,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |evolve|::step(@mutable main.problem);
         transition { _ -> checkpoint(main, iteration + 1) }
     }
-    machine invalid(main: @mutable Main) { |console|::Console::write_line("INVALID quantum input"); |process_exit|::ProcessExit::exit_process(2); }
+    machine invalid(main: @mutable Main) terminates? { |console|::Console::write_line("INVALID quantum input"); |process_exit|::ProcessExit::exit_process(2); }
     machine done() {}
 }
 machine probability_norm(problem: @|model|::Problem) -> f64 terminates? {
@@ -119,7 +119,7 @@ machine energy(problem: @|model|::Problem) -> f64 terminates? {
 machine absolute(value: f64) -> f64 { transition value < 0.0 { true -> (0.0 - value), false -> (value) } }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

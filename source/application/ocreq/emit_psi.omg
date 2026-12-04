@@ -1,8 +1,8 @@
-// Self-contained Omega source checker and canonical `PSITERM\0` artifact emitter
+// Self-contained Omega source checker and `PSITERM\0` module emitter
 // for OCREQ V1 `check` (product 1) and `terminal_artifact` (product 2).
 //
 // Parses and checks `machine main() -> u8 { <u8-expr> }` (integer literals and
-// checked `+`, `-`, `*` within 0..=255) and emits a canonical `PSITERM\0` module
+// checked `+`, `-`, `*` within 0..=255) and emits a `PSITERM\0` module
 // (format marker 315, vocabulary marker 143) matching `psi_wire.omg`.
 
 use outcome.omg as results;
@@ -42,7 +42,7 @@ machine w_u64(buf: @mutable ArtifactBuffer, v: u64) -> bool {
     w_u32(buf, (v & 4294967295) as u32) && w_u32(buf, ((v >> 32) & 4294967295) as u32)
 }
 
-// Emit canonical `PSITERM\0` module containing `machine 1 () -> u8 { return <val>; }`.
+// Emit a `PSITERM\0` module containing `machine 1 () -> u8 { return <val>; }`.
 machine emit_u8_const_psi(val: u8, out: @mutable ArtifactBuffer) -> bool {
     out.len = 0;
     // Header: "PSITERM\0" + format(315) + vocab(143)

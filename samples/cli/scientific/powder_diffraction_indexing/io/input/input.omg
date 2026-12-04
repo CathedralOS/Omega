@@ -4,12 +4,12 @@ use {system}/console.omg;
 public data Raw { values: [f64; 9]; count: u64; }
 // Finite decimal syntax; no NaN/infinity spellings or exponents. The byte and
 // digit caps bound execution even on an unterminated hostile stream.
-public machine read(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? crashes? Trap terminates? {
+public machine read(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? terminates? crashes? Trap {
     transition { _ -> blocks? next(raw, 0, 0.0, 1.0, false, false, false, 0, 0) }
-    machine next(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64) -> bool blocks? terminates? {
+    machine next(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64) -> bool blocks? terminates? crashes? Trap {
         transition bytes < 2048 { true -> blocks? receive(raw, bytes, accumulator, scale, negative, active, fraction, digits, decimals), false -> bad() }
     }
-    machine receive(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64) -> bool blocks? terminates? {
+    machine receive(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64) -> bool blocks? terminates? crashes? Trap requires bytes < 2048 {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Eof -> blocks? finish(raw, accumulator, scale, negative, active, digits),
@@ -17,7 +17,7 @@ public machine read(raw: @mutable Raw) -> bool reaches |process_authority|::Stan
             _ -> bad()
         }
     }
-    machine classify(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool blocks? terminates? {
+    machine classify(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool blocks? terminates? crashes? Trap requires bytes < 2048 {
         transition {
             character >= 48 && character <= 57 && digits < 18 && decimals < 12 -> blocks? digit(raw, bytes, accumulator, scale, negative, fraction, digits, decimals, character),
             character == 45 && !active -> blocks? next(raw, bytes + 1, accumulator, scale, true, true, fraction, digits, decimals),
@@ -26,23 +26,23 @@ public machine read(raw: @mutable Raw) -> bool reaches |process_authority|::Stan
             _ -> bad()
         }
     }
-    machine digit(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool blocks? terminates? {
+    machine digit(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, fraction: bool, digits: u64, decimals: u64, character: i32) -> bool blocks? terminates? crashes? Trap requires bytes < 2048, digits < 18, decimals < 12 {
         let next_accumulator: f64 = accumulator * 10.0 + |float_operations|::F64::from_i32(character) - 48.0;
         transition fraction {
             true -> blocks? next(raw, bytes + 1, next_accumulator, scale * 10.0, negative, true, true, digits + 1, decimals + 1),
             false -> blocks? next(raw, bytes + 1, next_accumulator, scale, negative, true, false, digits + 1, decimals)
         }
     }
-    machine separate(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, digits: u64) -> bool blocks? terminates? {
+    machine separate(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, active: bool, digits: u64) -> bool blocks? terminates? crashes? Trap requires bytes < 2048 {
         transition active { true -> blocks? capacity(raw, bytes, accumulator, scale, negative, digits, false), false -> blocks? next(raw, bytes + 1, 0.0, 1.0, false, false, false, 0, 0) }
     }
-    machine finish(raw: @mutable Raw, accumulator: f64, scale: f64, negative: bool, active: bool, digits: u64) -> bool blocks? terminates? {
+    machine finish(raw: @mutable Raw, accumulator: f64, scale: f64, negative: bool, active: bool, digits: u64) -> bool blocks? terminates? crashes? Trap {
         transition active { true -> blocks? capacity(raw, 0, accumulator, scale, negative, digits, true), false -> good() }
     }
-    machine capacity(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, digits: u64, finished: bool) -> bool blocks? terminates? {
+    machine capacity(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, digits: u64, finished: bool) -> bool blocks? terminates? crashes? Trap requires bytes < 2048 {
         transition raw.count < 9 && digits > 0 { true -> blocks? store(raw, bytes, accumulator, scale, negative, finished), false -> bad() }
     }
-    machine store(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, finished: bool) -> bool requires raw.count < 9 blocks? terminates? {
+    machine store(raw: @mutable Raw, bytes: u64, accumulator: f64, scale: f64, negative: bool, finished: bool) -> bool blocks? terminates? crashes? Trap requires raw.count < 9, bytes < 2048 {
         let signed: f64 = sign(accumulator / scale, negative);
         raw.values[raw.count] = signed;
         raw.count = raw.count + 1;

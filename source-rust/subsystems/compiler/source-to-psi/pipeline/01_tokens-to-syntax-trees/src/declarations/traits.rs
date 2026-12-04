@@ -123,9 +123,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
     while !input.at_punctuation(PunctuationKind::RightBrace) {
         if input.at_contextual("invariant") {
             return Err(input.error_here(
-                "the `invariant` clause is retired: traits publish proof obligations through \
-                 explicit `requires` and `ensures`; value-wide facts belong to the carrier's \
-                 default domain",
+                "`invariant` clauses are removed; use `requires` and `ensures` on traits, or put value-wide facts in the type's default domain",
             ));
         }
 
@@ -204,7 +202,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
         }
         if is_boundary && clauses.service_reach_keyword_source_spans.is_empty() {
             return Err(rest.error_here(format!(
-                "boundary-trait machine requirement `{}::{}` must declare an explicit `reaches` ceiling; write `reaches none` for empty reach",
+                "boundary trait method `{}::{}` must declare an explicit `reaches` clause (use `reaches none` for pure methods)",
                 name.as_str(syntax_trees),
                 signature.name.as_str(syntax_trees),
             )));
@@ -351,7 +349,7 @@ fn parse_refinement_clause<'tokens, 'source>(
             let after_keyword = input.take_contextual("reaches")?;
             if after_keyword.at_punctuation(PunctuationKind::LessEqual) {
                 return Err(after_keyword.error_here(
-                    "`reaches <= Bound` is an installation row; a refinement narrows the authored reach set",
+                    "`reaches <= Bound` is only allowed on an installation row; a refinement narrows the declared reach set",
                 ));
             }
             let mut reaches = Vec::new();
@@ -447,8 +445,7 @@ fn reject_proposition_parameter_contracts<'tokens, 'source>(
             .is_ok_and(|rest| rest.at_contextual("proposition"))
     {
         return Err(input.error_here(
-            "`requires proposition Relation(...);` is retired; declare the relation family \
-             with its mathematical type in the parameter list, like `<C, R: C -> C -> |proof|::Type>`",
+            "`requires proposition Relation(...);` was removed; declare the relation as a parameter such as `<C, R: C -> C -> |proof|::Type>`",
         ));
     }
     Ok(((), input))
@@ -583,7 +580,7 @@ fn parse_trait_machine_name<'tokens, 'source>(
     let (name, input) = input.take_identifier()?;
     if input.at_punctuation(PunctuationKind::ColonColon) {
         return Err(input.error_here(
-            "a trait requirement declares its bare name; a trait has no subject type to qualify it, so declare each data type it needs as an ordinary trait parameter",
+            "trait requirements must use a bare name; pass needed data types as trait parameters instead of qualifying the name",
         ));
     }
     Ok((name, input))

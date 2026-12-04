@@ -42,7 +42,7 @@ Explicit domain selection follows
 The transitive closure keeps the exact type owner. Exact semantic dependencies
 enter rebuild and content identity for private uses, and also API compatibility
 for public-signature uses. A coarse whole-package dependency may conservatively
-over-reject until exact declaration edges exist, but it never widens source
+over-reject, but it never widens source
 nameability. Owned erased payloads carry their movement and cleanup descriptor,
 not new declaration-selection or trait-evidence authority.
 

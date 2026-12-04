@@ -133,8 +133,8 @@ the test root's boundary requirements, scoped to that group and target's test
 product. When a test calls `Filesystem`, the harness picks a conforming provider
 and supplies backing within its grant, checking provider contracts and delegated
 resources separately. The application keeps its own provider selections.
-`builder.tests.service<Group, Slot>()` is retired; matching trait names, package
-names, or schemas never cause the runner to supply a filesystem.
+Matching trait names, package names, or schemas never cause the runner to supply
+a filesystem.
 
 Setting `group.inputs.private_filesystem = true` (default false) gives that
 group an empty private filesystem, configured independently of provider
@@ -230,11 +230,10 @@ runs a test.
 
 ### Comparing native and Psi tests
 
-`omega build --compare-tests <root.omg>` (ratified `build-test-comparison`,
-2026-11-22) compares native and Psi runs for every selected, enabled test on its
-selected target. The unit of comparison is a registered test; application
-entries run only when a test explicitly calls them, so a project with no
-selected tests runs zero comparisons.
+`omega build --compare-tests <root.omg>` compares native and Psi runs for every
+selected, enabled test on its selected target. The unit of comparison is a
+registered test; application entries run only when a test explicitly calls them,
+so a project with no selected tests runs zero comparisons.
 
 Run each test twice with identical arguments, stdin, initial files, and service
 inputs, giving each run an independent copy of mutable fixture state so the
@@ -384,26 +383,3 @@ runs both natively and on Psi, the harness compares
 results, also enabling one-off tool comparisons without registering every entry
 as a test. Host native runs prove nothing about other targets, so
 target-specific results require cases built for that target.
-
-The old fixture corpus (`tests/omega`) was deleted on 2026-11-13;
-`tests/README.md` explains how to inspect it in Git history.
-
-## Implementation acceptance
-
-Start with one small package holding two satisfiers of a registered requirement,
-then vary it through a failing check, a virtual-filesystem context, and a second
-group—verifying exact discovery, fresh state, distinct failure/incomplete
-diagnostics, and application outputs free of test-only roots. Add negative
-controls for inherited-identity aliases, unresolved generic tests, dependency
-test non-discovery, private access, missing services, child attempts to widen
-virtual authority, and unaccepted live-host requests. Run the no-std variant and
-an ordinary native harness calling a shared test machine (helper tests alone do
-not prove this pipeline). Run a pure group and a virtual-filesystem group on
-both engines with separate reports and matching deterministic observations: have
-two tests exclusively create the same file, write different bytes, and read back
-their own values—both must pass in either order while any host file at that path
-stays untouched—and repeat through a child with a delegated view. Cover a
-native-only binding with optional and required Psi, explicit engine exclusion,
-no runnable engine, and a native attempt to escape virtual backing. Verify both
-application products exclude test-only roots and that scheduled native failures
-or budget exhaustion never degrade into optional skips.

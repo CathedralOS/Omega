@@ -79,7 +79,7 @@ machine read_at(main: @mutable Main, idx: i32) -> i32 {
     }
 }
 
-machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     |console|::Console::write_line("array_index_from_call: value-call results drive array-index dispatch (pick -> read_at chains)");
     // Initialize the lookup table.
     main.table[0] = 3;
@@ -105,42 +105,42 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         _ -> blocks? bad_idx0(main)
     }
 
-    machine bad_idx0(main: @mutable Main) blocks? {
+    machine bad_idx0(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: pick(0) returned wrong index -- expected 0 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine check_idx2(main: @mutable Main, idx2: i32, v0: i32, v2: i32, v1: i32) blocks? {
+    machine check_idx2(main: @mutable Main, idx2: i32, v0: i32, v2: i32, v1: i32) blocks? terminates? {
         transition idx2 == 4 {
             true -> blocks? check_v0(main, v0, v2, v1),
             _ -> blocks? bad_idx2(main)
         }
     }
 
-    machine bad_idx2(main: @mutable Main) blocks? {
+    machine bad_idx2(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: pick(2) returned wrong index -- expected 4 (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine check_v0(main: @mutable Main, v0: i32, v2: i32, v1: i32) blocks? {
+    machine check_v0(main: @mutable Main, v0: i32, v2: i32, v1: i32) blocks? terminates? {
         transition v0 == 3 {
             true -> blocks? compute_result(main, v0, v2, v1),
             _ -> blocks? bad_v0(main)
         }
     }
 
-    machine bad_v0(main: @mutable Main) blocks? {
+    machine bad_v0(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: read_at(idx0) returned wrong value -- expected table[0] == 3 (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
-    machine compute_result(main: @mutable Main, v0: i32, v2: i32, v1: i32) blocks? {
+    machine compute_result(main: @mutable Main, v0: i32, v2: i32, v1: i32) blocks? terminates? {
         // result = v2 + v1 - v0 - 1 = 60 + 14 - 3 - 1 = 70.
         // i64 operands: call results carry no range facts, so exact i32
         // arithmetic cannot be proven against overflow; widened operands
@@ -152,14 +152,14 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         }
     }
 
-    machine bad_result(main: @mutable Main) blocks? {
+    machine bad_result(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("FAIL: v2 + v1 - v0 - 1 != 70 -- lookup arithmetic wrong (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
-    machine good(main: @mutable Main) blocks? {
+    machine good(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("PASS: 60 + 14 - 3 - 1 == 70 from call-driven lookups (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -168,7 +168,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? exercise(@mutable entry_storage);
 }

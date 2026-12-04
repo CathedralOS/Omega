@@ -1,1 +1,1 @@
-explicit nested `entry` / `public entry` machine members are retired
+nested `entry` blocks were removed

@@ -404,3 +404,84 @@ machine call(x: u8) -> u8 {{ use_keep::<Local>(x) }}"
         "{twin:?}"
     );
 }
+
+/// `project` requires its evidence's `holds` of `kept` and returns it. A
+/// requirement written `reaches none` vouches for whichever member a copy
+/// selects, so the copy for `Yes` computes `Yes::holds(kept)` through
+/// `yes_holds`, and its caller reads the returned `true`. The copy for `No`
+/// computes `false`, so its premise fails; a requirement that omits
+/// `reaches` vouches for nothing and the clause stays unserved.
+#[test]
+fn a_vouching_requirement_lets_a_copy_compute_its_selected_member() {
+    let source = |reach: &str, selected: &str| {
+        format!(
+            "trait Kept {{ machine holds(value: bool) -> bool{reach}; }}
+machine yes_holds(value: bool) -> bool {{ true }}
+Yes satisfies Kept {{ machine holds(value: bool) -> bool {{ yes_holds(value) }} }}
+No satisfies Kept {{ machine holds(value: bool) -> bool {{ false }} }}
+machine project<const Proof: Kept>(kept: bool) -> bool
+requires kept == true
+requires Proof::holds(kept)
+{{ Proof::holds(kept) }}
+machine hold(direct: bool) -> bool requires direct == true {{ true }}
+machine caller() -> bool {{ let kept: bool = true; hold(project::<{selected}>(kept)) }}"
+        )
+    };
+    accepted(&source(" reaches none", "Yes"));
+    let twin = verdict(&source(" reaches none", "No")).rejected();
+    assert!(
+        twin.unproved
+            .iter()
+            .any(|kind| kind.starts_with("CallRequirement")),
+        "{twin:?}"
+    );
+    let open = Program::try_of(&[("product/main.omg", &source("", "Yes"))])
+        .map(|program| program.judged(|_| {}));
+    assert!(
+        !matches!(open, Ok(Verdict::Accepted)),
+        "an open requirement vouched for its member"
+    );
+}
+
+/// A generic trait whose requirement clauses constrain bare rigid type-parameter
+/// formals (`left: Value`, `requires 0 <= left`) cannot lower those clauses in
+/// the trait's own rigid check form; its closed applications (`Arithmetic<i32>`)
+/// carry and check the substituted contracts. A valid call passes and a twin
+/// violating the substituted bound rejects at the call requirement.
+#[test]
+fn generic_trait_clauses_on_rigid_carrier_defer_to_closed_applications() {
+    let source = |right: i32| {
+        format!(
+            "trait Arithmetic<Value> {{
+    machine combine(left: Value, right: Value) -> Value
+    requires 0 <= left && left <= 50
+    requires 0 <= right && right <= 50
+    ensures result == left + right
+    blocks?;
+}}
+Selected satisfies Arithmetic<i32> {{
+    machine combine(left: i32, right: i32) -> i32
+    requires 0 <= left && left <= 50
+    requires 0 <= right && right <= 50
+    ensures result == left + right
+    blocks?
+    {{ left + right }}
+}}
+machine apply<const Operations: Arithmetic<i32>>(left: i32, right: i32) -> i32
+blocks?
+requires 0 <= left && left <= 50
+requires 0 <= right && right <= 50
+ensures result == left + right
+{{ blocks? Operations::combine(left, right) }}
+machine caller() -> i32 blocks? {{ blocks? apply::<Selected>(20, {right}) }}"
+        )
+    };
+    accepted(&source(22));
+    let twin = verdict(&source(60)).rejected();
+    assert!(
+        twin.unproved
+            .iter()
+            .any(|kind| kind.starts_with("CallRequirement")),
+        "{twin:?}"
+    );
+}

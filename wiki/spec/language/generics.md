@@ -2,7 +2,8 @@
 
 Data declarations may also take [`some` binders](some_packages.md), whose
 witness is chosen per value and omitted from the external type application. A
-`some` binder is not a machine generic binder and does not replace `machine F`.
+`some` binder is not a machine generic binder and does not replace static
+callable parameters.
 
 Generic declarations bind types, values, machines, or explicit conformance
 evidence. Value binders distinguish runtime-capable `Count: u32` from static
@@ -50,8 +51,6 @@ Classifying a carrier grants no value qualification, access route, atomic
 realization, or foreign calling convention.
 
 ## Generic machine requirements
-
-Named decision: `generic-requirement-evidence-binders`, settled 2026-11-03.
 
 Machine requirements accept every generic binder kind an ordinary machine
 accepts, including named implementation parameters such as
@@ -128,8 +127,6 @@ use the selected application's substituted result. See
 [Inferring operand types from a generic result](#inferring-operand-types-from-a-generic-result).
 
 ## Transparent type aliases
-
-Named decision: `transparent-generic-type-aliases`, settled 2026-10-27.
 
 A `data` declaration written with `=` and a type expression is a transparent
 alias, not a new nominal type:
@@ -220,8 +217,7 @@ static layout or static-only operations without a runtime fallback. It says
 nothing about variable mutability and never lets a mutable variable's later
 value act as an earlier type index.
 
-The following illustrates a runtime-capable application and its checked bound
-(not an already supported parser/compiler example):
+The following illustrates a runtime-capable application and its checked bound:
 
 ```omega
 machine prefix_count<Count: u32>(items: @[u8]) -> u32
@@ -602,7 +598,6 @@ application—calling `Order::compare` never substitutes another row's reach.
 <a id="static-machine-binder-categories"></a>
 ## Typed static parameters
 
-Named decision: `typed-static-parameters`, settled 2026-11-10.
 Generic parameter lists use one binder form, `name: Type`, optionally prefixed
 with `const`. Machines, implementations, and machine descriptions are typed
 values passed through that form rather than separate binder species:
@@ -714,24 +709,11 @@ entry demand, not a callable value or implicit callback selection).
 the exact selected requirement and destination authorize the private ABI entry
 relocation, never an exposed numeric address.
 
-### Retired spellings
-
-Write `<machine F>` plus `requires machine F(...);` as `<const F: Callback>`
-using a transparent alias `Callback`. Write `<machine F>` plus
-`requires machine F satisfies Trait::member;` as `<const F: Trait::member>`.
-Write a bare `machine Requirement` binder as
-`<const Requirement: |reflect|::CallableInfo>`. Write
-`<Order satisfies Ranked<T>>` as `<const Order: Ranked<T>>` (`satisfies`
-remains for declarations and binding expressions). For a logical hypothesis,
-write `<Step: Alias>` in the theorem header and pass its proof at citation. See
-[theorem proof parameters](../proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use).
-
 <a id="forwarded-callback-requirements"></a>
 ## Inferred callable parameter types
 
 `const F: machine` lets the compiler infer and publish a callable parameter's
-type. It replaces `forwarded-static-callback-requirements` (2026-11-06),
-keeping its behavior as parameter-type inference with one change noted below.
+type from its static forwarding uses.
 
 ```omega
 public trait ElementStep<T> {
@@ -771,8 +753,6 @@ requirement.
   incompatible shapes reject.
 - One parameter carries one nominal route. Uses requiring two distinct
   requirement types reject—take two parameters or a record holding both views.
-  (This changes the 2026-11-06 rule allowing one binder to conjoin multiple
-  nominal requirements.)
 
 Through inference, omitted reach stays a deferred dependency, explicit empty
 reach stays empty, and named ceilings stay finite bounds. Above,

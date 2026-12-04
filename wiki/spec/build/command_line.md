@@ -2,11 +2,9 @@
 
 The `omega` CLI routes requests to the compiler, execution, package, Psi inspection, and source-editing subsystems. The dispatcher handles argument parsing and output formatting; each owning subsystem handles semantic analysis, validation, and edits. Subcommands never assemble private compiler pipelines.
 
-Named decision: `subsystem-command-routing`, ratified 2026-11-06.
-
 ## Command vocabulary
 
-Compilation and execution stay flat top-level commands. All other tools use `omega <subsystem> <action>`, even when a subsystem has only one action. The source subsystem owns operations on authored source files, including parsing and rewriting. The CLI routes every implemented action to its owner.
+Compilation and execution stay flat top-level commands. All other tools use `omega <subsystem> <action>`, even when a subsystem has only one action. The source subsystem owns operations on authored source files, including parsing and rewriting. The CLI routes every action to its owner.
 
 ```text
 omega [--verify] [--validator <ExactName>]... [--every-validator] <root.omg>
@@ -14,8 +12,8 @@ omega --emit-psi <file.psi> [--max-psi-output-bytes <bytes>] <root.omg>
 omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] <program.psi>
 omega --check [--floor-only] [--verify] [--validator <ExactName>]... [--every-validator] [<root.omg>]
 omega build [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <milliseconds>]]... [--compare-tests] <root.omg>
-omega run [--target <name>] <root.omg>
-omega run [--target <name>] [--max-psi-input-bytes <bytes>] <program.psi>
+omega run [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <root.omg> [-- <guest-arg>...]
+omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-arg>...]
 omega source parse [--] <file>
 omega source rewrite <ExactRule>... [--check] <root.omg>
 omega packages audit --kind <local|git> <locator> [--rev <rev>]
@@ -32,7 +30,7 @@ These forms show command routing rather than an exhaustive list of options. `ome
 
 `omega source parse` checks the syntax of the entire file. It exits silently with status 0 on success, writes file-read, lexer, and parser errors to stderr with status 1 (including path, one-based line and byte column, and byte range), and exits with status 2 on invalid usage. Pass `--` before a filename starting with a dash.
 
-In the [source-based workflow](../packages/staged_inputs.md#installing-and-updating), `omega packages`, `omega packages help add`, and `omega packages help update` explain how to edit the consuming stage. During migration, the version 4 package manager accepts these acquisition, review, resume, and discard commands:
+In the [source-based workflow](../packages/staged_inputs.md#installing-and-updating), `omega packages`, `omega packages help add`, and `omega packages help update` explain how to edit the consuming stage. The version 4 package manager accepts these acquisition, review, resume, and discard commands:
 
 ```text
 omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>]
@@ -48,7 +46,7 @@ With no explicit root, `omega --check` searches the current directory and its an
 
 Locator audit inspects a package source rather than editable program text. `--kind` selects locator inspection and is required with a locator; `--rev` applies only to locator mode. The CLI rejects combinations that mix locator flags with project-audit-only flags. Without a locator, audit inspects the named project or defaults to the current directory. Inspection never accepts package changes.
 
-Each operation has exactly one public spelling—former flat install/update, action-first audit, and hyphenated inspection commands are not compatibility aliases. Migration updates callers, diagnostics, tests, guides, and examples together.
+Each operation has exactly one public spelling, with no compatibility aliases.
 
 ## Local Build inputs
 
@@ -63,8 +61,6 @@ omega build --build-input build.omg --build-input helper.omg --build-input table
 Each `--build-input` names a required file or subtree; `--optional-build-input` records whether that path exists. Any explicit inventory must list every required source file. Without an explicit list, the compiler captures the local package snapshot under package capture limits. A dependency receives its sealed package snapshot unless its caller supplies another filesystem view. See [Build source capture](scoped_execution.md#snapshot-and-staging-protocol) and [local package capture](../packages/sources.md#local-source-capture).
 
 ## Initial Build directory mappings
-
-Named decision: `initial-build-directory-mappings`.
 
 On both `omega build` and `omega run`, the repeatable flags `--build-directories-readonly` and `--build-directories-readwrite` expose extra live directories to the initial Build's filesystem provider. Each flag takes one `host-directory::/guest-directory` mapping with the same path, confinement, on-demand access, and read/write rules as [runtime directory mappings](#runtime-directory-mappings). The caller supplies the backing before the Build runs, within its own authority. By default the initial Build sees only its read-only captured package inputs and private, bounded writable scratch; it sees a live view of the caller's working directory only when the caller maps it explicitly. The same rules apply when a Build prepares a Product for `omega run`.
 
@@ -81,8 +77,6 @@ A writable mapping lets Build code write ordinary files. The driver publishes th
 
 ## Runtime directory mappings
 
-Named decision: `psi-run-directory-mappings`.
-
 For both `omega run app.omg` and `omega run app.psi`, the default Product filesystem maps the caller's working directory read/write at guest `/`, regardless of where the input file lives. Running `omega run /tools/formatter.psi` from `/work/report` lets the formatter read and edit files under `/work/report`.
 
 Passing any explicit run directory mapping replaces that default mount. For instance, `--run-directories-readonly ./docs::/input` gives the Product a read-only view of `./docs` at `/input` and hides the rest of the working directory. Each repeatable option takes one `host-directory::/guest-directory` mapping; the host path may be absolute or relative to the caller's working directory, and the guest sees the right-hand path.
@@ -96,13 +90,13 @@ omega run \
 
 Here the parser opens `/input/query.txt` using the guest path written in source. The first mapping allows reading that file and listing `/input`; the second also allows creating, editing, renaming, and deleting files under `/out`, subject to host permissions and the program's admitted operations. The host filesystem governs disk space and entry limits on writable mappings, even during contained runs; Omega adds no per-run disk quota.
 
-A run can combine mappings with different access modes. Live networking and program launch stay off by default and require explicit Product grants from the caller. A program-launch grant names the exact executable the Product may launch. A Build grant applies only to the Build that received it.
+A run can combine mappings with different access modes. Live networking and program launch stay off by default and require explicit Product grants from the caller. Pass `--run-allow ProgramLaunch` with one or more `--run-program <logical-path> <executable>` bindings (and optional `--run-program-read <path>`, `--run-program-write <path>`, and `--run-program-timeout <milliseconds>` following each binding) to authorize `ProgramLauncher` for the runtime Product on both `omega run app.omg` and `omega run app.psi`. Each binding follows the same path validation, executable pinning, direct-launch confinement, and timeout rules as Build grants ([Program launch](program_launch.md#runtime-product-launches)). Build and runtime grants stay strictly isolated: `--run-allow ProgramLaunch` and `--run-program*` apply only to the runtime Product and never to `build.omg`, and a Build's `--allow ProgramLaunch` grants never carry over into the runtime Product. Arguments following `--` are passed to the guest program's command line.
 
 The driver attaches run mappings only when the Product enters the interpreter; a preparing Build, its dependencies, and its successors receive no access from them. All reads and writes stay confined to the granted roots, even across symlinks and concurrent path changes, and a missing file in a mapped directory never falls through to a wider host filesystem.
 
 Mapped files open on demand without preloading into RAM. A fresh open can see host-side edits even in a read-only mount, and permitted writes update the host directory immediately. Compilation still uses the captured source bytes even if a later runtime read sees modified files ([Local Build inputs](#local-build-inputs)).
 
-The driver validates mappings before entry and rejects any invalid or unenforceable mapping up front. At runtime, each Build or Product resolves filesystem calls against its own view: accessing paths outside that view (including via symlinks) or writing to a read-only mount returns the filesystem API's normal error so the program can handle it. Computed paths need no whole-program precheck. See the separate [memory filesystem proposal](../../drafts/designs/run_memory_filesystem.md).
+The driver validates mappings before entry and rejects any invalid or unenforceable mapping up front. At runtime, each Build or Product resolves filesystem calls against its own view: accessing paths outside that view (including via symlinks) or writing to a read-only mount returns the filesystem API's normal error so the program can handle it. Computed paths need no whole-program precheck.
 
 ## Build-first entry selection
 
@@ -129,7 +123,7 @@ Pass `omega run --psi-work-budget <positive-u64>` to bound the interpreter's wor
 
 `omega source rewrite <ExactRule>... <root.omg>` applies only the exact named rules (at least one required) and rejects unknown names. Omega has no implicit style tiers, automatic rule bundles, or silent rewrites during compilation. The rule registry defines each rule's applicability and preservation argument—rechecking alone proves validity, not behavioral equivalence.
 
-The initial rule is `redundant-call-markers`, covering `suspend` and `block`. It resolves calls under the [acknowledgement contract](../language/effects.md#call-site-acknowledgements) and deletes a marker only when its axis is absent from that occurrence's checked envelope. Generic bodies use their callback upper bounds, so a currently synchronous instantiation never strips a marker the generic needs; unknown selections keep conservative requirements. The rewrite preserves the other marker, call syntax, obligations, and runtime behavior.
+The `redundant-call-markers` rule covers `suspend` and `block`. It resolves calls under the [acknowledgement contract](../language/effects.md#call-site-acknowledgements) and deletes a marker only when its axis is absent from that occurrence's checked envelope. Generic bodies use their callback upper bounds, so a currently synchronous instantiation never strips a marker the generic needs; unknown selections keep conservative requirements. The rewrite preserves the other marker, call syntax, obligations, and runtime behavior.
 
 Analysis uses the source's declared checking context and required selections, not an optimizer's guess or one convenient run. Edits stay within the requested writable source set—never dependency stores. The rewriter tracks exact source versions and token spans, preserves comments and untouched text, rejects ambiguous or conflicting edits, and checks for intervening file changes before committing so it never overwrites concurrent edits.
 
@@ -151,7 +145,7 @@ Validators add checking work only—they never alter semantics, grant compiler a
 
 For the enumerated set, the compile report lists which validators ran and which were inapplicable with reasons, recording exact names, target/stage, and pass/fail rows (`--report-file` keeps these rows). A skipped or inapplicable validator never reports as passed. Because registry updates can change the enumerated set, reports also record compiler identity and the actual roster. Any validator failure fails the command while keeping compiler invariant failures distinct from invalid source and unavailable checks.
 
-`--verify` keeps its separate role: with `--check`, it withholds retained package trust acceptance and re-verifies against pinned sources rather than running stage validators. Default compilation keeps its existing [verification placement](../../../source-rust/subsystems/compiler/README.md#verification-placement); full source-to-executable correspondence requires separate justification.
+`--verify` keeps its separate role: with `--check`, it withholds retained package trust acceptance and re-verifies against pinned sources rather than running stage validators. Default compilation enforces verification at its own stage boundaries; full source-to-executable correspondence requires separate justification.
 
 `FixedFrameCorrespondence` checks final fixed-frame output against its original allocation, instruction encoding, and baseline layout, retaining those inputs for the audit. Default compilation already enforces encoding, frame, exit, and machine-state rules during realization; independent checks on the final executable image live in [backend tests](machine_state_evidence.md#final-artifact-validation-placement) outside the validator registry.
 
@@ -159,8 +153,4 @@ For the enumerated set, the compile report lists which validators ran and which 
 
 ## Required acceptance
 
-Test redundant and required markers independently on both axes, generic upper bounds, known synchronous selections, narrowing refinements, legal positions, invariant windows, and context floors. Missing markers and illegal positions must still reject; permitted extras must add no effect or continuation.
-
-Test rewrite preview, idempotence, exact-rule selection, preserved comments, generic templates, concurrent file edits, failed rechecks, failed multi-file commits, and interrupted-write recovery. Successful rewrites must preserve execution and contract acceptance.
-
-Test both package audit modes, install/update resume and discard, both Psi inspection forms, and rejection of retired spellings. Test validators for unknown names, unsupported stages or targets, `--check` applicability, enumerated coverage, report rows, and failures. Source cleanup, marker admission, and validator tooling are separate implementations and none substitutes for another.
+Missing markers and illegal positions must reject; permitted redundant markers add no effect or continuation. Successful rewrites preserve execution, contract acceptance, comments, and concurrent-edit safety. Source cleanup, marker admission, and validator tooling are separate implementations and none substitutes for another.

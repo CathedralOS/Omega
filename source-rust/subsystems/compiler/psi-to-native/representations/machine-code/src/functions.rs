@@ -55,11 +55,7 @@ pub enum WholeFunctionHardeningPolicy {
     NoAdditionalEntryExitHardeningV1,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WholeFunctionExitLayoutCustody {
-    BaselineNearLayoutV1,
-    X86RelaxConditionalBranchesToRel8,
-}
+pub type WholeFunctionExitLayoutCustody = crate::layout::relaxation_policy::SelectedLayoutRules;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WholeFunctionEntryAssumption {

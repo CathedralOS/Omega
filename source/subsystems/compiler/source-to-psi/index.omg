@@ -2404,7 +2404,7 @@ requires cur < 4092 terminates? {
     let is_by: bool = nk == |lex|::TOK_IDENT && span_eq_lit(src, by_s, by_l, @s_by[..]);
     let has_prev_m: bool = (prev_term.has_term & |arena|::TERM_HAS_MEASURE) != 0;
     let has_prev_q: bool = (prev_term.has_term & |arena|::TERM_OPT_OUT) != 0;
-    // PR #7584: `terminates?` opts out; `terminates by <m>` supplies witness; bare `terminates` is retired and rejected.
+    // PR #7584: `terminates?` opts out; `terminates by <m>` gives a measure; bare `terminates` is retired and rejected.
     transition {
         is_q && !has_prev_m && cur < 4091 -> TermScanRes { next_tok: next_i + 1, term: TermClauseData { has_term: |arena|::TERM_OPT_OUT, rank_start: 0, rank_len: 0, rank_arity: 0, rank_view: 0, rank_comp_first: 0 } },
         is_by && !has_prev_q && cur < 4090 -> scan_by(src, ts, next_i + 1, allow_semi, prog),
@@ -3943,6 +3943,17 @@ machine resolve_scalar_tid(src: @[u8], start: u64, len: u64) -> u16 terminates? 
     }
 }
 
+// Streamed record stubs carry field types without source spans. Sum stubs
+// carry hashed variant names without spans, in the separate variants table.
+machine has_stub_members(prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool terminates? {
+    let first: u64 = d.first_member;
+    transition {
+        d.member_count == 0 || first == 0 -> false,
+        (d.flags & |arena|::FLAG_IS_SUM) != 0 -> (first < 128 && prog.variants[first].name_len == 0),
+        _ -> (first < 512 && prog.members[first].type_len == 0)
+    }
+}
+
 machine find_data_before(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64, max_did: u64) -> u64 terminates? {
     walk(src, prog, start, len, max_did, 1)
     machine walk(src: @[u8], prog: @|arena|::ProgramArena, start: u64, len: u64, max_did: u64, i: u64) -> u64 terminates? {
@@ -3957,7 +3968,7 @@ machine find_data_before(src: @[u8], prog: @|arena|::ProgramArena, start: u64, l
         let afid: u64 = prog.mods.active_fid;
         let fid_ok: bool = afid == 0 || d.file_id == afid;
         let is_stub: bool = i > max_did && d.byte_size > 0
-            && (d.member_count == 0 || (d.first_member < 512 && prog.members[d.first_member].type_len == 0));
+            && (d.member_count == 0 || has_stub_members(prog, d));
         let ord_ok: bool = i < max_did || is_stub;
         let name_ok: bool = match d.name_len == 0 {
             true -> d.name_start == |arena|::fnv1a_span(src, start, len),
@@ -4790,7 +4801,7 @@ requires did < 512 terminates? {
     let d: |arena|::Decl = prog.decls[did];
     let init_lfl: u8 = |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID;
     let is_stub_data: bool = (d.member_count == 0 && d.byte_size > 0)
-        || (d.member_count > 0 && d.first_member < 512 && prog.members[d.first_member].type_len == 0);
+        || has_stub_members(prog, d);
     transition {
         is_stub_data -> true,
         (d.flags & |arena|::FLAG_IS_SUM) != 0 -> layout_one_sum(src, prog, did),
@@ -5314,17 +5325,21 @@ public machine resolve_layout_storage_type(src: @[u8], prog: @mutable |arena|::P
 }
 
 public machine resolve_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    resolve_layouts_ex(src, prog, false)
+}
+
+machine resolve_layouts_ex(src: @[u8], prog: @mutable |arena|::ProgramArena, continue_on_err: bool) -> bool terminates? {
     transition prog.type_count < 31 {
-        true -> seed_and_walk(src, prog),
-        _ -> walk(src, prog, 1)
+        true -> seed_and_walk(src, prog, continue_on_err),
+        _ -> walk(src, prog, 1, continue_on_err)
     }
-    machine seed_and_walk(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    machine seed_and_walk(src: @[u8], prog: @mutable |arena|::ProgramArena, continue_on_err: bool) -> bool terminates? {
         |arena|::seed_builtin_types(prog);
-        walk(src, prog, 1)
+        walk(src, prog, 1, continue_on_err)
     }
-    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool terminates? {
+    machine walk(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, continue_on_err: bool) -> bool terminates? {
         transition did <= prog.decl_count && did < 512 {
-            true -> step(src, prog, did),
+            true -> step(src, prog, did, continue_on_err),
             _ -> finish_rl(prog)
         }
     }
@@ -5332,7 +5347,7 @@ public machine resolve_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena)
         prog.mods.active_fid = 0;
         true
     }
-    machine step(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64) -> bool
+    machine step(src: @[u8], prog: @mutable |arena|::ProgramArena, did: u64, continue_on_err: bool) -> bool
     requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         prog.mods.active_fid = d.file_id;
@@ -5350,8 +5365,14 @@ public machine resolve_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena)
                 }
             }
         };
-        transition ok {
-            true -> walk(src, prog, did + 1),
+        transition {
+            ok -> walk(src, prog, did + 1, continue_on_err),
+            continue_on_err -> {
+                prog.ok = true;
+                prog.err_kind = 0;
+                prog.err_pos = 0;
+                walk(src, prog, did + 1, continue_on_err)
+            },
             _ -> fail_rl(prog)
         }
     }
@@ -5692,7 +5713,7 @@ machine type_spans_match_subst(
     }
 }
 
-// Check that `req_did` and `impl_did` declare matching ordered non-lifetime generic parameters (kinds, const carriers, and evidence-binder target traits; binder names need not match).
+// Check that `req_did` and `impl_did` declare matching non-lifetime generic parameters (kinds, const types, and target traits; binder names need not match).
 machine check_op_gparams_conform(prog: @|arena|::ProgramArena, req_did: u64, impl_did: u64) -> bool
 requires req_did < 512, impl_did < 512 terminates? {
     let rd: |arena|::Decl = prog.decls[req_did];
@@ -5743,7 +5764,7 @@ requires req_did < 512, impl_did < 512 terminates? {
     }
 }
 
-// Check that one requirement op signature and contracts are refined by impl_decl (acyclic).
+// Check that impl_decl refines one requirement op's signature and contracts (acyclic).
 machine check_op_conformance(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
@@ -6470,7 +6491,7 @@ machine validate_conformances(src: @[u8], prog: @mutable |arena|::ProgramArena) 
     }
 }
 
-// --- M8 Post-scan boundary-parent closure and `reaches`/`invokes` resolution (strict 2-state loops) ---
+// --- M8 post-scan boundary-parent inheritance and `reaches`/`invokes` resolution (strict 2-state loops) ---
 
 machine is_ident_byte(b: u8) -> bool terminates? {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95
@@ -9149,6 +9170,13 @@ machine fail_lex_at(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::Pro
     |arena|::fail_program(prog, pos)
 }
 
+// Build entry selection reads the file's free declarations before the Build
+// prelude and dependency types are resolved. Product indexing uses the same grammar.
+public machine scan_declarations(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog)
+        && loop_items_stream(src, ts, 1, prog)
+}
+
 machine loop_items_stream(src: @[u8], ts: @|lex|::TokenStream, idx: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     transition idx <= ts.count && idx < 4093 {
         true -> dispatch(src, ts, idx, prog),
@@ -9628,7 +9656,7 @@ requires item_s < item_e, item_e <= src.length terminates? {
 
     machine finish_small(src: @[u8], item_s: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
         shift_tokens(ts, item_s);
-        let ok: bool = check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog) && loop_items_stream(src, ts, 1, prog);
+        let ok: bool = scan_declarations(src, ts, prog);
         |lex|::reset_tokens(ts);
         ok
     }
@@ -9712,7 +9740,7 @@ public machine begin_stream_file_batch(
 }
 
 public machine resolve_batch_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-    resolve_layouts(src, prog)
+    resolve_layouts_ex(src, prog, true)
 }
 
 public machine finish_stream_file_batch(
@@ -9794,7 +9822,7 @@ public machine scan_file_in_pkg(src: @[u8], pkg_id: u16, is_gen: u8, path_start:
             true -> shift_tokens(ts, start),
             _ -> {}
         };
-        let ok: bool = check_no_carry_tokens(src, ts, prog) && check_m18_retired_tokens(src, ts, prog) && loop_items_stream(src, ts, 1, prog);
+        let ok: bool = scan_declarations(src, ts, prog);
         let res: bool = match ok {
             true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl, old_decl == 0),
             _ -> false

@@ -1,15 +1,12 @@
-// Core floating-point format records.
+// Floating-point format parameters (`FloatFormat`).
 //
-// A format is semantic DATA, not grammar and not a target instruction.  The
-// exact-arithmetic engine consumes this record to model an operation as
-// `round(format, exact_rational_result)`; target packages separately prove or
-// accept that their selected implementation realizes the same record.
+// Used by the proof engine to model each float operation as
+// `round(format, exact_rational_result)`; target implementations match the
+// same parameters.
 //
-// The exponent fields deliberately avoid the overloaded `emin`/`emax`
-// shorthand.  They name the exponent of the leading radix digit for normal
-// values, plus the least exponent representable by a subnormal.  This makes
-// the constants readable without importing a particular proof library's
-// convention.
+// The exponent fields avoid the ambiguous `emin`/`emax` names and instead
+// spell out the leading-digit exponent bounds for normal values and the
+// smallest subnormal exponent.
 
 public data FloatSpecialValues [copy] {
     signed_zero: bool;
@@ -28,9 +25,9 @@ public data FloatFormat [copy] {
     rounds_to_nearest_ties_to_even: bool;
 }
 
-// Permanent semantic identities for the language's f32 and f64 carriers.
-// Targets may realize these records in hardware or software; they may not
-// reinterpret the names as a different format.
+// Fixed IEEE-754 parameters for `f32` (`BINARY32`) and `f64` (`BINARY64`).
+// Targets may implement them in hardware or software, but cannot change
+// their format definitions.
 public const FloatFormat::BINARY32: FloatFormat = FloatFormat {
     radix: 2,
     precision: 24,

@@ -267,7 +267,26 @@ impl<'a> Replay<'a> {
         };
         let ty = self.resolved_location(machine, state, source, reads)?.1?;
         let value = if self.is_descriptor(ty) {
-            self.read_with_depth(machine, state, source, reads)
+            let held = self.read_with_depth(machine, state, source, reads);
+            // A descriptor in an element of an incoming view, such as
+            // `partitions[selected].records`, reads as the entry contents
+            // of some element: its contents query cannot name the runtime
+            // selector. While those contents are unchanged, the descriptor's
+            // own captured address names the same payload and keeps the
+            // selector, so an element of it has an exact address.
+            let unlocated_entry = !state.contents_invalidated
+                && held.as_ref().is_some_and(|origins| {
+                    !origins.is_empty()
+                        && origins.iter().all(|origin| {
+                            matches!(
+                                origin,
+                                Origin::IncomingContents(query, entry)
+                                    if query.exact_location().is_none()
+                                        && *entry == Projection::new(&[])
+                            )
+                        })
+                });
+            if unlocated_entry { storage() } else { held }
         } else {
             storage()
         };

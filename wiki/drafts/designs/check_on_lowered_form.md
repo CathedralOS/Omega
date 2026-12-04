@@ -1,149 +1,144 @@
 # Check on the lowered form
 
-Lower typed source to explicit values, places, operations and control-flow edges;
-check that form; publish the same admitted module and its evidence. There is one
-source-checking verdict, with no alternate checker for unsupported programs.
+Lower typed source to explicit values, places, operations, and control-flow
+edges; check that form; and publish the exact checked module and evidence.
+There is one source-checking verdict and no fallback checker.
 
-This note retains the architecture and the lessons that constrain repairs.
-[Pipeline ownership](../../../omega-rust/pipeline.md) governs stage boundaries;
-`LOWERED-FORM-CHECKER` in [TASKS.md](../../../TASKS.md) owns implementation.
+This note records the architecture and repair constraints.
+[Pipeline ownership](../../../omega-rust/pipeline.md) defines stage boundaries;
+`LOWERED-FORM-CHECKER` in [TASKS.md](../../../TASKS.md) tracks implementation.
 
 ## Why the order matters
 
-A checker that reconstructs execution independently from source trees needs its
-own model of evaluation order, storage versions, aliases and control flow.
-Lowering then reconstructs those answers again. Each source arrangement becomes
-another opportunity to lose a fact or keep it after its premises cease to hold.
+A checker working directly on source trees must model evaluation order, storage
+versions, aliases, and control flow itself, and lowering then rebuilds the same
+answers. Each syntax shape becomes another chance to drop a fact or keep it
+after its premises expire.
 
-Explicit operations and exact value/place identities let one obligation have
-one meaning wherever its operand came from. The representation supplies the
-relationship, rather than a new recognizer for each source shape.
+Explicit operations and exact value and place identities give each check one
+meaning regardless of how the operand was written. The IR carries the
+relationship directly instead of needing a recognizer per syntax shape.
 
 ## The decision
 
-1. **Lower first.** Elaboration consumes resolved and typed decisions and builds
-   unsealed Terminal Psi by structure. It does not use checker facts to select
-   program meaning or declare a proof successful.
-2. **Check there.** The lowered-form checker reconstructs obligations from that
-   module. Proof search supplies kernel-checked evidence. Ownership, loans and
-   other structural judgments keep their own checks. Missing evidence or
-   unsupported behavior refuses compilation.
-3. **Publish what was checked.** Publication retains the exact admitted module,
-   contracts, subjects and evidence. Selected transformations obey
+1. **Lower first.** Lowering reads resolved, typed decisions and builds
+   unsealed Terminal Psi from structure alone. It never uses checker facts to
+   pick meaning or claim a proof passed.
+2. **Check there.** The lowered-form checker derives all obligations from that
+   module. Proof search builds kernel-checked evidence; ownership, loans, and
+   structural rules run their own checks. Missing evidence or unsupported
+   features fail compilation.
+3. **Publish what was checked.** Publication keeps the exact admitted module,
+   contracts, subjects, and evidence. Optimizations obey
    [optimization ordering](../../spec/terminal-psi/product.md#optimization-ordering);
-   a previous verdict does not automatically admit a changed module.
+   a prior verdict never validates a changed module automatically.
 
-Psi 00–04 own parsing, selection, typing and preparation. If their output has only
-a spelling where elaboration needs a selected declaration, repair the stage that
-lost the identity. Do not add name matching downstream, another evaluator in
-preparation or a source reader in the backend.
+Psi 00–04 own parsing, resolution, typing, and preparation. If they pass only a
+name where lowering needs a resolved declaration, fix the stage that lost it.
+Never add name matching downstream, another evaluator in preparation, or a
+source reader in the backend.
 
-A shared crate does not change semantic ownership. Reusable numerical operations
-and representations may be shared; an independent implementation of declaration
-selection or proof admission is not made correct by moving it there.
+Sharing a crate does not change semantic ownership. Crates may share numeric
+helpers and data types, but moving duplicate declaration selection or proof
+checking into a shared crate does not make it right.
 
 ## The model the checker holds
 
 | Information | Meaning |
 | --- | --- |
-| Values | Each evaluated value has a stable identity. Later writes do not alter facts about that captured value. |
-| Places | Storage and its current value are distinct. Writes update that association; dynamic projections retain the index value captured at formation. |
-| Possible targets | Alias and callable alternatives form conservative sets. Missing information is unknown, not an empty set. |
-| Obligations | Ownership, loans, restoration windows and qualification duties have exact subjects and disposition rules. They are not freely duplicable logical facts. |
-| Calls and edges | Entry, substitution, writes, outcomes and handback are explicit. Each contract axis retains its own semantics. |
+| Values | Each evaluated value has a stable identity. Later writes never alter facts about a captured value. |
+| Places | Storage and its current value are distinct. Writes update the mapping; dynamic projections retain the index captured at formation. |
+| Possible targets | Possible aliases and call targets form conservative sets. Missing data means unknown, never empty. |
+| Obligations | Ownership, loans, restore windows, and qualification duties bind to exact subjects with strict rules and cannot be freely copied like logical facts. |
+| Calls and edges | Entry, substitution, writes, outcomes, and return handback are explicit; each contract rule keeps its meaning. |
 
 [Fact validity](../../spec/terminal-psi/fact_validity.md),
 [ownership](../../spec/terminal-psi/ownership.md),
-[loans](../../spec/terminal-psi/loans.md) and
-[control flow](../../spec/terminal-psi/control_flow.md) own these rules.
+[loans](../../spec/terminal-psi/loans.md), and
+[control flow](../../spec/terminal-psi/control_flow.md) define these rules.
 
-Facts cannot select a different operator, rename a type or change a specialization
-key. Canonical identity and proved compatibility are separate. Additional private
-body facts are available only under the fixed verification unit's
+Facts cannot pick another operator, rename a type, or alter a specialization
+key; canonical identity and proved compatibility stay separate. Extra private
+body facts apply only under the fixed verification unit's
 [local call-summary rules](../../spec/language/state_contracts.md#local-call-summaries).
-Abstract requirements stay abstract even when their implementation is available.
-Written preconditions are complete; permitted private entry inference accounts
-for every arrival and callable conversion.
+Abstract requirements stay abstract even when an implementation is visible.
+Written preconditions stand alone; allowed private-entry inference covers every
+call site and callable conversion.
 
 ## The gate
 
-These are continuing correctness obligations, not a pause on implementation or
-a condition for reviving an earlier checker.
+These are ongoing correctness rules, not a pause on work or an excuse to revive
+an older checker.
 
-**Correct scope.** Check every declaration of the selected validation subjects
-and the semantic dependency closure they demand, including executed preparation
-and Build entries. Invalid unused subject declarations still reject. An unused
-dependency does not become a subject because its package is bundled. Follow
+**Correct scope.** Check every declaration in selected validation subjects plus
+their full dependency closure, including executed preparation and Build
+entries. Unused declarations inside a subject must still be valid. An unused
+dependency does not become a subject merely because it is bundled. Follow
 [validation subjects](../../spec/build/validation_subjects.md).
 
-**Complete obligations.** The checker cannot trust a producer's list as proof
-that the list is complete. Focused independent controls remove an obligation,
-weaken its goal or associate it with another operation/value while leaving the
-module unchanged. The responsible checking boundary must reject. Every normal
-return owes its applicable postconditions; an impossible path cannot waive the
-obligations of a reachable returning path.
+**Complete obligations.** The checker never trusts a producer's list to be
+complete. Independent negative tests remove an obligation, weaken its goal, or
+attach it to another operation or value in the same module, and the checking
+boundary must reject. Every reachable normal return owes its postconditions; an
+unreachable path never excuses a reachable one.
 
-**Generic validity.** Check a generic declaration under its complete requirements
-for every admitted application, not merely the applications currently selected.
-Specialization preserves exact binder substitutions and evidence dependencies.
-Transported derivations must establish their receiving obligations without
-repeating proof discovery. Separate artifact reuse follows
+**Generic validity.** Check each generic declaration under its full
+requirements for all valid instantiations, not just current call sites.
+Specialization keeps exact binder substitutions and evidence links. Reused
+proofs must satisfy target obligations directly without repeating proof search.
+Cross-build reuse follows
 [producer admission](../../spec/terminal-psi/product.md#publication-and-separate-consumption),
-not a blanket replay requirement or a previous build's success flag.
+not blanket replay or a prior pass flag.
 
-**Real completion.** A new mechanism needs an end-to-end customer and a rejection
-control that reaches the intended obligation. Native/Psi agreement covers the
-execution tested, not a source-meaning error shared by both routes. Applicable
-independent boundary checks remain separate. An isolated helper or deleted old
-path does not complete the original program.
+**Real completion.** Every new mechanism needs an end-to-end user and a
+negative test hitting the target check. Native/Psi agreement checks tested
+execution, not a source-meaning bug shared by both engines. Independent
+boundary checks remain separate. An isolated helper or deleted path does not
+finish the original program.
 
 ### One meaning per obligation
 
-Define the proposition once from its owning operation and exact subjects.
-Several proof procedures may establish it, but each supplies the required
-checked evidence. Do not invent a different meaning for parameters, fields,
-locals, call results, joins or constants.
+Define each proof goal once from its operation and exact operands. Multiple
+proof procedures may discharge it, each supplying checked evidence. Never
+invent different rules for parameters, fields, locals, call results, joins, or
+constants.
 
 The [automatic proof floor](../../spec/proofs/contracts.md#required-automatic-discharge)
-states what every conforming checker establishes without hints. Failure inside
-that floor is a checker defect, not a reason to increase an optional search
-budget. Beyond it, distinguish a refuted goal, an unestablished goal and resource
-exhaustion.
+lists what every conforming checker must prove without hints. Failing inside
+that floor is a checker bug, not a reason to raise a search budget. Beyond it,
+distinguish refuted goals, unproved goals, and resource exhaustion.
 
 ### The library is a dependency, not a subject
 
-Bundling does not change dependency scope. Consumer compilation checks what its
-subjects and selections demand. A library is checked in full when it is a
-validation subject, including release validation of bundled libraries. Reuse
-follows [compiler storage](../../spec/build/compiler_storage.md): build-local
-memory or explicitly admitted published artifacts, not an implicit cross-build
-cache of accepted results.
+Bundling does not widen scope. Consumer builds check only what their subjects
+and selections demand. A library is checked in full when it is itself a
+validation subject, as in release validation of bundled libraries. Reuse obeys
+[compiler storage](../../spec/build/compiler_storage.md): build-local memory or
+explicitly admitted published artifacts, never an implicit cross-build cache.
 
 ### Lane order
 
-Follow the owner's priority in [TASKS.md](../../../TASKS.md). Repair the shared
-relationship blocking the assigned program, carry it through publication and
-execution, and return to the original program after each checkpoint.
-Independent established mechanisms can proceed in parallel. Do not spread a
-speculative representation into several implementations before one independently
-checked end-to-end route works.
+Follow [TASKS.md](../../../TASKS.md) priority. Fix the shared mechanism
+blocking the assigned program, carry it through publication and execution, and
+return to the original program after each checkpoint. Independent settled
+mechanisms can run in parallel. Do not spread a speculative design across
+implementations before one independently checked end-to-end path works.
 
-Unsupported combinations are unfinished work. Accepting them through an unchecked
-fallback, weakening their requirements or copying their semantics into another
-producer is not a repair.
+Unsupported combinations are unfinished work. Accepting them via an unchecked
+fallback, weakening rules, or copying semantics into another producer is not a
+fix.
 
 <a id="census-of-evidence"></a>
 
 ## Lessons to preserve
 
-Retain exact selections and subjects instead of reconstructing them from text.
-Keep captured-value facts separate from mutable storage contents. Represent
-semantic relationships instead of adding a case for each source placement.
-Every step returns its result or an explicit refusal; absence is not acceptance.
-Test obligation coverage as well as proof validity. Measure progress by delivered
-programs and guarantees, not lines of implementation or historical agreement with
-another checker.
+Keep exact selections and subjects instead of rebuilding them from text. Keep
+captured-value facts separate from mutable storage. Model semantic
+relationships instead of adding a case per syntax position. Every step returns
+a result or an explicit refusal; absence is never acceptance. Test obligation
+coverage alongside proof validity. Measure progress by delivered programs and
+guarantees, not lines of code or historical agreement with a deleted checker.
 
-[Stage trust](stage_trust.md) states what downstream consumers may rely on.
-Historical censuses, superseded gates, fallback designs and migration chronology
-are in Git; they are not another set of current compiler instructions.
+[Stage trust](stage_trust.md) defines what downstream stages may rely on.
+Historical censuses, retired gates, fallback designs, and migration logs stay
+in Git; they are not current compiler rules.

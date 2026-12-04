@@ -38,11 +38,16 @@ impl<'a> Analysis<'a> {
                 let machine = self
                     .body
                     .ok_or(Error::malformed("decomposition has no machine"))?;
-                crate::content_transformations::partition::require_decomposition_laws(
-                    module, machine, subject,
+                let entry = crate::content_transformations::partition::require_decomposition_laws(
+                    module,
+                    machine,
+                    subject,
+                    self.claim_flow.as_ref().is_some_and(|flow| flow.verifies()),
                 )
                 .map_err(Error::unsupported)?;
-                if self.claim_flow.is_some() && !state.claims.original_content_at(machine, subject)
+                if entry
+                    && self.claim_flow.is_some()
+                    && !state.claims.original_content_at(machine, subject)
                 {
                     return Err(Error::unsupported(
                         "qualified decomposition lost its original content claim",

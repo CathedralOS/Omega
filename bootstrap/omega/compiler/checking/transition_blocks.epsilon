@@ -1,5 +1,5 @@
 // Transition arms share the state's ordinary statement arena. A block ends
-// in an ArmResult whose lexical scope includes its own preceding locals.
+// in a result expression or a nested result join. Each arm owns its locals.
 machine OmegaScalarCompiler::next_transition_offset(@mutable self, state: i32, offset: i32) -> i32 {
     let base: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement;
     let row: i32 = self.parser.statements[base + offset].item_index;
@@ -9,19 +9,38 @@ machine OmegaScalarCompiler::next_transition_offset(@mutable self, state: i32, o
     }
 }
 
-machine OmegaScalarCompiler::check_arm_result(@mutable self, source: @[u8], owner: i32,
-    state: i32, before: i32, expression: i32, at: i32) -> i32 {
-    transition expression >= 0 {
-        true -> value()
-        _ -> unit()
+// A tail match inherits the result contract of its containing arm. An
+// ordinary semicolon-terminated match always requires Unit on each branch.
+machine OmegaScalarCompiler::arm_returns_result(@mutable self, statement: i32) -> i32 {
+    transition true { true -> parent(self.enclosing_match_edges[statement]) }
+    machine parent(edge: i32) {
+        transition edge { 0 -> return 1 _ -> match_edge(edge) }
     }
-    machine value() {
-        return (self.check_result_value(source, owner, state, before, expression, self.state_types[state]) == 1) &&
-            (self.check_result_contract(source, state, expression, before) == 1);
+    machine match_edge(edge: i32) {
+        transition edge > 0 { true -> ending(edge - 1) _ -> ending(-1 - edge) }
     }
-    machine unit() {
-        transition self.state_types[state] == 2 {
-            true -> return self.check_result_contract(source, state, -1, before)
+    machine ending(test: i32) {
+        transition self.parser.statements[self.parser.match_ends[test]].kind {
+            OmegaStatementKind::JoinedResult -> return 1
+            OmegaStatementKind::ArmJoin -> parent(self.enclosing_match_edges[test])
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner: i32,
+    state: i32, before: i32, expression: i32, terminal: i32, at: i32) -> i32 {
+    transition terminal { 0 -> result(2) _ -> result(self.state_types[state]) }
+    machine result(expected: i32) {
+        transition expression >= 0 { true -> value(expected) _ -> unit(expected) }
+    }
+    machine value(expected: i32) {
+        return (self.check_result_value(source, owner, state, before, expression, expected) == 1) &&
+            ((terminal == 0) || (self.check_result_contract(source, state, expression, before) == 1));
+    }
+    machine unit(expected: i32) {
+        transition expected == 2 {
+            true -> return (terminal == 0) || (self.check_result_contract(source, state, -1, before) == 1)
             _ -> reject()
         }
     }
@@ -31,36 +50,97 @@ machine OmegaScalarCompiler::check_arm_result(@mutable self, source: @[u8], owne
 machine OmegaScalarCompiler::check_transition_body(@mutable self, source: @[u8], owner: i32,
     state: i32, first: i32, end: i32) -> i32 {
     let base: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement;
-    transition true { true -> statement(first, base) }
-    machine statement(index: i32, base: i32) {
-        let row: OmegaStatementSyntax = self.parser.statements[index];
-        transition index + 1 == end {
-            true -> return self.check_arm_result(source, owner, state, index - base, row.item_index,
-                self.parser.transition_statements[self.parser.statements[first - 1].item_index].target.start)
-            _ -> nonterminal(index, base, row)
-        }
+    let outer: OmegaBranchFact = self.value_guard;
+    let ok: i32 = self.check_transition_statements(source, owner, state, base, first, end,
+        self.stable_predicate(state, outer.condition));
+    self.value_guard = outer;
+    return ok;
+}
+
+// Operands of an assignment run before the write. A guard over mutable
+// storage can justify those operands, then expires before the next statement.
+// An effectful operand may already have changed the storage before it is read.
+machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: @[u8], owner: i32,
+    state: i32, base: i32, first: i32, end: i32, stable: i32) -> i32 {
+    transition true { true -> statement(first) }
+    machine statement(index: i32) {
+        transition index < end { true -> item(index, self.parser.statements[index]) _ -> return 1 }
     }
-    machine nonterminal(index: i32, base: i32, row: OmegaStatementSyntax) {
+    machine item(index: i32, row: OmegaStatementSyntax) {
         transition row.kind {
-            OmegaStatementKind::LocalData -> local(index, base, row.item_index)
-            OmegaStatementKind::Assignment -> store(index, base, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::Call -> call(index)
+            OmegaStatementKind::LocalData -> local(index, row.item_index, self.parser.local_data_statements[row.item_index])
+            OmegaStatementKind::Assignment -> store(index, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::MatchTest -> test(index, row.item_index)
+            OmegaStatementKind::MatchOtherwise -> statement(index + 1)
+            OmegaStatementKind::MatchEnd -> statement(index + 1)
+            OmegaStatementKind::ArmJoin -> statement(index + 1)
+            OmegaStatementKind::ArmResult -> result(index, row.item_index)
             _ -> unsupported()
         }
     }
-    machine local(index: i32, base: i32, item: i32) {
-        transition self.check_declared_local(source, owner, state, index - base, self.parser.local_data_statements[item]) {
-            1 -> statement(index + 1, base)
+    machine call(index: i32) {
+        transition stable { 1 -> invoke(index) _ -> invalidate(index) }
+    }
+    machine invalidate(index: i32) {
+        self.value_guard.condition = -1;
+        transition true { true -> invoke(index) }
+    }
+    machine invoke(index: i32) {
+        transition self.check_statement_call(source, owner, state, index, 0) {
+            OmegaStatementCallFlow::Returns -> statement(index + 1)
             _ -> return 0
         }
     }
-    machine store(index: i32, base: i32, row: OmegaAssignmentStatementSyntax) {
-        transition self.check_store_value(source, owner, state, index - base, row.target, row.value, row.start) {
-            1 -> statement(index + 1, base)
-            _ -> return 0
+    machine advance(index: i32, ok: i32) {
+        transition ok { 1 -> statement(index + 1) _ -> return 0 }
+    }
+    machine test(index: i32, subject: i32) {
+        self.retain_statement_fact(stable, subject);
+        transition true { true -> advance(index, self.check_value(source, owner, state, index - base, subject, 1)) }
+    }
+    machine result(index: i32, expression: i32) {
+        self.retain_statement_fact(stable, expression);
+        transition true { true -> advance(index, self.check_arm_value(source, owner, state,
+            index - base, expression, self.arm_returns_result(index),
+            self.parser.transition_statements[self.parser.statements[first - 1].item_index].target.start)) }
+    }
+    machine local(index: i32, slot: i32, row: OmegaLocalDataStatementSyntax) {
+        transition row.has_initial_value {
+            1 -> initializer(index, slot, row.initial_value)
+            _ -> declared(index, slot)
         }
+    }
+    machine initializer(index: i32, slot: i32, value: i32) {
+        self.retain_statement_fact(stable, value);
+        transition true { true -> declared(index, slot) }
+    }
+    machine declared(index: i32, slot: i32) {
+        transition true { true -> advance(index, self.check_declared_local(source, owner, state, index - base, slot)) }
+    }
+    machine store(index: i32, row: OmegaAssignmentStatementSyntax) {
+        self.retain_statement_fact(stable, row.target);
+        self.retain_statement_fact(stable, row.value);
+        let ok: i32 = self.check_store_value(source, owner, state, index - base, row.target, row.value, row.start);
+        transition stable { 1 -> advance(index, ok) _ -> wrote(index, ok) }
+    }
+    machine wrote(index: i32, ok: i32) {
+        self.value_guard.condition = -1;
+        transition true { true -> advance(index, ok) }
     }
     machine unsupported() {
         self.record_incomplete(4, self.parser.transition_statements[self.parser.statements[first - 1].item_index].target.start);
         return 0;
     }
+}
+
+machine OmegaScalarCompiler::retain_statement_fact(@mutable self, stable: i32, expression: i32) {
+    transition (self.value_guard.condition >= 0) && (stable == 0) && (expression >= 0) {
+        true -> operand()
+        _ -> return
+    }
+    machine operand() {
+        transition self.pure_value(expression) { 1 -> return _ -> expires() }
+    }
+    machine expires() { self.value_guard.condition = -1; }
 }

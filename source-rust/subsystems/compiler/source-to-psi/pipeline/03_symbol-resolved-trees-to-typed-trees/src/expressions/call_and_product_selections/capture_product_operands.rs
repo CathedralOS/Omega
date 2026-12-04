@@ -463,7 +463,7 @@ impl Capture<'_> {
         for occurrence in resolved_expressions(source).authored_selection_occurrences(expression) {
             let selection = ledger.get(occurrence).ok_or_else(|| {
                 Diagnostic::error(
-                    "designated source expression retains an unknown authored selection",
+                    "internal compiler error: source expression references an unknown selection",
                 )
                 .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source.tables.bodies.expressions.source_span(expression))

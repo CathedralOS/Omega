@@ -82,7 +82,7 @@ impl<'base> ConstantSelection<'base> {
         syntax
             .root_item(declaration)
             .as_data()
-            .ok_or_else(|| "selected nominal carrier is not a data declaration".to_owned())
+            .ok_or_else(|| "selected named type is not a data declaration".to_owned())
     }
 
     /*
@@ -127,10 +127,9 @@ impl<'base> ConstantSelection<'base> {
         name: &Identifier,
         selected: symbols::SymbolHandle,
     ) -> Result<syntax_trees::item::ItemHandle, String> {
-        let span = self
-            .symbols
-            .symbol_source_span(selected)
-            .ok_or_else(|| "selected canonical declaration has no source".to_owned())?;
+        let span = self.symbols.symbol_source_span(selected).ok_or_else(|| {
+            "internal compiler error: resolved declaration has no source".to_owned()
+        })?;
         let kind = self.symbols.get(selected).kind;
         let candidates: Box<dyn Iterator<Item = syntax_trees::item::ItemHandle> + '_> = match roots
         {
@@ -160,7 +159,7 @@ impl<'base> ConstantSelection<'base> {
         }
         if !is_public && !self.symbols.same_source_package(name.source_span(), span) {
             return Err(format!(
-                "canonical declaration `{}` is private in another package",
+                "declaration `{}` is private to another package",
                 name.as_str(syntax)
             ));
         }
@@ -454,9 +453,7 @@ pub(crate) fn resolved_generic_argument(
         return Ok(*resolved);
     }
     if type_mentions_parameters(syntax, argument, substitution) {
-        return Err(
-            "computed constant carrier member is not yet a closed structural type".to_owned(),
-        );
+        return Err("member access on a computed constant requires a concrete type".to_owned());
     }
     Ok(argument)
 }

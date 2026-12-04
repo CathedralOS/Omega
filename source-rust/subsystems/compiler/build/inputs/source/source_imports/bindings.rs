@@ -260,7 +260,7 @@ pub(crate) fn retain_import_bindings(
         let declaration = candidates.next().ok_or_else(|| {
             vec![
                 Diagnostic::error(format!(
-                    "import `{}` no longer resolves to its selected source frontier",
+                    "internal compiler error: incremental import `{}` no longer resolves to its selected source set",
                     occurrence.authored_path,
                 ))
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),

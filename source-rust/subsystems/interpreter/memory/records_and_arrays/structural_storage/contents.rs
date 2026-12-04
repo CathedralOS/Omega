@@ -72,10 +72,14 @@ pub(crate) fn validate_scalar_contents(
     actual: ScalarType,
 ) -> Result<(), &'static str> {
     if value.scalar_type() != scalar || !terminal_scalar_belongs_to_type(&value) {
-        return Err("scalar contents differ from the declared logical carrier");
+        return Err(
+            "internal compiler error: scalar value does not match its declared logical type",
+        );
     }
     if actual != stored_scalar || !scalar_fits_storage(actual, &value) {
-        return Err("scalar contents differ from the declared stored carrier");
+        return Err(
+            "internal compiler error: scalar value does not match its declared storage type",
+        );
     }
     if restriction.is_some_and(|field| !value.satisfies_field(field)) {
         return Err("scalar contents do not satisfy the declaration restriction");

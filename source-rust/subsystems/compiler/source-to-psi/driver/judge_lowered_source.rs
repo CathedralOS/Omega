@@ -2,7 +2,7 @@
 //! gives the publisher the resulting source-bound judgment. It keeps the
 //! checker's advisories for whoever reports the compilation.
 use crate::driver::prepare_typed_source;
-use artifacts::compile_timings::{CompileTimings, source as stages};
+use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use checked_program_to_psi as production;
 use checked_program_to_psi::AcceptedTerminalSource;
 use diagnostics::{Diagnostic, DiagnosticStage};
@@ -181,19 +181,53 @@ fn judge_selected_source(
     ),
     Vec<Diagnostic>,
 > {
+    let prepared_bodies = timings
+        .is_enabled()
+        .then(|| source.trees().machines().len() as u64);
     let lowered = timings
-        .record_result(stages::LOWER, || {
-            lower(CompilationLowering {
-                owner: source,
-                compilation,
-                publication,
-            })
-        })
+        .record_result_counted(
+            stages::LOWER,
+            || {
+                lower(CompilationLowering {
+                    owner: source,
+                    compilation,
+                    publication,
+                })
+            },
+            |result| {
+                let input = prepared_bodies.unwrap_or(0);
+                match result {
+                    Ok(lowered) => BoundaryCounts::new(
+                        input,
+                        "prepared_bodies",
+                        lowered.program().lowered_instruction_count(),
+                        "lowered_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "prepared_bodies"),
+                }
+            },
+        )
         .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
+    let lowered_instructions = timings
+        .is_enabled()
+        .then(|| lowered.program().lowered_instruction_count());
     timings
-        .record_result(stages::CHECK, || {
-            judge_publication(lowered, optimizations, ProofWorkPolicy::default())
-        })
+        .record_result_counted(
+            stages::CHECK,
+            || judge_publication(lowered, optimizations, ProofWorkPolicy::default()),
+            |result| {
+                let input = lowered_instructions.unwrap_or(0);
+                match result {
+                    Ok((judgment, _)) => BoundaryCounts::new(
+                        input,
+                        "lowered_instructions",
+                        judgment.checked_instruction_count(),
+                        "checked_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "lowered_instructions"),
+                }
+            },
+        )
         .map_err(|rows| DiagnosticStage::Checking.attribute(rows))
 }
 
@@ -233,13 +267,31 @@ impl SourcePublication {
         roster: SourceCompilationRoster,
         timings: &mut CompileTimings,
     ) -> Result<LoweredSourcePublication, Vec<Diagnostic>> {
+        let prepared_bodies = timings
+            .is_enabled()
+            .then(|| source.trees().machines().len() as u64);
         timings
-            .record_result(stages::LOWER, || {
-                lower(RosterLowering {
-                    owner: source,
-                    roster,
-                })
-            })
+            .record_result_counted(
+                stages::LOWER,
+                || {
+                    lower(RosterLowering {
+                        owner: source,
+                        roster,
+                    })
+                },
+                |result| {
+                    let input = prepared_bodies.unwrap_or(0);
+                    match result {
+                        Ok(lowered) => BoundaryCounts::new(
+                            input,
+                            "prepared_bodies",
+                            lowered.program().lowered_instruction_count(),
+                            "lowered_instructions",
+                        ),
+                        Err(_) => BoundaryCounts::input(input, "prepared_bodies"),
+                    }
+                },
+            )
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))
     }
 
@@ -250,13 +302,33 @@ impl SourcePublication {
         roster: SourceCompilationRoster,
         timings: &mut CompileTimings,
     ) -> Result<LoweredRosterClosure<'source>, Vec<Diagnostic>> {
+        let prepared_bodies = timings
+            .is_enabled()
+            .then(|| source.trees().machines().len() as u64);
         timings
-            .record_result(stages::LOWER, || {
-                lower(RosterClosureLowering {
-                    owner: source,
-                    roster,
-                })
-            })
+            .record_result_counted(
+                stages::LOWER,
+                || {
+                    lower(RosterClosureLowering {
+                        owner: source,
+                        roster,
+                    })
+                },
+                |result| {
+                    let input = prepared_bodies.unwrap_or(0);
+                    match result {
+                        Ok(closure) => BoundaryCounts::new(
+                            input,
+                            "prepared_bodies",
+                            closure
+                                .closure()
+                                .map_or(0, |elaboration| elaboration.lowered_instruction_count()),
+                            "lowered_instructions",
+                        ),
+                        Err(_) => BoundaryCounts::input(input, "prepared_bodies"),
+                    }
+                },
+            )
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))
     }
 
@@ -265,10 +337,26 @@ impl SourcePublication {
         closure: LoweredRosterClosure<'_>,
         timings: &mut CompileTimings,
     ) -> LoweredSourcePublication {
+        let closure_instructions = timings.is_enabled().then(|| {
+            closure
+                .closure()
+                .map_or(0, |elaboration| elaboration.lowered_instruction_count())
+        });
         timings
-            .record_result(stages::LOWER, || {
-                Ok::<_, std::convert::Infallible>(closure.complete_with_mutable_stubs())
-            })
+            .record_result_counted(
+                stages::LOWER,
+                || Ok::<_, std::convert::Infallible>(closure.complete_with_mutable_stubs()),
+                |result| match (closure_instructions, result) {
+                    (Some(prior), Ok(lowered)) => {
+                        let extra = lowered
+                            .program()
+                            .lowered_instruction_count()
+                            .saturating_sub(prior);
+                        BoundaryCounts::output(extra, "lowered_instructions")
+                    }
+                    _ => BoundaryCounts::none(),
+                },
+            )
             .unwrap_or_else(|never| match never {})
     }
 
@@ -292,22 +380,72 @@ impl SourcePublication {
             .as_ref()
             .filter(|_| source.correspondence.used_mutable_stubs)
             .map(|roster| (source.owner.clone(), roster.clone(), optimizations.clone()));
-        let mut result = timings.record_result(stages::CHECK, || {
-            judge_publication(lowered, optimizations, policy)
-        });
+        let lowered_instructions = timings
+            .is_enabled()
+            .then(|| lowered.program().lowered_instruction_count());
+        let mut result = timings.record_result_counted(
+            stages::CHECK,
+            || judge_publication(lowered, optimizations, policy),
+            |result| {
+                let input = lowered_instructions.unwrap_or(0);
+                match result {
+                    Ok((judgment, _)) => BoundaryCounts::new(
+                        input,
+                        "lowered_instructions",
+                        judgment.checked_instruction_count(),
+                        "checked_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "lowered_instructions"),
+                }
+            },
+        );
         if result.is_err()
             && let Some((source, roster, selections)) = retry
         {
             let precise = Self::lower_product(source, roster, timings)?;
-            result = timings.record_result(stages::CHECK, || {
-                judge_publication(precise, selections, policy)
-            });
+            let precise_instructions = timings
+                .is_enabled()
+                .then(|| precise.program().lowered_instruction_count());
+            result = timings.record_result_counted(
+                stages::CHECK,
+                || judge_publication(precise, selections, policy),
+                |result| {
+                    let input = precise_instructions.unwrap_or(0);
+                    match result {
+                        Ok((judgment, _)) => BoundaryCounts::new(
+                            input,
+                            "lowered_instructions",
+                            judgment.checked_instruction_count(),
+                            "checked_instructions",
+                        ),
+                        Err(_) => BoundaryCounts::input(input, "lowered_instructions"),
+                    }
+                },
+            );
         }
         let (judgment, advisories) =
             result.map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
-        let publication = timings.record_result(stages::ACCEPT, || {
-            checked_program_to_psi::SourcePublication::from_judgment(judgment)
-        })?;
+        let checked_instructions = timings
+            .is_enabled()
+            .then(|| judgment.checked_instruction_count());
+        let publication = timings.record_result_counted(
+            stages::ACCEPT,
+            || checked_program_to_psi::SourcePublication::from_judgment(judgment),
+            |result| {
+                let input = checked_instructions.unwrap_or(0);
+                match result {
+                    Ok(publication) => BoundaryCounts::new(
+                        input,
+                        "checked_instructions",
+                        publication.accepted().map_or(0, |accepted| {
+                            accepted.closure().elaboration().lowered_instruction_count()
+                        }),
+                        "lowered_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "checked_instructions"),
+                }
+            },
+        )?;
         Ok(Self {
             publication,
             advisories,

@@ -91,6 +91,18 @@ fn rejects_malformed_asm_syntax_at_the_parser_boundary() {
         ),
         ("asm clobbers { hlt }", "spell `clobbers none`"),
         ("asm where clobbers none { hlt }", "`clobbers <registers>`"),
+        (
+            "asm terminates by eax -> |nat|::Nat::Descending { hlt }",
+            "put `terminates by` on the cyclic nested `asm machine` block",
+        ),
+        (
+            "asm { jmp loop; asm machine loop terminates by eax -> Nat::Ascending { jmp loop; } }",
+            "an assembly loop rank uses the view `|nat|::Nat::Descending`",
+        ),
+        (
+            "asm { jmp loop; asm machine loop terminates eax { jmp loop; } }",
+            "ranks its loop with `terminates by <register>",
+        ),
     ] {
         let source = format!(
             "data Main {{ port: u16; value: u8; }} machine Main::main(main: @mutable Main) {{ {block} }}"
@@ -124,4 +136,30 @@ fn an_assembly_machine_declares_scoped_blocks_and_an_explicit_adjacent_edge() {
     assert_eq!(finish.requires.len(), 1);
     assert_eq!(finish.instructions[0].mnemonic.as_str(&tree), "ret");
     assert!(machine.nested_machines.is_empty());
+}
+
+#[test]
+fn a_nested_assembly_machine_ranks_its_loop_by_a_register() {
+    let tree = parse_source(
+        "asm machine countdown() -> u32 { mov eax, 2; jmp loop; asm machine loop requires eax > 0u32 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; ret; } }",
+    );
+    let machine = root_machine_unwrap(&tree);
+    let state = entry_state(&tree, machine);
+    let [statement] = tree.items.statements(state.statements) else {
+        panic!("one assembly body");
+    };
+    let StatementNode::AuthoredAssembly(body) = tree.statements.statement(*statement) else {
+        panic!("assembly body");
+    };
+    let body = tree.statements.authored_assembly(*body);
+    let [entry, looped] = &*body.blocks else {
+        panic!("two local blocks");
+    };
+    assert!(entry.ranking.is_none());
+    let rank = looped.ranking.expect("the loop block ranks itself");
+    assert!(matches!(
+        tree.expressions.expression(rank),
+        ExpressionNode::Name { .. }
+    ));
+    assert_eq!(looped.requires.len(), 1);
 }

@@ -2,12 +2,12 @@
 
 ## Scope and checking authority
 
-Omega uses unified native inductive declarations (Option C) in the mathematical
-kernel. Plain recursive `data`, indexed families, and mutually recursive blocks
-all go through one checked declaration mechanism. For example, core declares
-`Nat` with `Zero` and `Succ(prev: Nat)` cases, and the kernel derives induction
-directly from those constructors—no boundary declaration, runtime layout, or
-foreign binding is needed.
+Omega uses unified native inductive declarations in the mathematical kernel.
+Plain recursive `data`, indexed families, and mutually recursive blocks all go
+through one checked declaration mechanism. For example, core declares `Nat` with
+`Zero` and `Succ(prev: Nat)` cases, and the kernel derives induction directly
+from those constructors—no boundary declaration, runtime layout, or foreign
+binding is needed.
 
 This profile extends the [predicative reference core](foundation.md) with typed
 function eta, relevant identity, the two-element type, and checked inductive
@@ -81,8 +81,6 @@ elimination target relevant `Type`; strict targets go through `Box` and
 unboxing. Relevant empty and unit types still derive from strict empty/unit and
 boxing.
 
-<a id="derived-indexed-families"></a>
-
 ## Native inductive declarations
 
 The kernel validates each declaration block before adding its families,
@@ -127,8 +125,7 @@ indexed by context and conclusion, mutual families, and nested strictly positive
 data, including case type equalities and payload couplings. Test both positive
 cases (dependent induction and constructor computation) and negative cases
 (negative recursion, invalid universe constraints, and unauthorized strict
-elimination). The current proof-rule count does not define the derivation-family
-customer.
+elimination).
 
 Constructor-computation tests must expose the constructor while keeping its
 child function neutral, not only an already-expanded lambda. Cover dependent
@@ -141,9 +138,7 @@ general constructor-computation check.
 Justify substitution, preservation, normalization, and decidable conversion for
 admitted blocks and their reductions alongside the rest of the calculus. The
 [kernel metatheory](kernel_metatheory.md#native-inductive-declarations-and-scheme-correspondence)
-gives that combined argument, and the
-[kernel prototypes](../../drafts/designs/recursive_data_encoding_experiments.md)
-supply comparative evidence. End-to-end acceptance checks authored declarations
+gives that combined argument. End-to-end acceptance checks authored declarations
 through elaboration and Psi publication/consumption under the existing admission
 rules. Every change must preserve constructor computation, induction, index
 checks, and rejection of malformed declarations and forged recursors. Track

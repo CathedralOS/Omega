@@ -110,8 +110,10 @@ pub(crate) fn borrowed_collection_types(
         return None;
     }
     let expected = *referee;
-    let actual = unconstrained_type_reference(program, actual)?;
-    let actual = match program.type_reference_table.type_reference(actual) {
+    // Only unwrap the borrow. The operator's referent can require a domain
+    // on the collection, including when the caller lends an owned array.
+    let carrier = unconstrained_type_reference(program, actual)?;
+    let actual = match program.type_reference_table.type_reference(carrier) {
         TypeReferenceNode::Reference {
             referee,
             access: actual_access,
@@ -122,7 +124,7 @@ pub(crate) fn borrowed_collection_types(
             {
                 return None;
             }
-            unconstrained_type_reference(program, *referee)?
+            *referee
         }
         _ => actual,
     };

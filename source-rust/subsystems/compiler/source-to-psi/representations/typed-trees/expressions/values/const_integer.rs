@@ -32,18 +32,17 @@ use bignum::BigInt;
 use numeric_literals::{IntegerLanding, IntegerLiteral, LandedIntegerType};
 use numerics::arithmetic::ArithmeticDomain;
 
-/// What exact evaluation found for one integer calculation.
+/// Result of exact integer constant evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExactInteger {
-    /// The exact value, in the carrier its typed operands state; `None`
-    /// for a wholly anonymous calculation.
+    /// Exact value and optional integer type (`None` if wholly anonymous).
     Value {
         value: BigInt,
         landing: Option<IntegerLanding>,
     },
-    /// Not this fold's to decide; the expression stays as written.
+    /// Left undecided so a later pass can evaluate or reject it.
     Undecided,
-    /// The calculation is closed and has no value.
+    /// Closed calculation that has no valid value.
     Refused(Refusal),
 }
 
@@ -87,9 +86,7 @@ impl Operators {
     }
 }
 
-/// The exact value of `expression`: integer literals, names the caller
-/// binds to a literal through `name`, and `operators` under the bare
-/// (Exact) operator.
+/// Evaluates integer literals, caller-bound names, and bare exact `operators`.
 pub fn exact_value(
     expressions: &ExpressionTable,
     expression: ExpressionHandle,
@@ -124,8 +121,7 @@ pub fn exact_value(
                     (left, left_landing),
                     (right, right_landing),
                 ),
-                // A closed operand with no value leaves the whole
-                // calculation without one, whatever its peer is.
+                // A refused closed operand refuses the whole expression.
                 (ExactInteger::Refused(refusal), _) | (_, ExactInteger::Refused(refusal)) => {
                     ExactInteger::Refused(refusal)
                 }
@@ -158,7 +154,7 @@ pub(crate) fn apply(
         (Some(left), Some(right)) if left != right => return ExactInteger::Undecided,
         (left, right) => left.or(right),
     };
-    // An anonymous peer lands in the typed operand's carrier.
+    // An anonymous operand adopts the typed operand's integer type.
     if let Some(carrier) = landing
         && let Some(outside) = [&left, &right]
             .into_iter()
@@ -176,12 +172,11 @@ pub(crate) fn apply(
                 return ExactInteger::Refused(Refusal::DivisionByZero);
             };
             match landing {
-                // Rational division: an inexact quotient is a fraction.
+                // Rational division leaves inexact quotients undecided.
                 None if !remainder.is_zero() => return ExactInteger::Undecided,
                 None => quotient,
-                // A typed operand selects the carrier's quotient,
-                // truncated toward zero. Its remainder exists only where
-                // that quotient is a value of the carrier (`i8` -128 % -1).
+                // Typed division truncates toward zero; remainder also requires the
+                // quotient to fit (for example, `i8` -128 % -1 overflows).
                 Some(carrier) if operator == BinaryOperator::Modulo => {
                     if !admits(carrier, &quotient) {
                         return result_outside(quotient, carrier);
@@ -203,8 +198,7 @@ fn admits(carrier: IntegerLanding, value: &BigInt) -> bool {
     carrier.landed_type.admits(value)
 }
 
-/// A literal or an anonymous peer outside its carrier: no carrier
-/// policy repairs an out-of-range initial value.
+/// Rejects an out-of-range literal or anonymous operand regardless of policy.
 fn refused_outside(value: BigInt, carrier: IntegerLanding) -> ExactInteger {
     ExactInteger::Refused(Refusal::OutsideCarrier {
         value,
@@ -212,9 +206,8 @@ fn refused_outside(value: BigInt, carrier: IntegerLanding) -> ExactInteger {
     })
 }
 
-/// An operation result outside its carrier. Exact and Trapping carriers
-/// have no value there; a wrapping or saturating carrier has one this
-/// exact fold does not compute.
+/// Handles an out-of-range result: Exact and Trapping refuse it, while
+/// Wrapping and Saturating leave it undecided for policy evaluation.
 fn result_outside(value: BigInt, carrier: IntegerLanding) -> ExactInteger {
     match carrier.domain {
         ArithmeticDomain::Exact | ArithmeticDomain::Trapping => refused_outside(value, carrier),
@@ -300,9 +293,8 @@ mod tests {
         })
     }
 
-    /// A calculation over literals is the literal of its value, in the
-    /// carrier its typed operands state; an anonymous operand lands in
-    /// that carrier and a wholly anonymous calculation keeps none.
+    /// Folds literal calculations in the typed operands' type; anonymous peers
+    /// adopt it and wholly anonymous calculations stay untyped.
     #[test]
     fn a_calculation_over_literals_is_the_literal_of_its_value() {
         let anonymous = IntegerLiteral::from_value;
@@ -320,9 +312,7 @@ mod tests {
         );
     }
 
-    /// The twins: nothing is folded where the operands state two
-    /// carriers, where a typed result or an anonymous peer is outside
-    /// the carrier, or under an operator this fold has no value for.
+    /// Leaves mixed-type, out-of-range, and unsupported-operator calculations unfolded.
     #[test]
     fn a_calculation_with_no_single_value_in_its_carrier_is_left_as_written() {
         let anonymous = IntegerLiteral::from_value;
@@ -417,10 +407,8 @@ mod tests {
         })
     }
 
-    /// Exact values at every width: a `u128` result past every host
-    /// `i128`, an anonymous intermediate past `i64`, typed quotients and
-    /// remainders truncated toward zero, and an anonymous quotient that
-    /// divides exactly.
+    /// Checks exact results across widths (`u128`, `i64` intermediates),
+    /// truncated typed division/remainder, and exact anonymous division.
     #[test]
     fn exact_evaluation_keeps_every_value_at_every_width() {
         let exact_u128 = carrier("u128", ArithmeticDomain::Exact);
@@ -462,7 +450,7 @@ mod tests {
             value(&i64::MAX.to_string(), None)
         );
         assert_eq!(expressions.constant_integer_value(root), Some(i64::MAX));
-        // A name the caller binds reads its literal, in its carrier.
+        // Caller-bound names evaluate to their literal and type.
         let mut expressions = ExpressionTable::default();
         let count = expressions.insert(ExpressionNode::Name(TableNamePath::default()));
         let one = leaf(&mut expressions, anonymous(1));
@@ -478,9 +466,8 @@ mod tests {
         );
     }
 
-    /// The twins: a closed calculation with no value is refused, never
-    /// wrapped or truncated, and a calculation whose value belongs to
-    /// another evaluator is left undecided.
+    /// Refuses closed overflows and division by zero without wrapping; leaves
+    /// policy or multi-type cases undecided.
     #[test]
     fn exact_evaluation_refuses_overflow_and_division_by_zero() {
         let anonymous = IntegerLiteral::from_value;
@@ -518,7 +505,7 @@ mod tests {
                 ExactInteger::Refused(Refusal::DivisionByZero)
             );
         }
-        // Rational `7 / 2`, anonymous `%`, two carriers.
+        // Rational `7 / 2`, anonymous `%`, and mixed integer types stay undecided.
         for (left, operator, right) in [
             (anonymous(7), BinaryOperator::Divide, anonymous(2)),
             (anonymous(7), BinaryOperator::Modulo, anonymous(2)),
@@ -526,8 +513,7 @@ mod tests {
         ] {
             assert_eq!(folded(left, operator, right), ExactInteger::Undecided);
         }
-        // A wrapping carrier has a value past its range that this exact
-        // fold does not compute; inside the range it is the exact one.
+        // Wrapping overflows stay undecided here; in-range results fold normally.
         let wrapping = carrier("u8", ArithmeticDomain::Wrapping);
         let wrapped = |value: i64| IntegerLiteral::from_value(value).with_landing(wrapping);
         assert_eq!(
@@ -538,7 +524,7 @@ mod tests {
             folded(wrapped(2), BinaryOperator::Add, wrapped(3)),
             value("5", Some(wrapping))
         );
-        // An operator suffix (`200u8 +% 100u8`) is not the bare operator.
+        // Suffixed operators (`200u8 +% 100u8`) are not bare exact operators.
         let mut expressions = ExpressionTable::default();
         let left = leaf(&mut expressions, landed(200, "u8"));
         let right = leaf(&mut expressions, landed(100, "u8"));
@@ -554,7 +540,7 @@ mod tests {
             ExactInteger::Undecided
         );
         assert_eq!(expressions.constant_integer_value(root), None);
-        // A closed operand with no value refuses beside an open peer.
+        // A refused closed operand still refuses beside an open name.
         let mut expressions = ExpressionTable::default();
         let open = expressions.insert(ExpressionNode::Name(TableNamePath::default()));
         let one = leaf(&mut expressions, landed(1, "u8"));
@@ -567,8 +553,7 @@ mod tests {
         );
     }
 
-    /// An array extent reads the exact value or none: `7 / 2` and
-    /// `200u8 + 100u8` no longer read as 3 and 300.
+    /// Array extents read exact values only: `7 / 2` and `200u8 + 100u8` yield `None`.
     #[test]
     fn a_constant_extent_is_the_exact_value_or_none() {
         let anonymous = IntegerLiteral::from_value;

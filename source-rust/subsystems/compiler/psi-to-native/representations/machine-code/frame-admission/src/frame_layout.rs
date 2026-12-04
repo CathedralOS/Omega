@@ -297,7 +297,7 @@ pub fn stable_address_loans(
 ) -> Vec<LocalStorageSlotId> {
     function
         .instructions()
-        .filter_map(|instruction| match instruction.address {
+        .filter_map(|instruction| match instruction.address() {
             Some(post_allocation_machine::PhysicalAddressOperation::FrameAddress {
                 slot: FrameStorageSlotId::Local(slot),
                 ..

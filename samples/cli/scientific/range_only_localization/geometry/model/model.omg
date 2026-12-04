@@ -23,7 +23,8 @@ public machine feasible(problem: @Problem, x: i32 in |numeric_policy|::Wrapping,
         }
     }
     machine inspect(problem: @Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, index: u64) -> bool
-    requires index < 3 terminates?
+    requires index < 3
+    terminates?
     {
         let offset: u64 = 5 + index * 4;
         let squared: i32 in |numeric_policy|::Wrapping = distance_squared(x, y, problem.values[offset], problem.values[offset + 1]);

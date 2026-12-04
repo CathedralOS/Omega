@@ -13,9 +13,8 @@ fields, cases, nominal carrier, or storage wrapper.
 
 ## Records, sums and nested declarations
 
-Named decision: `record-or-sum-data`, settled 2026-11-10. The compiler rejects
-any data body that mixes fields and cases. Combine common fields with
-alternatives by storing a sum in a record field:
+The compiler rejects any data body that mixes fields and cases. Combine common
+fields with alternatives by storing a sum in a record field:
 
 ```omega
 data Command {
@@ -129,8 +128,7 @@ discriminator beyond the field itself.
 
 ## Construction and case identity
 
-Named decision: `prefix-case-identities`, settled 2026-10-27. Numbered members
-put their schema number before the declaration keyword:
+Numbered members put their schema number before the declaration keyword:
 
 ```omega
 data Reading {
@@ -147,18 +145,15 @@ data Reading {
 }
 ```
 
-Write `#N case Name`, not `case #N Name`. Unnumbered cases stay `case Name`, and
+Write `#N case Name`, not `case #N Name`. Unnumbered cases use `case Name`, and
 there is no shared `case { ... }` block. Cases are mutually exclusive schema
 members, not simultaneously present fields. Each declaration and each case
 payload has its own numbering scope, so a payload's `#1` neither names a case
-nor collides with a field of the holding record. Existing numbering, retirement,
-declaration-order, and stable-identity rules are unchanged, with no extra
-case-group field, number, or discriminator.
+nor collides with a field of the holding record. Ordinary schema numbering,
+number retirement, declaration-order, and stable-identity rules apply, with no
+extra case-group field, number, or discriminator.
 
 ### Explicit field omission
-
-Named decision: `explicit-zero-field-omission`, ratified 2026-11-06; amended
-2026-12-02 (owner ruling: `mutable-omission-windows`).
 
 A record or case literal without `..` must name every runtime field. A trailing
 standalone `..` explicitly requests zero values for omitted runtime fields. Zero
@@ -240,8 +235,8 @@ imports, and local context never infer a case owner for a bare name: write
 `Light::On`, never `On`. Payload-bearing values require a qualified literal like
 `Command::Move { dx: 1, .. }` when omitted fields are zero-valid; bare
 `Command::Move` names the case domain, not a partially constructed value. This
-rule (`bare-case-value-names`) applies everywhere: locals, arguments, returns,
-comparisons, and nested expressions.
+rule applies everywhere: locals, arguments, returns, comparisons, and nested
+expressions.
 
 Cases are nominal, not foreign integers, and `#N` is schema identity rather than
 a runtime tag value. Foreign codes cross in their integer carrier and convert
@@ -276,7 +271,6 @@ never silently reinterprets float fields.
 
 ## Case constraints
 
-Named decision: `case-constraints-through-default-domain`, settled 2026-10-24.
 Individual cases have no `requires` clause. Express case-dependent validity as
 ordinary whole-value predicates in the data declaration's default-domain
 `requires`, using `self` under
@@ -307,7 +301,11 @@ Above, `self.lo` and `self.hi` are legal because the preceding conjunct
 establishes the Range case. Inactive payloads cannot be projected, and a
 predicate cannot assume the default domain it is proving to justify its own
 terms. A field's qualification constrains that field, not the enclosing sum's
-case.
+case. A `data requires` clause cannot write a scalar predicate directly against
+an atomic cell field (such as `value <= 100` for `value: AtomicU32`), because an
+atomic cell is a concurrently mutable storage cell rather than a scalar; put
+standing bounds on the atomic's domain-qualified value type (`Atomic<u32 in D>`)
+instead ([atomic operations](concurrency.md#atomic-operations)).
 
 This adds no case-local generics or hidden existential binders. A conformance
 obligation never selects an implementation or creates evidence; ordinary
@@ -377,8 +375,6 @@ merging nominal identities.
 
 ## The uninhabited type `Never`
 
-Named decision: `published-no-return`, ratified 2026-11-13.
-
 Core defines one ordinary uninhabited data type:
 
 ```omega
@@ -435,11 +431,10 @@ literal bodies. Other Unicode whitespace rejects, and host Unicode tables,
 normalization, or confusable-name heuristics never affect tokenization.
 
 `some` introduces a per-value type binder in data parameter lists; it is neither
-a visibility modifier nor an alternate syntax for ordinary type arguments. The
-retired `dyn` spelling has no source type or conversion form.
+a visibility modifier nor an alternate syntax for ordinary type arguments.
 
-This profile omits Unicode identifiers and raw-payload literals; adding them
-requires separately specified rules rather than borrowing host-language syntax.
+Unicode identifiers and raw-payload literals are excluded from this lexical
+profile.
 
 ## Integer radix spellings
 

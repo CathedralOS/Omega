@@ -141,7 +141,9 @@ impl Access {
                     && let Stored::View(views) = memory.get(&location)
                 {
                     let length = memory.unsigned_extent(result.scalar_type, &views)?;
-                    bindings.bind_fact(result.id, length);
+                    bindings
+                        .values
+                        .insert(result.id, views.length_value(length));
                 }
             }
         }

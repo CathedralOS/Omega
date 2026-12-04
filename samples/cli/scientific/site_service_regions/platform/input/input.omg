@@ -53,18 +53,18 @@ terminates?
             false -> bad(reader)
         }
     }
-    machine separator(reader: @mutable Reader, value: i32, sign: f64, seen: bool) {
+    machine separator(reader: @mutable Reader, value: i32, sign: f64, seen: bool) terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
             true -> finish(reader, sign, seen),
             false -> bad(reader)
         }
     }
-    machine finish(reader: @mutable Reader, sign: f64, seen: bool) {
+    machine finish(reader: @mutable Reader, sign: f64, seen: bool) terminates? {
         reader.value = reader.value * sign;
         transition seen { true -> done(), false -> bad(reader) }
     }
-    machine bad(reader: @mutable Reader) { reader.valid = false; }
-    machine done() { }
+    machine bad(reader: @mutable Reader) terminates? { reader.valid = false; }
+    machine done() terminates? { }
 }
 public machine end_input(reader: @mutable Reader) reaches |process_authority|::StandardInput
 invokes |console|::Console
@@ -87,6 +87,6 @@ terminates?
             false -> bad(reader)
         }
     }
-    machine bad(reader: @mutable Reader) { reader.valid = false; }
-    machine done() { }
+    machine bad(reader: @mutable Reader) terminates? { reader.valid = false; }
+    machine done() terminates? { }
 }

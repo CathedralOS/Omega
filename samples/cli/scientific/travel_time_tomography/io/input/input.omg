@@ -6,20 +6,19 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 
 public data Input { tokens: [i32; 13]; valid: bool; }
-public machine read_input(input: @mutable Input) reaches |process_authority|::StandardInput
+public machine read_input(input: @mutable Input) terminates? reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap
-terminates?
 {
     input.valid = false;
     transition { _ -> blocks? scan(input, 0, 0, 0, false, 0) }
     machine scan(input: @mutable Input, count: u64, value: i32, digits: u64, pending: bool, bytes: u64)
-    requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes <= 256 blocks? terminates? {
+    terminates? requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes <= 256 blocks? {
         transition bytes < 256 { true -> blocks? read(input, count, value, digits, pending, bytes), false -> bad() }
     }
     machine read(input: @mutable Input, count: u64, value: i32, digits: u64, pending: bool, bytes: u64)
-    requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes < 256 blocks? terminates? {
+    terminates? requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes < 256 blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(),
@@ -28,35 +27,35 @@ terminates?
         }
     }
     machine classify(input: @mutable Input, count: u64, value: i32, digits: u64, pending: bool, bytes: u64, byte: i32)
-    requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes <= 256 requires byte >= 0 requires byte <= 255 blocks? terminates? {
+    terminates? requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes <= 256 requires byte >= 0 requires byte <= 255 blocks? {
         transition byte >= 48 && byte <= 57 { true -> blocks? digit(input, count, value, digits, bytes, byte), false -> blocks? separator(input, count, value, digits, pending, bytes, byte) }
     }
     machine digit(input: @mutable Input, count: u64, value: i32, digits: u64, bytes: u64, byte: i32)
-    requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes <= 256 requires byte >= 48 requires byte <= 57 blocks? terminates? {
+    terminates? requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes <= 256 requires byte >= 48 requires byte <= 57 blocks? {
         transition digits < 2 { true -> blocks? append(input, count, value, digits, bytes, byte), false -> bad() }
     }
     machine append(input: @mutable Input, count: u64, value: i32, digits: u64, bytes: u64, byte: i32)
-    requires count <= 13 requires value >= 0 requires value <= 99 requires digits < 2 requires bytes <= 256 requires byte >= 48 requires byte <= 57 blocks? terminates? {
+    terminates? requires count <= 13 requires value >= 0 requires value <= 99 requires digits < 2 requires bytes <= 256 requires byte >= 48 requires byte <= 57 blocks? {
         let next: i32 = value * 10 + byte - 48;
         transition next <= 99 { true -> blocks? scan(input, count, next, digits + 1, true, bytes), false -> bad() }
     }
     machine separator(input: @mutable Input, count: u64, value: i32, digits: u64, pending: bool, bytes: u64, byte: i32)
-    requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes <= 256 blocks? terminates? {
+    terminates? requires count <= 13 requires value >= 0 requires value <= 99 requires digits <= 2 requires bytes <= 256 blocks? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
             true -> blocks? flush(input, count, value, pending, bytes),
             false -> bad()
         }
     }
     machine flush(input: @mutable Input, count: u64, value: i32, pending: bool, bytes: u64)
-    requires count <= 13 requires value >= 0 requires value <= 99 requires bytes <= 256 blocks? terminates? {
+    terminates? requires count <= 13 requires value >= 0 requires value <= 99 requires bytes <= 256 blocks? {
         transition pending { true -> blocks? capacity(input, count, value, bytes), false -> blocks? scan(input, count, 0, 0, false, bytes) }
     }
     machine capacity(input: @mutable Input, count: u64, value: i32, bytes: u64)
-    requires count <= 13 requires value >= 0 requires value <= 99 requires bytes <= 256 blocks? terminates? {
+    terminates? requires count <= 13 requires value >= 0 requires value <= 99 requires bytes <= 256 blocks? {
         transition count < 13 { true -> blocks? store(input, count, value, bytes), false -> bad() }
     }
     machine store(input: @mutable Input, count: u64, value: i32, bytes: u64)
-    requires count < 13 requires value >= 0 requires value <= 99 requires bytes <= 256 blocks? terminates? {
+    terminates? requires count < 13 requires value >= 0 requires value <= 99 requires bytes <= 256 blocks? {
         input.tokens[count] = value;
         transition { _ -> blocks? scan(input, count + 1, 0, 0, false, bytes) }
     }

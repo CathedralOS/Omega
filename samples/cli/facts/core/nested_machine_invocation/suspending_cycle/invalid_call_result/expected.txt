@@ -1,1 +1,1 @@
-call may suspend and requires a suspend acknowledgement
+call may suspend and requires a `suspends?` or `suspends` acknowledgement

@@ -127,7 +127,7 @@ pub(in crate::declarations::generic_data) fn canonicalize_const_expression_with_
                     || landing.domain != numerics::arithmetic::ArithmeticDomain::Exact
             }) {
                 return Err(format!(
-                    "integer literal landing conflicts with declared const component `{type_name}`",
+                    "integer literal is incompatible with declared constant type `{type_name}`",
                     type_name = type_name.as_str(syntax)
                 ));
             }
@@ -163,13 +163,13 @@ pub(in crate::declarations::generic_data) fn canonicalize_const_expression_with_
             }
             .ok_or_else(|| {
                 format!(
-                    "initializer conflicts with declared floating carrier `{type_name}`",
+                    "initializer is incompatible with floating-point type `{type_name}`",
                     type_name = type_name.as_str(syntax)
                 )
             })?;
             if literal.landing().is_some_and(|landing| landing != format) {
                 return Err(format!(
-                    "initializer conflicts with declared floating carrier `{type_name}`",
+                    "initializer is incompatible with floating-point type `{type_name}`",
                     type_name = type_name.as_str(syntax)
                 ));
             }
@@ -224,9 +224,7 @@ pub(in crate::declarations::generic_data) fn canonicalize_const_expression_with_
                 || parameters.len() != definition.type_parameters.len()
                 || parameters.len() != argument_handles.len()
             {
-                return Err(
-                    "generic const carrier is not a closed monomorphizable application".to_owned(),
-                );
+                return Err("generic constant type must be fully concrete".to_owned());
             }
             let mut next_substitution = GenericApplicationSubstitution::new();
             let mut resolved_arguments = Vec::with_capacity(argument_handles.len());
@@ -407,7 +405,7 @@ fn canonicalize_selected_data_const_expression_with_admission(
                     .and_then(|base_name| selected_data(syntax, &base_name, selection).ok());
                 if !instance_template.is_some_and(|template| std::ptr::eq(template, constructed)) {
                     return Err(format!(
-                        "const constructor `{}` selects a different nominal carrier than `{type_name}`",
+                        "const constructor `{}` produces a different named type than `{type_name}`",
                         literal.constructor_name.as_str(syntax)
                     ));
                 }

@@ -29,7 +29,6 @@ outcomes explicitly; ranking alone never proves release.
 
 ## Published guarantees and private witnesses
 
-Named decision: `question-mark-operational-modality`, settled 2026-11-30.
 Termination is the default everywhere: private machines, public exports, trait
 requirements, generic callable requirements, proofs, automatic cleanup hooks,
 and foreign/boundary bindings all guarantee termination unless they explicitly
@@ -54,12 +53,12 @@ clause. Nested callable requirements follow the same
 [header delimiter rule](state_contracts.md#machine-header-delimiters).
 
 Omitting a termination clause publishes the termination guarantee on every
-declaration, requirement, export, and foreign binding; bare `terminates` is
-retired. Writing `terminates?` opts out and allows unranked cycles as well as
-calls to `terminates?` callees. The compiler rejects combining `terminates?`
-and `terminates by` on the same machine. An implementation for a terminating
-requirement (one without `terminates?`) must terminate; an implementation for a
-`terminates?` requirement may either terminate or declare `terminates?`. A
+declaration, requirement, export, and foreign binding. Writing `terminates?`
+opts out and allows unranked cycles as well as calls to `terminates?` callees.
+The compiler rejects combining `terminates?` and `terminates by` on the same
+machine. An implementation for a terminating requirement (one without
+`terminates?`) must terminate; an implementation for a `terminates?`
+requirement may either terminate or declare `terminates?`. A
 `terminates by ...` witness proves the default termination guarantee on a
 cyclic body without changing its public signature.
 
@@ -83,10 +82,10 @@ progress dependencies prevent proving termination.
 Published identity keeps the guarantee, explicit premises (including binder
 premises), and the terminal/failure contract. Adding or removing a binder
 premise in a body changes the published contract even when the header still
-reads `terminates`. Ranking subjects, views, rank ranges, cyclic-component
-mappings, and proof certificates stay private. Editing a valid witness
-revalidates the provider and its proof cache without changing caller or
-requirement identity or forcing contract-driven recompilation. Public
+publishes the default termination guarantee. Ranking subjects, views, rank
+ranges, cyclic-component mappings, and proof certificates stay private. Editing
+a valid witness revalidates the provider and its proof cache without changing
+caller or requirement identity or forcing contract-driven recompilation. Public
 complexity or resource promises belong in their own explicit contracts, not in
 hidden ranking data.
 
@@ -100,9 +99,8 @@ limits apply independently of any guest termination claim.
 Declared measures are package-private: the compiler rejects `public measure`,
 and other packages cannot name them. An exported machine may use its package's
 private measure because callers rely on the published guarantee, not the
-witness. Cross-package operational recursion stays unsupported until a
-compositional termination interface can close from published evidence without
-inspecting private measures.
+witness. Cross-package operational recursion is not supported; termination
+proofs cannot inspect another package's private measures.
 
 ## Ranking
 
@@ -130,6 +128,13 @@ Wrapping and saturating operators keep their authored meaning, including at
 carrier boundaries. Every recursive transfer still owes the comparison demanded
 by its view.
 
+An ordinary machine's `terminates by` subject may name only ordinary value
+bindings in that machine's header scope—never ISA registers from an inner `asm`
+block. A loop inside checked assembly instead puts `terminates by` on its cyclic
+`asm machine` block, where registers are in scope and each backedge proves
+descent against that block's register measure
+([checked assembly](assembly.md#contracts-and-clobbers)).
+
 To use mathematical arithmetic, embed operands before operating: `embed(K + n)`
 still checks the Exact carrier bound on the addition, whereas
 `embed(K) + embed(n)` performs mathematical addition. Either way, the resulting
@@ -140,9 +145,8 @@ Terminating recursive machines share one joint ranking across the entire
 strongly connected call component, regardless of whether declarations are
 nested or top-level and whether edges are ordinary calls or terminal transfers.
 An edge may preserve rank only if every complete cycle includes a strict
-decrease; checking a DFS-selected subset of cycles is not enough. There is no
-separate source-state ranking rule, and lexical nesting is not a recursion or
-induction boundary.
+decrease; checking a DFS-selected subset of cycles is not enough. Lexical
+nesting is not a recursion or induction boundary.
 
 <a id="mutual-ranking-source-contract"></a>
 
@@ -178,8 +182,7 @@ regardless of call syntax or runtime erasure.
 Computed next subjects use ordinary decrease obligations and cited lemmas;
 syntactic subterms are only an automation tier, not the semantic limit. Rank
 ranges, view-argument bounds, subject substitutions, and comparisons keep exact
-normalized witness identity. Diagnostics always refer to `terminates by`, not a
-retired spelling.
+normalized witness identity.
 
 ### Computed recursive arguments in proofs
 
@@ -218,21 +221,20 @@ proof language.
 A lowered iteration backedge creates no new activation. Lexical nesting does
 not dictate frame ownership: tail-position cycles must keep a constant stack
 bound — including explicit borrowed backing and cleanup — in both the
-interpreter and native code. A staged implementation must explicitly reject
-unsupported cases rather than fall back to frame-growing code. A productive
-terminal-transfer cycle marked `terminates?` may run forever without a rank,
-though productivity alone proves neither fairness nor eventual response. When
-an algorithm's termination cannot be proved, expose an explicit work budget in
-its API and return exhaustion as a normal case; that algorithm-visible budget
+interpreter and native code. An implementation must explicitly reject
+unsupported recursive forms rather than fall back to frame-growing code. A
+productive terminal-transfer cycle marked `terminates?` may run forever without
+a rank, though productivity alone proves neither fairness nor eventual response.
+When an algorithm's termination cannot be proved, expose an explicit work budget
+in its API and return exhaustion as a normal case; that algorithm-visible budget
 is distinct from [logical-work accounting](../resources/logical_work.md) and
 adds no native runtime meter.
 
 [Provider-cycle admission](effects.md#direct-synchronous-invocation) is checked
-separately under `applied-provider-cycle-selection` (settled 2026-11-12).
-Source checking keeps direct calls and symbolic requirement dependencies, and
-composition resolves provider-controlled calls using the exact selected
-applications and targets. A selected provider dependency cycle rejects even
-under `terminates?`. Legal internal tail recursion is not automatically a
+separately. Source checking keeps direct calls and symbolic requirement
+dependencies, and composition resolves provider-controlled calls using the exact
+selected applications and targets. A selected provider dependency cycle rejects
+even under `terminates?`. Legal internal tail recursion is not automatically a
 provider cycle, and an acyclic provider graph does not prove that an internal
 algorithm terminates.
 
@@ -362,4 +364,4 @@ Termination is not WCET. Fixed logical work additionally bounds transitive
 calls under exact provider summaries; a rank range alone is not enough. Target
 timing, memory latency, suspension, deadlines, starvation freedom, general
 trace logic, and entailment between opaque profiles require separate specified
-analyses and are not implied by `terminates`.
+analyses and are not implied by a termination guarantee.

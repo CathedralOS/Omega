@@ -41,10 +41,6 @@ rules.
 
 ## Data and case decomposition
 
-Named decision: `record-or-sum-data`, settled 2026-11-10. It replaces
-`separate-data-and-case-decomposition` (2026-10-29) and `case-projection-type`
-(2026-11-09).
-
 Records decompose into their declared fields, and sums match by case. When a
 record [holds a sum](data_and_literals.md#records-sums-and-nested-declarations),
 it decomposes into its fields and code matches the sum field like any other
@@ -104,8 +100,7 @@ inspecting a non-copy field does not move it out of a borrowed parent. The
 parent's live predicates combine with the case fact on `command.op` just as in
 a direct match.
 
-Patterns have no `case` selector, records have no case-only component, and no
-type names one; the compiler rejects `case as name` and `Data::case`.
+Patterns have no `case` selector and records have no case-only component.
 
 ### A sum held in a field
 
@@ -149,8 +144,6 @@ dispatch evaluates its subject once and proves its own coverage.
 
 ## Irrefutable data bindings
 
-Named decision: `irrefutable-data-bindings`, settled 2026-10-29.
-
 Inside a machine body, `let Pattern = expression;` uses the same named or
 positional record patterns as dispatch. The subject's checked type and live
 facts must prove the pattern irrefutable so every admitted value matches. The
@@ -190,10 +183,8 @@ instead of copying its carrier. Destructuring introduces no reference-pattern
 syntax, new binding mode, or extra access authority. Ignored components keep
 their drop, retirement, and restoration obligations.
 
-Match and transition forms still work, including an irrefutable single-arm
-outer match around an inner case match, though a local binding is clearer when
-only decomposition is needed. There is no `match expression as Pattern` header
-form. Ordinary scalar local declarations are unchanged.
+An irrefutable single-arm `match` or `transition` is also valid, though a local
+binding is clearer when only decomposition is needed.
 
 ## Coverage and domain tests
 

@@ -1,0 +1,8 @@
+use part1.omg;
+machine main() -> u8 {
+    let mutable cell: |part1|::Cell;
+    transition cell.byte == 0 {
+        true -> { |part1|::store(@mutable cell, 42); cell.byte },
+        _ -> 7
+    }
+}

@@ -10,11 +10,11 @@ use targets/windows_x86_64/windows_filesystem_reparse_native.omg as reparse_io;
 use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric_conversion.omg as numeric;
 
-// Stored link-target query. The fresh no-follow object never escapes before
-// completion and close, so no external alias can change its synchronous mode.
-// Decode/encode entirely in owned scratch before writing the requested caller
-// byte prefix. read_link returns bytes, excludes NUL, and can fill count exactly
-// like the portable POSIX operation; it does not claim a full-path result.
+// Read a symlink's stored target without following the link. The temporary
+// handle stays private and is closed before returning, so nothing else can
+// alter its synchronous mode. Decodes into local scratch before copying up to
+// `count` bytes into the caller's buffer without a trailing NUL. Like POSIX
+// `readlink`, a full buffer may hold only a prefix of the target path.
 
 machine windows_open_reparse(path: @[u16; 32768] in |win_io|::WindowsNativePath) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
 reaches |authority|::FilesystemMetadataQuery blocks? {

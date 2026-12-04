@@ -1,0 +1,22 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "kernel"
+    ],
+    "root": "tests/fixtures/bootstrap/kernel_terms/pass/substitution"
+  },
+  {
+    "name": "kernel",
+    "role": 1,
+    "files": [
+      "subst.omg",
+      "term.omg",
+      "levels.omg"
+    ],
+    "root": "source/subsystems/compiler/math-kernel"
+  }
+]

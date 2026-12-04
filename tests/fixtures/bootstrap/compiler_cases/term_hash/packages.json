@@ -1,0 +1,20 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "kernel"
+    ]
+  },
+  {
+    "name": "kernel",
+    "role": 1,
+    "files": [
+      "term.omg",
+      "levels.omg"
+    ],
+    "root": "source/subsystems/compiler/math-kernel"
+  }
+]

@@ -12,10 +12,8 @@ interval that says what the operation computes:
   `value & 63` for `value` in `112..=127` lies in `48..=63`, and the rules
   say `0..=63`. It "needs the operation evaluated", and closed evaluation
   covers add, subtract, multiply and left shift only;
-- a quotient, a remainder or a right shift whose divisor or count is a value
-  that no earlier result equation fixes to a literal: the endpoint chain
-  replays those steps only by a literal or landed operand, so the operand's
-  own interval, even `3..=3`, is not used.
+- a quotient or remainder without a proved nonzero sign or fixed divisor
+  can leave its result interval undecided.
 
 A goal that depends on such a value has no derivation in the rules whether
 or not the program is right, so failing to prove it says nothing about the
@@ -26,10 +24,10 @@ line by the goal's form; this reads the form with each value replaced by the
 operation that defines it, which is what the goal says once its equations
 are substituted.
 
-The reading is by form alone, never by the outcome of a search: an operation
-the rules do bound exactly (add, subtract, multiply, a cast, a left shift, a
-divide or right shift by a literal) is reached, and a goal that fails on
-those alone stays a rejection.
+An operation the rules bound (add, subtract, multiply, a cast, a shift, or
+a divide by a literal) is reached, and a goal that fails on those alone stays
+a rejection. For a wrapping sum, difference, or product, the interval rule
+first checks whether the operands' full ranges preclude wraparound.
 
 Two kinds of value have no defining operation in the machine that names them
 and can still stand for one the rules do not reach: a formal whose input
@@ -38,9 +36,11 @@ call to a private helper whose body returns such a value. Those are passed
 in as `unreached` (`crate::Unreached`).
 */
 
-use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
+use std::cmp::Ordering;
 
-use super::super::{Direction, Prover};
+use semantic_vocabulary::{IntegerType, Proposition, ScalarTerm, ScalarType, ValueId};
+
+use super::super::{BoundLiteral, Direction, Prover};
 
 impl Prover<'_> {
     /// Whether deciding `goal` needs the interval of a value the rules do
@@ -298,22 +298,18 @@ impl Prover<'_> {
         {
             return false;
         }
-        // Check that `input` has lower bound 0 (either unsigned with no tighter
-        // lower bound, or signed with `0 <= input` as its tightest lower bound).
-        let Some((in_lower, _)) = self.operand_math_bounds(left, *scalar_type) else {
-            return false;
-        };
-        if in_lower.negative() || in_lower.magnitude() != 0 {
+        // The dividend's range must start at zero, with a known upper bound.
+        if self.operand_bound_sign(left, *scalar_type, Direction::Lower) != Some(Ordering::Equal)
+            || self.bound_endpoint(*input, Direction::Upper).is_none()
+        {
             return false;
         }
-        // For signed carriers, also require a proved positive divisor.
-        if scalar_type.sign() == semantic_vocabulary::IntegerSign::Signed {
-            let Some((div_lower, _)) = self.operand_math_bounds(right, *scalar_type) else {
-                return false;
-            };
-            if div_lower.negative() || div_lower.magnitude() == 0 {
-                return false;
-            }
+        // A positive divisor gives the full nonnegative remainder range.
+        if scalar_type.sign() == semantic_vocabulary::IntegerSign::Signed
+            && self.operand_bound_sign(right, *scalar_type, Direction::Lower)
+                != Some(Ordering::Greater)
+        {
+            return false;
         }
         for fact in &self.facts {
             let prop = fact.proposition();
@@ -326,14 +322,13 @@ impl Prover<'_> {
             if total_uses == 0 {
                 continue;
             }
-            // Literal bounds directly on `input` (e.g. `0 <= d`, `d <= 100`)
-            // are already captured in `in_lower`/`in_upper` above.
+            // The interval already accounts for direct literal bounds on the dividend.
             let is_literal_bound_on_input = match prop {
                 Proposition::LessOrEqual(a, b) | Proposition::LessThan(a, b) => {
                     (matches!(a, ScalarTerm::Value { id, .. } if id == input)
-                        && b.integer_value().is_some())
+                        && matches!(b, semantic_vocabulary::scalar_integer_literal!()))
                         || (matches!(b, ScalarTerm::Value { id, .. } if id == input)
-                            && a.integer_value().is_some())
+                            && matches!(a, semantic_vocabulary::scalar_integer_literal!()))
                 }
                 _ => false,
             };
@@ -364,152 +359,40 @@ impl Prover<'_> {
     /// Whether `operand` is a literal, landed by an earlier axiom, or already
     /// proved equal to a single literal (`lower == upper`).
     fn is_fixed_operand(&mut self, operand: &ScalarTerm, axiom: usize) -> bool {
-        matches!(operand, ScalarTerm::Integer { .. })
+        matches!(operand, semantic_vocabulary::scalar_integer_literal!())
             || self.landing(operand, axiom).is_some()
             || matches!(operand, ScalarTerm::Value { id, .. } if self.is_landed_literal(*id))
     }
 
-    /// Bounds `(lower, upper)` of `operand` as `IntegerMathLiteral`s, when both
-    /// endpoints are known.
-    fn operand_math_bounds(
+    /// Compare one proved endpoint to zero at the operand's declared width.
+    fn operand_bound_sign(
         &mut self,
         operand: &ScalarTerm,
-        integer: semantic_vocabulary::IntegerType,
-    ) -> Option<(
-        semantic_vocabulary::IntegerMathLiteral,
-        semantic_vocabulary::IntegerMathLiteral,
-    )> {
-        use semantic_vocabulary::IntegerMathLiteral;
-        match operand {
-            ScalarTerm::Integer { scalar_type, value } if *scalar_type == integer => {
-                let lit = IntegerMathLiteral::from_integer_value(*value);
-                Some((lit, lit))
-            }
-            ScalarTerm::Value { id, .. } => {
-                let lower = self.bound_literal(*id, Direction::Lower)?;
-                let upper = self.bound_literal(*id, Direction::Upper)?;
-                Some((
-                    IntegerMathLiteral::from_integer_value(lower),
-                    IntegerMathLiteral::from_integer_value(upper),
-                ))
-            }
-            _ => None,
-        }
-    }
-
-    /// Whether `operand` is proved strictly positive (`0 < lower`) or strictly
-    /// negative (`upper < 0`).
-    fn has_constant_nonzero_sign(
-        &mut self,
-        operand: &ScalarTerm,
-        integer: semantic_vocabulary::IntegerType,
-    ) -> bool {
-        let Some((lower, upper)) = self.operand_math_bounds(operand, integer) else {
-            return false;
+        integer: IntegerType,
+        direction: Direction,
+    ) -> Option<Ordering> {
+        let bound = match operand {
+            ScalarTerm::Value { id, .. } => self.bound_endpoint(*id, direction)?,
+            _ => BoundLiteral::from_scalar(operand)?,
         };
-        let pos = !lower.negative() && lower.magnitude() > 0;
-        let neg = upper.negative() && upper.magnitude() > 0;
-        pos || neg
+        bound.compare(integer, &BoundLiteral::from(integer.zero()))
     }
 
-    /// Whether a wrapping add, subtract, or multiply stays completely inside
-    /// its carrier on every corner of its operands' intervals, so the prover's
-    /// four-corner `DirectAdd`/`DirectSubtract`/`DirectMultiply` rule bounds it
-    /// exactly.
+    /// A strictly positive lower bound or strictly negative upper bound excludes zero.
+    fn has_constant_nonzero_sign(&mut self, operand: &ScalarTerm, integer: IntegerType) -> bool {
+        self.operand_bound_sign(operand, integer, Direction::Lower) == Some(Ordering::Greater)
+            || self.operand_bound_sign(operand, integer, Direction::Upper) == Some(Ordering::Less)
+    }
+
+    /// Ask the same interval rule the prover uses whether any input can wrap.
+    /// Either direction checks the entire interval, regardless of the goal.
     fn wrapping_within_carrier(&mut self, definition: &ScalarTerm) -> bool {
-        use semantic_vocabulary::IntegerMathLiteral;
-        let fits = |val: i128, ty: semantic_vocabulary::IntegerType| {
-            let v = if val < 0 {
-                IntegerMathLiteral::new(true, val.unsigned_abs()).ok()?
-            } else {
-                IntegerMathLiteral::new(false, val as u128).ok()?
-            };
-            v.as_integer_value(ty)
-        };
-        let to_i128 = |lit: IntegerMathLiteral| -> Option<i128> {
-            if lit.negative() {
-                if lit.magnitude() == (i128::MAX as u128) + 1 {
-                    Some(i128::MIN)
-                } else {
-                    i128::try_from(lit.magnitude()).ok()?.checked_neg()
-                }
-            } else {
-                i128::try_from(lit.magnitude()).ok()
-            }
-        };
         match definition {
-            ScalarTerm::WrappingIntegerAdd {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let Some((l1, u1)) = self.operand_math_bounds(left, *scalar_type) else {
-                    return false;
-                };
-                let Some((l2, u2)) = self.operand_math_bounds(right, *scalar_type) else {
-                    return false;
-                };
-                let (Some(l1), Some(u1), Some(l2), Some(u2)) =
-                    (to_i128(l1), to_i128(u1), to_i128(l2), to_i128(u2))
-                else {
-                    return false;
-                };
-                l1.checked_add(l2)
-                    .and_then(|v| fits(v, *scalar_type))
-                    .is_some()
-                    && u1
-                        .checked_add(u2)
-                        .and_then(|v| fits(v, *scalar_type))
-                        .is_some()
-            }
-            ScalarTerm::WrappingIntegerSubtract {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let Some((l1, u1)) = self.operand_math_bounds(left, *scalar_type) else {
-                    return false;
-                };
-                let Some((l2, u2)) = self.operand_math_bounds(right, *scalar_type) else {
-                    return false;
-                };
-                let (Some(l1), Some(u1), Some(l2), Some(u2)) =
-                    (to_i128(l1), to_i128(u1), to_i128(l2), to_i128(u2))
-                else {
-                    return false;
-                };
-                l1.checked_sub(u2)
-                    .and_then(|v| fits(v, *scalar_type))
-                    .is_some()
-                    && u1
-                        .checked_sub(l2)
-                        .and_then(|v| fits(v, *scalar_type))
-                        .is_some()
-            }
-            ScalarTerm::WrappingIntegerMultiply {
-                scalar_type,
-                left,
-                right,
-            } => {
-                let Some((l1, u1)) = self.operand_math_bounds(left, *scalar_type) else {
-                    return false;
-                };
-                let Some((l2, u2)) = self.operand_math_bounds(right, *scalar_type) else {
-                    return false;
-                };
-                let (Some(l1), Some(u1), Some(l2), Some(u2)) =
-                    (to_i128(l1), to_i128(u1), to_i128(l2), to_i128(u2))
-                else {
-                    return false;
-                };
-                [(l1, l2), (l1, u2), (u1, l2), (u1, u2)]
-                    .into_iter()
-                    .all(|(a, b)| {
-                        a.checked_mul(b)
-                            .and_then(|v| fits(v, *scalar_type))
-                            .is_some()
-                    })
-            }
+            ScalarTerm::WrappingIntegerAdd { scalar_type, .. }
+            | ScalarTerm::WrappingIntegerSubtract { scalar_type, .. }
+            | ScalarTerm::WrappingIntegerMultiply { scalar_type, .. } => self
+                .direct_policy_or_divide_bound(definition, *scalar_type, Direction::Upper)
+                .is_some(),
             _ => false,
         }
     }
@@ -524,14 +407,15 @@ impl Prover<'_> {
         match definition {
             ScalarTerm::ExactIntegerDivide {
                 scalar_type, right, ..
+            }
+            | ScalarTerm::ExactIntegerRemainder {
+                scalar_type, right, ..
             } => {
                 self.is_fixed_operand(right, axiom)
                     || self.has_constant_nonzero_sign(right, *scalar_type)
             }
-            ScalarTerm::ExactIntegerRemainder { right, .. } => self.is_fixed_operand(right, axiom),
-            ScalarTerm::ExactIntegerShiftRight { count, .. } => self.is_fixed_operand(count, axiom),
             // Add, subtract, multiply, saturating add/sub/mul, a cast and a
-            // left shift map their operands' intervals exactly; a copy, a read,
+            // shifts map their operands' intervals; a copy, a read,
             // a literal or a Boolean is read through its own equation. A
             // failure on these is a failure of the program's facts.
             _ => true,

@@ -1,0 +1,17 @@
+fixed-array-offset	exit	42
+sum-maximum	exit	42
+sum-strict	exit	42
+sum-looser	exit	42
+sum-zero	exit	42
+product-maximum	exit	42
+nested	exit	42
+word	exit	42
+term-as-scalar	exit	42
+wrong-index	refuse	2
+sum-understated	refuse	2
+product-understated	refuse	2
+different-scalar	refuse	2
+stale-operand	refuse	2
+upper-high-limb	refuse	2
+wide-product	refuse	2
+wrapping	refuse	2

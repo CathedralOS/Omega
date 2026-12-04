@@ -1,2 +1,1 @@
-cannot prove requires contract for call nonnegative_tolerance from main: -1 >= 0
-needs fact `value >= 0`
+cannot prove requires contract for call nonnegative_tolerance

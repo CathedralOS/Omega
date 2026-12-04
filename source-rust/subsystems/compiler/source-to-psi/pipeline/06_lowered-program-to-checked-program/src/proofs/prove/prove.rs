@@ -438,8 +438,8 @@ impl BoundLiteral {
     }
 
     fn from_scalar(term: &ScalarTerm) -> Option<Self> {
-        if let Some((_, value)) = term.integer_value() {
-            return Some(Self::Compact(value));
+        if let ScalarTerm::Integer { value, .. } = term {
+            return Some(Self::Compact(*value));
         }
         let (integer, value) = term.integer_big()?;
         Self::from_big(integer, value)
@@ -462,7 +462,13 @@ impl BoundLiteral {
     fn compare(&self, integer: IntegerType, other: &Self) -> Option<Ordering> {
         match (self, other) {
             (Self::Compact(left), Self::Compact(right)) => integer.compare(*left, *right),
-            _ => integer.compare_big_with(&self.big(), integer, &other.big()),
+            (Self::Compact(left), Self::Wide(right)) => {
+                integer.compare_big_with(&IntegerType::big_from_compact(*left), integer, right)
+            }
+            (Self::Wide(left), Self::Compact(right)) => {
+                integer.compare_big_with(left, integer, &IntegerType::big_from_compact(*right))
+            }
+            (Self::Wide(left), Self::Wide(right)) => integer.compare_big_with(left, integer, right),
         }
     }
 
@@ -596,6 +602,15 @@ pub(crate) struct Prover<'a> {
     /// All order facts stay fixed within one branch. Repeated failed goals
     /// share the result of looking for a positive cycle among those facts.
     order_contradiction: std::cell::OnceCell<Option<Box<ProofNode>>>,
+    /// For each term asked about, the facts that bound it from above and
+    /// from below (`mathematical_relation_image`), by `Direction::index`.
+    facts_bounding: [std::collections::HashMap<IntegerMathTerm, Arc<[usize]>, CandidateHash>; 2],
+    /// Each fact as a mathematical relation, read the first time a bound
+    /// image asks for it.
+    fact_relations: Vec<std::cell::OnceCell<Option<arithmetic::mathematical_bounds::FactRelation>>>,
+    /// Pre-parsed difference-constraint graph built lazily on first order
+    /// search so repeated queries never re-parse facts or fan out through zero.
+    order_graph: std::cell::OnceCell<ordering::premise_order::OrderGraph>,
     /// Full contradiction search result (`Falsehood` proof or none) for this
     /// `Prover`'s fixed facts when `local_only == false` and the search did not
     /// exhaust its step budget.
@@ -889,13 +904,13 @@ fn exact_constant_offset(
     term: &ScalarTerm,
     subject: &ScalarTerm,
     integer: IntegerType,
-) -> Option<i128> {
+) -> Option<bignum::BigInt> {
     if term == subject {
-        return Some(0);
+        return Some(bignum::BigInt::zero());
     }
-    let as_i128 = |value: IntegerValue| match value {
-        IntegerValue::Signed(v) => Some(v),
-        IntegerValue::Unsigned(v) => i128::try_from(v).ok(),
+    let literal = |term: &ScalarTerm| {
+        let (ty, value) = term.integer_big()?;
+        (ty == integer).then_some(value)
     };
     match term {
         ScalarTerm::ExactIntegerAdd {
@@ -903,28 +918,19 @@ fn exact_constant_offset(
             left,
             right,
         } if *scalar_type == integer => {
-            if let Some((ty, val)) = right.integer_value()
-                && ty == integer
-            {
-                return exact_constant_offset(left, subject, integer)?.checked_add(as_i128(val)?);
+            if let Some(value) = literal(right) {
+                return Some(exact_constant_offset(left, subject, integer)?.add(&value));
             }
-            if let Some((ty, val)) = left.integer_value()
-                && ty == integer
-            {
-                return exact_constant_offset(right, subject, integer)?.checked_add(as_i128(val)?);
-            }
-            None
+            let value = literal(left)?;
+            Some(exact_constant_offset(right, subject, integer)?.add(&value))
         }
         ScalarTerm::ExactIntegerSubtract {
             scalar_type,
             left,
             right,
         } if *scalar_type == integer => {
-            let (ty, val) = right.integer_value()?;
-            if ty != integer {
-                return None;
-            }
-            exact_constant_offset(left, subject, integer)?.checked_sub(as_i128(val)?)
+            let value = literal(right)?;
+            Some(exact_constant_offset(left, subject, integer)?.sub(&value))
         }
         _ => None,
     }
@@ -1199,6 +1205,7 @@ impl<'a> Prover<'a> {
                 );
         }
         let bound_facts = BoundFacts::new(&facts, &definitions);
+        let fact_relations = facts.iter().map(|_| std::cell::OnceCell::new()).collect();
         let bounds = definitions.like([Slot::Unknown, Slot::Unknown]);
         #[cfg(test)]
         {
@@ -1225,6 +1232,11 @@ impl<'a> Prover<'a> {
             bounds,
             bound_facts,
             order_contradiction: std::cell::OnceCell::new(),
+            fact_relations,
+            facts_bounding: std::array::from_fn(|_| {
+                std::collections::HashMap::with_hasher(CandidateHash::default())
+            }),
+            order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
             case_split: true,
@@ -1628,12 +1640,55 @@ mod search_budget_tests {
     use super::*;
 
     #[test]
+    fn each_machine_gets_its_own_search_allowance_and_the_products_policy() {
+        use crate::obligations::machine_batch;
+        use arena::IdTable;
+        use terminal_check_tables::MachineTables;
+        use worker_budget::ExecutionBudget;
+
+        let goal = Proposition::Conjunction(vec![Proposition::Truth; EXHAUSTED_SCOPE_STEP_BUDGET]);
+        let mode = crate::AutomaticDischargeMode::FloorOnly;
+        let results = [1, 3].map(|workers| {
+            ExecutionBudget::with_workers(workers).unwrap().run(|| {
+                let mut tables = IdTable::default();
+                let first = tables.push(MachineTables::default());
+                let second = tables.push(MachineTables::default());
+                let mut activity = ProofSearchActivity::with_mode(mode);
+                activity.set_index_expansion_terms(7);
+                let context = PropositionContext::default();
+                let verdicts =
+                    machine_batch::check(&mut tables, &mut activity, |id, tables, local| {
+                        if id == first {
+                            // An earlier machine used up its allowance for difficult goals.
+                            local.exhausted_steps = EXHAUSTED_SCOPE_ALLOWANCE;
+                            return Ok(None);
+                        }
+                        let mut prover = Prover::new(&context, &[], &[], &tables.values, local);
+                        let proved = prover.prove(&goal).is_ok();
+                        let rejects_falsehood = prover.prove(&Proposition::Falsehood).is_err();
+                        Ok(Some((
+                            proved,
+                            rejects_falsehood,
+                            local.mode(),
+                            local.index_expansion_terms(),
+                        )))
+                    })
+                    .unwrap();
+                verdicts.get(second).copied().flatten().unwrap()
+            })
+        });
+        assert_eq!(results, [(true, true, mode, 7); 2]);
+    }
+
+    #[test]
     fn reduced_search_budget_stays_constant_across_continuations() {
         let mut activity = ProofSearchActivity::default();
         assert!(activity.has_constant_search_budget());
 
         // First exhausted goal transitions from full budget to reduced budget.
+        activity.set_index_expansion_terms(7);
         let mut first = activity.continuation();
+        assert_eq!(first.index_expansion_terms(), 7);
         first.exhausted_steps = EXHAUSTED_SCOPE_ALLOWANCE;
         assert!(activity.finish_continuation(first));
         assert!(activity.has_constant_search_budget());

@@ -3,7 +3,8 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 
 public machine number(value: u64) reaches |process_authority|::StandardOutput
-invokes |console|::Console terminates?
+invokes |console|::Console
+terminates?
 {
     // Runtime recursion is tail-only. Find the highest decimal place, then
     // emit left to right using state backedges and a positive divisor.
@@ -35,7 +36,8 @@ invokes |console|::Console terminates?
 }
 
 public machine report(linkage: @|model|::Linkage) reaches |process_authority|::StandardOutput
-invokes |console|::Console terminates?
+invokes |console|::Console
+terminates?
 {
     |console|::Console::write("best=");
     number(linkage.best);

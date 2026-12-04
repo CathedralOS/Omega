@@ -1,49 +1,31 @@
-// Named proposition rosters in trait contracts:
-// `requires first: first_ready()` — proposition instances carry
-// NAMES (`first:`/`first_out:`) inside a boundary trait's
-// contract, `evidence Evidence` binds each proposition to its
-// witness data.
+// Witness rosters in trait contracts: a boundary trait's requirement takes
+// three readiness witnesses as ordinary constrained records and returns them
+// as one record. Each record's data `requires` is the fact it carries, so a
+// conformer receives and returns checked witnesses without naming proof
+// lanes.
 //
-//   * `proposition first_ready() evidence Evidence;`
-//   * trait Producer<T>::produce with named requires/ensures
-//     proposition rosters.
+//   * `data FirstReady requires level >= 1 ...` — a witness is a value.
+//   * trait Producer<T>::produce takes and returns the roster.
 //
-// Compile-checked only: declaration surface (proposition
-// contracts aren't callable), no standard-library dependency.
+// Compile-checked only: declaration surface, no standard-library dependency.
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-trait Evidence {
-}
-
-proposition first_ready() evidence Evidence;
-proposition second_ready() evidence Evidence;
-proposition third_ready() evidence Evidence;
+data FirstReady [copy] requires level >= 1 && level <= 9 { level: u32; }
+data SecondReady [copy] requires level >= 2 && level <= 9 { level: u32; }
+data ThirdReady [copy] requires level >= 3 && level <= 9 { level: u32; }
+data Roster [copy] { first: FirstReady; second: SecondReady; third: ThirdReady; }
 
 trait Producer<T> {
-    machine produce(subject: @T)
-    requires first: first_ready()
-    requires second: second_ready()
-    requires third: third_ready()
-    ensures first_out: first_ready()
-    ensures second_out: second_ready()
-    ensures third_out: third_ready();
+    machine produce(subject: @T, roster: Roster) -> Roster;
 }
 
 data Token {
 }
 
 TokenProducer satisfies Producer<Token> {
-    machine produce(subject: @Token)
-    requires local_first: first_ready()
-    requires local_second: second_ready()
-    requires local_third: third_ready()
-    ensures first_out: first_ready()
-    ensures second_out: second_ready()
-    ensures third_out: third_ready()
+    machine produce(subject: @Token, roster: Roster) -> Roster
     {
-        first_out = local_first;
-        second_out = local_second;
-        third_out = local_third;
+        Roster { first: roster.first, second: roster.second, third: roster.third }
     }
 }
 

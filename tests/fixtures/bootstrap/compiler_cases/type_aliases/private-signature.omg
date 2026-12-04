@@ -1,0 +1,1 @@
+data Byte=u8;public machine exposed(x:Byte)->u8{x}machine main()->u8{42}

@@ -207,7 +207,6 @@ impl ExactFactWork {
 /// searches, including contradiction, still read the complete fact context.
 pub(in crate::proofs::prove) struct BoundFacts {
     pub(in crate::proofs::prove) has_mixed_or_shifted_order: bool,
-    pub(in crate::proofs::prove) literal_order_sources: std::cell::OnceCell<Vec<usize>>,
     pub(in crate::proofs::prove) by_value: ValueRows<Vec<usize>>,
     pub(in crate::proofs::prove) fallback: Vec<usize>,
 }
@@ -225,7 +224,6 @@ impl BoundFacts {
     ) -> Self {
         let mut result = Self {
             has_mixed_or_shifted_order: false,
-            literal_order_sources: std::cell::OnceCell::new(),
             by_value: declarations.like(Vec::new()),
             fallback: Vec::new(),
         };
@@ -388,13 +386,22 @@ impl ProofSearchActivity {
         self.exhausted_steps == 0 || self.exhausted_steps >= EXHAUSTED_SCOPE_ALLOWANCE
     }
 
+    /// An independent machine or concrete witness inherits the Product's proof
+    /// policy and starts its own allowance for goals that exhaust the budget.
+    pub(crate) fn independent_scope(&self) -> Self {
+        Self {
+            mode: self.mode,
+            index_expansion_terms: self.index_expansion_terms,
+            ..Self::default()
+        }
+    }
+
     /// Each result search in an immutable inference batch starts with the
     /// same spent allowance as the serial search it may replace.
     pub(crate) fn continuation(&self) -> Self {
         Self {
-            mode: self.mode,
             exhausted_steps: self.exhausted_steps,
-            ..Self::default()
+            ..self.independent_scope()
         }
     }
 

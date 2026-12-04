@@ -61,20 +61,20 @@ machine push_m19_op(ir: @mutable |fir|::FlatIR, op: u8, arg0: u64, arg1: u64, im
     }, 0) > 0
 }
 
-// --- Group 1: `PackageKeyIdentity` SHA-256 vectors (`compiler_request.md`) & 6 lineage families ---
+// --- Group 1: `PackageKeyIdentity` BLAKE3 vectors (`compiler_request.md`) & 6 lineage families ---
 
 machine g1_package_key() -> bool terminates? {
     let name: [u8; 7] = "program";
     let gh_owner: [u8; 7] = "example";
     let gh_repo: [u8; 3] = "pkg";
-    let want_gh: [u8; 64] = "b920e334cbd47dbd1b5f883a6a80e552c59a182564933336e8b1ffb401fdd14d";
+    let want_gh: [u8; 64] = "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2";
     let k_gh: |pkey|::PackageKeyIdentity = |pkey|::compute_key_github(@name[..], @gh_owner[..], @gh_repo[..]);
     let ok_gh: bool = k_gh.ok && |pkey|::digest_matches_hex(k_gh.digest, @want_gh[..]);
 
     let git_user: [u8; 3] = "git";
     let git_host: [u8; 11] = "git.example";
     let git_path: [u8; 7] = "org/pkg";
-    let want_git: [u8; 64] = "1611dce5bd070c631c3f213ed3ee32d6b539291c8c3299c05a3f0ec1260dc21e";
+    let want_git: [u8; 64] = "f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa";
     let k_git: |pkey|::PackageKeyIdentity = |pkey|::compute_key_git(
         @name[..], |pkey|::GIT_TRANS_SSH_URL, true, @git_user[..], @git_host[..], true, 2222, @git_path[..]
     );
@@ -363,7 +363,7 @@ machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @muta
     |arena|::reset_program(prog);
     // Slot 1: clean pre-opt summary (no Trap, no Console, history retained).
     // Slot 2: pre-opt had Trap (even if post-opt pruned it), history retained.
-    // Slot 3: missing pre-opt history (history_retained = 0) -> fails closed!
+    // Slot 3: missing pre-opt history (history_retained = 0) -> rejects
     let s1: u64 = |index|::register_preopt_summary(prog, 1, 0, 0, 0, 0, 1);
     let s2: u64 = |index|::register_preopt_summary(prog, 2, |arena|::CRASH_TRAP, 0, 0, 1, 1);
     let s3: u64 = |index|::register_preopt_summary(prog, 3, 0, 0, 0, 0, 0);
@@ -469,7 +469,7 @@ machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @m
         && |chk|::classify_proof_rule(2) == |fir|::PROOF_FOUND_TRUSTED
         && |chk|::classify_proof_rule(99) == |fir|::PROOF_FOUND_CLASSICAL;
 
-    // Positive: provisional tag 28 under marker 9 (admitted) + scoped contradiction elim + kernel sig/convert:
+    // Positive: provisional tag 28 under marker 9 (accepted) + scoped contradiction elim + kernel sig/convert:
     let pos: bool = begin_m19_ir(ir)
         && push_m19_op(ir, |fir|::OP_PROOF_RULE_CHECK, 28, 1, |fir|::PROOF_SYSTEM_MARKER_V9)
         && push_m19_op(ir, |fir|::OP_CONTRA_ELIM, 1, 7, 0)
@@ -523,7 +523,7 @@ machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @m
 
 machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
-    // `psi-execution-admission` matrix:
+    // `psi-execution-admission` rules:
     let ok_admit: bool = |psi|::admit_psi_execution(|psi|::PSI_ADMIT_TRUSTED, |psi|::PSI_USE_NATIVE, true, true)
         && !|psi|::admit_psi_execution(|psi|::PSI_ADMIT_TRUSTED, |psi|::PSI_USE_NATIVE, false, true)
         && |psi|::admit_psi_execution(|psi|::PSI_ADMIT_UNTRUSTED, |psi|::PSI_USE_INTERPRET, false, false)
@@ -536,7 +536,7 @@ machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, 
         && !|psi|::psi_verify_preopt_history(false, 7, 3)
         && !|psi|::psi_verify_preopt_history(true, 3, 7);
 
-    // Structural predicates canonical `Equatable` expansion (Psi + Pass 3):
+    // Structural predicates standard `Equatable` expansion (Psi + Pass 3):
     let fl_ok: u8 = |arena|::SPREDF_CANON_ORDER | |arena|::SPREDF_NO_DUP | |arena|::SPREDF_HAS_IEEE | |arena|::SPREDF_IEEE_EXACT;
     let fl_bad_ieee: u8 = |arena|::SPREDF_CANON_ORDER | |arena|::SPREDF_NO_DUP | |arena|::SPREDF_HAS_IEEE;
     let sp_rec: u64 = |index|::register_struct_pred(prog, 1, |arena|::SPRED_SHAPE_RECORD, 2, 2, fl_ok);

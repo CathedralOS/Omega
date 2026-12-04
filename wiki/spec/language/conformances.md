@@ -7,28 +7,27 @@ does not satisfy the whole record or prove its other constraints.
 
 ## Data and code are independent
 
-Named decision: `trait-requirement-subject-binding`, settled 2026-10-04.
-Removing `self` separates data from code rather than changing receiver syntax.
-Data declares storage, machines declare operations, traits declare machine
-requirements, and named implementations satisfy those requirements. A
-conformance is the checked identity and complete requirement-to-machine map of a
-named implementation—neither a data declaration nor an instance.
+Omega separates data from code: data declares storage, machines declare
+operations, traits declare machine requirements, and named implementations
+satisfy those requirements. A conformance is the checked identity and complete
+requirement-to-machine map of a named implementation—neither a data declaration
+nor an instance.
 
 Data never satisfies traits. A conformance has no data subject, carrier type,
-implicit first type parameter, or privileged implementing type. `Self` has no
-binding and is retired along with receiver `self`. Types a trait needs are
-ordinary declared parameters (zero, one, or more), none with special status. An
-implementation name identifies a map of machines, not a type that can be
-borrowed as state; all state passes as explicit value arguments.
-[Machine-valued fields](machine_values.md) can hold exact implementation
-members, and [Some packages](some_packages.md) pair those values with explicit
-borrowed state without attaching data to a conformance or adding a receiver.
+implicit first type parameter, privileged implementing type, `Self` binding, or
+receiver `self`. Types a trait needs are ordinary declared parameters (zero,
+one, or more), none with special status. An implementation name identifies a map
+of machines, not a type that can be borrowed as state; all state passes as
+explicit value arguments. [Machine-valued fields](machine_values.md) can hold
+exact implementation members, and [Some packages](some_packages.md) pair those
+values with explicit borrowed state without attaching data to a conformance or
+adding a receiver.
 
-The `no-data-code-attachment` decision (2026-10-22) also retires data-owned
-machine declarations, even when every parameter is explicit. Put ordinary
-operations at free or module scope, and keep trait requirements and named
-implementation members under their code-owning declarations. A data type is
-neither an implementation nor a machine namespace; `main` has no exception.
+Data declarations cannot own machine declarations, even when every parameter is
+explicit. Put ordinary operations at free or module scope, and keep trait
+requirements and named implementation members under their code-owning
+declarations. A data type is neither an implementation nor a machine namespace;
+`main` has no exception.
 
 Data-subject conformances are not an alternate dialect. Compatibility inference,
 aliases, and modes must never reintroduce them. Named implementations preserve
@@ -73,11 +72,9 @@ existing one with a selection row, `Trait::member = Existing::machine;`. An
 inline body declares a new machine. A selection row keeps the chosen
 declaration's identity, contract, and laws without creating a forwarding machine.
 
-Named decision: `operation-record-implementations`, settled 2026-11-09. It
-supersedes `inline-conformance-members` (2026-10-16), which had retired
-selection rows.
-[Implementations are operation records](#implementations-are-operation-records)
-defines the model. Authorized core synthesis is unchanged.
+See [implementations are operation records](#implementations-are-operation-records)
+for the full record model and [core equality acquisition](#core-equality-acquisition)
+for authorized core synthesis.
 
 Every conformance has its own package-scoped name, visibility, binder telescope,
 instantiated trait application, complete row map, laws, and provenance. It is
@@ -175,9 +172,8 @@ conflicting mappings reject; explicit mappings must satisfy the same constraints
 The resolved mapping carries through every schema application, selected
 operation, and obligation that depends on it. Whole-conformance lifetime
 applications have no lifetime constants, higher-ranked argument selection,
-general outlives bounds, variance, or subtyping; adding any of those would
-require revisiting this rule. Separately, a requirement member's
-invocation-lifetime family and its chosen body obey
+general outlives bounds, variance, or subtyping. Separately, a requirement
+member's invocation-lifetime family and its chosen body obey
 [universal callable matching](generics.md#invocation-lifetime-families), not just
 ordinal application mapping.
 
@@ -192,16 +188,14 @@ evidence keeps its proof dependency without pinning runtime code.
 
 ## Implementations are operation records
 
-Named decision: `operation-record-implementations`, settled 2026-11-09;
-[the design draft](../../drafts/designs/operation_record_implementations.md)
-records the migration. A trait declares named callable requirements—whose
-identities are preserved—plus an ordinary record schema holding one selected
-operation per requirement and any explicitly declared ordinary fields. An
-implementation is simply a value of that schema. A `satisfies` block constructs
-a named one; ordinary code may also build, pass, project, and return these
-values, including from compile-time evaluation. There is no separate
-implementation-map value model. References in this chapter to maps, rows, and
-evidence binders describe these values under their declaration syntax.
+A trait declares named callable requirements—whose identities are preserved—plus
+an ordinary record schema holding one selected operation per requirement and any
+explicitly declared ordinary fields. An implementation is simply a value of that
+schema. A `satisfies` block constructs a named one; ordinary code may also
+build, pass, project, and return these values, including from compile-time
+evaluation. There is no separate implementation-map value model. References in
+this chapter to maps, rows, and evidence binders describe these values under
+their declaration syntax.
 
 ```omega
 const WireCodec: Codec<Message> = Codec {
@@ -210,9 +204,7 @@ const WireCodec: Codec<Message> = Codec {
 };
 ```
 
-Named decisions: `operation-record-source-forms` and
-`implementation-telescope-identity`, settled 2026-11-11. Member declarations
-generate record fields mechanically:
+Member declarations generate record fields mechanically:
 
 | Declaration | Record contents or obligation |
 | --- | --- |
@@ -339,7 +331,6 @@ cleanup authority. Related types stay explicit parameters and hidden types use
 
 ## Boundary slots as static implementations
 
-Named decision: `boundary-slot-implementation-views`, settled 2026-11-10.
 When a boundary trait inherits an ordinary trait, the boundary trait exposes a
 static implementation value of that parent whose operations are the slot's own
 boundary requirements. Generic code taking an implementation accepts the slot
@@ -520,7 +511,6 @@ selecting a law conformance cannot establish a routed qualification on its own.
 
 ## Binding a machine to a requirement
 
-Named decision: `explicit-requirement-binding`, settled 2026-11-10.
 A machine becomes a selection bound to a requirement only where source code
 explicitly creates the binding. Exactly three forms do this:
 

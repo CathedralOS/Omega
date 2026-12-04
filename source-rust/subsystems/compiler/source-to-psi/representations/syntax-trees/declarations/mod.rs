@@ -217,6 +217,10 @@ impl ItemTable {
         Self::new_with_generation(1)
     }
 
+    pub fn item_count(&self) -> usize {
+        self.items.len()
+    }
+
     pub(crate) fn page_count(&self) -> usize {
         self.items.page_count()
     }

@@ -143,13 +143,15 @@ pub(crate) fn apply_fixed_view_copy(
             implicit_uses: row.implicit_uses.clone(),
             implicit_defs: row.implicit_defs.clone(),
             clobbers: row.clobbers.clone(),
-            provenance: selected_instructions::SelectedInstructionProvenance {
-                operations: Vec::new(),
-                values: vec![copy.source_value],
-                edges: Vec::new(),
-                obligations: Vec::new(),
-                work: Vec::new(),
-            },
+            provenance: selected_instructions::SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: Vec::new(),
+                    values: vec![copy.source_value],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: Vec::new(),
+                },
+            ),
         },
     );
     Ok(())

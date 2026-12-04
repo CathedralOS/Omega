@@ -602,6 +602,11 @@ pub(super) struct Flow<'types> {
     pub plan: ClaimsPlan,
 }
 impl<'types> Flow<'types> {
+    /// Whether this walk checks claim rows the machine already publishes.
+    pub(super) fn verifies(&self) -> bool {
+        self.mode == Mode::Verify
+    }
+
     pub fn new(
         machine: &TerminalMachine,
         types: &'types [StructuralTypeDeclaration],

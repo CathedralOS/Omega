@@ -21,24 +21,24 @@ public machine deposit(areas: @mutable Areas, category: i32 in |numeric_policy|:
 public machine resample(areas: @mutable Areas, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping,
     width: i32 in |numeric_policy|::Wrapping, height: i32 in |numeric_policy|::Wrapping,
     a: i32 in |numeric_policy|::Wrapping, b: i32 in |numeric_policy|::Wrapping, c: i32 in |numeric_policy|::Wrapping, d: i32 in |numeric_policy|::Wrapping) {
-    areas.forest = 0 as + |numeric_policy|::Wrapping; areas.water = 0 as + |numeric_policy|::Wrapping; areas.urban = 0 as + |numeric_policy|::Wrapping; areas.nodata = 0 as + |numeric_policy|::Wrapping;
-    let first: i32 in |numeric_policy|::Wrapping = |geometry|::overlap(x, y, width, height, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping);
-    let second: i32 in |numeric_policy|::Wrapping = |geometry|::overlap(x, y, width, height, 2 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping);
-    let third: i32 in |numeric_policy|::Wrapping = |geometry|::overlap(x, y, width, height, 0 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping);
-    let fourth: i32 in |numeric_policy|::Wrapping = |geometry|::overlap(x, y, width, height, 2 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping);
+    areas.forest = (0 as + |numeric_policy|::Wrapping); areas.water = (0 as + |numeric_policy|::Wrapping); areas.urban = (0 as + |numeric_policy|::Wrapping); areas.nodata = (0 as + |numeric_policy|::Wrapping);
+    let first: i32 in |numeric_policy|::Wrapping = |geometry|::overlap(x, y, width, height, (0 as + |numeric_policy|::Wrapping), (0 as + |numeric_policy|::Wrapping));
+    let second: i32 in |numeric_policy|::Wrapping = |geometry|::overlap(x, y, width, height, (2 as + |numeric_policy|::Wrapping), (0 as + |numeric_policy|::Wrapping));
+    let third: i32 in |numeric_policy|::Wrapping = |geometry|::overlap(x, y, width, height, (0 as + |numeric_policy|::Wrapping), (2 as + |numeric_policy|::Wrapping));
+    let fourth: i32 in |numeric_policy|::Wrapping = |geometry|::overlap(x, y, width, height, (2 as + |numeric_policy|::Wrapping), (2 as + |numeric_policy|::Wrapping));
     deposit(areas, a, first); deposit(areas, b, second);
     deposit(areas, c, third); deposit(areas, d, fourth);
 }
 public machine dominant(areas: @Areas) -> i32 in |numeric_policy|::Wrapping {
     // Ordered comparisons preserve the lowest class identifier on a tie.
     transition areas.forest >= areas.water && areas.forest >= areas.urban && areas.forest > 0 {
-        true -> 1 as + |numeric_policy|::Wrapping,
+        true -> (1 as + |numeric_policy|::Wrapping),
         false -> other(areas)
     }
     machine other(areas: @Areas) -> i32 in |numeric_policy|::Wrapping {
-        transition areas.water >= areas.urban && areas.water > 0 { true -> 2 as + |numeric_policy|::Wrapping, false -> last(areas) }
+        transition areas.water >= areas.urban && areas.water > 0 { true -> (2 as + |numeric_policy|::Wrapping), false -> last(areas) }
     }
     machine last(areas: @Areas) -> i32 in |numeric_policy|::Wrapping {
-        transition areas.urban > 0 { true -> 3 as + |numeric_policy|::Wrapping, false -> 0 as + |numeric_policy|::Wrapping }
+        transition areas.urban > 0 { true -> (3 as + |numeric_policy|::Wrapping), false -> (0 as + |numeric_policy|::Wrapping) }
     }
 }

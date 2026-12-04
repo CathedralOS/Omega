@@ -1,7 +1,5 @@
 # Domains and qualification
 
-Named decision: `qualified-fixed-byte-array-carrier`, settled 2026-10-14.
-
 A domain attaches a static theory to a carrier without adding a runtime tag,
 wrapper, hidden storage, or second object model. Predicate requirements,
 semantic roles, establishment and access routes, cleanup selection, and
@@ -20,16 +18,14 @@ ordinary accessors can then lend its live prefix as `@[u8] in D`.
 Requirement syntax follows
 [unified requirement clauses](state_contracts.md#requirement-clauses).
 
-Named decision: `domain-brace-retirement`, settled 2026-10-28. Domain
-declarations end with `;`, not a body; empty `{ }` is retired too. Put
-predicates in `requires`, put establishment routes and access rules in the
-policy named by `access`, and write operations as separate machines. A domain
-with no `requires` clause stays distinct from one explicitly requiring `true`;
-neither has an executable body.
+Domain declarations end with `;` and take no body block. Put predicates in
+`requires`, put establishment routes and access rules in the policy named by
+`access`, and write operations as separate machines. A domain with no `requires`
+clause stays distinct from one explicitly requiring `true`; neither has an
+executable body.
 
-Named decision: `predicate-subject-self`, settled 2026-10-24. Inside a domain's
-`requires` predicates and a data declaration's default-domain `requires`, `self`
-refers to the constrained value:
+Inside a domain's `requires` predicates and a data declaration's default-domain
+`requires`, `self` refers to the constrained value:
 
 ```omega
 domain Player::Alive
@@ -49,15 +45,12 @@ contracts. Predicate calls obey ordinary formation and evaluation rules, and a
 predicate may not assume its own goal to justify a call, projection, or partial
 term.
 
-This replaces explicit domain subject binders: the compiler rejects
-`domain Player::Alive(player)` and subject parameters on `data`. Subject-free
-declarations like `domain i32::Km;` are unchanged. Machine receiver syntax and
-conformance `Self` stay absent. Unqualified field names in data predicates still
+Domain and `data` declarations take no explicit subject parameter;
+`domain Player::Alive(player)` rejects. Predicate-free declarations such as
+`domain i32::Km;` carry no subject. Unqualified field names in data predicates
 refer to fields, while `self.field` names them explicitly.
 
 ### Carrier-exact membership
-
-Named decision: `carrier-exact-domain-membership`, settled 2026-11-03.
 
 A domain over `u16` classifies `u16` values only, never values of another
 carrier that happen to hold the same number. Before substituting a candidate
@@ -90,11 +83,11 @@ ordinary membership, establishment, and access rules. See
 [generic carrier constraints](generics.md#integer-carrier-constraints).
 
 Scalar interval bounds use ordinary propositions instead of a bracketed type
-suffix (`scalar-range-contract-spelling`). Put field bounds in data `requires`
-(including guarded case-payload bounds), parameter bounds in machine `requires`,
-and result bounds in `ensures`. Locals gain facts from initializers, guards,
-calls, and casts; a callee's postconditions apply to its exact result even when
-stored in a bare carrier local.
+suffix. Put field bounds in data `requires` (including guarded case-payload
+bounds), parameter bounds in machine `requires`, and result bounds in `ensures`.
+Locals gain facts from initializers, guards, calls, and casts; a callee's
+postconditions apply to its exact result even when stored in a bare carrier
+local.
 
 Domain qualification serves a distinct role. A parameter `value: T in D` accepts
 only an argument whose static type carries the exact named domain `D`, and gives
@@ -161,11 +154,10 @@ The same policy adds independent reader/writer rules under
 [domain-owned read/write authority](#domain-owned-read-and-write-authority);
 leaving issuance unrestricted never waives read/write rules.
 
-The same rule covers affine and linear carriers
-(`linear-carrier-vacuous-qualification`). Multiplicity governs value use, not
-authority to add a qualification. A predicate-free, route-free tag can be added
-to a linear value via `as +D`, transferring (not copying) the same value while
-keeping its ownership, carrier validity, and inherited domain obligations.
+The same rule covers affine and linear carriers. Multiplicity governs value use,
+not authority to add a qualification. A predicate-free, route-free tag can be
+added to a linear value via `as +D`, transferring (not copying) the same value
+while keeping its ownership, carrier validity, and inherited domain obligations.
 Omitting an establishment restriction leaves issuance open rather than closing
 it to everyone.
 
@@ -235,9 +227,6 @@ dependency reach, or exposing other extensions.
 
 ## Domain-owned read and write authority
 
-Named decision: `domain-access-unification`, settled 2026-11-01, consolidating
-`domain-read-write-authority` under one policy surface.
-
 Domains specify predicates independently and choose an ordinary access policy:
 
 ```omega
@@ -265,11 +254,10 @@ public data Counter {
 }
 ```
 
-The old `established by`, `read by`, and `written by` clauses are retired, not
-alternate spellings. `access` lives on the domain rather than as a field-private
-modifier. Fields can use qualified types, or a whole-value domain's policy can
-target a specific field with `|reflect|::field(Type::field)` or apply a rule
-across a field collection. See
+`access` lives on the domain rather than as a field-private modifier. Fields
+can use qualified types, or a whole-value domain's policy can target a specific
+field with `|reflect|::field(Type::field)` or apply a rule across a field
+collection. See
 [reader and writer rule subjects](../resources/access.md#access-rule-subjects).
 
 Every plan [states its issuance](../resources/access.md#plans-and-admitted-supply):
@@ -287,10 +275,10 @@ An `AccessPolicy` computes its plan at compile time under the
 [access-plan contract](../resources/access.md#plans-and-admitted-supply),
 reading the semantic schema rather than a layout. The plan records observation
 demands, exposure, and required reach. Layouts remain independently selected and
-checked against backing and custody at establishment. The old `Access<P, T>`
-wrapper is retired in favor of domain-qualified values and views; external and
-atomic projections still use restricted accessors where an ordinary field loan
-would falsely promise stable exclusive backing.
+checked against backing and custody at establishment. Access policies attach to
+domain-qualified values and views rather than a wrapper type; external and
+atomic projections use restricted accessors where an ordinary field loan would
+falsely promise stable exclusive backing.
 
 Access routes follow the same exact-declaration resolution, requirement versus
 machine distinction, private-route exception, and conformance rules as
@@ -382,7 +370,7 @@ restrictions past the issuing call.
 Once the entire qualified loan cohort and all descendants end, ordinary
 [loan restoration](../terminal-psi/loans.md#reborrow-lineage-and-access)
 restores the lender's prior access, subject to remaining custody and invariants.
-This retires the temporary view rather than removing a domain; returning from a
+This ends the temporary view rather than removing a domain; returning from a
 call is not enough if a derived view escapes.
 
 Policies already installed on the owner, a field, or another governed occurrence
@@ -413,8 +401,6 @@ or field-private modifiers. Mutex exclusion, ordering, and payload custody still
 require their own checked protocols.
 
 ## Domain-selected automatic cleanup
-
-Named decision: `domain-selected-dropper`.
 
 `dropped by` picks one static cleanup machine for an owned qualified occurrence.
 It names the operation the compiler runs at cleanup—not a list of callers
@@ -545,10 +531,6 @@ selection (use a cast to add the domain).
 
 <a id="exact-coercion-and-erasure"></a>
 ## Domain casts
-
-Named decision: `named-domain-casts`, settled 2026-11-09; the
-[design record](../../drafts/designs/named_domain_casts.md) tracks open
-questions.
 
 A cast alters membership only for domains it names directly or as ancestors of a
 child it adds. Proofs, expected types, literals, calls, and joins never attach
@@ -705,10 +687,11 @@ For anonymous expressions, `as` to an integer type lands the full operand under
 allowing fractional intermediates while requiring an exact in-range integer
 result and all target obligations: `((5 / 2) * 2) as u32` equals `5`, while
 `(5 / 2) as u32` rejects. Already-typed carrier conversions and floating landing
-are unchanged.
+obey their ordinary rules.
 
-Whole-type cast targets `value as T in D` and `value as T::D` are retired: they
-restated the entire result without showing what was added or removed.
+Cast targets never spell a whole qualified type such as `value as T in D` or
+`value as T::D`; every domain change must be written as an explicit `=`, `+`,
+or `-` entry.
 
 ### Literals and expected types
 
@@ -775,11 +758,10 @@ domain to a view follows [temporary qualified views](#temporary-qualified-views)
 On a shared reference, any removal allowed by value is allowed with no
 restoration debt because nothing can write through it.
 
-Named decision: `mutable-view-reestablishment`, settled 2026-11-09. On a mutable
-reference, `-D` is valid if and only if the lender could write `as +D` on that
-place when the loan ends. Loan end acts as an unwritten `+D`, checked by the
-same [establishment rules](#domain-only-casts) against whatever the place then
-holds:
+On a mutable reference, `-D` is valid if and only if the lender could write
+`as +D` on that place when the loan ends. Loan end acts as an unwritten `+D`,
+checked by the same [establishment rules](#domain-only-casts) against whatever
+the place then holds:
 
 ```omega
 machine reset(n: @mutable i32) ensures $n == 1 { $n = 1; }
@@ -825,8 +807,6 @@ carrier casts apply to values only, never through references;
 footprint and access rules.
 
 ### Slice element domain casts
-
-Named decision: `slice-element-domain-casts`, settled 2026-12-02.
 
 On a borrowed slice, bracketing the domain entries targets the immediate element
 type, letting a shared view drop a unit from its elements:
@@ -878,8 +858,6 @@ whether its operand stays usable afterward.
 
 ## Domain composition and operators
 
-Named decision: `operator-independent-domain-composition`, settled 2026-11-12.
-
 Owning an operator never changes a domain's identity, membership rules,
 compatibility with other domains, or result-overload key. Predicates,
 establishment, and access rules stay independent of operators defined in the
@@ -892,11 +870,12 @@ that value never requires their operators to compose; missing or ambiguous
 operators are reported only when an operator is used, while declaration-site
 duplicate-signature checks stay active.
 
-This lifts only operator-derived incompatibility: every domain still enforces
-its predicates, establishment, access, custody, and other contracts. The core
-arithmetic-policy rule remains—at most one of `Wrapping`, `Saturating`, and
-`Trapping` may qualify a type—as an explicit core policy rule, not because they
-own operators. No general incompatibility keyword or domain-role syntax exists.
+Domains remain compatible regardless of the operators they define, while every
+domain still enforces its predicates, establishment, access, custody, and other
+contracts. The core arithmetic-policy rule remains—at most one of `Wrapping`,
+`Saturating`, and `Trapping` may qualify a type—as an explicit core policy rule,
+not because they own operators. No general incompatibility keyword or
+domain-role syntax exists.
 
 An operator applies only when one declaration's instantiated parameter types
 match the operands' complete static qualified types after alias expansion,

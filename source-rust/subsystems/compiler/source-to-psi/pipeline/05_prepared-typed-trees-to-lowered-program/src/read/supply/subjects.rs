@@ -50,11 +50,11 @@ use crate::Unserved;
 use crate::read::Program;
 use crate::source_state::trait_definition::AppliedTraitScope;
 
-/// Whose declaration a symbol is, for one compilation.
+/// Whether a declaration belongs to the subject package or a dependency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Owner {
     Subject,
-    /// Judged only when a subject declaration or an entry reaches it.
+    /// Checked only when a subject declaration or entry reaches it.
     Dependency,
 }
 
@@ -76,12 +76,8 @@ impl Program<'_> {
         })
     }
 
-    /// Holds a Build activation's entries to the Build source context: a
-    /// toolchain file or a file read under the Build dependency scope. Name
-    /// resolution decides what Build code may name; this is the one fact it
-    /// cannot see, that the request roots the Build program at a declaration
-    /// of that program. A Product declaration given as a Build entry would
-    /// otherwise be judged and run with the Build's authority.
+    /// Ensures every Build entry comes from a toolchain or Build-scope file so
+    /// a Product declaration cannot run with Build permissions.
     pub fn build_entry_context(
         &self,
         first: MachineId,
@@ -111,30 +107,14 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Makes every declaration the Build's selections name a root, whichever
-    /// package declares it. A selected machine is read like an entry and a
-    /// selected data type is resolved as a record.
+    /// Roots every declaration named by Build selections (machines, data,
+    /// boundaries, traits, and conformances), regardless of owning package.
     ///
-    /// A native binding (`Build::bind_native::<Host::tick>(builder, target, locator)`)
-    /// claims the requirement it names and the boundary trait that declares
-    /// it. The binding says where the requirement is found; neither has a
-    /// body to judge. The requirement is read as the boundary it is, by the
-    /// one reader every call of it takes, so its signature and declared
-    /// ceilings are held to the same rules whether or not this compilation
-    /// calls it. The trait is read as the service it declares.
-    ///
-    /// A claim is not a call, so no caller's visibility is checked here.
-    /// Whether the binding's author may name the requirement was decided
-    /// when the Build's binding was admitted, and a compilation claims only
-    /// the bindings its own package's Build made: a dependency's bindings
-    /// are reached through the providers a target chooses, whose calls check
-    /// visibility like any other. A declaration check has no entry at all to
-    /// call from.
-    ///
-    /// A selection of anything else (a trait that is no boundary, an
-    /// operator family) is refused here. A provider is judged against what
-    /// it provides as a `Supply` (`supplied_slots`), never as a bare
-    /// selected declaration.
+    /// Native bindings claim both the named requirement and its boundary trait
+    /// using the normal boundary reader so signatures and ceilings obey the
+    /// same rules even when uncalled. Visibility was checked when the Build
+    /// binding was approved. Unsupported selection kinds are refused; providers
+    /// are checked through `supplied_slots`, not here.
     pub fn selected_declarations(
         &mut self,
         entry: MachineId,
@@ -194,20 +174,10 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// A native binding's claim of a requirement with value parameters, such
-    /// as `utf8<const Units: u64, const Bytes: u64>`. Such a requirement has
-    /// no one contract to read: an array formal `@[u16; Units]` has a length
-    /// only once `Units` is a literal. Each closed application stage 04 made
-    /// for a call (`utf8<4096, 12288>`) is a boundary with its own literal
-    /// contract, and that is what the binding supplies. So the claim reads
-    /// every one of them through the same reader their calls take.
-    ///
-    /// A library may apply such a requirement only inside its own generic
-    /// machines (system's `macos_window_create<const Count: u64>` calls
-    /// `send_string<Count>`), so its own check may close no application at
-    /// all. Then the claim has no contract to read, and none is published:
-    /// each consumer that applies the requirement closes that application and
-    /// its call reads it through this same reader.
+    /// Reads every closed stage-04 application of a parameterized boundary
+    /// requirement (such as `utf8<const Units: u64, const Bytes: u64>`). If a
+    /// library never closes any application itself, nothing is published here
+    /// and each caller closes and reads its own application.
     fn applied_boundaries(&mut self, entry: MachineId, requirement: SymbolHandle) -> Checked<()> {
         let applications: Vec<SymbolHandle> = self
             .typed
@@ -221,14 +191,10 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Claims each chosen provider for the slot it supplies. For every
-    /// requirement the slot names, the provider must give exactly one
-    /// machine: that machine becomes a root with its declared input
-    /// contract, and the statement that it refines the requirement is set
-    /// aside as a conformance witness, exactly as a subject implementation's
-    /// rows are. A supply the route cannot read this way is refused by name,
-    /// so a provider is never accepted without having been judged against
-    /// what it provides.
+    /// Roots each chosen provider for its slot: reads every implementing
+    /// machine with its declared contract and queues its refinement check as a
+    /// conformance wrapper. Refuses unsupported supplies by name so no
+    /// provider passes unchecked.
     pub fn supplied_slots(&mut self, entry: MachineId, supplies: &[crate::Supply]) -> Checked<()> {
         let typed = self.typed;
         let unserved = |what| Err(refuse_at(entry, Unserved::Declaration(what)));
@@ -241,11 +207,11 @@ impl Program<'_> {
                 self.checked_float_machine_supply(entry, *supply)?;
                 continue;
             }
-            // The slot is a nominal trait, supplied whole, or one
-            // exact requirement. Ordinary traits grant no boundary capability.
+            // A slot is either a whole trait or one requirement; ordinary
+            // traits grant no boundary capability.
             let owner = match typed.trait_definition_by_symbol(supply.slot) {
                 Some(owner) => {
-                    // This supply names the declaration without arguments.
+                    // Whole-trait supply carries no static arguments.
                     if !owner.lifetime_parameters.is_empty()
                         || !owner.type_parameters.is_empty()
                         || !owner.conformance_bounds.is_empty()
@@ -274,8 +240,8 @@ impl Program<'_> {
                                 "provider does not supply the boundary's exact application",
                             );
                         }
-                        // Each inherited application must be checked. The
-                        // roster below can only supply methods on this trait.
+                        // Check parent contracts; this loop only supplies
+                        // methods declared directly on `owner`.
                         receiving
                             .try_visit(typed, &mut |parent| {
                                 if parent.declaration.symbol != owner.symbol
@@ -351,9 +317,8 @@ impl Program<'_> {
                         self.fixed_contracts
                             .push(crate::read::FixedContract::Interface(root));
                     }
-                    // Ordinary policies have checked bodies and refinement witnesses,
-                    // but supply no external service. Only a boundary requirement
-                    // needs a declaration and a candidate for provider planning.
+                    // Only boundary traits declare external services; ordinary
+                    // policies still get checked bodies and refinement proofs.
                     if owner.is_boundary {
                         self.boundary_declaration(root, requirement)?;
                         let supplied = crate::SuppliedRequirement {
@@ -365,8 +330,8 @@ impl Program<'_> {
                             self.supplied.push(supplied);
                         }
                     }
-                    // A machine that states `satisfies` already owes this row.
-                    // Several supplies may name the same obligation.
+                    // Avoid duplicate conformance checks when multiple supplies
+                    // reference the same requirement.
                     if !self.conformance_witnesses.contains(&witness) {
                         self.conformance_witnesses.push(witness);
                     }
@@ -457,12 +422,9 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Root the requested declarations for checking. A Build prefix can also
-    /// reach a nested declaration through an ordinary call from its entry.
-    /// The subject's machines over data that contains itself and that data,
-    /// each in declaration order: the roots of the compilation's mathematical
-    /// signature. The ordinary reader skips exactly these, so each one is
-    /// either read here or refused here.
+    /// Collects subject proof machines and recursive mathematical data types in
+    /// declaration order; the ordinary reader skips these so each is either
+    /// read or refused here.
     pub(crate) fn mathematical_subjects(
         &self,
         entry: MachineId,
@@ -475,8 +437,8 @@ impl Program<'_> {
             let instantiation = typed
                 .machine_instantiation(machine.symbol)
                 .map_err(|reason| refuse_at(entry, Unserved::Machine(reason)))?;
-            // Typed preparation supplies closed applications. A machine with
-            // only type parameters also has a check in its own binder scope.
+            // Include specializations of type-only templates alongside open
+            // templates checked in their own binder scope.
             let type_instance = instantiation.is_some_and(|instantiation| {
                 matches!(
                     instantiation,
@@ -497,8 +459,8 @@ impl Program<'_> {
             {
                 continue;
             }
-            // A machine declared inside a theorem over indexed data is a
-            // step of that theorem's argument, read with it (`families`).
+            // Machines nested inside indexed-data theorems are read with the
+            // enclosing theorem (`families`).
             if self
                 .enclosing_machine(machine.symbol)
                 .and_then(|outer| typed.machine_by_symbol(outer))
@@ -526,8 +488,8 @@ impl Program<'_> {
         }
         let mut data = Vec::new();
         for declared in typed.data_definitions() {
-            // A generic declaration is declared once, from its template, by
-            // the first application the signature reads (`generic_data`).
+            // Generic mathematical data is declared from its template on first
+            // application (`generic_data`).
             if self.owner(entry, declared.symbol, subjects, purpose)? == Owner::Subject
                 && !names_only(declared)
                 && declared.type_parameters.is_empty()
@@ -539,7 +501,7 @@ impl Program<'_> {
         Ok((machines, data))
     }
 
-    /// Whether the subject owns the declaration.
+    /// True if `symbol` belongs to the requested subject packages.
     pub(crate) fn owned_by_subject(
         &self,
         entry: MachineId,
@@ -550,7 +512,7 @@ impl Program<'_> {
         Ok(self.owner(entry, symbol, subjects, purpose)? == Owner::Subject)
     }
 
-    /// Reads one data declaration that contains itself as a mathematical type.
+    /// Reads one recursive mathematical data declaration.
     pub(crate) fn mathematical_data(
         &mut self,
         entry: MachineId,
@@ -568,24 +530,20 @@ impl Program<'_> {
         purpose: DependencyScope,
         domain_schemas: &[prepared_source::DomainSchema],
     ) -> Checked<()> {
-        // A concrete evaluation asks for its existing entry and call closure,
-        // not a full check of the source files retained for name resolution.
+        // Concrete evaluations only check their entry closure, not every file
+        // loaded for name resolution.
         if subjects.is_empty() {
             return Ok(());
         }
         let typed = self.typed;
-        // Each declaration is one unit: while the compilation collects
-        // refusals (`collected`), a refused one is recorded and the next is
-        // read (`keep`).
+        // Read each declaration independently; when collecting errors
+        // (`collected`), `keep` records refusals and continues.
         for machine in typed.machines() {
             let read = (|| -> Checked<()> {
-                // An application is demanded by its actual uses. Its authored
-                // generic declaration still has its own check form below.
-                // Copying an enclosing declaration also copies lexical helpers
-                // excluded by that type world's static branches; those copies
-                // are not additional authored subject declarations.
-                // Synthesized visitor helpers are also demand-only. Rooting a
-                // case helper here would bypass its dispatcher's coverage proof.
+                // Skip specializations and active-case visitors: those are
+                // demand-driven (rooting a case helper here would bypass its
+                // dispatcher's coverage check), while generic templates get
+                // their own check form below.
                 if machine.purpose.is_active_case_visitor() {
                     if !typed.symbols.symbols().nodes().is_valid(machine.symbol)
                         || typed.symbols.authored_origin(machine.symbol) == machine.symbol
@@ -609,8 +567,8 @@ impl Program<'_> {
                 if self.owner(entry, machine.symbol, subjects, purpose)? != Owner::Subject {
                     return Ok(());
                 }
-                // A machine over data that contains itself is a mathematical
-                // declaration, read into the signature and never lowered.
+                // Proof machines over recursive data live in the mathematical
+                // signature and are never lowered.
                 if self.proof_machine(machine) {
                     return Ok(());
                 }
@@ -620,10 +578,8 @@ impl Program<'_> {
                 if self.select_native_provider(entry, machine.symbol)? {
                     return Ok(());
                 }
-                // A generic machine is checked once as written, as its own
-                // check form, not as a closed body
-                // (`Elaboration::generic_templates`). One whose only
-                // parameters are implementations is generic too.
+                // Check generic machines (including implementation-only
+                // generics) once via `generic_templates`, not as closed bodies.
                 if !self.is_generic_template(machine) {
                     if self
                         .float_meaning_subject(entry, machine)
@@ -637,9 +593,8 @@ impl Program<'_> {
                     let id = self.subject_machine(machine.symbol)?;
                     self.subject_machines.push(id);
                 } else {
-                    // Its own form admits the source after actually reading
-                    // its signature and body. This closure has no operator
-                    // answers for that separate reading of the template.
+                    // The template's own check form records admission after
+                    // reading its signature and body.
                     self.generic_templates.push(machine.symbol);
                 }
                 Ok(())
@@ -656,8 +611,8 @@ impl Program<'_> {
                 if self.is_mathematical_data(data) {
                     return Ok(());
                 }
-                // A declaration with type or const parameters has no record
-                // to resolve until a type applies it; it is read as written.
+                // Generic data declarations are checked as templates until a
+                // concrete type applies them.
                 if data.type_parameters.is_empty() {
                     self.admitted_declarations.include(data.symbol);
                     self.record(entry, data.symbol).map_err(|refusal| {
@@ -671,8 +626,8 @@ impl Program<'_> {
                         self.admitted_declarations.include(data.symbol);
                     }
                 } else {
-                    // Its predicate is formed with the declared binders rigid;
-                    // closing a caller's application supplies no such proof.
+                    // Data predicates must be checked with rigid binders in
+                    // their own generic check form.
                     self.generic_templates.push(data.symbol);
                 }
                 Ok(())
@@ -712,9 +667,8 @@ impl Program<'_> {
         }
         for declared in typed.conformances() {
             let read = (|| -> Checked<()> {
-                // A conformance whose every row is proved by a machine over
-                // mathematical data states laws. The mathematical signature
-                // reads those machines; nothing of it runs.
+                // Law-only conformances backed purely by proof machines live
+                // in the mathematical signature and have no runtime code.
                 if !declared.rows.is_empty()
                     && declared.rows.iter().all(|row| {
                         typed
@@ -725,9 +679,8 @@ impl Program<'_> {
                     return Ok(());
                 }
                 if self.owner(entry, declared.symbol, subjects, purpose)? == Owner::Subject {
-                    // A generic implementation is checked once as written,
-                    // like a generic machine above; a closed one forms its
-                    // static conformance questions.
+                    // Check generic conformances as templates and closed ones
+                    // as concrete conformance checks.
                     let checked = if self.is_generic_conformance(declared) {
                         self.generic_conformance_witnesses(entry, declared)
                     } else {
@@ -754,9 +707,8 @@ impl Program<'_> {
         }
         for (definition_index, definition) in typed.mathematical_definitions().iter().enumerate() {
             let read = (|| -> Checked<()> {
-                // A definition that returns indexed data hands evidence on
-                // and never runs; the mathematical reader checks it
-                // (`families::evidence_definition`).
+                // Definitions returning indexed data are checked by the
+                // mathematical reader (`families::evidence_definition`).
                 if self.returns_indexed_data(definition)
                     || self.predicate_result(definition).is_none()
                     || self.kernel_term_proposition(definition)
@@ -775,9 +727,8 @@ impl Program<'_> {
             })();
             self.keep(read)?;
         }
-        // A token binding selects the same named machine, not another body or
-        // contract. Its machine was rooted above; require the selection view
-        // to describe that exact declaration before accounting for it here.
+        // Verify each token binding matches its named machine's signature and
+        // contracts before accepting it.
         for binding in typed.machine_token_bindings() {
             if self.owner(entry, binding.symbol, subjects, purpose)? != Owner::Subject {
                 continue;
@@ -814,9 +765,8 @@ impl Program<'_> {
             if self.owner(entry, alias.symbol, subjects, purpose)? != Owner::Subject {
                 continue;
             }
-            // A callable to or from mathematical data has no value that
-            // runs, like the data: it is a field type of that data, read by
-            // the mathematical reader.
+            // Callables involving mathematical data have no runtime value and
+            // are read by the mathematical reader.
             if self.is_mathematical_callable(alias.expansion) {
                 continue;
             }
@@ -834,21 +784,15 @@ impl Program<'_> {
             if self.owner(entry, measure.symbol, subjects, purpose)? != Owner::Subject {
                 continue;
             }
-            // A package-private measure declaration states nothing by itself
-            // and is checked wherever a `terminates by` clause selects it
-            // (`read::clauses::rankings::apply_declared_measure`).
+            // Package-private measure declarations are checked where a
+            // `terminates by` clause uses them (`apply_declared_measure`).
             self.served(entry, measure.symbol)?;
         }
-        // One row per remaining declaration table of the typed trees' roots.
-        // A subject declaration in any of them is outside what the route
-        // judges.
+        // Refuse any remaining subject declarations outside supported kinds.
         let unjudged = [
             (symbols_of(typed.operators(), |row| row.symbol), "operator"),
-            // A proposition declared as one formula is read where a clause
-            // applies it (`contracts::named_proposition`); its declaration
-            // states nothing by itself. One generic over types only is read
-            // at each closed application, as the proposition typed
-            // preparation generated for it.
+            // Transparent type-only propositions are checked at each use
+            // (`contracts::named_proposition`); refuse other proposition forms.
             (
                 typed
                     .propositions()
@@ -886,10 +830,8 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// `result`, unless the compilation collects refusals (`collected`):
-    /// then a refusal is recorded and reading goes on with the next
-    /// declaration or body. The compilation is still refused once reading
-    /// ends (`elaborate_source_for`).
+    /// Records `Err` into `self.collected` when batching errors, or returns it
+    /// immediately otherwise (`elaborate_source_for` still fails at the end).
     pub(crate) fn keep(&mut self, result: Checked<()>) -> Checked<()> {
         match (result, self.collected.as_mut()) {
             (Err(refused), Some(collected)) => {
@@ -902,35 +844,14 @@ impl Program<'_> {
 }
 
 impl Program<'_> {
-    /// Reads a subject data declaration that takes type or const parameters,
-    /// `data Buffer<T, const Capacity: u64> { .. }`, as it is written.
+    /// Validates a generic data declaration's header and member types as
+    /// written (for example `data Buffer<T, const Capacity: u64>`).
     ///
-    /// Its fields have no types to resolve until the parameters are given:
-    /// generics.md, "Applications and specialization": "Every application validates the
-    /// complete argument tuple, including kinds, ranges, and constraints of
-    /// unused parameters". So each application is resolved and judged where
-    /// a type applies it (`record_at`), unused fields included, and that is
-    /// where a field of the applied type is read, moved or constructed.
-    ///
-    /// What the declaration says by itself is its header and its member
-    /// roster, and a declaration nothing applies must still be one this
-    /// route reads. So the reading holds both to what the reading of an
-    /// application serves (`source_records::source_application`):
-    ///
-    /// - type parameters may require stored multiplicities; each application
-    ///   checks the supplied type against them. A const holds a copyable,
-    ///   address-free value or selects a named record at its declared trait
-    ///   application. Lifetimes, conformance bounds, cleanup
-    ///   and quotients have separate formation rules;
-    ///   a declared predicate has its own generic formation check;
-    /// - each member is an ordinary runtime field or payload field, and its
-    ///   type is built from builtin scalars, the header's own type
-    ///   parameters, fixed arrays whose length is a number or one of the
-    ///   header's constants, data with no parameters, and applications of
-    ///   data. Qualified members use the ordinary type reader, which checks
-    ///   their carrier and domains without establishing a value.
-    ///
-    /// Anything else refuses the declaration.
+    /// Concrete applications validate full arguments and resolve fields in
+    /// `record_at` (`generics.md`). Here we check that the unapplied template
+    /// itself stays within supported parameter kinds (types, implementations,
+    /// copyable address-free consts/values, and static record schemas) and
+    /// that every field type forms under those binders. Refuses anything else.
     fn subject_data_template(
         &mut self,
         entry: MachineId,
@@ -944,19 +865,13 @@ impl Program<'_> {
                 "generic data that is itself an application of generic data",
             ));
         }
-        // A quotient of data with storage has its own formation rules
-        // (`quotients::executable_quotient_record`), which serve a
-        // declaration without binders only.
+        // Quotients of stored data only support non-generic declarations
+        // (`quotients::executable_quotient_record`).
         if data.quotient.is_some() {
             return Err(unserved("generic quotient of data with storage"));
         }
-        // `retired #N` reserves a schema number and declares no member
-        // (plans.md, "retired #N; reserves removed identities"), so the
-        // roster read below is the whole declaration.
-        //
-        // Opaque data leaves its representation to the crossing that
-        // supplies it (authority.md, "Establishment routes"), so it has a
-        // header and no member to form.
+        // `retired #N` declares no members (`plans.md`). Opaque data leaves
+        // layout to its boundary (`authority.md`) and must have no members.
         if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
             && !typed.data_members(data).is_empty()
         {
@@ -1020,9 +935,8 @@ impl Program<'_> {
                     DataMember::Variant(variant) => typed.data_payload_fields(variant),
                 };
                 for field in fields {
-                    // Erased evidence of indexed data is the mathematical
-                    // signature's to read (`families`); it must be at the
-                    // header's own value binders or at numbers.
+                    // Erased indexed-data fields belong to the mathematical
+                    // signature (`families`) and may only use header binders or literals.
                     if field.relevance == language_core::BindingRelevance::Erased
                         && self.names_indexed_data(field.type_reference)
                     {
@@ -1038,9 +952,8 @@ impl Program<'_> {
         result
     }
 
-    /// Validate a generic data declaration's `dropped by` selection against
-    /// the declaration's own static and lifetime binders. Each closed
-    /// application checks and lowers its concrete cleanup machine separately.
+    /// Validates a generic data type's `dropped by` cleanup selection against
+    /// its static and lifetime parameters; concrete uses lower cleanup separately.
     fn template_cleanup_selection(
         &mut self,
         entry: MachineId,
@@ -1189,8 +1102,8 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Form a scalar index under the static parameters of its declaration.
-    /// Closed applications evaluate it using their actual arguments.
+    /// Type-checks a scalar index expression under the declaration's static
+    /// parameters (closed uses evaluate it with concrete arguments).
     pub(in crate::read) fn template_scalar_expression_type(
         &mut self,
         machine: MachineId,
@@ -1233,8 +1146,7 @@ impl Program<'_> {
         Ok(value_type)
     }
 
-    /// Form an open type in the declaration that owns its binders. A field
-    /// and an alias expansion can name the same type before it has storage.
+    /// Validates an open type expression under the owning declaration's binders.
     pub(in crate::read) fn template_type(
         &mut self,
         entry: MachineId,
@@ -1252,8 +1164,7 @@ impl Program<'_> {
                 Unserved::Type("type that cannot be formed under its declared generic binders"),
             )
         };
-        // A source type nests far less deeply than this; a graph that does
-        // not end is not a member type.
+        // Guard against cyclic or deeply nested type graphs.
         if depth > 64
             || !typed
                 .type_reference_table
@@ -1261,10 +1172,8 @@ impl Program<'_> {
         {
             return Err(unserved());
         }
-        // A type binder names a type. A `const` binder is static, so it may
-        // size an inline array; a value binder may also be runtime, so it
-        // only indexes an application (generics.md, "Runtime index identity
-        // and storage": inline fixed arrays keep static extents).
+        // Type binders name types; `const` binders can size fixed arrays,
+        // while runtime value binders only index type applications (`generics.md`).
         let own = |symbol: SymbolHandle, accepts: fn(&TypeParameterKind) -> bool| {
             parameters
                 .iter()
@@ -1324,8 +1233,8 @@ impl Program<'_> {
                 self.template_type(entry, declaration, parameters, *element_type, depth + 1)
             }
             TypeReferenceNode::Constrained { .. } => {
-                // Checking a qualified field can form a record over a rigid
-                // binder. That record belongs to the declaration's check form.
+                // Qualified fields over rigid binders belong to the generic
+                // check form rather than the closed product module.
                 if !self.is_generic_check_form() && !self.reading_schema {
                     if !self.generic_templates.contains(&declaration) {
                         self.generic_templates.push(declaration);
@@ -1340,12 +1249,11 @@ impl Program<'_> {
                 lifetime_arguments,
                 ..
             } => {
-                // Applied at closed arguments it is a type like any other.
+                // Closed applications resolve like ordinary records.
                 if typed.closed_data_definition(reference).is_some() {
                     return self.record_at(entry, reference).map(|_| ());
                 }
-                // Applied at this header's parameters it is judged, like
-                // this declaration, where the whole type is applied.
+                // Open applications are validated here and resolved at concrete uses.
                 let applied = typed
                     .unique_data_definition_by_symbol(*base_symbol)
                     .ok_or_else(unserved)?;
@@ -1484,11 +1392,8 @@ impl Program<'_> {
         }
     }
 
-    /// Form an argument for a `const` or value formal under the binders of
-    /// `declaration`. A `const` formal takes a static argument: a literal,
-    /// this header's own `const` binder, or an expression over its binders
-    /// with the formal's scalar carrier. A value formal also takes this
-    /// header's value binder.
+    /// Validates a `const` or value argument under `declaration`'s binders:
+    /// literals, matching binders, or scalar expressions of the formal's type.
     pub(in crate::read) fn template_static_argument(
         &mut self,
         entry: MachineId,
@@ -1556,8 +1461,8 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Form the data predicate under its exact type binders. This module is
-    /// a checking input only; it creates no runtime value or callable entry.
+    /// Builds the check-only module for a generic data type's `requires`
+    /// predicate under its rigid type and value parameters.
     pub(crate) fn generic_data(
         &mut self,
         declared: &crate::source_state::data::DataDefinition,
@@ -1565,12 +1470,8 @@ impl Program<'_> {
         use crate::source_state::data::TypeParameterKind;
         let diagnostic = MachineId::new(1).expect("1 is nonzero");
         let parameters = self.typed.data_type_parameters(declared);
-        // `data Index<Limit: u32> requires value < Limit` holds for every
-        // `Limit`, so the predicate is formed with each `const` or value
-        // binder as an input of its carrier that nothing defines. These
-        // inputs belong to this check form only: the module has no machine,
-        // and every application reads the template again with its own
-        // arguments (`record_definition`).
+        // Bind each `const` or value parameter as an abstract input so the
+        // predicate holds for all values (concrete uses re-read with arguments).
         let mut inputs = Vec::new();
         for parameter in parameters {
             match parameter.kind {
@@ -1630,8 +1531,7 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Check the expanded type in the alias's own binder scope. Closed uses
-    /// read the same expansion with their actual arguments substituted.
+    /// Validates a generic type alias's expansion in its own binder scope.
     pub(crate) fn generic_type_alias(
         &mut self,
         alias: &crate::source_state::type_aliases::TypeAliasDefinition,
@@ -1705,8 +1605,8 @@ impl Program<'_> {
             .type_reference(alias.expansion)
         {
             TypeReferenceNode::Callable { contract } => {
-                // A declaration may describe an open callable. Reading that
-                // contract as a stored value would require an extra ceiling.
+                // Open callable aliases use `callable_alias_declaration` so
+                // they do not require a closed effect ceiling.
                 self.callable_alias_declaration(site, *contract)
             }
             _ if !alias.type_parameters.is_empty() => {
@@ -1723,8 +1623,8 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// A generic schema is checked in its own source binder namespace. The
-    /// same declaration owner forms its complete requirement contracts.
+    /// Validates a generic trait schema and its requirement contracts in its
+    /// own binder scope.
     pub(crate) fn generic_trait(
         &mut self,
         declared: &crate::source_state::trait_definition::TraitDefinition,
@@ -1737,9 +1637,8 @@ impl Program<'_> {
                 .map(|parameter| parameter.symbol),
         );
         self.read_trait_schema(diagnostic, declared)?;
-        // This check form owns the open requirements in its prepared schema
-        // family, including inherited method binders. Closed products only
-        // read those schemas; they do not adopt the schema's source namespace.
+        // Register method type parameters from the schema's requirements so
+        // this generic check form can validate them.
         for schema in &self.static_contracts.schemas {
             for requirement in &schema.requirements {
                 let (_, signature) = self
@@ -1765,22 +1664,14 @@ impl Program<'_> {
     }
 }
 
-/// Whether a trait's header is one whose meaning the route reads: what it
-/// adds to its own requirements is judged here or where it is applied, and
-/// nothing it says is passed over. `Ok` means the header is served; the
-/// error names the first part that is not.
+/// Validates that a trait header stays within supported features, returning the
+/// first unsupported part if not:
+/// - unbounded type parameters (held rigid in generic check forms);
+/// - implementation parameters with one closed trait bound;
+/// - parent edges checked by `served_parent`.
 ///
-/// - A type parameter is unbounded; a generic check form holds it rigid.
-/// - An implementation parameter (`Calling<Policy satisfies CallingPolicy>`)
-///   has exactly one closed nominal bound. It changes no requirement
-///   contract; each application must name an implementation of that bound,
-///   which `served_parent` checks where a header applies the trait.
-/// - Each parent edge (`boundary trait Data: Calling<ByteViews>`) is served
-///   by `served_parent`.
-///
-/// Boundary trait lifetime parameters, other binder kinds and transparent
-/// refinements stay unserved, so a trait with them is refused, never accepted
-/// unread.
+/// Refuses boundary lifetimes, unsupported binder kinds, and parameterized
+/// refinements.
 pub(in crate::read) fn served_trait_header(
     typed: &crate::source_state::TypedTrees,
     declared: &crate::source_state::trait_definition::TraitDefinition,
@@ -1807,7 +1698,7 @@ pub(in crate::read) fn served_trait_header(
     Ok(())
 }
 
-/// Check each trait binder before a conformance, parent, or requirement uses it.
+/// Validates a trait's lifetime, type, const, and implementation parameters.
 fn served_trait_parameters(
     typed: &crate::source_state::TypedTrees,
     declared: &crate::source_state::trait_definition::TraitDefinition,
@@ -1907,10 +1798,9 @@ fn served_trait_parameters(
     Ok(())
 }
 
-/// Every conformance bound on a requirement must bind one exact implementation
-/// parameter of that requirement to a plain declared trait. When the signature
-/// is a closed requirement application, every bound must be supplied by a
-/// closed conformance that satisfies that trait.
+/// Checks that every requirement conformance bound targets one implementation
+/// parameter with a plain trait, and for closed applications, that a matching
+/// closed conformance supplies it.
 pub(in crate::read) fn served_requirement_conformance_bounds(
     typed: &crate::source_state::TypedTrees,
     signature: &crate::source_state::signature::StateSignature,
@@ -1983,22 +1873,11 @@ pub(in crate::read) fn served_requirement_conformance_bounds(
     signature.conformance_bounds.len() == implementations
 }
 
-/// One parent application of a trait header. conformances.md, "Complete row
-/// identity": header composition `: Parent` is an inherited requirement edge;
-/// boundary parents contribute service reach and ordinary parents contribute
-/// contracts without service identity (calling_plans.md: "Ordinary policy
-/// parents contribute contract identity without service reach"). The
-/// inherited requirements keep the parent's declaration and are judged
-/// with it; what the edge itself owes is an application the parent's
-/// telescope admits:
-///
-/// - a boundary parent only under a boundary trait (an ordinary trait cannot
-///   inherit a boundary parent);
-/// - each implementation argument names an implementation of the binder's
-///   bound (`Calling<DarwinArm64ByteViewCalling>` names a `CallingPolicy`);
-/// - inherited formals and results use the parent's supplied arguments.
-///   The declaring schema checks the contract and each implementation checks
-///   its selected body against that applied requirement.
+/// Validates one parent edge (`: Parent`) on a trait header (`conformances.md`,
+/// `calling_plans.md`):
+/// - only boundary traits may inherit a boundary parent;
+/// - every implementation argument names a conformance matching its bound;
+/// - inherited signatures resolve under the parent's supplied arguments.
 fn served_parent(
     typed: &crate::source_state::TypedTrees,
     child: &crate::source_state::trait_definition::TraitDefinition,
@@ -2026,12 +1905,9 @@ fn served_parent(
     Ok(())
 }
 
-/// Whether a data declaration declares a name and nothing else: no field or
-/// case, no parameter, no `requires` and no cleanup. Its
-/// multiplicity is not read: with no value of the type there is no custody.
-/// Such a declaration has nothing to prove, so as a subject it is passed over. A
-/// binding, formal or field of the type resolves it where its type is read
-/// (`record`), as a record whose roster is empty.
+/// True for empty marker data types (no members, parameters, `requires`, or
+/// cleanup). Nothing needs checking on the declaration itself; uses resolve it
+/// as an empty record.
 fn names_only(data: &crate::source_state::data::DataDefinition) -> bool {
     data.members.is_empty()
         && data.supply_mode == language_core::DataSupplyMode::CheckedShape
@@ -2045,21 +1921,9 @@ fn names_only(data: &crate::source_state::data::DataDefinition) -> bool {
         && data.retired_identities.is_empty()
 }
 
-/// Whether everything a domain declaration says is judged where a value of
-/// the domain is used, so that as a subject it is passed over: a tag,
-/// `domain i32::Km;`, optionally with predicates, an access policy or
-/// establishment routes. It has no cleanup selection, operator or alias;
-/// type and const parameters are retained in each exact application. A type
-/// that names it resolves it where the type is read
-/// (`declared_domain`), and its predicates join the contract of each place
-/// declared in it (`predicates`).
-///
-/// A policy or a route list restricts who may add the domain, read inside
-/// a value of it and change one. Each of those uses asks the declaration
-/// where it occurs (`casts::issue`, `authority::authorized`), and an
-/// answer the checker cannot give refuses the use, so the declaration
-/// itself has nothing to prove. Every other domain declaration of a
-/// subject is refused until the checker judges what it declares.
+/// True if a domain declaration has no alias, cleanup, or operators and only
+/// direct type/const parameters, so all its predicates, policies, and routes
+/// are checked at use sites (`declared_domain`, `casts::issue`, `authority::authorized`).
 fn judged_where_used(
     typed: &crate::source_state::TypedTrees,
     domain: &crate::source_state::domain::DomainDefinition,
@@ -2080,9 +1944,8 @@ fn judged_where_used(
             })
 }
 
-/// Every implementation parameter on a generic data or type-alias declaration
-/// must carry one exact plain trait bound, and every conformance bound on the
-/// header must bind an implementation parameter of that declaration.
+/// Checks that every implementation parameter on a generic data type or alias
+/// has one plain trait bound, with no stray conformance bounds.
 fn served_conformance_bounds(
     typed: &crate::source_state::TypedTrees,
     parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,

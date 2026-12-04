@@ -623,3 +623,41 @@ public Selected satisfies Last {
         .unwrap();
     assert!(last.returned_borrow_origins.is_empty());
 }
+
+#[test]
+fn boundary_review_reads_references_stored_in_a_borrowed_array() {
+    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-array-of-references",
+        false,
+    )
+    .unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("build.omg"),
+        r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "picks" }; }"#,
+    )
+    .unwrap();
+    // `last` closes at `T = @'a Ticket`, so its formal is a borrowed array
+    // whose every element stores a reference. The review walks the element
+    // family to the lifetime the result returns.
+    std::fs::write(
+        root.join("main.omg"),
+        r#"
+boundary trait Bytes {
+    machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T reaches none requires Count > 0;
+}
+SelectedBytes satisfies Bytes {
+    machine last<const Count: u64, T [copy]>(bytes: @[T; Count]) -> T requires Count > 0 { bytes[Count - 1] }
+}
+public data Ticket [copy] { number: u64; }
+public machine pick<'a>(first: @'a Ticket, second: @'a Ticket) -> @'a Ticket {
+    let values: [@'a Ticket; 2] = [first, second];
+    let selected: @'a Ticket = Bytes::last::<2u64, @'a Ticket>(@values);
+    selected
+}
+"#,
+    )
+    .unwrap();
+    let review = reviewed_policy(&root.join("build.omg"), TargetProfile::LinuxX64);
+    assert!(review.policy.canonical_bytes().is_ok());
+}

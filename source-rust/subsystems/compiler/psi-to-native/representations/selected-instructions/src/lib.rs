@@ -116,7 +116,7 @@ pub use operations::atomic::{AtomicForm, AtomicOperation, AtomicWidth};
 pub use program::blocks::{BlockSlotEvent, BlockSlotSummary, SelectedBlocks};
 pub use program::functions::SelectedFunctions;
 pub use program::program_contracts::SelectedProgramContracts;
-pub use provenance::SelectedInstructionProvenance;
+pub use provenance::{SelectedInstructionProvenance, SelectedInstructionProvenanceData};
 pub use structural_case::{
     SelectedCaseDispatchSource, SelectedCasePayloadBinding, SelectedCasePayloadTransport,
     SelectedStructuralCaseEdge,
@@ -152,6 +152,12 @@ impl SelectedInstructionPlan {
 
     pub fn blocks(&self) -> impl Iterator<Item = &SelectedBlock> + '_ {
         self.functions.iter().flat_map(|function| &function.blocks)
+    }
+
+    pub fn instruction_count(&self) -> u64 {
+        self.blocks()
+            .map(|block| (block.instructions.len() + 1) as u64)
+            .sum()
     }
 }
 

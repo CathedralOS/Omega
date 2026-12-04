@@ -7,6 +7,8 @@ use terminal_interpreter::{TerminalEffectRejection, TerminalStructuralValue};
 use terminal_psi::{TerminalIdentityIndex, TerminalModule};
 
 const SERVICE_BASE: u64 = 1 << 60;
+// Above every issued application index, below the first option set.
+const DEFERRED_SERVICE_BASE: u64 = SERVICE_BASE + (1 << 40);
 const SET_BASE: u64 = 1 << 61;
 
 /// Only performed, source-designated reflection calls issue references in this activation.
@@ -15,8 +17,72 @@ pub(crate) struct ReflectedServices {
     issued: Mutex<
         BTreeMap<TerminalIdentityIndex, (TerminalStructuralValue, Option<EvaluationStorageLease>)>,
     >,
+    /// Product declarations named by a Build that was not supplied their file.
+    deferred: Mutex<
+        Vec<(
+            String,
+            TerminalStructuralValue,
+            Option<EvaluationStorageLease>,
+        )>,
+    >,
 }
 impl ReflectedServices {
+    /// Issue one reference for each authored Product declaration path. The
+    /// Product resolves it once its dependencies are admitted.
+    pub(crate) fn issue_deferred(
+        &self,
+        path: &str,
+        ty: StructuralTypeId,
+        account: Option<&EvaluationInvocationAccount>,
+    ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
+        let refuse = TerminalEffectRejection::new;
+        let mut deferred = self
+            .deferred
+            .lock()
+            .map_err(|_| refuse("Build service reflection lock poisoned"))?;
+        if let Some((_, marker, _)) = deferred.iter().find(|(issued, ..)| issued == path) {
+            return Ok(marker.clone());
+        }
+        let index = u64::try_from(deferred.len())
+            .ok()
+            .filter(|&index| DEFERRED_SERVICE_BASE + index < SET_BASE)
+            .ok_or_else(|| refuse("Build service reflection markers exhausted"))?;
+        let marker = TerminalStructuralValue::minted(DEFERRED_SERVICE_BASE + index, ty, Vec::new());
+        let lease = account
+            .map(|account| account.reserve_site(0, 1, 0))
+            .transpose()
+            .map_err(|error| {
+                TerminalEffectRejection::new(format!("Build service reflection storage: {error:?}"))
+            })?;
+        deferred
+            .try_reserve(1)
+            .map_err(|_| refuse("cannot retain Build service reflection"))?;
+        deferred.push((path.to_owned(), marker.clone(), lease));
+        Ok(marker)
+    }
+
+    fn deferred_path(
+        &self,
+        marker: &TerminalStructuralValue,
+    ) -> Result<Option<String>, TerminalEffectRejection> {
+        let Some(index) = marker
+            .opaque_identity
+            .checked_sub(DEFERRED_SERVICE_BASE)
+            .filter(|_| marker.opaque_identity < SET_BASE)
+            .and_then(|index| usize::try_from(index).ok())
+        else {
+            return Ok(None);
+        };
+        let deferred = self
+            .deferred
+            .lock()
+            .map_err(|_| TerminalEffectRejection::new("Build service reflection lock poisoned"))?;
+        Ok(deferred
+            .get(index)
+            .filter(|(_, issued, _)| issued == marker)
+            .map(|(path, ..)| path.clone()))
+    }
+
     pub(crate) fn issue(
         &self,
         application: TerminalIdentityIndex,
@@ -52,6 +118,7 @@ struct Service {
 }
 enum EdgeOption {
     Service(TerminalIdentityIndex),
+    DeferredService(String),
     Program(String),
     DirectoryRemap { from: String, to: String },
     Network,
@@ -123,6 +190,9 @@ impl IssuedDependencyOptions {
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<TerminalStructuralValue, TerminalEffectRejection> {
         let refuse = TerminalEffectRejection::new;
+        if let Some(path) = self.reflections.deferred_path(marker)? {
+            return self.issue(Some(prior), EdgeOption::DeferredService(path), ty, account);
+        }
         let service = marker
             .opaque_identity
             .checked_sub(SERVICE_BASE)
@@ -247,12 +317,20 @@ impl IssuedDependencyOptions {
             .map_err(|_| refuse("Build dependency options lock poisoned"))?;
         let mut node = Self::issued(&sets, marker);
         let mut applications = BTreeSet::new();
+        let mut deferred = BTreeSet::new();
         let mut options = RegistrationOptions::default();
         while let Some(index) = node {
             let row = &sets[index];
             match &row.option {
                 EdgeOption::Service(service) => {
                     applications.insert(*service);
+                }
+                EdgeOption::DeferredService(path) => {
+                    deferred.insert(
+                        semantic_vocabulary::dependency_reach::DependencyReach::deferred_service(
+                            path,
+                        ),
+                    );
                 }
                 EdgeOption::Program(path) => {
                     if options.programs.contains(path) {
@@ -291,8 +369,9 @@ impl IssuedDependencyOptions {
                 work.extend(row.parents.iter().copied());
             }
         }
-        options.reach =
-            DependencyReach::from_checked_services(services.into_iter().map(str::to_owned));
+        options.reach = DependencyReach::from_checked_services(
+            services.into_iter().map(str::to_owned).chain(deferred),
+        );
         Ok(options)
     }
 }

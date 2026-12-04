@@ -350,7 +350,10 @@ fn iterative_prefixes_preserve_borrows_literal_folding_and_call_acknowledgements
     for (source, expected) in [
         ("suspends suspends perform()", "duplicate `suspends`"),
         ("blocks blocks perform()", "duplicate `blocks`"),
-        ("blocks suspends perform()", "canonical order"),
+        (
+            "blocks suspends perform()",
+            "must be written `suspends[?] blocks[?]`",
+        ),
         ("suspends ~perform()", "immediately before a call"),
         ("blocks 7", "immediately before a call"),
     ] {

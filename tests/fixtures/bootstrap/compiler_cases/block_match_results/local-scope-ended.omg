@@ -1,0 +1,3 @@
+machine main()->u8 {
+        match false {true->{let answer:u8=42;answer},_->{answer}}
+    }

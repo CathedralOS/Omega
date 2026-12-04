@@ -23,14 +23,14 @@ syntax. Predicate-only `self` inside data/default-domain and named-domain
 predicates ([domains](domains.md#declaration-and-membership)) is not a machine
 parameter and does not alter this rule.
 
-Named decision: `no-data-code-attachment`, ratified 2026-10-22. Data
-declarations never own machines or serve as machine namespaces. Carrier-attached
-declarations such as `machine Counter::increment` are retired even with an
-explicit parameter. Import the declaring file to call its machines—for example,
-`use counter.omg;` makes the free machine `|counter|::increment` selectable.
-Use `::` in a declaration path only for a trait requirement, named
-implementation member, domain operator, or lexically visible nested declaration.
-Package visibility and declaration identity stay independent of argument types.
+Data declarations never own machines or serve as machine namespaces; a
+carrier-attached declaration such as `machine Counter::increment` is rejected
+even with an explicit parameter. Import the declaring file to call its
+machines—for example, `use counter.omg;` makes the free machine
+`|counter|::increment` selectable. Use `::` in a declaration path only for a
+trait requirement, named implementation member, domain operator, or lexically
+visible nested declaration. Package visibility and declaration identity stay
+independent of argument types.
 
 ```omega
 data Counter { value: u64; }
@@ -49,13 +49,13 @@ Every argument—including context and capabilities—is explicit. For example,
 `Build::dependency(plan, |dependency|::from_source(source))` passes the Build
 plan as its first argument, and `use {omega}/build/dependency.omg;` imports the
 helper that builds the dependency description. Owned, shared, mutable, and
-write-only access keep their normal contracts; dropping receiver syntax removes
-no ownership, invariant, effect, or proof check. Trait requirements and
-satisfiers match parameters position-for-position: a satisfier never declares a
-parameter its requirement lacks. A boundary provider consists solely of its
-satisfier machines, with no provider value or hidden state; state that outlives
-a call is returned as a value and passed back by the caller. Nested machines
-likewise take explicit arguments on every call.
+write-only access keep their normal ownership, invariant, effect, and proof
+contracts. Trait requirements and satisfiers match parameters
+position-for-position: a satisfier never declares a parameter its requirement
+lacks. A boundary provider consists solely of its satisfier machines, with no
+provider value or hidden state; state that outlives a call is returned as a
+value and passed back by the caller. Nested machines likewise take explicit
+arguments on every call.
 
 Keep invocation scratch in local bindings or local data instances. Pass values
 another machine needs as arguments, and store data in a record only when that
@@ -68,9 +68,8 @@ supplies arguments (as with UEFI handoff); declaring a mutable context parameter
 triggers no automatic allocation. See
 [entry arguments and storage](../build/entry_roots.md#entry-shape-and-arrival-bridge).
 
-The compiler must reject retired `self` declarations, receiver expressions, and
-carrier-qualified machine forms rather than translating them or offering a
-compatibility mode.
+The compiler rejects `self` parameters, receiver expressions, and
+carrier-qualified machine declarations.
 
 ## Declaration forms
 
@@ -117,16 +116,14 @@ other. See [citation and induction](../proofs/contracts.md#citation-and-inductio
 
 ## Supply
 
-The settled decision `boundary-operations-are-trait-requirements` retires
-standalone carrier-owned boundary requirements. Boundary operations are
-requirements inside boundary traits; use a one-member trait when independent
-selection is needed without making data own code.
+Boundary operations are requirements inside boundary traits; use a one-member
+trait when independent selection is needed without making data own code.
 
 | Supply | Source and obligation |
 | --- | --- |
 | Checked body | An ordinary machine with a checked `{ ... }` body, including generated/default bodies after generation. |
 | Required body | A bodyless trait/component machine requirement; a boundary operation belongs to a boundary trait, including a one-member trait when independent selection is required. |
-| Native provider | A package-local `Build::bind_native::<Requirement>(builder, target, locator)` row backing an exact boundary requirement under its pinned contract, calling policy, and foreign admission. No forwarding machine or `via` clause is declared. |
+| Native provider | A package-local `Build::bind_native::<Requirement>(builder, target, locator)` row backing an exact boundary requirement under its pinned contract, calling policy, and foreign admission, with no forwarding declaration. |
 | Admission-bearing declaration | A bodyless `boundary machine` publishing an unproved theorem or external-behavior guarantee for separate owner acceptance. |
 | Compiler-supplied primitive | A bodyless exact toolchain declaration with an authorized closed-catalog implementation and fixed semantic contract; not selectable by naming or user registration. |
 
@@ -141,32 +138,27 @@ theorem by virtue of its name; accepted theorem claims use the boundary surface,
 not a separate fact declaration.
 
 Token-bearing machines obey the same supply rules: direct declarations own
-checked bodies, and trait requirements use named implementations. The standalone
-carrier-owned `boundary requirement Carrier::operation(...);` form is retired
-because data and code are independent and a one-member boundary trait already
-defines an independently selectable slot. Carrier and authority values remain
-explicit parameters. `satisfies` never attaches a body to an otherwise bodyless
-direct declaration.
+checked bodies, and trait requirements use named implementations. Carrier and
+authority values remain explicit parameters. `satisfies` never attaches a body
+to an otherwise bodyless direct declaration.
 
 `boundary` marks a crossing, not its direction: imports and exports are relative
 to an artifact, and requirements plus composition decide provision versus
 demand. `satisfies` names an exact trait requirement and inherits its contract
 for a checked implementation. An irreducible native implementation is supplied
 by a package-local Build binding mapping that requirement and target to a typed
-locator. Source `via` clauses and bodyless per-symbol forwarding realizers are
-retired, though helpers that compute binding data remain ordinary code. Literal
-locator lengths are inferred rather than manually counted in a return type or
-Build generic argument. A native binding chooses backing, not source conformance
-evidence or execution authority. Compiler intrinsics come from the sealed
-declaration/signature/target catalog with no binding payload. See
-[foreign bindings](../build/foreign_bindings.md) and
-[provider selection](../build/provider_selection.md).
+locator, with no per-symbol forwarding declaration; helpers that compute binding
+data are ordinary checked code. Literal locator lengths are inferred rather than
+manually counted in a return type or Build generic argument. A native binding
+chooses backing, not source conformance evidence or execution authority.
+Compiler intrinsics come from the sealed declaration/signature/target catalog
+with no binding payload. See [foreign bindings](../build/foreign_bindings.md)
+and [provider selection](../build/provider_selection.md).
 
 Composite providers use ordinary checked bodies; only irreducible foreign leaves
 use Build-owned native supply. The toolchain derives their conformance closure,
 coverage, dependencies, reach, and admission inputs. Programs cannot hand-craft
-provider-plan rows or reauthor inherited ceilings in a binding. Source `via`
-clauses are rejected.
+provider-plan rows or reauthor inherited ceilings in a binding.
 
 ### Generic sealed primitives
 
@@ -193,10 +185,9 @@ avoid overhead.
 
 ### Target-scoped families
 
-Target-prefixed declarations and implicit same-path target-body families are
-retired; syntax such as `windows_x86_64 machine play(...)` is rejected. Target
-names are Build/toolchain data, not declaration modifiers or contextual
-keywords.
+Target names are Build and toolchain data, not declaration modifiers or
+contextual keywords; target-prefixed machine declarations and implicit
+same-path target-body families are rejected.
 
 OS-specific or architecture-specific implementations are ordinary named
 implementations of a trait requirement. Build maps each target to its exact
@@ -252,9 +243,8 @@ machine identity or invocation mode.
 
 ## Nested machines and identity
 
-Named machines may nest to any depth. Omega has one machine declaration kind:
-the old `state` declaration is retired, not an alias or second machine kind.
-Nesting only restricts name visibility; it allocates no data, captures no
+Named machines may nest to any depth, and Omega has a single machine declaration
+kind. Nesting only restricts name visibility; it allocates no data, captures no
 runtime bindings, retains no enclosing activation, and imposes no stack layout.
 Every nested machine has its own signature, contract, and identity.
 
@@ -281,11 +271,6 @@ references, capabilities, and lifetime-bearing values—explicitly. Enclosing
 generic value binders stay in scope and reserve their names under the
 [local binding rule](state_contracts.md#bindings-and-arrivals).
 
-A named evidence output in `ensures` (such as `selected` in
-`ensures Outcome::Success -> { selected: … }`) can be assigned only in that
-machine's own body and is out of scope inside nested machines. A nested helper
-that supplies it declares its own guarantee, and a terminal call to that helper
-discharges the caller's guarantee from the callee's guarantee and result case.
 Enclosing static generic bindings stay in lexical scope, with resolution and
 specialization tracking their exact identities and creating no implicit runtime
 environment. Nested contracts may reference that static context and their own
@@ -309,19 +294,15 @@ governs argument, result, cleanup, and fact obligations.
 Resolution verifies visibility and records declaration context before flattening
 lexical nesting into flat machine identities and explicit calls or transfers.
 Source ancestry survives for identity, diagnostics, and debug info, not as a
-runtime parent stack. Lowered IR may use basic blocks and jumps; these are not a
-revived source `state` construct.
+runtime parent stack. Lowered IR may use basic blocks and jumps while source
+code uses only named machines.
 
 Calling a machine does not mandate a physical call frame. Inlining, tail
 transfer, frame reuse, and fusion must preserve observable contracts, loans,
-cleanup, and composed storage bounds. Runtime recursive cycles must still meet
-the constant-stack rule in
-[termination](termination.md#calls-and-productive-loops); replacing old state
-loops with stack-growing recursion is neither an acceptable intermediate
-behavior nor a deferred optimization.
-
-There is no separate state-only calling, contract, ownership, or lowering path,
-and the retired `state` construct is never accepted.
+cleanup, and composed storage bounds. Runtime recursive cycles must meet the
+constant-stack rule in
+[termination](termination.md#calls-and-productive-loops); stack-growing
+recursion is not permitted.
 
 ## Published identity
 

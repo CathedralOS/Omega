@@ -1,5 +1,6 @@
 // Expected exit: 0.
 // The selected 64-bit address-model premise crosses a reviewed package boundary.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use {model}/main.omg as model;
 data Main {}
 
@@ -10,7 +11,7 @@ requires address::Bound == 18446744073709551616
     let echoed: u64 = |model|::echo(17);
     let declared: u64 = |model|::authored_bound();
     let bytes: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0];
-    let word: u64 = |model|::read_word(@bytes, 8);
+    let word: u64 = |model|::read_word(@bytes, 8 as + |numeric_policy|::Trapping);
     transition address == 4096 && echoed == 17 && declared == 17 && word == 42 {
         true -> done(),
         _ -> wrong()

@@ -1,14 +1,9 @@
-use {omega}/language/core/process_exit.omg;
 use unchecked_timestamp.omg as product_unchecked_timestamp;
 use {omega}/build/dependency.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "wrapping_clock_invalid" };
-    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 1] = [
-        Build::service::<|process_exit|::ProcessExit>(builder)
-    ];
-    _ = |dependency|::add(builder, system, @allowed[..]);
+    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
     Build::bind(builder, linux_x86_64::ProgramEntry, |product_unchecked_timestamp|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |product_unchecked_timestamp|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |product_unchecked_timestamp|::main);

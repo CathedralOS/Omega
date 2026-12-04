@@ -30,15 +30,18 @@ public boundary trait Writer {
     reaches none
     ensures result in Capacity::Available crashes? Trap;
     machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
+    machine adopt(buffer: @mutable Buffer) reaches none ensures buffer in Buffer::Owned crashes? Trap;
 }
 
 data Main {}
 machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cell: Cell { value: 37 } } as +Buffer::Owned;
+    let mutable fresh: Buffer = Buffer { marker: 91, cell: Cell { value: 37 } };
+    Writer::adopt(@mutable fresh);
+    let mutable buffer: Buffer in Buffer::Owned = fresh as +Buffer::Owned;
     let original: u64 = buffer.cell.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
-    let routed: Pending in Pending::Retained = forward(pending);
+    let routed: Pending in Pending::Retained = forward(pending as +Pending::Retained);
     let mutable observed: u64 = 0;
     let returned: Capacity in Capacity::Available = Writer::complete(routed, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
@@ -46,8 +49,7 @@ machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
     let marker: u64 = buffer.marker;
     |drop|::drop(buffer);
     transition observed == 73 && value == 73 && original == 37 && marker == 91 { true -> done(), _ -> bad() }
-    machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
-    ensures result in Pending::Retained { pending }
+    machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a> in Pending::Retained { pending }
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }

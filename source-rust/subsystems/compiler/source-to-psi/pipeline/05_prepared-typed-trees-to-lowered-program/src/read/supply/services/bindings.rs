@@ -278,15 +278,42 @@ impl<'t> Program<'t> {
                 continue;
             }
             let typed = self.typed;
-            let scope = typed
+            // Each enclosing frame closes the actuals the frame inside it
+            // wrote: `relay::<forward::Value, Other>` read inside
+            // `forward::<field::Value>` reaches `Identity<field::Value>`.
+            let mut scope = typed
                 .service_reach_scope(source)
-                .and_then(|scope| scope.under_invocation(typed, owner, owner, &arguments, &[]))
-                .ok_or_else(|| {
-                    unavailable(
-                        caller,
-                        "applied service reach lost its call's type arguments".to_owned(),
-                    )
-                })?;
+                .and_then(|scope| scope.under_invocation(typed, owner, owner, &arguments, &[]));
+            let mut frame = self.source_scope.parent.as_deref();
+            while let Some(current) = frame {
+                if let Some((binder, actual)) = current.substitutions.first() {
+                    // The frame binds its declaration's parameters to
+                    // actuals written in the declaration that called it.
+                    let declaration = typed.symbols.get(*binder).parent;
+                    let written = typed.type_reference_table.operand_lifetime_owner(*actual);
+                    let written = if written.is_valid() {
+                        written
+                    } else {
+                        declaration
+                    };
+                    scope = scope.and_then(|scope| {
+                        scope.under_invocation(
+                            typed,
+                            declaration,
+                            written,
+                            &current.substitutions,
+                            &[],
+                        )
+                    });
+                }
+                frame = current.parent.as_deref();
+            }
+            let scope = scope.ok_or_else(|| {
+                unavailable(
+                    caller,
+                    "applied service reach lost its call's type arguments".to_owned(),
+                )
+            })?;
             let service = self.service(caller, scope)?;
             if !self
                 .applied_reach

@@ -1,0 +1,1 @@
+machine add(a:u32,b:u32)->u32 requires a+b<42 {a+b} machine main()->u8 {match add(30,12)==42u32 {true->42,_->7}}

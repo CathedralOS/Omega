@@ -279,9 +279,9 @@ impl TerminalBuildBindingHost {
                 "Product query completion belongs to another request",
             ));
         }
-        let description = pending
-            .answer
-            .ok_or_else(|| refuse("Product query has no admitted answer"))?;
+        let description = pending.answer.ok_or_else(|| {
+            refuse("internal compiler error: Product query has no recorded answer")
+        })?;
         if call.action.declaration_operation().is_some() {
             return description_contents(call, result.structural_type, description);
         }

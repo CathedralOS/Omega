@@ -21,6 +21,7 @@ use terminal_psi::{
 mod callback;
 
 mod code_layout;
+mod layout_replay;
 
 fn check_missing_framed_reference(
     physical: &crate::driver::compile_body::PreparedPhysicalBody,

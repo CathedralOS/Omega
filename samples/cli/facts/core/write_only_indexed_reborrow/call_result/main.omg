@@ -15,7 +15,7 @@ machine verify(storage: @Storage) crashes? Trap {
         _ -> failure()
     }
 }
-machine relay(cells: @write [Cell; 2]) -> @write [Cell; 2] { @write cells }
+machine relay(cells: @write [Cell; 2]) -> @write [Cell; 2] { cells }
 machine main() crashes? Trap {
     let mutable storage: Storage;
     storage.cells[0].padding = 11;

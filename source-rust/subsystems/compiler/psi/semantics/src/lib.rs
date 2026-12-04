@@ -74,6 +74,9 @@ pub use access::accessor_scalar_boundaries::{
 };
 pub use calls::closed_conformances;
 pub use calls::closed_reach;
+pub use calls::program_launcher::{
+    CapturedRunResultShape, HostedProgramLauncherShape, RunResultShape, hosted_program_launcher,
+};
 pub use descriptors::descriptor_results;
 pub use owned_sequence_bounds::closed_owned_sequence_bounds;
 pub use references::resident_references::{
@@ -198,13 +201,14 @@ pub use scalars::proof_bearing_scalar::{
     proof_bearing_scalar_leaf_semantics, trapping_integer_semantics,
 };
 pub use scalars::scalar_array::{
-    PackedArrayRole, packed_float_array_type, packed_integer_array_type,
-    packed_integer_unary_array_type, scalar_array_application_leaf, scalar_array_leaf_declaration,
-    scalar_array_leaf_path, scalar_array_leaf_shape,
+    PackedArrayRole, PackedFloatRole, packed_float_array_type, packed_float_binary_operand_type,
+    packed_float_ternary_operand_type, packed_integer_array_type, packed_integer_unary_array_type,
+    scalar_array_application_leaf, scalar_array_leaf_declaration, scalar_array_leaf_path,
+    scalar_array_leaf_shape,
 };
 pub use scalars::scalar_field_requirements::{
-    scalar_field_accepts_literal, scalar_field_requirement, scalar_field_requires_evidence,
-    scalar_field_requires_initialization_evidence,
+    scalar_domain_admits_zero, scalar_field_accepts_literal, scalar_field_requirement,
+    scalar_field_requires_evidence, scalar_field_requires_initialization_evidence,
 };
 pub(crate) use scalars::scalar_field_requirements::{
     scalar_field_accepts_zero, scalar_field_entails,
@@ -229,7 +233,8 @@ pub use storage::collection_backing::{
     collection_backing, collection_view_descriptor,
 };
 pub(crate) use storage::storage_regions::{
-    canonical_field_storage_region, crosses_unaliased_reference, projected_storage_region,
+    canonical_field_storage_region, canonical_storage_region, crosses_unaliased_reference,
+    projected_storage_region,
 };
 pub(crate) use storage::zero_valid_storage::scalar_declaration_accepts_zero;
 pub use structural::atomic_cell::atomic_cell_type;

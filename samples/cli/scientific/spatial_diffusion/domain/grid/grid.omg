@@ -80,14 +80,14 @@ machine boundary(grid: @mutable Grid, row: u64, side: u64, horizontal: f64, vert
  machine quadratic_flux(grid: @mutable Grid, row: u64, side: u64) -> f64 {
   transition side { 1 -> north(grid,row), 3 -> north(grid,row), _ -> 0.0 }
  }
- machine west(grid: @mutable Grid,row:u64) -> f64 { grid.right[row%144]=grid.right[row%144]-grid.diffusion* |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating); 0.0 }
- machine east(grid: @mutable Grid,row:u64) -> f64 { grid.right[row%144]=grid.right[row%144]+grid.diffusion* |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating); 0.0 }
- machine south(grid: @mutable Grid,row:u64) -> f64 { grid.right[row%144]=grid.right[row%144]-2.0*grid.diffusion* |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating); 0.0 }
- machine north(grid: @mutable Grid,row:u64) -> f64 { grid.right[row%144]=grid.right[row%144]+2.0*grid.diffusion* |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating); 0.0 }
+ machine west(grid: @mutable Grid,row:u64) -> f64 terminates? { grid.right[row%144]=grid.right[row%144]-grid.diffusion* |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating); 0.0 }
+ machine east(grid: @mutable Grid,row:u64) -> f64 terminates? { grid.right[row%144]=grid.right[row%144]+grid.diffusion* |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating); 0.0 }
+ machine south(grid: @mutable Grid,row:u64) -> f64 terminates? { grid.right[row%144]=grid.right[row%144]-2.0*grid.diffusion* |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating); 0.0 }
+ machine north(grid: @mutable Grid,row:u64) -> f64 terminates? { grid.right[row%144]=grid.right[row%144]+2.0*grid.diffusion* |float_operations|::F64::from_u64(grid.n as - |numeric_policy|::Saturating); 0.0 }
 }
 public machine assemble(grid: @mutable Grid) terminates? {
  transition valid(grid) { true -> start(grid), false -> invalid(grid) }
- machine invalid(grid:@mutable Grid) { grid.count=0u64 as + |numeric_policy|::Saturating; grid.nonzeros=0u64 as + |numeric_policy|::Saturating; }
+ machine invalid(grid:@mutable Grid) terminates? { grid.count=0u64 as + |numeric_policy|::Saturating; grid.nonzeros=0u64 as + |numeric_policy|::Saturating; }
  machine start(grid:@mutable Grid) terminates? {
  grid.count=grid.n*grid.n;
  grid.nonzeros=0u64 as + |numeric_policy|::Saturating;
@@ -162,5 +162,5 @@ public machine assemble(grid: @mutable Grid) terminates? {
   append(grid,index as - |numeric_policy|::Saturating,diagonal);
   transition { _ -> row(grid,index+1) }
  }
- machine finish(grid:@mutable Grid) { grid.offsets[(grid.count%145) as - |numeric_policy|::Saturating]=grid.nonzeros as - |numeric_policy|::Saturating; }
+ machine finish(grid:@mutable Grid) terminates? { grid.offsets[(grid.count%145) as - |numeric_policy|::Saturating]=grid.nonzeros as - |numeric_policy|::Saturating; }
 }

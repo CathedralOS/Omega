@@ -21,7 +21,7 @@ pub(crate) fn finalize_authored_member_selection(
     use crate::declaration_selection::AuthoredDeclarationSelectionTarget as Target;
     if !program.expression_table.expression_is_valid(expression) {
         return Err(diagnostics::Diagnostic::error(format!(
-            "authored member selection has a missing or stale expression {expression:?}"
+            "internal compiler error: member selection references missing or stale expression {expression:?}"
         ))
         .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid));
     }
@@ -34,7 +34,7 @@ pub(crate) fn finalize_authored_member_selection(
     let selected = selection.field_symbol();
     let fail = |reason: &str| {
         diagnostics::Diagnostic::error(format!(
-            "authored member selection on expression {expression:?}: {reason}"
+            "internal compiler error: member selection on expression {expression:?}: {reason}"
         ))
         .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
         .with_source_span(program.expression_table.source_span(expression))
@@ -74,7 +74,7 @@ pub(crate) fn finalize_authored_member_selection(
                 .finalize_authored_intrinsic_selection(occurrence, Binding::CheckedMember, expected)
                 .map_err(|error| {
                     diagnostics::Diagnostic::error(format!(
-                        "authored collection selection {occurrence:?} on expression {expression:?} could not be completed: {error:?}"
+                        "internal compiler error: collection selection {occurrence:?} on expression {expression:?} failed: {error:?}"
                     ))
                     .with_refusal_kind(
                         diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
@@ -110,7 +110,7 @@ pub(crate) fn finalize_authored_member_selection(
         .finalize_authored_declaration_selection(occurrence, Binding::CheckedMember, selected)
         .map_err(|error| {
             diagnostics::Diagnostic::error(format!(
-                "authored member selection {occurrence:?} on expression {expression:?} could not be completed: {error:?}"
+                "internal compiler error: member selection {occurrence:?} on expression {expression:?} failed: {error:?}"
             ))
             .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
         })

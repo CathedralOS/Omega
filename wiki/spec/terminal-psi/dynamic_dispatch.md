@@ -2,7 +2,7 @@
 
 Runtime calls dispatch through machine values stored in ordinary data, governed by callable contracts over explicit arguments and results. `some` packages link an unknown state type to operations that accept it.
 
-Ratified 2026-11-06: the source `dyn` selector, captured `dyn Trait<_>` form, and mandatory artifact-wide derived-sum roster are retired. This page keeps the dispatch contract path so existing links stay valid. Source rules live in [machine values](../language/machine_values.md) and [some packages](../language/some_packages.md).
+Source rules live in [machine values](../language/machine_values.md) and [some packages](../language/some_packages.md).
 
 ## Local selection and call shape
 
@@ -20,7 +20,7 @@ When selection is statically known, checking can narrow its operational envelope
 
 ## Borrowed captures
 
-Ordinary data with borrowed fields, machine values, and `some` binders replace captured `dyn`. There is no capture-map syntax or hidden receiver. This heading remains for existing links; the normative opening and no-escape rules live in [some packages](../language/some_packages.md#opening-by-stable-subject).
+Ordinary data with borrowed fields, machine values, and `some` binders carry borrowed state without capture-map syntax or a hidden receiver. The normative opening and no-escape rules live in [some packages](../language/some_packages.md#opening-by-stable-subject).
 
 ## Complete application identity
 
@@ -54,7 +54,7 @@ The baseline dispatches through indirect descriptors under the callable's common
 
 Replay binds descriptor construction, callable target, contract identity, argument/result shape, package pairing evidence, relocations, and realized code; function addresses alone prove neither type nor authority. Independent checks reject forged descriptors, stale openings, mismatched witnesses, wrong contracts, and missing custody transfers. The interpreter and native code must agree, including on mutable referent writes and returned loans.
 
-The [encoding contract](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md) tracks current wire forms separately from this ratified target. Implement producer, codec, interpreter, verifier, and native consumers together; never silently reinterpret legacy selector-table bytes as machine values or invent unsupported operation tags in documentation.
+Wire representations for descriptors, calls, and package evidence live in the [encoding contract](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md).
 
 ## Mutation-bearing realizations
 

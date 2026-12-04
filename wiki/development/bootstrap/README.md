@@ -35,6 +35,8 @@ The row records the SHA-256 of the supplied observation. Every completed
 invocation also records the executable and complete input digests, including
 single-route runs.
 
+Pass `--live-pairs` to select bounded live pair storage for native Gamma images throughout the route. A supplied `--gamma-build` must match the selected storage policy. The route report records the native policy alongside the stage and artifact identities. [Pair storage](../../../tests/bootstrap/linux_x86_64/README.md#pair-storage)
+
 Use `--plan` to inspect the stages without running them. The plan shows which
 compiler runs, where it runs, and which runtime handoff is required. Interpreted Delta defaults to the direct interpreter.
 Add `--delta-interpreter gamma` to translate Delta and interpret the emitted
@@ -635,7 +637,7 @@ The entry accepted a well-typed term, rejected an unbound variable, and exited
 lowering consecutive Epsilon fields as one path reproduced that tape in
 788 CPU seconds on Linux. The previous field lowering exhausted the
 immutable-pair budget on the same request.
-[Typechecker input](../../../tests/bootstrap/independent/kernel_typing.py) ·
+[Typechecker input](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-typing) ·
 [First successful build](https://github.com/CathedralOS/Omega/pull/8298) ·
 [Field lowering comparison](https://github.com/CathedralOS/Omega/pull/8360)
 

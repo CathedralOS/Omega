@@ -5,22 +5,25 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 0.
 // Expected output contains: hypotheses
-data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
-    let mutable raw: |input|::Raw = |input|::Raw { values: [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0], count: 0, };
-    transition blocks? |input|::read(@mutable raw) { true -> validate(@raw), false -> invalid() }
-    machine validate(raw: @|input|::Raw) terminates? {
-        let mutable problem: |indexing|::Problem = |indexing|::Problem { count: 0, wavelength: 0.0, tolerance: 0.0, angles: [0.0,0.0,0.0,0.0,0.0,0.0], vectors: [0.0,0.0,0.0,0.0,0.0,0.0], lines: [0,0,0,0,0,0,0,0], assignments: [0,0,0,0,0,0], residuals: [0.0,0.0,0.0,0.0,0.0,0.0], predictions: [0.0,0.0,0.0,0.0,0.0,0.0], selected: 0, missing: 0, last: 0, hypotheses: 0, scale: 0.0, lattice: 0.0, };
-        transition |indexing|::decode(raw, @mutable problem) { true -> solve(@mutable problem), false -> invalid() }
+data Main {
+    raw: |input|::Raw;
+    problem: |indexing|::Problem;
+}
+machine main(main: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    main.raw = |input|::Raw { values: [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0], count: 0, };
+    transition blocks? |input|::read(@mutable main.raw) { true -> validate(main), false -> invalid() }
+    machine validate(main: @mutable Main) terminates? {
+        main.problem = |indexing|::Problem { count: 0, wavelength: 0.0, tolerance: 0.0, angles: [0.0,0.0,0.0,0.0,0.0,0.0], vectors: [0.0,0.0,0.0,0.0,0.0,0.0], lines: [0,0,0,0,0,0,0,0], assignments: [0,0,0,0,0,0], residuals: [0.0,0.0,0.0,0.0,0.0,0.0], predictions: [0.0,0.0,0.0,0.0,0.0,0.0], selected: 0, missing: 0, last: 0, hypotheses: 0, scale: 0.0, lattice: 0.0, };
+        transition |indexing|::decode(@main.raw, @mutable main.problem) { true -> solve(main), false -> invalid() }
     }
-    machine solve(problem: @mutable |indexing|::Problem) terminates? { |indexing|::enumerate(problem); transition problem.hypotheses > 0 { true -> done(), false -> incompatible() } }
+    machine solve(main: @mutable Main) terminates? { |indexing|::enumerate(@mutable main.problem); transition main.problem.hypotheses > 0 { true -> done(), false -> incompatible() } }
     machine done() { |process_exit|::ProcessExit::exit_process(0); }
     machine incompatible() { |process_exit|::ProcessExit::exit_process(2); }
     machine invalid() { |console|::Console::write_line("error invalid input"); |process_exit|::ProcessExit::exit_process(64); }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

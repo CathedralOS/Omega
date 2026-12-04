@@ -1,40 +1,44 @@
-// boundary_crash_route: boundary machines and conditional crash routes —
-// the first sample declaring a `boundary machine` and satisfying it.
+// boundary_crash_route: a boundary operator and its conditional crash
+// route.
 //
-//   * `boundary machine == Comparison::equal` overloads `==` for
+//   * the boundary trait `Comparison` overloads `==` for
 //     `i32 in Compared`, the probe's own domain home (bare i32 operands
-//     would join the core's primitive family), through the Comparison carrier and declares a conditional crash
-//     route: `crashes Trap !(right >= 0)` — any `==` whose right operand
+//     would join the core's primitive family), and declares a conditional
+//     crash route: `crashes? Trap !(right >= 0)` — any `==` whose right operand
 //     can't be proven non-negative propagates the Trap route.
-//   * `equal` satisfies the boundary machine — the
-//     provider IS an ordinary machine bound by `satisfies`.
+//   * `Checked satisfies Comparison` supplies the operator; the
+//     build selects it as the provider on every target.
 //   * `safe` discharges the route with its own `requires value >= 0`
 //     (the call's context covers the boundary's `right >= 0` fact);
-//     `may_crash` propagates it and `wrapper` covers by declaration.
+//     `may_crash` publishes it with `crashes? Trap` and `wrapper` covers
+//     it by declaration.
 //   * The entry calls both on the dormant path (right = 0 ≥ 0).
 //
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 public domain i32::Compared;
 
-boundary machine == equal_requirement(left: i32 in Compared, right: i32 in Compared) -> bool
-crashes? Trap !(right >= 0);
+public boundary trait Comparison {
+    machine == equal(left: i32 in Compared, right: i32 in Compared) -> bool
+    reaches none crashes? Trap !((right as -Compared) >= 0);
+}
 
-machine equal(left: i32 in Compared, right: i32 in Compared) -> bool
-    satisfies equal_requirement
-{
-    transition left < right {
-        true -> false,
-        _ -> !(right < left)
+
+Checked satisfies Comparison {
+    machine equal(left: i32 in Compared, right: i32 in Compared) -> bool {
+        transition (left as -Compared) < (right as -Compared) {
+            true -> false,
+            _ -> !((right as -Compared) < (left as -Compared))
+        }
     }
 }
 
 public machine safe(value: i32 in Compared) -> bool
-requires value >= 0 {
-    1 == value
+requires (value as -Compared) >= 0 {
+    (1 as +Compared) == value
 }
 
-machine may_crash(left: i32 in Compared, right: i32 in Compared) -> bool {
+machine may_crash(left: i32 in Compared, right: i32 in Compared) -> bool crashes? Trap {
     left == right
 }
 
@@ -44,8 +48,8 @@ crashes? Trap {
 }
 
 machine boundary_crash_route() crashes? Trap {
-    let discharged: bool = safe(1);
-    let covered: bool = wrapper(2, 2);
+    let discharged: bool = safe(1 as +Compared);
+    let covered: bool = wrapper(2 as +Compared, 2 as +Compared);
     transition discharged && covered {
         true -> done(70),
         _ -> done(71)

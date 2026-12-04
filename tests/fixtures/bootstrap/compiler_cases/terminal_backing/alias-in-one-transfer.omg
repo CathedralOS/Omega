@@ -1,0 +1,4 @@
+data Cell [copy] {value:u8;} machine main()->u8 {
+        let mutable local:Cell; transition {_ -> use_both(@local,@mutable local)}
+        machine use_both(read:@Cell,write:@mutable Cell)->u8 {write.value=7; read.value}
+    }

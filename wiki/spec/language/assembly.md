@@ -1,18 +1,15 @@
 # Checked assembly
 
-Named decision: `checked-assembly-machine-bodies`, settled 2026-10-29. Assembly
-machines use an explicit assembly body language under ordinary checked machine
-contracts, with nested assembly machines naming the basic blocks of one checked
-control-flow graph. This refines `checked-assembly-label-contracts`; colon labels
-and implicit inter-block fall-through are retired. Assembly has no weaker,
-asm-only proof system.
+Assembly machines use an explicit assembly body language under ordinary checked
+machine contracts, with nested assembly machines naming the basic blocks of one
+checked control-flow graph. Assembly has no weaker, asm-only proof system.
 
 `asm machine` declares an assembly-bodied machine, and `asm { ... }` embeds a
 checked assembly region in ordinary Omega code. The compiler parses both for the
 selected target instead of treating them as opaque text or bytes. Every accepted
 instruction has a compiler-owned contract; unknown instructions and raw emitted
 bytes reject. Prebuilt blobs are admitted foreign provider artifacts, not inline
-assembly. There is no compatibility `ForeignBinding::Instruction` form.
+assembly.
 
 Under [embedded interpretation](../build/embedding.md), supported instructions
 run their catalog semantics against ordinary values, storage, and an explicit
@@ -60,18 +57,20 @@ suffix and no implicit successor.
 
 ```omega
 asm machine drain(count: u32)
-terminates
 registers ecx = count
 {
     transition -> check;
 
-    asm machine check {
+    asm machine check
+    terminates by ecx -> |nat|::Nat::Descending
+    {
         test ecx, ecx;
         jz done;
         transition -> step;
 
         asm machine step
         requires ecx > 0
+        terminates by ecx -> |nat|::Nat::Descending
         {
             sub ecx, 1;
             jmp check;
@@ -103,17 +102,22 @@ its body.
 
 ## Contracts and clobbers
 
-Root and nested assembly machines may carry `requires`, `ensures`, and optional
-`clobbers` clauses. A callable machine keeps its ordinary whole-invocation
-contract: the checker proves `ensures` at normal completion, not at initial CFG
-entry. Local continuation contracts instead govern block entry and exit:
+Root and nested assembly machines may carry `requires`, `ensures`,
+`terminates by`, and optional `clobbers` clauses. A callable machine keeps its
+ordinary whole-invocation contract: the checker proves `ensures` at normal
+completion, not at initial CFG entry. Local continuation contracts instead
+govern block entry and exit:
 
 - Each incoming edge proves the target's `requires` against exact register,
   flag, memory, place, value, authority, and ownership state.
 - Each outgoing edge proves the block's `ensures` after its instructions and
   before entering its successor, without recursively executing the successor.
-- When termination is required, every backedge owes the enclosing machine's
-  ranked-decrease proof.
+- When the enclosing machine guarantees termination (omits `terminates?`), each
+  cyclic `asm machine` block carries its own `terminates by subject -> View`
+  clause where registers are in scope (for example,
+  `asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending`),
+  and every backedge proves strict decrease under that view. Enclosing ordinary
+  Omega `machine` headers never name assembly registers.
 
 The enclosing checked control point proves initial entry obligations. Lexical
 nesting imports neither unproved parent predicates nor stale facts. Instruction

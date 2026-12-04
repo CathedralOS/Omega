@@ -9,7 +9,7 @@ public data Feed { count: u32; fractions: [f64; 8]; ratios: [f64; 8]; }
 // No floating parser can manufacture NaN/Inf; exponent and sign tokens refuse.
 public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? crashes? Trap terminates? {
     transition { _ -> blocks? read(raw, 0.0, 1.0, false, false, false, 0, 0) }
-    machine read(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32) -> bool blocks? terminates? {
+    machine read(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32) -> bool terminates? blocks? {
         transition bytes < 1024 {
             true -> blocks? receive(raw, value, scale, active, dot, digits, length, bytes),
             false -> bad()
@@ -23,121 +23,121 @@ public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::Sta
             |console|::ByteRead::Byte { value as character } -> blocks? classify(raw, value, scale, active, dot, digits, length, bytes, character)
         }
     }
-    machine classify(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool blocks? terminates? {
+    machine classify(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool terminates? blocks? {
         transition length < 32 && character >= 48 && character <= 57 {
             true -> blocks? digit(raw, value, scale, dot, length, bytes, character),
             false -> blocks? punctuation(raw, value, scale, active, dot, digits, length, bytes, character)
         }
     }
-    machine digit(raw: @mutable Raw, value: f64, scale: f64, dot: bool, length: u32, bytes: u32, character: i32) -> bool blocks? terminates? {
+    machine digit(raw: @mutable Raw, value: f64, scale: f64, dot: bool, length: u32, bytes: u32, character: i32) -> bool terminates? blocks? {
         let digit: f64 = (character as f64) - 48.0;
         transition dot {
             true -> blocks? fractional(raw, value, scale, digit, length, bytes),
             false -> blocks? integral(raw, value, digit, length, bytes)
         }
     }
-    machine fractional(raw: @mutable Raw, value: f64, scale: f64, digit: f64, length: u32, bytes: u32) -> bool blocks? terminates? {
+    machine fractional(raw: @mutable Raw, value: f64, scale: f64, digit: f64, length: u32, bytes: u32) -> bool terminates? blocks? {
         transition { _ -> blocks? read(raw, value + digit * scale / 10.0, scale / 10.0, true, true, true, length + 1, bytes + 1) }
     }
-    machine integral(raw: @mutable Raw, value: f64, digit: f64, length: u32, bytes: u32) -> bool blocks? terminates? {
+    machine integral(raw: @mutable Raw, value: f64, digit: f64, length: u32, bytes: u32) -> bool terminates? blocks? {
         let next: f64 = value * 10.0 + digit;
         transition next <= 20.0 {
             true -> blocks? read(raw, next, 1.0, true, false, true, length + 1, bytes + 1),
             false -> bad()
         }
     }
-    machine punctuation(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool blocks? terminates? {
+    machine punctuation(raw: @mutable Raw, value: f64, scale: f64, active: bool, dot: bool, digits: bool, length: u32, bytes: u32, character: i32) -> bool terminates? blocks? {
         transition character == 46 && !dot && length < 32 {
             true -> blocks? read(raw, value, scale, true, true, digits, length + 1, bytes + 1),
             false -> blocks? delimiter(raw, value, active, digits, bytes, character)
         }
     }
-    machine delimiter(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32, character: i32) -> bool blocks? terminates? {
+    machine delimiter(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32, character: i32) -> bool terminates? blocks? {
         transition character == 32 || character == 9 || character == 10 || character == 13 {
             true -> blocks? separate(raw, value, active, digits, bytes),
             false -> bad()
         }
     }
-    machine separate(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32) -> bool blocks? terminates? {
+    machine separate(raw: @mutable Raw, value: f64, active: bool, digits: bool, bytes: u32) -> bool terminates? blocks? {
         transition active {
             true -> blocks? capacity(raw, value, digits, bytes),
             false -> blocks? read(raw, 0.0, 1.0, false, false, false, 0, bytes + 1)
         }
     }
-    machine capacity(raw: @mutable Raw, value: f64, digits: bool, bytes: u32) -> bool blocks? terminates? {
+    machine capacity(raw: @mutable Raw, value: f64, digits: bool, bytes: u32) -> bool terminates? blocks? {
         transition raw.count < 17 && digits {
             true -> blocks? store(raw, value, bytes),
             false -> bad()
         }
     }
-    machine store(raw: @mutable Raw, value: f64, bytes: u32) -> bool requires raw.count < 17 blocks? terminates? {
+    machine store(raw: @mutable Raw, value: f64, bytes: u32) -> bool requires raw.count < 17 && bytes < 1024 terminates? blocks? {
         raw.values[raw.count] = value;
         raw.count = raw.count + 1;
         transition { _ -> blocks? read(raw, 0.0, 1.0, false, false, false, 0, bytes + 1) }
     }
-    machine finish(raw: @mutable Raw, value: f64, active: bool, digits: bool) -> bool {
+    machine finish(raw: @mutable Raw, value: f64, active: bool, digits: bool) -> bool terminates? {
         transition !active {
             true -> good(),
             false -> final_capacity(raw, value, digits)
         }
     }
-    machine final_capacity(raw: @mutable Raw, value: f64, digits: bool) -> bool {
+    machine final_capacity(raw: @mutable Raw, value: f64, digits: bool) -> bool terminates? {
         transition raw.count < 17 && digits {
             true -> final_store(raw, value),
             false -> bad()
         }
     }
-    machine final_store(raw: @mutable Raw, value: f64) -> bool requires raw.count < 17 {
+    machine final_store(raw: @mutable Raw, value: f64) -> bool requires raw.count < 17 terminates? {
         raw.values[raw.count] = value;
         raw.count = raw.count + 1;
         transition { _ -> good() }
     }
-    machine good() -> bool { true }
-    machine bad() -> bool { false }
+    machine good() -> bool terminates? { true }
+    machine bad() -> bool terminates? { false }
 }
-public machine validate(raw: @Raw, feed: @mutable Feed) -> bool terminates? {
+public machine validate(raw: @Raw, feed: @mutable Feed) -> bool terminates? blocks? {
     transition raw.count >= 5 && raw.values[0] >= 2.0 && raw.values[0] <= 8.0 {
-        true -> count(raw, feed),
+        true -> blocks? count(raw, feed),
         false -> bad()
     }
-    machine count(raw: @Raw, feed: @mutable Feed) -> bool terminates? {
+    machine count(raw: @Raw, feed: @mutable Feed) -> bool terminates? blocks? {
         let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(raw.values[0]);
-        transition { _ -> narrowed(raw, feed, converted as - |numeric_policy|::Saturating) }
+        transition { _ -> blocks? narrowed(raw, feed, converted as - |numeric_policy|::Saturating) }
     }
-    machine narrowed(raw: @Raw, feed: @mutable Feed, count: i32) -> bool terminates? {
+    machine narrowed(raw: @Raw, feed: @mutable Feed, count: i32) -> bool terminates? blocks? {
         transition count >= 2 && count <= 8 && raw.values[0] == (count as f64) {
-            true -> initialize(raw, feed, count as u32),
+            true -> blocks? initialize(raw, feed, count as u32),
             false -> bad()
         }
     }
-    machine initialize(raw: @Raw, feed: @mutable Feed, count: u32) -> bool terminates? {
+    machine initialize(raw: @Raw, feed: @mutable Feed, count: u32) -> bool terminates? blocks? {
         feed.count = count;
         transition count >= 2 && count <= 8 && raw.count == 1 + 2 * count {
-            true -> scan(raw, feed, 0, 0.0),
+            true -> blocks? scan(raw, feed, 0, 0.0),
             false -> bad()
         }
     }
-    machine scan(raw: @Raw, feed: @mutable Feed, position: u32, total: f64) -> bool terminates? {
+    machine scan(raw: @Raw, feed: @mutable Feed, position: u32, total: f64) -> bool terminates? blocks? {
         transition position < feed.count && position < 8 {
-            true -> load(raw, feed, position, total),
+            true -> blocks? load(raw, feed, position, total),
             false -> sum(total)
         }
     }
-    machine load(raw: @Raw, feed: @mutable Feed, position: u32, total: f64) -> bool requires position < 8 terminates? {
+    machine load(raw: @Raw, feed: @mutable Feed, position: u32, total: f64) -> bool requires position < 8 terminates? blocks? {
         let fraction: f64 = raw.values[1 + position * 2];
         let ratio: f64 = raw.values[2 + position * 2];
         transition fraction >= 0.0 && fraction <= 1.0 && ratio >= 0.05 && ratio <= 20.0 {
-            true -> store(feed, raw, position, total, fraction, ratio),
+            true -> blocks? store(feed, raw, position, total, fraction, ratio),
             false -> bad()
         }
     }
-    machine store(feed: @mutable Feed, raw: @Raw, position: u32, total: f64, fraction: f64, ratio: f64) -> bool requires position < 8 terminates? {
+    machine store(feed: @mutable Feed, raw: @Raw, position: u32, total: f64, fraction: f64, ratio: f64) -> bool requires position < 8 terminates? blocks? {
         feed.fractions[position] = fraction;
         feed.ratios[position] = ratio;
-        transition { _ -> scan(raw, feed, position + 1, total + fraction) }
+        transition { _ -> blocks? scan(raw, feed, position + 1, total + fraction) }
     }
-    machine sum(total: f64) -> bool {
+    machine sum(total: f64) -> bool terminates? {
         total >= 0.999999999999 && total <= 1.000000000001
     }
-    machine bad() -> bool { false }
+    machine bad() -> bool terminates? { false }
 }

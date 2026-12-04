@@ -166,13 +166,13 @@ machine OmegaScalarCompiler::variable_sum_fact(@mutable self, state: i32, query:
     machine fact(index: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::VariableSum{ceiling, order} -> matches(index, row, ceiling, order)
-            OmegaEntryBoundKind::SliceExtent{term, order} -> extent(index, term)
+            OmegaEntryBoundKind::SliceExtent{term, order, width} -> extent(index, term, width)
             _ -> next(index + 1)
         }
     }
-    machine extent(index: i32, term: i32) {
+    machine extent(index: i32, term: i32, term_width: i32) {
         transition query {
-            OmegaSumQuery::Fits{a, b, width} -> found(index, (width >= 32) && (self.term_contains_addends(term, a, b) == 1))
+            OmegaSumQuery::Fits{a, b, width} -> found(index, (width >= term_width) && (self.term_contains_addends(term, a, b) == 1))
             _ -> next(index + 1)
         }
     }

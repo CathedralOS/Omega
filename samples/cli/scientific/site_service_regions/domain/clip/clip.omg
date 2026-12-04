@@ -24,7 +24,8 @@ public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon,
         }
     }
     machine classify(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64, next: u64) -> bool
-    requires index < 32 && next < 32 terminates?
+    requires index < 32 && next < 32
+    terminates?
     {
         let start: f64 = a * input.x[index] + b * input.y[index] - c;
         let finish: f64 = a * input.x[next] + b * input.y[next] - c;
@@ -34,7 +35,8 @@ public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon,
         }
     }
     machine crossing(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64, next: u64, start: f64, finish: f64) -> bool
-    requires index < 32 && next < 32 terminates?
+    requires index < 32 && next < 32
+    terminates?
     {
         let fraction: f64 = start / (start - finish);
         let x: f64 = input.x[index] + fraction * (input.x[next] - input.x[index]);
@@ -46,7 +48,8 @@ public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon,
         }
     }
     machine endpoint(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64, next: u64, finish: f64) -> bool
-    requires index < 32 && next < 32 terminates?
+    requires index < 32 && next < 32
+    terminates?
     {
         transition finish <= 0.0 {
             true -> keep(input, output, a, b, c, index, next),
@@ -54,7 +57,8 @@ public machine clip(input: @|model|::Polygon, output: @mutable |model|::Polygon,
         }
     }
     machine keep(input: @|model|::Polygon, output: @mutable |model|::Polygon, a: f64, b: f64, c: f64, index: u64, next: u64) -> bool
-    requires index < 32 && next < 32 terminates?
+    requires index < 32 && next < 32
+    terminates?
     {
         let stored: bool = append(output, input.x[next], input.y[next]);
         transition stored {
@@ -72,13 +76,15 @@ public machine construct(partition: @mutable |model|::Partition) terminates? {
         }
     }
     machine initialize(partition: @mutable |model|::Partition, index: u64)
-    requires index < 8 terminates?
+    requires index < 8
+    terminates?
     {
         partition.cells[index] = partition.boundary;
         transition { _ -> competitor(partition, index, 0) }
     }
     machine competitor(partition: @mutable |model|::Partition, index: u64, other: u64)
-    requires index < 8 terminates?
+    requires index < 8
+    terminates?
     {
         transition other < partition.site_count && other < 8 {
             true -> select(partition, index, other),
@@ -86,7 +92,8 @@ public machine construct(partition: @mutable |model|::Partition) terminates? {
         }
     }
     machine select(partition: @mutable |model|::Partition, index: u64, other: u64)
-    requires index < 8 terminates?
+    requires index < 8 && other < 8
+    terminates?
     {
         transition index == other {
             true -> competitor(partition, index, other + 1),
@@ -94,7 +101,8 @@ public machine construct(partition: @mutable |model|::Partition) terminates? {
         }
     }
     machine bisector(partition: @mutable |model|::Partition, index: u64, other: u64)
-    requires index < 8 terminates?
+    requires index < 8 && other < 8
+    terminates?
     {
         let a: f64 = 2.0 * (partition.site_x[other] - partition.site_x[index]);
         let b: f64 = 2.0 * (partition.site_y[other] - partition.site_y[index]);
@@ -108,6 +116,6 @@ public machine construct(partition: @mutable |model|::Partition) terminates? {
             false -> fail(partition)
         }
     }
-    machine fail(partition: @mutable |model|::Partition) { partition.valid = false; }
-    machine done() { }
+    machine fail(partition: @mutable |model|::Partition) terminates? { partition.valid = false; }
+    machine done() terminates? { }
 }

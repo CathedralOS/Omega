@@ -45,10 +45,9 @@ a restricted view into unrestricted read/write authority.
 
 ## Initial-call authority
 
-Under `sealed-runtime-providers` (settled 2026-11-12), permission to start an
-activation, alter an interrupt mask, or invoke any other dangerous control
-operation must exist before the call. A task claim or mask guard returned
-afterward cannot authorize the call retroactively.
+Permission to start an activation, alter an interrupt mask, or invoke any other
+dangerous control operation must exist before the call. A task claim or mask
+guard returned afterward cannot authorize the call retroactively.
 
 Protected issuance specifies which operation may establish a qualification, not
 which callers may invoke that operation. A public zero-input issuer still
@@ -82,13 +81,12 @@ calls, fabricated qualifications, and claims rebuilt from equal fields.
 
 ## Completion authority and implementation selection
 
-The settled decision `boundary-requirement-call-without-installation` relies on
-ordinary domain discipline. For library-defined completion obligations, merely
-holding an unqualified value grants no authority; a protected domain's checked
-establishment and retained provenance supply the authority its contract states.
-Forwarding the qualified value preserves that evidence under ordinary ownership
-and domain rules, so the recipient need not be the issuer. A domain name, equal
-fields, or unchecked reconstruction cannot replace it.
+For library-defined completion obligations, merely holding an unqualified value
+grants no authority; a protected domain's checked establishment and retained
+provenance supply the authority its contract states. Forwarding the qualified
+value preserves that evidence under ordinary ownership and domain rules, so the
+recipient need not be the issuer. A domain name, equal fields, or unchecked
+reconstruction cannot replace it.
 
 Completion checks the operation's declared domain preconditions along with any
 issuer, installation, or occurrence relationship its contract requires, and
@@ -99,9 +97,7 @@ kind of completion authority.
 Implementation selection is separate. Calling a public boundary-trait
 requirement still needs a selected, admitted implementation under ordinary
 provider rules. The qualified argument supplies authority; it does not pick a
-machine body. A missing-provider error means fixing source selection or
-compiler propagation of an existing selection while keeping domain and
-provenance checks intact—not reopening authority transfer for an owner decision.
+machine body.
 
 ## Establishment routes
 
@@ -255,8 +251,10 @@ violation, not a compiler-invented recoverable error.
 Fresh content comes from only two places: selected admitted provider issuance
 with exact supply and custody evidence, or a statically enumerable installed
 parameter position with verifier-reconstructed finite capacity. In both cases,
-the domain must authorize the requirement. Checked transformations operate on
-existing accounts; constructors, result annotations, implementing a
+the domain must authorize the requirement. This holds for every content-bearing
+domain, whether or not it declares an access policy or backing storage: there is
+no proof-only content minting route. Checked transformations operate on existing
+accounts; constructors, `as +D` casts, result annotations, implementing a
 requirement, and ordinary calls cannot mint new capacity.
 
 Provider-backed introduction separates three obligations:
@@ -306,8 +304,6 @@ collision-resistant commitments to them; hashing a summary built from compact
 coordinates does not authenticate the underlying subjects. Authored schema
 numbers, compiler graph coordinates, and runtime lifecycle tokens get their
 uniqueness from their issuing namespace and replay rules; they are not hashes.
-
-Named decision: `blake3-structural-commitments`, ratified 2026-12-03.
 
 1. **Compact fingerprints (`u64`):** Report, display, and compatibility
    coordinates only. They never establish identity, admission, or authority.

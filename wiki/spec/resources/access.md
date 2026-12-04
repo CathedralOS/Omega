@@ -1,8 +1,5 @@
 # Access policies, views, and resident custody
 
-Named decision: `domain-access-unification`, settled 2026-11-01. This replaces
-the layout-containing plan and separate view surface of `access-policy-vocabulary`.
-
 [Content custody](content_custody.md) defines claim-local roles.
 [Boundary realization](../terminal-psi/boundary_calls.md) defines demanded
 applications and selected provider evidence.
@@ -27,9 +24,7 @@ domain Controller::Controlled
 The `access` clause names one ordinary policy implementation. Predicates stay
 propositions—including relationships across multiple fields—and policy
 authorization cannot prove them. Cleanup, multiplicity, and semantic domain
-contributions keep their usual judgments. The legacy source clauses
-`established by`, `read by`, and `written by`, along with the `Access<P, T>`
-wrapper, are retired; their rules belong to this single domain contract.
+contributions keep their usual judgments.
 
 An ordinary named `AccessPolicy` implementation provides
 `plan(subject: |reflect|::TypeSchema) -> AccessPlan`. `subject` describes the
@@ -45,8 +40,7 @@ trusting intermediate calculations or asserted properties of the policy result.
 Runtime range provenance proves that declared reach can access the region;
 building a plan grants no reach and never edits a machine's reach row.
 
-Named decision: `required-issuance-choice`, settled 2026-11-10. Every plan must
-state who may introduce its domain qualification.
+Every plan must state who may introduce its domain qualification.
 `|access|::new_plan(@subject, issuance)` binds the semantic schema and that
 choice. Plan constructors and view operations are ordinary machines in the core
 `access` module (`use {omega}/language/core/access/access.omg as access;`).
@@ -108,9 +102,9 @@ carrier and source contract still governs.
 
 <a id="access-rule-subjects"></a>
 
-**Reader and writer rule subjects.** Under `reflected-access-rule-subjects`
-(2026-11-22), `|access|::allow_readers` and `|access|::allow_writers` accept
-the same three forms for their second argument, shown here for `Account`:
+**Reader and writer rule subjects.** `|access|::allow_readers` and
+`|access|::allow_writers` accept the same three forms for their second argument,
+shown here for `Account`:
 
 ```omega
 |access|::allow_writers(@mutable plan, subject, writers);
@@ -152,9 +146,8 @@ operations, ordering, and custody.
 
 `Accessor<T>`, `AccessPolicy`, `AccessPlan`, `LayoutPlan`, `FieldInfo`, and
 `CallableInfo` are core library names subject to ordinary name resolution and
-imports, not keywords. Domain-qualified values and views replace the old
-`Access<P, T>` wrapper while keeping restricted projections and checked
-operations.
+imports, not keywords. Domain-qualified values and views provide restricted
+projections and checked operations.
 
 Ordinary `@T`, `@mutable T`, and `@write T` loans plus domain access rules are
 enough whenever whole-value loans and ordinary projections express the needed
@@ -270,8 +263,8 @@ policy and exact source authority.
 Ordinary shared, mutable, and write-only loans may establish a domain-qualified
 view with no stronger authority than their source. Resident backing keeps its
 exact `Extent in Granted & Resident<P, T>` custody. These routes keep separate
-source polarity, establishment evidence, and custody contracts—retiring the old
-wrapper never turns them into a permission-granting cast. Across
+source polarity, establishment evidence, and custody contracts; none of them
+acts as a permission-granting cast. Across
 `Extent::Resident<P, T>`, `Run<P, T>`, and their custody and evidence families,
 `P` is the canonical domain-qualified type: for
 `domain Word::Placed access WordAccess;`, use `Word in Word::Placed`. A
@@ -406,9 +399,9 @@ provider/profile receipt, mapping and revision, range, lifetime, and boundary
 reach without an address.
 
 `TerminalAccessViewPlan` passes that checked join to consumers rather than a
-source-level layout-containing `AccessPlan`. Renaming an implementation
-identifier never requires a new wire tag or digest; the encoding contract
-defines serialized fields and canonical commitments independently.
+source-level `AccessPlan`. Renaming an implementation identifier never requires
+a new wire tag or digest; the encoding contract defines serialized fields and
+canonical commitments independently.
 
 A separate `ResidentClaimId` names owned dormant content:
 

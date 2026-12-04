@@ -91,6 +91,26 @@
       <stop offset="55%" stop-color="#ffda66"/>
       <stop offset="100%" stop-color="#fff8d6"/>
     </linearGradient>
+
+    <!-- footer-light-depth-v2 -->
+    <radialGradient id="footer-light-torch-l" cx="15%" cy="38%" r="34%">
+      <stop offset="0%" stop-color="#ffb84d" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#e87a1c" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#e87a1c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="footer-light-torch-r" cx="85%" cy="38%" r="34%">
+      <stop offset="0%" stop-color="#ffb84d" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#e87a1c" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#e87a1c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="footer-light-hall-mist" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7eedf" stop-opacity="0.36"/>
+      <stop offset="48%" stop-color="#f7eedf" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="footer-light-top-ao" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#45331e" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#45331e" stop-opacity="0"/>
+    </linearGradient>
   </defs>
 <style>
   @keyframes flame-outer {
@@ -761,7 +781,7 @@
   <!-- Animated fire + warm halo anchored at cup center -->
   <g transform="translate(105.0,25.5)">
     <ellipse cx="0" cy="-7" rx="18" ry="16" fill="url(#fp-light-torch-halo)" class="torch-halo" opacity="0.45"/>
-    <g class="flame-outer"><path d="M 0,0.6 C -4.40,-1.6 -5.20,-7.8 -1.60,-13.4 C -0.30,-15.5 0.40,-17.6 0.80,-18.8 C 2.40,-15.2 5.20,-9.2 4.20,-2.4 C 3.60,-0.4 1.80,0.6 0,0.6 Z" fill="url(#fp-light-flame-outer)" filter="url(#fp-light-flame-blur)"/></g>
+    <g class="flame-outer"><path d="M 0,0.6 C -4.40,-1.6 -5.20,-7.8 -1.60,-13.4 C -0.30,-15.5 0.40,-17.6 0.80,-18.8 C 2.40,-15.2 5.20,-9.2 4.20,-2.4 C 3.60,-0.4 1.80,0.6 0,0.6 Z" fill="url(#fp-light-flame-outer)"/></g>
     <g class="flame-mid"><path d="M 0,0.3 C -2.90,-1.4 -3.20,-6.2 -0.80,-10.4 C 0.10,-12.0 0.50,-13.4 0.60,-14.0 C 2.00,-10.8 3.30,-6.2 2.60,-1.8 C 2.20,-0.3 1.10,0.3 0,0.3 Z" fill="url(#fp-light-flame-mid)"/></g>
     <g class="flame-core"><path d="M 0,0.1 C -1.50,-0.9 -1.60,-4.0 -0.20,-6.8 C 0.30,-7.8 0.50,-8.4 0.50,-8.7 C 1.40,-6.5 1.80,-3.5 1.30,-1.0 C 1.00,-0.2 0.50,0.1 0,0.1 Z" fill="#ffe494" opacity="0.95"/></g>
     <circle cx="-1.2" cy="-10" r="0.85" fill="#ffe494" class="ember-a"/>
@@ -793,7 +813,7 @@
   <!-- Animated fire + warm halo anchored at cup center -->
   <g transform="translate(795.0,25.5)">
     <ellipse cx="0" cy="-7" rx="18" ry="16" fill="url(#fp-light-torch-halo)" class="torch-halo" opacity="0.45"/>
-    <g class="flame-outer"><path d="M 0,0.6 C 4.40,-1.6 5.20,-7.8 1.60,-13.4 C 0.30,-15.5 -0.40,-17.6 -0.80,-18.8 C -2.40,-15.2 -5.20,-9.2 -4.20,-2.4 C -3.60,-0.4 -1.80,0.6 0,0.6 Z" fill="url(#fp-light-flame-outer)" filter="url(#fp-light-flame-blur)"/></g>
+    <g class="flame-outer"><path d="M 0,0.6 C 4.40,-1.6 5.20,-7.8 1.60,-13.4 C 0.30,-15.5 -0.40,-17.6 -0.80,-18.8 C -2.40,-15.2 -5.20,-9.2 -4.20,-2.4 C -3.60,-0.4 -1.80,0.6 0,0.6 Z" fill="url(#fp-light-flame-outer)"/></g>
     <g class="flame-mid"><path d="M 0,0.3 C 2.90,-1.4 3.20,-6.2 0.80,-10.4 C -0.10,-12.0 -0.50,-13.4 -0.60,-14.0 C -2.00,-10.8 -3.30,-6.2 -2.60,-1.8 C -2.20,-0.3 -1.10,0.3 0,0.3 Z" fill="url(#fp-light-flame-mid)"/></g>
     <g class="flame-core"><path d="M 0,0.1 C 1.50,-0.9 1.60,-4.0 0.20,-6.8 C -0.30,-7.8 -0.50,-8.4 -0.50,-8.7 C -1.40,-6.5 -1.80,-3.5 -1.30,-1.0 C -1.00,-0.2 -0.50,0.1 0,0.1 Z" fill="#ffe494" opacity="0.95"/></g>
     <circle cx="1.2" cy="-10" r="0.85" fill="#ffe494" class="ember-a"/>
@@ -841,4 +861,10 @@
 <line x1="832.0" y1="128.0" x2="884.0" y2="128.0" stroke="#c98218" stroke-width="0.85" opacity="0.82"/>
 </g>
 </g>
+
+<!-- Atmospheric hall depth mist + warm torchlight pools + top lintel shadow -->
+<rect x="66" y="0" width="768" height="125" fill="url(#footer-light-hall-mist)" pointer-events="none"/>
+<rect x="0" y="0" width="900" height="22" fill="url(#footer-light-top-ao)" pointer-events="none"/>
+<rect x="0" y="0" width="900" height="260" fill="url(#footer-light-torch-l)" pointer-events="none"/>
+<rect x="0" y="0" width="900" height="260" fill="url(#footer-light-torch-r)" pointer-events="none"/>
 </svg>

@@ -41,8 +41,10 @@ impl<'source> GeneratedFiles<'source> {
     ) -> Result<(), Vec<Diagnostic>> {
         let root = inputs.package_root(package).ok_or_else(|| {
             vec![
-                Diagnostic::error("generated files have no admitted package root")
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                Diagnostic::error(
+                    "internal compiler error: generated files have no configured package root",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         })?;
         let filesystem = inputs.source_filesystem();
@@ -138,7 +140,7 @@ pub(crate) fn generated_file_path(
 ) -> Result<std::path::PathBuf, Vec<Diagnostic>> {
     let filename = std::str::from_utf8(source.relative_path()).map_err(|_| {
         vec![
-            Diagnostic::error("generated source path is not canonical UTF-8")
+            Diagnostic::error("generated source path is not valid UTF-8")
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
         ]
     })?;

@@ -1292,6 +1292,58 @@ fn a_private_helper_with_guarded_crash_route_discharges_or_refuses_at_caller() {
 }
 
 #[test]
+fn a_nested_state_with_a_written_ceiling_gives_its_caller_the_route_its_body_proves() {
+    // effects.md, "Guarded crashes": "Only a body in the same fingerprinted
+    // verification unit may supply a local summary". `step` writes
+    // `crashes? Trap`, but its body crashes only through `maybe_zero`, where
+    // `value == 0`. The caller reads that summary: `requires value != 0`
+    // disproves it, so `entry` needs no crash ceiling of its own. Without the
+    // requirement the summarized route still reaches `entry` and is refused.
+    // `step` keeps its written ceiling as its published contract either way.
+    for (requires, accepted) in [("requires value != 0", true), ("", false)] {
+        let source = format!(
+            "machine maybe_zero(value: u64) -> u64
+            crashes? Trap value == 0
+            {{
+                transition value == 0 {{ true -> bad(), false -> (value) }}
+                machine bad() -> u64 crashes Trap {{ crash Trap; }}
+            }}
+            public machine entry(value: u64) -> u64
+            {requires}
+            {{
+                transition {{ _ -> step(value) }}
+                machine step(value: u64) -> u64 crashes? Trap {{ maybe_zero(value) }}
+            }}"
+        );
+        match judge_source_arrivals(&source, &["bad", "maybe_zero", "step"]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                let publication = proved.publish_invocation().unwrap();
+                let module = publication.artifact.view().module();
+                assert!(
+                    module
+                        .machines
+                        .iter()
+                        .any(|machine| machine
+                            .contract
+                            .crash_routes
+                            .iter()
+                            .any(|bucket| bucket.alternatives
+                                == [terminal_psi::CrashRouteGuard::Truth])),
+                    "the written `crashes? Trap` stays published"
+                );
+            }
+            RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                unproved.iter().any(|row| row
+                    .statement
+                    .contains("call from `entry` to `step` has an uncovered Trap crash route")),
+                "{unproved:?}"
+            ),
+            verdict => panic!("{requires:?} decides the summarized nested state: {verdict:?}"),
+        }
+    }
+}
+
+#[test]
 fn oversized_inferred_disjunction_is_omitted_while_common_facts_survive() {
     // A private helper with many distinct arrivals can accumulate a disjunction
     // larger than the proof kernel's predicate evaluation budget (4096 nodes).
@@ -1596,5 +1648,339 @@ machine consume(p: @Plan, x: @[u8]) {}
         unproved
             .iter()
             .any(|row| row.statement.contains("index is within length"))
+    );
+}
+
+/// A machine that receives an array by value keeps what its caller knew of
+/// each element. `finish` owes `need` the bound on the one element the
+/// caller guarded, whether that element is named by a literal or by an
+/// index argument. A guard on another element proves neither call.
+#[test]
+fn a_guard_on_an_array_element_reaches_a_helper_that_receives_the_array_by_value() {
+    for (requirement, argument) in [
+        ("row.cells[2] <= 80", "r"),
+        ("index < 4 && row.cells[index] <= 80", "r, 2"),
+    ] {
+        for (guarded, accepted) in [("row.cells[2]", true), ("row.cells[1]", false)] {
+            let parameters = if argument == "r" {
+                "row: Row"
+            } else {
+                "row: Row, index: u64"
+            };
+            let source = format!(
+                "data Row [copy] {{ cells: [u64; 4]; }}
+                machine need({parameters}) -> u64
+                requires {requirement} {{ 0u64 }}
+                machine entry(first: u64, second: u64) -> u64 {{
+                    let row: Row = Row {{ cells: [10, first, second, 80] }};
+                    transition {guarded} <= 80 {{ true -> finish(row), false -> (0) }}
+                    machine finish(r: Row) -> u64 {{ need({argument}) }}
+                }}"
+            );
+            match judge_source_arrivals(&source, &["finish"]) {
+                RouteVerdict::Accepted(proved) if accepted => {
+                    proved.publish_invocation().unwrap();
+                }
+                RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                    unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+                    "{guarded}: {unproved:?}"
+                ),
+                verdict => panic!("a guard on {guarded} decides `{requirement}`: {verdict:?}"),
+            }
+        }
+    }
+}
+
+/// A record built from literals and passed by value tells the receiving
+/// state what each element holds, with no guard on the way. `need` asks for
+/// `row.cells[2] <= limit`, and the element is 50.
+#[test]
+fn a_literal_array_element_reaches_a_helper_that_receives_the_array_by_value() {
+    for (limit, accepted) in [(80, true), (49, false)] {
+        let source = format!(
+            "data Row [copy] {{ cells: [u64; 4]; }}
+            machine need(row: Row, index: u64) -> u64
+            requires index < 4 && row.cells[index] <= {limit} {{ 0u64 }}
+            machine entry() -> u64 {{
+                let row: Row = Row {{ cells: [10, 20, 50, 80] }};
+                transition {{ _ -> finish(row) }}
+                machine finish(r: Row) -> u64 {{ need(r, 2) }}
+            }}"
+        );
+        match judge_source_arrivals(&source, &["finish"]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                proved.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                unproved
+                    .iter()
+                    .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+                "{limit}: {unproved:?}"
+            ),
+            verdict => panic!("element 50 decides a limit of {limit}: {verdict:?}"),
+        }
+    }
+}
+
+/// A helper that returns `80 - row.cells[index]` tells its caller so, because
+/// its `requires` already reads that element: the caller of `spare(row, 2)`
+/// with `cells[2] == 50` knows the result is 30. The same holds for a plain
+/// field. A body that overwrites the element or field first returns the new
+/// value, and its summary must not claim the one the caller passed.
+#[test]
+fn a_result_summary_names_the_input_observation_its_requires_reads() {
+    for (parameters, read, argument) in [
+        ("row: Row, index: u64", "row.cells[index]", "row, 2"),
+        ("row: Row", "row.weight", "row"),
+    ] {
+        let guard = if read == "row.weight" {
+            String::from("row.weight <= 80")
+        } else {
+            format!("index < 4 && {read} <= 80")
+        };
+        for (body, expected, accepted) in [
+            (format!("80u64 - {read}"), 30, true),
+            (format!("80u64 - {read}"), 31, false),
+            (format!("{read} = 5; 80u64 - {read}"), 30, false),
+        ] {
+            let source = format!(
+                "data Row [copy] {{ cells: [u64; 4]; weight: u64; }}
+                machine spare(mutable {parameters}) -> u64 requires {guard} {{ {body} }}
+                machine check(value: u64) -> u64 requires value == {expected} {{ value }}
+                machine entry() -> u64 {{
+                    let row: Row = Row {{ cells: [10, 20, 50, 80], weight: 50 }};
+                    check(spare({argument}))
+                }}"
+            );
+            match judge_source_arrivals(&source, &[]) {
+                RouteVerdict::Accepted(proved) if accepted => {
+                    proved.publish_invocation().unwrap();
+                }
+                RouteVerdict::Rejected { unproved, .. } if !accepted => assert!(
+                    unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+                    "{body}: {unproved:?}"
+                ),
+                verdict => panic!("`{body}` decides a result of {expected}: {verdict:?}"),
+            }
+        }
+    }
+}
+
+/// A `requires` clause may select an array cell by another field of the same
+/// input, as `c.row.cells[c.idx] <= 80` does. The body reads that cell with
+/// the value it loads from `c.idx`, which is the field's entry value because
+/// nothing writes `c`, so the clause bounds the read and `80 - elem` is exact.
+/// The helper's summary then tells the caller `result == 80 -
+/// c.row.cells[c.idx]`, which with `cells[2] == 50` gives 30. A wider clause
+/// leaves the subtraction unproved, and a body that writes `c` first keeps
+/// nothing of its entry contents.
+#[test]
+fn a_cell_selected_by_another_field_of_the_input_meets_the_cell_the_body_reads() {
+    for (limit, write, expected, accepted) in [
+        (80, "", 30, true),
+        (80, "", 31, false),
+        (81, "", 30, false),
+        (80, "c.row.cells[1] = 100;", 30, false),
+    ] {
+        let source = format!(
+            "data Row [copy] {{ cells: [u64; 4]; }}
+            data Container [copy] {{ row: Row; idx: u64; }}
+            machine spare(mutable c: Container) -> u64
+            requires c.idx < 4 && c.row.cells[c.idx] <= {limit} {{
+                {write}
+                let elem: u64 = c.row.cells[c.idx];
+                80u64 - elem
+            }}
+            machine check(value: u64) -> u64 requires value == {expected} {{ value }}
+            machine entry() -> u64 {{
+                let row: Row = Row {{ cells: [10, 20, 50, 80] }};
+                let c: Container = Container {{ row: row, idx: 2 }};
+                check(spare(c))
+            }}"
+        );
+        match judge_source_arrivals(&source, &[]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                proved.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { .. } if !accepted => {}
+            verdict => panic!("limit {limit}, `{write}`, expecting {expected}: {verdict:?}"),
+        }
+    }
+}
+
+/// A helper that returns `(count * 2) as u16` tells its caller so: the
+/// summary states the cast of the computed product, with the product's range
+/// in `u16` as its formation condition. The caller then knows the length is
+/// even. Adding one makes it odd, and the caller's claim fails.
+#[test]
+fn a_result_summary_states_the_cast_of_a_computed_value() {
+    for (offset, accepted) in [(0, true), (1, false)] {
+        let source = format!(
+            "machine produce(count: u64) -> u16 requires count > 0 && count < 4096 {{
+                (count * 2 + {offset}) as u16
+            }}
+            machine check(value: u16) -> u16 requires value % 2 == 0 {{ value }}
+            machine entry(count: u64) -> u16 requires count > 0 && count < 4096 {{
+                check(produce(count))
+            }}"
+        );
+        match judge_source_arrivals(&source, &[]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                proved.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { .. } if !accepted => {}
+            verdict => panic!("offset {offset}: {verdict:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_nested_state_receives_the_case_its_sum_input_holds() {
+    // `inspect` writes no `requires`, so the payload read in `read_payload`
+    // depends on the case the only arrival passes.
+    let source = r#"
+data Slot [copy] { case Absent; case Present(value: u64); }
+machine read_payload(before: Slot) -> u64 requires before in Slot::Present { before.value }
+machine entry() -> u64 {
+    let chosen: Slot = CASE;
+    transition { _ -> inspect(chosen) }
+    machine inspect(chosen: Slot) -> u64 { read_payload(chosen) }
+}
+"#;
+    let helpers = ["inspect"];
+    let verdict = judge_source_arrivals(
+        &source.replace("CASE", "Slot::Present { value: 7 }"),
+        &helpers,
+    );
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("the arrival's Present case reaches the nested state: {verdict:?}");
+    };
+    accepted.publish_invocation().unwrap();
+
+    let verdict = judge_source_arrivals(&source.replace("CASE", "Slot::Absent {}"), &helpers);
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("an Absent arrival cannot justify the payload read: {verdict:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+        "{unproved:?}"
+    );
+}
+
+#[test]
+fn a_shared_atomic_payload_call_keeps_the_case_and_a_replacement_loses_it() {
+    // `bump` changes only the atomic cell inside the Cell payload. The sum
+    // still holds Cell for the second call, unless `clear` replaced it.
+    let source = r#"
+data Choice { case Cell(counter: AtomicU32); case Empty; }
+machine make() -> Choice ensures result in Choice::Cell {
+    let mutable choice: Choice = Choice::Cell { .. };
+    choice.counter.store(3u32, NoOrdering);
+    move choice
+}
+machine bump(choice: @Choice, amount: u32) -> u32 requires choice in Choice::Cell {
+    let prior: u32 = choice.counter.fetch_add(amount, NoOrdering);
+    prior
+}
+machine clear(choice: @mutable Choice) { $choice = Choice::Empty {}; }
+machine entry() -> u32 {
+    let mutable choice: Choice = make();
+    let first: u32 = bump(@choice, 5u32);
+    BETWEEN
+    bump(@choice, 8u32)
+}
+"#;
+    let helpers = ["clear", "make"];
+    let verdict = judge_source_arrivals(&source.replace("BETWEEN", ""), &helpers);
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("an atomic payload write does not change the case: {verdict:?}");
+    };
+    accepted.publish_invocation().unwrap();
+
+    let verdict = judge_source_arrivals(
+        &source.replace("BETWEEN", "clear(@mutable choice);"),
+        &helpers,
+    );
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("a replaced sum no longer proves Cell: {verdict:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+        "{unproved:?}"
+    );
+}
+
+/// `forward` omits `requires` and receives a reference to a local that holds
+/// 17. The scalar behind the reference crosses into the helper like a record
+/// field behind one, so `read` gets the 17 it requires. The twin passes 5.
+#[test]
+fn a_private_helper_learns_the_scalar_behind_a_reference_argument() {
+    let program = r"
+machine entry() -> i64 {
+    let chosen: i64 = 17;
+    forward(@chosen)
+}
+machine forward(place: @i64) -> i64 { read(place) }
+machine read(place: @i64) -> i64 requires $place == 17 { $place }
+";
+    let result = judge_source_arrivals(program, &["forward"]);
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("the caller's local holds 17: {result:?}");
+    };
+    accepted.publish_invocation().unwrap();
+    let other = program.replace("let chosen: i64 = 17;", "let chosen: i64 = 5;");
+    let result = judge_source_arrivals(&other, &["forward"]);
+    let RouteVerdict::Rejected { unproved, .. } = result else {
+        panic!("a local that holds 5 cannot satisfy the read: {result:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+        "{unproved:?}"
+    );
+}
+
+/// The subject of the match is a local bound to `true`, so the `false` arm
+/// never runs and the join holds 17 alone. The twin swaps the arms, and the
+/// join then holds 5.
+#[test]
+fn a_join_ignores_the_arm_a_literal_subject_rules_out() {
+    let program = r"
+machine entry() -> i64 {
+    let decide: bool = true;
+    let chosen: i64 = match decide {
+        true -> 17,
+        false -> 5
+    };
+    read(chosen)
+}
+machine read(value: i64) -> i64 requires value == 17 { value }
+";
+    let result = judge_source_arrivals(program, &[]);
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("only the `true` arm reaches the join: {result:?}");
+    };
+    accepted.publish_invocation().unwrap();
+    let swapped = program
+        .replace("true -> 17,", "true -> 5,")
+        .replace("false -> 5", "false -> 17");
+    let result = judge_source_arrivals(&swapped, &[]);
+    let RouteVerdict::Rejected { unproved, .. } = result else {
+        panic!("the arm that runs yields 5: {result:?}");
+    };
+    assert!(
+        unproved
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. })),
+        "{unproved:?}"
     );
 }

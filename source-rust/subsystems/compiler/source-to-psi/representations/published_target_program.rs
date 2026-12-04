@@ -109,7 +109,9 @@ impl RuntimePermissionDeclarations {
                 };
                 let symbols = &source.symbols;
                 if !symbols.symbols().nodes().is_valid(symbol) {
-                    return Err(unavailable("stale nominal declaration"));
+                    return Err(unavailable(
+                        "internal compiler error: stale named declaration",
+                    ));
                 }
                 let owner = if let Some(package) = symbols.symbol_package_identity(symbol) {
                     RuntimeNominalOwner::Package(package)
@@ -275,6 +277,7 @@ mod tests {
             subject_package: Some(root),
             selecting_machine: symbols::SymbolHandle::from_arena_index(0),
             source_span: Default::default(),
+            selected_targets: Vec::new(),
         };
         let service_identity = RuntimeNominalIdentity {
             owner: RuntimeNominalOwner::Package(root),

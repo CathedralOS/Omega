@@ -18,124 +18,124 @@ public data Protocol {
 }
 // Fixed decimal notation, bounded to 512 bytes, exactly seven tokens and EOF.
 // Accumulator envelope prevents nonfinite values before any model operation.
-public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? crashes? Trap terminates? {
+public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? crashes? Trap {
     protocol.position = 0 as + |numeric_policy|::Wrapping; protocol.length = 0 as + |numeric_policy|::Wrapping;
     protocol.accumulator = 0.0; protocol.scale = 1.0;
     protocol.fraction = false; protocol.fractional_digits = 0 as + |numeric_policy|::Wrapping; protocol.negative = false;
     protocol.digits = false; protocol.started = false;
-    transition { _ -> blocks? scan(protocol) }
-    machine scan(protocol: @mutable Protocol) -> bool blocks? terminates? {
-        transition protocol.length < 512 { true -> blocks? observe(protocol), false -> rejected() }
+    transition { _ -> scan(protocol) }
+    machine scan(protocol: @mutable Protocol) -> bool {
+        transition protocol.length < 512 { true -> observe(protocol), false -> rejected() }
     }
-    machine observe(protocol: @mutable Protocol) -> bool blocks? terminates? {
+    machine observe(protocol: @mutable Protocol) -> bool blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         protocol.length = protocol.length + 1;
         transition observed {
             |console|::ByteRead::Error -> rejected(),
-            |console|::ByteRead::Eof -> blocks? commit(protocol, true),
-            |console|::ByteRead::Byte { value } -> blocks? character(protocol, value)
+            |console|::ByteRead::Eof -> commit(protocol, true),
+            |console|::ByteRead::Byte { value } -> character(protocol, value)
         }
     }
-    machine character(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
-        transition value >= 48 && value <= 57 { true -> blocks? digit(protocol, value), false -> blocks? punctuation(protocol, value) }
+    machine character(protocol: @mutable Protocol, value: i32) -> bool {
+        transition value >= 48 && value <= 57 { true -> digit(protocol, value), false -> punctuation(protocol, value) }
     }
-    machine digit(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine digit(protocol: @mutable Protocol, value: i32) -> bool {
         transition protocol.position < 7 && protocol.accumulator < 1000000000000.0 && protocol.fractional_digits < 30 {
-            true -> blocks? accumulate(protocol, value), false -> rejected()
+            true -> accumulate(protocol, value), false -> rejected()
         }
     }
-    machine accumulate(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine accumulate(protocol: @mutable Protocol, value: i32) -> bool {
         protocol.started = true; protocol.digits = true;
-        transition protocol.fraction { true -> blocks? fraction(protocol, value), false -> blocks? integral(protocol, value) }
+        transition protocol.fraction { true -> fraction(protocol, value), false -> integral(protocol, value) }
     }
-    machine integral(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine integral(protocol: @mutable Protocol, value: i32) -> bool {
         let digit: f64 = (value - 48) as f64;
         protocol.accumulator = protocol.accumulator * 10.0 + digit;
-        transition { _ -> blocks? scan(protocol) }
+        transition { _ -> scan(protocol) }
     }
-    machine fraction(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine fraction(protocol: @mutable Protocol, value: i32) -> bool {
         let digit: f64 = (value - 48) as f64;
         protocol.fractional_digits = protocol.fractional_digits + 1;
         protocol.scale = protocol.scale * 10.0;
         protocol.accumulator = protocol.accumulator + digit / protocol.scale;
-        transition { _ -> blocks? scan(protocol) }
+        transition { _ -> scan(protocol) }
     }
-    machine punctuation(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine punctuation(protocol: @mutable Protocol, value: i32) -> bool {
         transition value == 45 && !protocol.started && protocol.position < 7 {
-            true -> blocks? minus(protocol), false -> blocks? decimal(protocol, value)
+            true -> minus(protocol), false -> decimal(protocol, value)
         }
     }
-    machine minus(protocol: @mutable Protocol) -> bool blocks? terminates? {
+    machine minus(protocol: @mutable Protocol) -> bool {
         protocol.started = true; protocol.negative = true;
-        transition { _ -> blocks? scan(protocol) }
+        transition { _ -> scan(protocol) }
     }
-    machine decimal(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine decimal(protocol: @mutable Protocol, value: i32) -> bool {
         transition value == 46 && !protocol.fraction && protocol.position < 7 {
-            true -> blocks? point(protocol), false -> blocks? whitespace(protocol, value)
+            true -> point(protocol), false -> whitespace(protocol, value)
         }
     }
-    machine point(protocol: @mutable Protocol) -> bool blocks? terminates? {
+    machine point(protocol: @mutable Protocol) -> bool {
         protocol.started = true; protocol.fraction = true;
-        transition { _ -> blocks? scan(protocol) }
+        transition { _ -> scan(protocol) }
     }
-    machine whitespace(protocol: @mutable Protocol, value: i32) -> bool blocks? terminates? {
+    machine whitespace(protocol: @mutable Protocol, value: i32) -> bool {
         transition value == 32 || value == 9 || value == 10 || value == 13 {
-            true -> blocks? commit(protocol, false), false -> rejected()
+            true -> commit(protocol, false), false -> rejected()
         }
     }
-    machine commit(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
-        transition protocol.digits { true -> blocks? guarded_store(protocol, final), false -> blocks? empty(protocol, final) }
+    machine commit(protocol: @mutable Protocol, final: bool) -> bool {
+        transition protocol.digits { true -> guarded_store(protocol, final), false -> empty(protocol, final) }
     }
-    machine empty(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
-        transition protocol.started { true -> rejected(), false -> blocks? after(protocol, final) }
+    machine empty(protocol: @mutable Protocol, final: bool) -> bool {
+        transition protocol.started { true -> rejected(), false -> after(protocol, final) }
     }
-    machine guarded_store(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
+    machine guarded_store(protocol: @mutable Protocol, final: bool) -> bool {
         transition protocol.position >= 0 && protocol.position < 7 {
-            true -> blocks? store(protocol, final, protocol.position), false -> rejected()
+            true -> store(protocol, final, protocol.position), false -> rejected()
         }
     }
     machine store(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping) -> bool
-    requires position >= 0 && position < 7 blocks? terminates? {
+    requires position >= 0 && position < 7 {
         let magnitude: f64 = protocol.accumulator;
-        transition protocol.negative { true -> blocks? negative(protocol, final, position, magnitude), false -> blocks? positive(protocol, final, position, magnitude) }
+        transition protocol.negative { true -> negative(protocol, final, position, magnitude), false -> positive(protocol, final, position, magnitude) }
     }
     machine negative(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool
-    requires position >= 0 && position < 7 blocks? terminates? {
-        protocol.fields[position as - |numeric_policy|::Wrapping] = 0.0 - value;
-        transition { _ -> blocks? reset(protocol, final) }
+    requires position >= 0 && position < 7 {
+        protocol.fields[position] = 0.0 - value;
+        transition { _ -> reset(protocol, final) }
     }
     machine positive(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping, value: f64) -> bool
-    requires position >= 0 && position < 7 blocks? terminates? {
-        protocol.fields[position as - |numeric_policy|::Wrapping] = value;
-        transition { _ -> blocks? reset(protocol, final) }
+    requires position >= 0 && position < 7 {
+        protocol.fields[position] = value;
+        transition { _ -> reset(protocol, final) }
     }
-    machine reset(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
+    machine reset(protocol: @mutable Protocol, final: bool) -> bool {
         protocol.position = protocol.position + 1;
         protocol.accumulator = 0.0; protocol.scale = 1.0;
         protocol.fraction = false; protocol.fractional_digits = 0 as + |numeric_policy|::Wrapping; protocol.negative = false;
         protocol.digits = false; protocol.started = false;
-        transition { _ -> blocks? after(protocol, final) }
+        transition { _ -> after(protocol, final) }
     }
-    machine after(protocol: @mutable Protocol, final: bool) -> bool blocks? terminates? {
-        transition final { true -> complete(protocol), false -> blocks? scan(protocol) }
+    machine after(protocol: @mutable Protocol, final: bool) -> bool {
+        transition final { true -> complete(protocol), false -> scan(protocol) }
     }
     machine complete(protocol: @mutable Protocol) -> bool { protocol.position == 7 }
     machine rejected() -> bool { false }
 }
 
 public machine integer(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping)
-reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
+reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(protocol, value),
         false -> digits(protocol, value, 1000000000 as + |numeric_policy|::Wrapping, false)
     }
-    machine negative(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine negative(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
         transition { _ -> digits(protocol, 0 - value, 1000000000 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1 terminates?
+    requires divisor >= 1
     {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         let remainder: i32 in |numeric_policy|::Wrapping = value % divisor;
@@ -146,14 +146,14 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput termin
     }
     machine emit(protocol: @mutable Protocol, digit: i32 in |numeric_policy|::Wrapping,
         remainder: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
-    requires divisor >= 1 terminates?
+    requires divisor >= 1
     {
-        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping as i32);
+        |console|::Console::write_byte((digit + 48) as i32);
         transition { _ -> next(protocol, remainder, divisor, true) }
     }
     machine next(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1 terminates?
+    requires divisor >= 1
     {
         transition divisor > 1 {
             true -> divide(protocol, value, divisor, started),
@@ -162,7 +162,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput termin
     }
     machine divide(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1 terminates?
+    requires divisor >= 1
     {
         let next_divisor: i32 in |numeric_policy|::Wrapping = divisor / 10;
         transition next_divisor >= 1 {
@@ -174,18 +174,18 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput termin
 }
 
 machine wide_integer(protocol: @mutable Protocol, value: i64 in |numeric_policy|::Wrapping)
-reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
+reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(protocol, value),
         false -> digits(protocol, value, 1000000000000000000 as + |numeric_policy|::Wrapping, false)
     }
-    machine negative(protocol: @mutable Protocol, value: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine negative(protocol: @mutable Protocol, value: i64 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
         transition { _ -> digits(protocol, 0 - value, 1000000000000000000 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(protocol: @mutable Protocol, value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1 terminates?
+    requires divisor >= 1
     {
         let digit: i64 in |numeric_policy|::Wrapping = value / divisor;
         let remainder: i64 in |numeric_policy|::Wrapping = value % divisor;
@@ -195,7 +195,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput termin
         }
     }
     machine selected(protocol: @mutable Protocol, digit: i64 in |numeric_policy|::Wrapping, remainder: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1 && digit >= 0 && digit <= 9 terminates? {
+    requires divisor >= 1 && digit >= 0 && digit <= 9 {
         transition digit != 0 || started || divisor == 1 {
             true -> emit(protocol, digit, remainder, divisor),
             false -> next(protocol, remainder, divisor, false)
@@ -203,14 +203,14 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput termin
     }
     machine emit(protocol: @mutable Protocol, digit: i64 in |numeric_policy|::Wrapping,
         remainder: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping)
-    requires divisor >= 1 && digit >= 0 && digit <= 9 terminates?
+    requires divisor >= 1 && digit >= 0 && digit <= 9
     {
-        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping as i32);
+        |console|::Console::write_byte((digit + 48) as i32);
         transition { _ -> next(protocol, remainder, divisor, true) }
     }
     machine next(protocol: @mutable Protocol, value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1 terminates?
+    requires divisor >= 1
     {
         transition divisor > 1 {
             true -> divide(protocol, value, divisor, started),
@@ -219,7 +219,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput termin
     }
     machine divide(protocol: @mutable Protocol, value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1 terminates?
+    requires divisor >= 1
     {
         let next_divisor: i64 in |numeric_policy|::Wrapping = divisor / 10;
         transition next_divisor >= 1 {
@@ -234,38 +234,38 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput termin
     machine done() { }
 }
 
-// Sixteen significant decimal digits as - |numeric_policy|::Wrapping as signed integer mantissa and power of ten.
+// Sixteen significant decimal digits as signed integer mantissa and power of ten.
 // All model outputs are finite, and normalization precedes the trapping cast.
 public machine number(protocol: @mutable Protocol, value: f64)
-reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
+reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition value == 0.0 {
         true -> zero(protocol),
         false -> sign(protocol, value)
     }
     machine zero(protocol: @mutable Protocol) { |console|::Console::write("0"); }
-    machine sign(protocol: @mutable Protocol, value: f64) terminates? {
+    machine sign(protocol: @mutable Protocol, value: f64) {
         transition value < 0.0 {
             true -> negative(protocol, value),
             false -> normalize(protocol, value, 0 as + |numeric_policy|::Wrapping)
         }
     }
-    machine negative(protocol: @mutable Protocol, value: f64) terminates? {
+    machine negative(protocol: @mutable Protocol, value: f64) {
         |console|::Console::write_byte(45);
         transition { _ -> normalize(protocol, 0.0 - value, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine normalize(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine normalize(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         transition value >= 10.0 {
             true -> normalize(protocol, value / 10.0, exponent + 1),
             false -> small(protocol, value, exponent)
         }
     }
-    machine small(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine small(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         transition value < 1.0 {
             true -> normalize(protocol, value * 10.0, exponent - 1),
             false -> emit(protocol, value, exponent)
         }
     }
-    machine emit(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) terminates? {
+    machine emit(protocol: @mutable Protocol, value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         let scaled: f64 = value * 1000000000000000.0;
         transition scaled == scaled && scaled >= 0.0 && scaled < 10000000000000000.0 {
             true -> land(protocol, scaled, exponent),
@@ -273,7 +273,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput termin
         }
     }
     machine land(protocol: @mutable Protocol, scaled: f64, exponent: i32 in |numeric_policy|::Wrapping)
-    requires scaled == scaled && scaled >= 0.0 && scaled < 10000000000000000.0 terminates?
+    requires scaled == scaled && scaled >= 0.0 && scaled < 10000000000000000.0
     {
         let mantissa: i64 = |float_operations|::I64::from_f64(scaled);
         wide_integer(protocol, mantissa as + |numeric_policy|::Wrapping);

@@ -2,259 +2,237 @@
 
 [Format](FORMAT.md) | [Comparison](COMPARISON.md) | [Substitution](SUBSTITUTION.md) | [Calculus](README.md)
 
-`check_derivation()` is the generic ordinary-Gamma entrance. It checks the whole
-supplied proof table and its final conclusion against the owner root. It does
-not authenticate an artifact's theory or reconstruct its proposition. The full
-Beta definition package, owner-fixed encoding proposition, complete certificate,
-and admitted artifact closure remain separate acceptance requirements.
+`check_derivation()` is the generic ordinary-Gamma entry point. It checks every
+row of the proof table and verifies that the final row matches the owner root.
+It does not authenticate the theory or reconstruct the proposition. The full
+Beta definition package, owner-fixed proposition, complete certificate, and
+artifact closure remain separate acceptance steps.
 
 ## One request, one ordered proof scan
 
-Call `check_derivation_ground()` and forward any failure unchanged. Only Grounded
-permits proof processing. The retained proof-table offset comes from physical
-layout, not a supplied pointer. Let `P` be its row count. Reject zero with code
-12 `derivation` at the count field before initializing comparison or indexing.
+Call `check_derivation_ground()` first and pass any failure through unchanged.
+Only Grounded allows proof checking. Read the proof-table offset saved by layout
+checking, never a certificate-supplied pointer. Let `P` be the proof row count.
+Reject zero with code 12 `derivation` at the count field before starting
+comparison or indexing.
 
-Initialize one comparison session for the request. Reserve `P+1` work units at
-the proof-count coordinate before building a balanced physical row-offset index.
-Physical indexing does not admit future premises. Visit every row in order,
-including unused rows, retaining only the latest session returned by each call.
-Before checking a row, reserve one unit at its rule field (`record+4`). Check
-left and then right global term references (`record+8`, `record+12`), then require
-their inferred sorts to agree. Invalid references reject with code 12 at their
-own fields; sort mismatch rejects at the right field. Sorts come from checked
-symbol signatures, not proof-supplied annotations or term expansion.
+Start one comparison session for the request. Reserve `P+1` work units at the
+proof-count offset before building a balanced physical row-offset index.
+Indexing does not allow forward references. Scan every row in order, including
+unused rows, keeping only the latest session returned by each step. Before
+checking a row, reserve one unit at its rule field (`record+4`). Validate the
+left and then right global term IDs (`record+8`, `record+12`), then verify their
+inferred sorts match. Bad IDs fail with code 12 at their own fields; sort
+mismatches fail at the right field. Sorts come from checked symbol signatures,
+never proof annotations or term expansion.
 
-Earlier admission failures precede all proof errors. The per-row reservation
-precedes that row's semantic checks. A rejected or incomplete operation ends
-the request; no Boolean or resumable session may become Checked.
+Earlier stage failures take priority over all proof errors, and each row's work
+reservation runs before its semantic checks. Any rejected or incomplete step
+ends the request immediately; no Boolean or resumable session can reach Checked.
 
 ## Rule order and failure coordinates
 
-Rule tags and record shapes have already passed layout. A premise identity must
-be in `1..current_row-1` before any lookup/projection. The physical index cannot
-authorize self, forward, zero, missing, or cyclic premises. An invalid premise
-rejects with code 12 at that premise-reference field.
+Rule tags and record shapes already passed layout checking. Each premise ID must
+lie in `1..current_row-1` before lookup; the physical index never allows self,
+forward, zero, missing, or cyclic premises. An invalid premise fails with code
+12 at that premise-reference field.
 
-Structural requirements call the ground comparator with both diagnostic
-coordinates set to the field owning that requirement. Forward owned failures
-unchanged; map Compared false to rejection code 12 at that field. Thread the
-returned session only when the requirement succeeds. Do not cache proof-derived
-equality as structural equality.
+For each structural check, call the ground comparator with both offsets set to
+the field that requires the equality. Pass checker failures through unchanged,
+and turn Compared false into rejection code 12 at that field. Thread the
+returned session forward only on success. Never cache proof-derived equalities
+in the structural memo.
 
-1. **Reflexivity:** compare the two claimed sides structurally. Difference belongs
-   to the right field.
+1. **Reflexivity:** compare both claimed sides structurally; mismatch fails at
+   the right field.
 2. **Symmetry:** validate the premise at `record+16`; compare claimed left with
-   premise right, then claimed right with premise left. Differences belong to
-   the claimed left and right fields, respectively.
-3. **Transitivity:** validate the first premise (`record+16`), then the second
-   (`record+20`), before structural comparisons. Compare claimed left with first
-   left, first right with second left, then claimed right with second right.
-   Differences belong respectively to the claimed left, second-premise, and
-   claimed right fields.
-4. **Congruence:** require matching application tags, then symbols; either
-   mismatch belongs to the right field. Require the stated premise count
-   (`record+16`) to equal the application arity; mismatch belongs to the count.
-   For each ordered premise field at `record+20+4*position`, reserve one unit
-   there before validating its backward reference. Compare left argument with
-   premise left, then right argument with premise right; both requirements belong
-   to that premise field. An earlier argument error precedes later premise
-   validation. Zero-arity congruence is valid with zero premises.
-5. **Unfolding:** call `compare_unfolded_terms` using the claimed references,
-   local clause ordinal at `record+16`, and their actual field coordinates.
-   Preserve its code 10 clause/head failures and resource failures. Map Compared
-   false to code 12 at the claimed right field. No case selection or body
-   evaluation is inferred from earlier equalities.
+   premise right, then claimed right with premise left. Mismatches fail at the
+   claimed left and right fields, respectively.
+3. **Transitivity:** validate the first premise (`record+16`) and second premise
+   (`record+20`) before any comparison. Compare claimed left with first left,
+   first right with second left, then claimed right with second right.
+   Mismatches fail at the claimed left, second-premise, and claimed right
+   fields, respectively.
+4. **Congruence:** require matching application tags, then matching symbols;
+   either mismatch fails at the right field. Require the premise count
+   (`record+16`) to equal the application arity; mismatch fails at the count
+   field. For each premise field at `record+20+4*position`, reserve one unit at
+   that field before validating its backward reference, then compare left
+   argument with premise left and right argument with premise right (both owned
+   by that premise field). Earlier argument errors precede later premise
+   validation. Zero-arity congruence succeeds with zero premises.
+5. **Unfolding:** call `compare_unfolded_terms` with the claimed IDs, local
+   clause ordinal at `record+16`, and their actual field offsets. Keep its code
+   10 clause/head failures and resource failures; map Compared false to code 12
+   at the claimed right field. Earlier equalities never drive case selection or
+   evaluation.
 
 After all rows pass, compare owner left with the last row's left, then owner
-right with its right. Each requirement belongs to that last row's corresponding
-field. Orientation matters. Structurally identical duplicate or witness rows
-may conclude the owner root, but cannot redefine it. There is no selectable
-conclusion index and no acceptance of a valid prefix followed by an invalid row.
+right with the last row's right, reporting mismatches at the last row's matching
+field. Orientation matters. Structurally equal duplicate or witness rows may
+conclude the owner root without redefining it. Producers cannot pick a
+conclusion row or accept a valid prefix followed by a bad row.
 
 ## Result and soundness boundary
 
-Success is tag 7 `Checked`, payload `(pair P work)`. Accessors
-`derivation_proof_count(payload)` and `derivation_steps(payload)` expose those
-scalars. Rejected/Incomplete retain the existing four-field failure payload.
-No session is returned from Checked. A diagnostic entry publishes tag 7 plus
-the two u64 little-endian values (17 bytes), or a failure tag plus its four u64
-fields (33 bytes). Process zero alone is not success: the complete owned
-observation must be consumed. No artifact-admitting production `main` is supplied.
+Success returns tag 7 `Checked` with payload `(pair P work)`, read via
+`derivation_proof_count(payload)` and `derivation_steps(payload)`. Rejected and
+Incomplete keep the four-field failure payload, and Checked returns no session.
+Diagnostic entries write tag 7 plus two little-endian u64 values (17 bytes), or
+a failure tag plus four u64 fields (33 bytes). Exit status zero alone does not
+prove success: callers must read the full diagnostic output. No
+artifact-admitting production `main` exists here.
 
-Induction over checked rows establishes soundness under the formed theory:
-reflexivity uses structural identity; symmetry and transitivity use only checked
-earlier equations with structurally matched endpoints; congruence uses the same
-typed symbol and a checked equation for every ordered argument; unfolding uses
-exactly a formed defining equation under checked substitution. Formation has
-already established a conservative total theory. Final structural comparisons
-transfer the last checked equation to the owner root without changing it.
+Induction over checked rows proves soundness under the formed theory:
+reflexivity checks structural identity; symmetry and transitivity reuse earlier
+checked equations with structurally matched endpoints; congruence matches the
+same typed symbol with a checked equation per argument; and unfolding applies a
+formed defining equation under checked substitution. Theory formation already
+proved the theory conservative and total. The final comparisons transfer the
+last equation to the owner root unchanged.
 
-This proves a ground equality under the supplied theory, not that the supplied
-theory is the intended Beta encoder or that its root names the selected raw
-source and tape. Artifact ownership must establish those facts independently.
-All five rules remain subject to actual use and mutation controls in the full
-encoding certificate; these generic tests do not complete P1.
+This establishes ground equality under the supplied theory, not that the theory
+is the intended Beta encoder or that the root names the selected source and
+tape. The artifact owner must verify those facts separately. All five rules
+still depend on actual use and mutation tests in the full encoding certificate;
+generic tests alone do not finish P1.
 
 ## Rule census on the complete certificate
 
-`tests/bootstrap/proofs/beta-encoding-theory/run.sh --full-subject` reproduces the
-complete derivation on any python3 host and counts each rule's emitted rows.
-Measured census: 1,018,733 unfolding, 1,157,751 transitivity, 936,662
-congruence, 69,828 reflexivity, and 0 symmetry rows; maximum premise depth 204
-against the 256 bound.
+`tests/bootstrap/proofs/beta-encoding-theory/run.sh --full-subject` reproduces
+the full derivation on any python3 host and counts emitted rows per rule:
+1,018,733 unfolding, 1,157,751 transitivity, 936,662 congruence, 69,828
+reflexivity, and 0 symmetry rows, with maximum premise depth 204 against the 256
+limit.
 
-All five rules are retained; the checker-leg of the retained-role decision is
-closed here. Symmetry is a primitive of the ground-equality calculus this
-checker implements, not a certificate-shaped convenience: the generic
-entrance checks arbitrary supplied derivations over a formed theory, and an
-equational derivation over this theory can have symmetric instances the
-producer happened not to emit. Removing it would narrow the checkable
-derivation class to this certificate's footprint while saving 555 source
-bytes — a caliber-fidelity loss with no admission benefit, since the unused
-rule costs nothing in the request or the provisions. Its controls already
-run in the checking gate: `positive` accepts a symmetry step and a
-five-rule connected derivation, `relations` mutates both endpoint fields,
-`references` mutates its premise row reference, and `resources` bounds a
-32,768-deep symmetry proof dag — real test weight, not dead rows.
+All five rules stay, closing the checker side of the retained-role audit.
+Symmetry is a core rule of the ground-equality calculus, not a
+certificate-specific shortcut: the generic checker accepts arbitrary derivations
+over any formed theory, including proofs that use symmetry even though this
+producer did not emit any. Dropping it would narrow the calculus to one
+producer's footprint to save 555 source bytes while adding zero checking
+benefit, since unused rules cost nothing at runtime. Its tests already run in
+the checking gate: `positive` checks a symmetry step and a five-rule derivation,
+`relations` corrupts both endpoints, `references` corrupts its premise ID, and
+`resources` tests a 32,768-deep symmetry DAG.
 
-The encoding members of the same audit are decided in
-`tests/bootstrap/proofs/beta_encoding`: the TokenClass chooser, the only theory
-member no clause body could ever call, is removed and the remaining
-unexercised members (S_EMPTY, A_EXHAUSTED, the 900 never-premised clauses)
-are retained for contract-visible reasons — the Source base case, the
-distinct exhaustion admission, and function totality on malformed input.
+The theory-side audit is decided in `tests/bootstrap/proofs/beta_encoding`: the
+TokenClass chooser (the only theory function no clause could call) was removed,
+while S_EMPTY, A_EXHAUSTED, and the 900 unexercised clauses remain for contract
+reasons (the Source base case, distinct exhaustion results, and totality on
+malformed input).
 
 ## Complete generic execution provision
 
-Outer admission limits the exact checker request to 136,314,880 bytes (130
-MiB), the least whole-MiB extent above the measured complete certificate
-request of 135,451,492. It leaves room in Gamma's 137,363,456-byte (131 MiB)
-evaluator frame for the pinned checker source and four-byte source length. The
-canonical closure and diagnostic compositions are measured by their
-manifests/pins; the whole artifact owner must retain its exact entry
-composition and verify this framing requirement.
-The [checking diagnostic](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-checking/source.tsv)
-is 1,391 lines and 63,512 bytes; an exact-limit checker input yields
+Outer framing caps requests at 136,314,880 bytes (130 MiB), the smallest whole
+MiB above the measured 135,451,492-byte full certificate request. That leaves
+room inside Gamma's 137,363,456-byte (131 MiB) evaluator frame for the pinned
+checker source and four-byte length prefix. Canonical and diagnostic
+compositions are pinned by manifests; the artifact owner must keep its exact
+entry composition and verify this framing fit. The
+[checking diagnostic](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/gamma/derivation-checking/source.tsv)
+is 1,391 lines and 63,512 bytes, so a max-size request takes
 `4 + 63,512 + 136,314,880 = 136,382,496` framed bytes.
 
-Formation retains its independent 65,536-sort and 8,388,608-work-estimate
-preflights. The physical extent bounds payload words below 34,078,720 (< 2^26),
-global ground terms and proof rows below 8,519,680 (< 2^24), and
-— since the estimate's `4W` term still bounds theory words `W <= 2^21` — a
-clause's templates below 2^20. Arity and
-all child/premise counts are physically bounded before loops; there is no extra
-arbitrary arity or logical-depth cutoff. Ground/template/proof references are
-indexed, not repeatedly found in linked tables. Index building uses at most
-24 native levels; memo insertion at most 47, the ground memo's `[0,N*N)` key
-space, while a clause's template memo stays within 44 levels. Row and premise
-scans and explicit
-comparison/substitution continuations are tail calls. A variable's ground
-comparison adds one bounded suspension, not recursion through template depth;
-the finite helper nesting remains below Gamma's 256 call-context rows.
+Formation keeps its 65,536-sort and 8,388,608-work preflights. Request size
+bounds payload words below 34,078,720 (< 2^26), ground terms and proof rows
+below 8,519,680 (< 2^24), and — via formation's `4W` bound (`W <= 2^21`) — a
+clause's templates below 2^20. Arity and child/premise counts are physically
+bounded before loops, with no extra arity or logical-depth cutoff. Lookups use
+balanced indexes rather than linked lists. Index building takes at most 24
+native stack frames, ground memo insertion at most 47 (for `[0,N*N)`), and
+clause template memos at most 44. Row and premise loops and comparison or
+substitution continuations are tail calls. A variable's ground comparison adds
+one bounded suspension rather than recursing through template depth, staying
+well below Gamma's 256 call-context limit.
 
-The selected diagnostic composition has 208 functions, at most 15 nested body
-lists, arity 10, and 11 simultaneously active bindings per function. These are
-source measurements, not input-dependent provisions. A source call-path audit
-allows 57 call-context rows and 58 active function frames, including `main`.
-It counts pending outer calls during argument evaluation as well as suspended
-non-tail calls. The longest conservative path allows three proof/premise
-suspensions, two contexts entering ground comparison, two entering memo insertion,
-47 recursive memo levels, two deepest preparation contexts, and the one `main`
-suspension. Other positive-depth cycles are bounded index building (24), sort
-marking (16), and fixed function/clause/template layout nesting (four).
-All proof scans and logical term traversals have tail-only cycles.
+The diagnostic composition has 208 functions, at most 15 nested body lists,
+maximum arity 10, and at most 11 live bindings per function (source properties,
+not input limits). A static call-path audit needs at most 57 call contexts and
+58 active frames including `main`, counting pending outer calls during argument
+evaluation and suspended non-tail calls. The worst path includes three
+proof/premise suspensions, two contexts entering ground comparison, two entering
+memo insertion, 47 recursive memo levels, two preparation contexts, and one
+`main` suspension. Other non-tail cycles are bounded: index building (24), sort
+marking (16), and fixed layout nesting (4). All proof scans and term traversals
+are tail-recursive.
 
-Thus active environments need at most `58*11 = 638` binding rows, below 65,536.
-For temporary values, allow 16 entries per expression level (ten arguments plus
-helper saves), 16 levels per frame (15 body lists plus return handling), and
-32 fixed entries: `58*16*16+32 = 14,880`, below 524,288. The evaluator resets
-argument temporaries and environments on tail-frame reuse. These conservative
-source/evaluator bounds are not claimed runtime peak measurements. A different
-checker entry or changed implementation must recheck its function, syntax,
-binding, context, and temporary-value bounds before artifact acceptance.
+Active environments therefore need at most `58*11 = 638` binding rows (under
+65,536). Allowing 16 temporaries per expression level (ten arguments plus helper
+saves), 16 levels per frame (15 body lists plus return handling), and 32 fixed
+entries gives `58*16*16+32 = 14,880` temporaries (under 524,288). Tail-frame
+reuse resets argument temporaries and environments. These are conservative
+static bounds, not runtime peaks; any changed entry or implementation must
+re-audit these bounds before acceptance.
 
-All work after Grounded shares the same 67,108,864-unit counter (2^26):
-proof-index setup,
-row checks, congruence premises, clause/index setup, and every comparison and
-substitution transition. No rule restarts or rolls back the session. Live
-pending frames and completed memo insertions are bounded by consumed units;
-discarded local memos and replaced frames still count toward allocation.
-These provisions are adjustable engineering choices, not calculus restrictions.
+All post-Grounded work shares one 67,108,864-unit (2^26) counter covering proof
+indexing, row checks, congruence premises, clause and template indexing, and
+every comparison and substitution step. No rule resets or rolls back the
+session. Live pending frames and completed memo entries stay bounded by consumed
+units; dropped local memos and replaced frames still count toward allocation.
+These caps are adjustable engineering budgets, not calculus rules.
 
-Owner decision `beta-encoding-certificate-admission` selects more native
-backing over a checker composition rule for the complete Beta-encoding
-certificate. The five rules of [FORMAT.md](FORMAT.md#certificate-section-gce1)
-stay as they are and admission grows the provisions instead, so no certificate
-is admitted under a premise the checker did not derive in its own table.
-**GAMMA-DERIVATION-CHECKER** rederived the bounds of this ledger at the
-measured extent and selects the three coupled provisions: the 136,314,880-byte
-request extent and the 137,363,456-byte evaluator frame that holds it with the
-63,516-byte source framing; the 67,108,864-unit work counter, ~28% above the
-44.2-52.5M projection (the measured 13.9-16.5 work/row over 3,182,484 rows);
-and the 3,387,293,850-pair arena this ledger implies. The deeper memo key
-spaces move the amortized constant to 50 pairs per unit. The ~129 MiB frame,
-~45-52M work, and ~2.17-2.50G-pair figures were measurement targets; these are
-the selected provisions. They no longer fit a static image, so the Alpha
-realization supplies the extents — the `M` startup extent, and in the same
-leg a buffered-output provision covering the 134,800,268-byte certificate
-against 16,777,212 today. The provisions take effect there; the recorded
-bounds already hold at the selected extent.
+Owner decision `beta-encoding-certificate-admission` chose larger native memory
+backing over adding a composition rule for the full Beta certificate. The five
+rules in [FORMAT.md](FORMAT.md#certificate-section-gce1) stay unchanged while
+resource budgets grow, so no certificate relies on a premise the checker did not
+derive in its own table. **GAMMA-DERIVATION-CHECKER** rederived this ledger at
+the measured size and chose three coupled budgets: the 136,314,880-byte request
+cap (fitting the 137,363,456-byte evaluator frame with 63,516 bytes of source
+framing); the 67,108,864-unit work cap (~28% above the 44.2–52.5M projection
+from 13.9–16.5 work/row across 3,182,484 rows); and the 3,387,293,850-pair arena
+implied by the ledger (deeper memo trees raise the amortized constant to 50
+pairs/unit). The earlier ~129 MiB, ~45–52M work, and ~2.17–2.50G-pair figures
+were measurement estimates; these are the chosen limits. Because they exceed a
+static binary image, Alpha allocates `M` at startup and raises buffered output
+to cover the 134,800,268-byte certificate (up from 16,777,212 bytes).
 
-Extent supply landed (AlphaBootstrapV5): both audited seeds obtain `M` at
-startup — `VirtualAlloc` on Windows x64, `svc #0x80` anonymous `mmap` on
-macOS arm64 — over `MEMSIZE = 0x2000000000` (128 GiB). The evaluator now
-frames the complete request at `0x10000000..0x18300000`, buffers
-135,266,304 output bytes at `0x18300000..0x20400000` (above the
-134,800,268-byte certificate), and admits 3,422,453,760 pair nodes at
-`0x20400000..0x2000000000` (above the selected 3,387,293,850 bound). The
-work counter was already a 64-bit budget and needs no extent. Seed
-identities are repinned in `tools/bootstrap/alpha/seed_env.sh`; the
-evaluator source/tape identities in `tools/bootstrap/gamma/evaluator_env.sh`.
-No opcode transition moved; `M` remains a flat zeroed array and execution
-stays a function of tape and input alone. Checker-side,
-`implementation/admission/extents.gamma` applies the same 136,314,880-byte
-request bound and `implementation/comparison/session.gamma`'s
-`comparison_limit` carries the 67,108,864-unit work counter — the earlier
-8,388,608-byte and 655,360-unit figures predated this ledger's selection
-and refused the recorded request at admission and at session reservation.
+That allocation landed in AlphaBootstrapV5: both audited seeds allocate `M` at
+startup (`VirtualAlloc` on Windows x64, `svc #0x80` anonymous `mmap` on macOS
+arm64) over `MEMSIZE = 0x2000000000` (128 GiB). The evaluator now frames the
+full request at `0x10000000..0x18300000`, buffers 135,266,304 output bytes at
+`0x18300000..0x20400000` (above the 134,800,268-byte certificate), and holds
+3,422,453,760 pair nodes at `0x20400000..0x2000000000` (above the 3,387,293,850
+bound). The work counter was already 64-bit. Seed hashes are repinned in
+`tools/bootstrap/alpha/seed_env.sh`, and evaluator hashes in
+`tools/bootstrap/gamma/evaluator_env.sh`. No opcode changed; `M` stays a flat
+zeroed array and execution depends only on tape and input. In the checker,
+`implementation/admission/extents.gamma` enforces the 136,314,880-byte request
+cap and `implementation/comparison/session.gamma`'s `comparison_limit` enforces
+the 67,108,864-unit cap (replacing the old 8,388,608-byte and 655,360-unit caps
+that rejected the full request).
 
-Recorded consequences of the larger extents: the exact/adjacent pair
-boundary is no longer executable in gate time, so
-`tests/bootstrap/proofs/heap-boundary` and `tests/bootstrap/interpreted/epsilon/pair-boundary` now witness
-the retired-V4-arena crossing and keep the refusal fixture pinned for
-opt-in execution; the function census's 2,097,152-row physical table is
-reachable in principle within the request frame, so the count preflight is
-now the live controlling boundary (its quadratic index insertion keeps it
-outside practical gate time). Native acceptance (Windows, macOS, QEMU) is
-required for the derived containers and remains to run on those hosts.
+Consequences of the larger memory layout: exact pair-boundary tests no longer
+finish within gate time, so `tests/bootstrap/proofs/heap-boundary` and
+`tests/bootstrap/interpreted/epsilon/pair-boundary` now test crossing the old V4
+arena limit while keeping the full refusal fixture for opt-in runs. The
+2,097,152-row function table is now reachable in theory within the request
+frame, making the count preflight the active bound (quadratic index insertion
+keeps it outside gate time). Native acceptance runs on Windows, macOS, and QEMU
+are still required for the derived containers.
 
-The complete cumulative pair bound is
-`31,850,522 + 67,108,864*50 + 128 = 3,387,293,850` — the selected arena
-provision. The first term covers formation and Grounded:
-`2W+3N+32S+26` under `W <= 2^21`, `N < 8,519,680`, `S <= 65,536`. `P+1` units pay
-for `3P-1` index pairs, reservation carriers, and bounded proof context setup.
-Each row/premise unit pays for its own reservation and any constant coordination
-carriers; structural comparison and substitution charge their own operations.
-The [amortized traversal argument](COMPARISON.md#amortized-allocation-argument)
-establishes 50 pairs per unit across charged operations, not per individual
-transition: a memo-path insertion allocates at most 94 pairs over its one
-charged unit, and the at-least-42-credit entry per pending level keeps
-completed calls nonnegative. The once-per-request 128-pair allowance covers the
-at-most-44-pair
-unfinished-prefix deficit, session setup, final Checked or failure publication,
-and constant boundary carriers, not repeated row costs. The implementation must
-enumerate its allocations against this ledger.
+The total pair bound is `31,850,522 + 67,108,864*50 + 128 = 3,387,293,850`,
+matching the arena budget. The first term covers formation and Grounded:
+`2W+3N+32S+26` under `W <= 2^21`, `N < 8,519,680`, `S <= 65,536`. `P+1` units
+pay for `3P-1` index pairs, reservation pairs, and proof context setup. Each
+row or premise unit covers its reservation and constant coordination pairs,
+while comparison and substitution charge their own steps. The
+[amortized traversal argument](COMPARISON.md#amortized-allocation-argument)
+proves 50 pairs per unit overall (not per single step): a memo insert allocates
+up to 94 pairs on one unit, while at least 42 credits per pending level keep
+completed calls nonnegative. The fixed 128-pair allowance covers one unfinished
+prefix (up to 44 pairs), session setup, final Checked or failure output, and
+boundary pairs — never repeated per row. The implementation must check its
+allocations against this ledger.
 
-Actual proof setup uses `3P+4` pairs: four reservation carriers, `3P-1` index
-pairs, and one context pair. Row and premise coordination each add at most
-eight pairs to their own unit: four reservation carriers and four for a direct
-failure or congruence completion. All checks and projections otherwise use
-scalars or existing carriers. Initial session setup uses seven fixed pairs;
-final Checked uses two, or a terminal requirement failure uses four. Existing
-comparison/substitution allocations remain charged to their own transitions.
+Actual proof setup allocates `3P+4` pairs: four reservation pairs, `3P-1` index
+pairs, and one context pair. Row and premise steps add at most eight pairs to
+their unit (four for reservation and four for a direct failure or congruence
+completion); all other checks use scalars or existing pairs. Session setup uses
+seven pairs, final Checked uses two, and terminal failure uses four. Comparison
+and substitution stay charged to their own steps.
 
-Only the final diagnostic writes output: 17 or 33 bytes, well within the selected
-Gamma output provision. An outer evaluator refusal, trap, host timeout, or short
-observation is never a proof result. Full-certificate size, storage, depth, and
-time measurements and an artifact-specific accepted profile remain required.
+Only the final diagnostic writes output: 17 or 33 bytes, far below Gamma's
+output cap. Outer evaluator refusals, traps, host timeouts, and truncated
+outputs are never proof results. Full-certificate size, memory, depth, and time
+measurements plus an artifact-specific profile are still required.

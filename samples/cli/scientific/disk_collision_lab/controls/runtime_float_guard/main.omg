@@ -6,7 +6,7 @@ use {system}/console.omg;
 
 data Values {x:f64;}
 data Main {values:Values;}
-machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? terminates? {
+machine main(main:@mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
  let byte:|console|::ByteRead=blocks? |console|::Console::read_byte();
  transition byte {|console|::ByteRead::Byte{value} -> guard(main,value), _ -> fail(main)}
  machine guard(main:@mutable Main,value:i32) {
@@ -18,7 +18,7 @@ machine main(main:@mutable Main) reaches |process_exit|::ProcessExit + |process_
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? terminates? {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

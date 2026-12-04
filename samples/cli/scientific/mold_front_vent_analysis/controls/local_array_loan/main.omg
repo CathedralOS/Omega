@@ -13,5 +13,5 @@ machine main() crashes? Trap {
         transition count == 17 && first == 0 { true -> done(), _ -> failed() }
     }
     machine done() { }
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }

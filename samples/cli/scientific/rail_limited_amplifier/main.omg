@@ -25,7 +25,7 @@ data Main {
     overload_count: i32 in |numeric_policy|::Wrapping;
     first_recovered: i32;
 }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.bytes[..]);
     transition read {
         |console|::LineReadResult::LineComplete { count } -> received(main, count),
@@ -74,7 +74,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.steps = main.input.values[8];
         main.previous = (main.input.values[9] as f64) / 1000.0;
         main.step = 0 as + |numeric_policy|::Wrapping;
-        main.last_bad = (-1) as + |numeric_policy|::Wrapping;
+        main.last_bad = -1 as + |numeric_policy|::Wrapping;
         main.first_recovered = -1;
         main.overload_count = 0 as + |numeric_policy|::Wrapping;
         main.equilibrium = |model|::equilibria(main.circuit, main.first_drive);
@@ -112,7 +112,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine finish(main: @mutable Main) terminates? {
         let settled: i32 in |numeric_policy|::Wrapping = match main.equilibrium.unique && main.equilibrium.stable && main.last_bad < main.steps {
             true -> (main.last_bad + 1),
-            false -> ((-1) as + |numeric_policy|::Wrapping)
+            false -> (-1 as + |numeric_policy|::Wrapping)
         };
         |console|::Console::write("M,");
         |output|::integer(settled as - |numeric_policy|::Wrapping);
@@ -123,20 +123,20 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine syntax(main: @mutable Main) {
+    machine syntax(main: @mutable Main) terminates? {
         |console|::Console::write_line("ERROR syntax: expected ten bounded signed integers");
         |process_exit|::ProcessExit::exit_process(64);
     }
-    machine bad_rails(main: @mutable Main) {
+    machine bad_rails(main: @mutable Main) terminates? {
         |console|::Console::write_line("ERROR rails: lower must be less than upper");
         |process_exit|::ProcessExit::exit_process(64);
     }
-    machine bad_parameters(main: @mutable Main) {
+    machine bad_parameters(main: @mutable Main) terminates? {
         |console|::Console::write_line("ERROR parameters: gain, feedback, relaxation, steps or initial output outside bounds");
         |process_exit|::ProcessExit::exit_process(64);
     }
 }
-machine equilibrium_row(main: @mutable Main, phase: i32) reaches |process_authority|::StandardOutput terminates? {
+machine equilibrium_row(main: @mutable Main, phase: i32) terminates? reaches |process_authority|::StandardOutput {
     |console|::Console::write("E,");
     |output|::integer(phase);
     |console|::Console::write(",");
@@ -155,11 +155,11 @@ machine equilibrium_row(main: @mutable Main, phase: i32) reaches |process_author
     |output|::integer(match main.equilibrium.stable { true -> (1), false -> (0) });
     |console|::Console::write_line("");
 }
-machine flag(main: @mutable Main, flag: bool) reaches |process_authority|::StandardOutput terminates? {
+machine flag(main: @mutable Main, flag: bool) terminates? reaches |process_authority|::StandardOutput {
     |output|::integer(match flag { true -> (1), false -> (0) });
     |console|::Console::write(",");
 }
-machine trace_row(main: @mutable Main) reaches |process_authority|::StandardOutput terminates? {
+machine trace_row(main: @mutable Main) terminates? reaches |process_authority|::StandardOutput {
     |console|::Console::write("T,");
     |output|::integer(main.step as - |numeric_policy|::Wrapping);
     |console|::Console::write(",");
@@ -212,7 +212,7 @@ machine measure(main: @mutable Main) {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

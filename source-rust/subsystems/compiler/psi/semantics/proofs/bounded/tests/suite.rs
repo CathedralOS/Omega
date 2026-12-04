@@ -22,6 +22,8 @@ mod indexed_vector;
 
 #[path = "integer_bounds/bitwise_sibling_premises.rs"]
 mod bitwise_sibling_premises;
+#[path = "integer_bounds/bitwise_within_prefix.rs"]
+mod bitwise_within_prefix;
 #[path = "integer_bounds/exact_multiply_result_bound.rs"]
 mod exact_multiply_result_bound;
 #[path = "integer_bounds/integer_order_weakening.rs"]

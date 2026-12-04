@@ -45,7 +45,7 @@ pub fn declared_type_signature<Parameter: AsRef<str>>(
 
 impl ServiceSurface {
     pub fn declaration_commitment(&self) -> [u8; 32] {
-        let mut digest = DomainDigestEncoder::new(b"omega.service-schema.sha256.v9\0");
+        let mut digest = DomainDigestEncoder::new(b"omega.service-schema.blake3.v9\0");
         self.encode_contract(&mut digest, |_, output| output.len(0));
         digest.finish()
     }

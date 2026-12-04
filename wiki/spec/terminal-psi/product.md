@@ -38,8 +38,6 @@ Under [selected-provider cycle policy](../language/effects.md#direct-synchronous
 
 ## Publication and separate consumption
 
-Named decision: `psi-execution-admission`, ratified 2026-11-07, superseding `psi-claim-admission`'s requirement to rediscover published proofs.
-
 Compilation may stop at Psi, allowing a later interpreter or native lowerer to consume the exact artifact under host-supplied authority. Trust attaches to the exact artifact and its producing process (including an accepted separately built library) and comes from the receiving host; an artifact's digest, producer name, or self-reported checked flag never authorizes execution by itself.
 
 | Input and requested use | Admission |
@@ -52,21 +50,21 @@ Compilation may stop at Psi, allowing a later interpreter or native lowerer to c
 
 Every public execution entry, including embedding APIs taking raw bytes or caller-supplied modules, enforces this split. An execution trust witness records the host's authorization for the exact artifact digest and producer; copying those identifiers from the artifact is not enough. Internal stages may reuse trusted immutable outputs without rechecking, while changed bytes or a different producing process require a fresh admission decision.
 
-The portable envelope carries canonical semantics, contracts, mathematical claims, exact subjects, selected operations, assumptions, dependencies, pre-Terminal selection provenance, and optional debug info. Existing mathematical-certificate forms remain canonically encoded and decoded per [encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#mathematical-certificate); their presence grants no truth, execution authority, or producer trust, and receipt needs no kernel replay (source proving keeps its local kernel).
+The portable envelope carries canonical semantics, contracts, mathematical claims, exact subjects, selected operations, assumptions, dependencies, pre-Terminal selection provenance, and optional debug info. Mathematical-certificate forms are canonically encoded and decoded per [encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#mathematical-certificate); their presence grants no truth, execution authority, or producer trust, and receipt needs no kernel replay (source proving keeps its local kernel).
 
-A trusted producer's judgments cross the artifact boundary with their exact subjects, substitutions, and assumption dependencies, so the consumer neither rediscovers source theorems nor replays transported derivations. Trusting a producer never waives the receiver's assumption, installation, or authority policy. Source-to-artifact correspondence and faithful native realization stay trusted compiler duties; see the [verification table](../../../source-rust/subsystems/compiler/README.md#verification-placement).
+A trusted producer's judgments cross the artifact boundary with their exact subjects, substitutions, and assumption dependencies, so the consumer neither rediscovers source theorems nor replays transported derivations. Trusting a producer never waives the receiver's assumption, installation, or authority policy. Source-to-artifact correspondence and faithful native realization stay trusted compiler duties.
 
 The interpreter checks actual bounds, storage liveness, access permissions, operand safety, and resource limits regardless of asserted facts. An invalid operation raises a defined guest fault even when no crash route is declared; published crash guards describe permitted failure rather than replacing runtime safety checks. Budget exhaustion keeps its defined pause or refusal outcome, and neither faults nor refusals roll back host effects.
 
 Host grants and installed bindings bound actual reach. Untrusted guest metadata cannot grant capabilities or satisfy qualifications a host adapter needs; any crossing offered to untrusted code must enforce its permissions, limits, custody, and value rules dynamically or stay unavailable. Containment guarantees safe execution within those bounds, not true source theorems or crash-free execution. Only trusted inputs may feed facts into optimization or native lowering.
 
-[Loading and preparation](../build/embedding.md#loading-and-preparation) separate inspection from execution admission under shared input and aggregate work limits. Preparation builds declaration-dependent check plans once so dispatch validates actual values without proof search or repeated table scans. The [implementation plan](../../drafts/designs/psi_claim_admission.md) owns the API changes, codec split, performance validation, and containment acceptance.
+[Loading and preparation](../build/embedding.md#loading-and-preparation) separate inspection from execution admission under shared input and aggregate work limits. Preparation builds declaration-dependent check plans once so dispatch validates actual values without proof search or repeated table scans.
 
 Program meaning, installation choices, and debug info have separate identities. The manifest is derived from the sections rather than trusted as redundant input.
 
 Nominal declarations keep their original owner and owner-local identity, including [content-identified anonymous roots](../build/declarations.md#default-builds-and-anonymous-owner-identity). Dependencies preserve those identities across separate builds without re-owning imported declarations; this provenance is distinct from the product's semantic digest and native realization. Reloading or moving a product never renames its declarations, no global history catalog decides identity or acceptance, and products missing required provenance reject the nominal import rather than guessing from a path or spelling.
 
-Optimization validation records Psi-local selections and input/output semantic identities, and decoding rejoins the output identity to the semantic module. Consumers accept only the current pre-release vocabulary and reject unsupported or stale forms.
+Optimization validation records Psi-local selections and input/output semantic identities, and decoding rejoins the output identity to the semantic module. Consumers accept only the canonical vocabulary and reject unsupported or stale forms.
 
 Every authoritative vocabulary extension must define its encoding, execution, reconstructed obligations and admissions, proof rules and soundness argument, interpretation, lowering rules, and work identity. Incomplete consumers reject unsupported forms; metadata-only support is not executable support. Obligation-affecting policies are closed operation variants, not ordinary values that require constant folding to discover the question. Adding sound proof lemmas does not alter operation or program identity.
 
@@ -90,7 +88,7 @@ An empty pass selection is the literal identity: it runs no passes and no second
 
 Every Psi pass reads and writes well-formed lowered Psi in the unsealed Terminal module representation produced by structural elaboration. The checker does not know which passes ran and has no pass-specific or combination-specific branches or adapters. If the second check rejects a pass's output, that is a compiler defect reported as such, never a source diagnostic.
 
-The lowered-form check does not prove behavior preservation; per-pass input/output validators and Psi-versus-native agreement do. Those validators run in the corpus runner and tests, not on the default compile path ([verification placement](../../../source-rust/subsystems/compiler/README.md#verification-placement), owner commit `b1423f5385d`).
+The lowered-form check does not prove behavior preservation; per-pass input/output validators and Psi-versus-native agreement do.
 
 Producers must reject any selection naming an unsupported pass. A selected pass that makes no rewrites still triggers the second check and gets an execution record.
 

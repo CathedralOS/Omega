@@ -1,0 +1,13 @@
+sum-at-boundary	exit	42
+sum-in-empty	exit	42
+sum-strict	exit	42
+sum-forward	exit	42
+sum-false-path	exit	7
+sum-cross-file	exit	42
+sum-past-end	refuse	2
+sum-strict-at-end	refuse	2
+sum-wide-overflow	refuse	2
+sum-wrong-slice	refuse	2
+sum-wrong-addend	refuse	2
+sum-unproved	refuse	2
+sum-wrap-domain	refuse	2

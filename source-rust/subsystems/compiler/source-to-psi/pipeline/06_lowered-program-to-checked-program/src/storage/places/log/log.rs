@@ -388,7 +388,7 @@ impl<'a> Storage<'a> {
                 {
                     return Err(self.unsupported(
                         concerns,
-                        "atomic resident requires its checked establishment obligation",
+                        "internal compiler error: atomic variable is missing its initialization proof check",
                     ));
                 }
                 if !event.ordering_is_legal() {
@@ -775,13 +775,20 @@ impl<'a> Storage<'a> {
                 }
                 rows.push((fresh()?, Stored::Established));
             }
-            OperationKind::PackedFloatBinary { left, right, .. } => {
+            OperationKind::PackedFloatBinary {
+                operation: primitive,
+                left,
+                right,
+            } => {
+                use terminal_semantics::PackedFloatRole;
                 let result = produced.ok_or_else(|| {
                     self.foreign(concerns, "packed float operation has no owned array result")
                 })?;
-                if terminal_semantics::packed_float_array_type(
+                if terminal_semantics::packed_float_binary_operand_type(
                     self.types.iter(),
                     result.structural_type,
+                    *primitive,
+                    PackedFloatRole::Result,
                 )
                 .is_none()
                     || !result.is_unrestricted_plain()
@@ -790,32 +797,48 @@ impl<'a> Storage<'a> {
                 {
                     return Err(self.foreign(
                         concerns,
-                        "packed float operation requires a plain [f32; 4] result",
+                        "packed float operation requires a plain result array",
                     ));
                 }
-                for argument in [left, right] {
+                for (argument, role) in [
+                    (left, PackedFloatRole::FirstInput),
+                    (right, PackedFloatRole::SecondInput),
+                ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
                         || self.projection_type(&place, concerns).is_none_or(|ty| {
-                            terminal_semantics::packed_float_array_type(self.types.iter(), ty)
-                                .is_none()
+                            terminal_semantics::packed_float_binary_operand_type(
+                                self.types.iter(),
+                                ty,
+                                *primitive,
+                                role,
+                            )
+                            .is_none()
                         })
                     {
                         return Err(self.foreign(
                             concerns,
-                            "packed float operation requires shared [f32; 4] arrays",
+                            "packed float operation requires shared arrays of the expected shape",
                         ));
                     }
                 }
                 rows.push((fresh()?, Stored::Established));
             }
-            OperationKind::PackedFloatTernary { a, b, c, .. } => {
+            OperationKind::PackedFloatTernary {
+                operation: primitive,
+                a,
+                b,
+                c,
+            } => {
+                use terminal_semantics::PackedFloatRole;
                 let result = produced.ok_or_else(|| {
                     self.foreign(concerns, "packed float operation has no owned array result")
                 })?;
-                if terminal_semantics::packed_float_array_type(
+                if terminal_semantics::packed_float_ternary_operand_type(
                     self.types.iter(),
                     result.structural_type,
+                    *primitive,
+                    PackedFloatRole::Result,
                 )
                 .is_none()
                     || !result.is_unrestricted_plain()
@@ -824,20 +847,29 @@ impl<'a> Storage<'a> {
                 {
                     return Err(self.foreign(
                         concerns,
-                        "packed float operation requires a plain [f32; 4] result",
+                        "packed float operation requires a plain result array",
                     ));
                 }
-                for argument in [a, b, c] {
+                for (argument, role) in [
+                    (a, PackedFloatRole::FirstInput),
+                    (b, PackedFloatRole::SecondInput),
+                    (c, PackedFloatRole::ThirdInput),
+                ] {
                     let place = self.argument(argument, concerns)?;
                     if argument.access != StructuralAccess::SharedBorrow
                         || self.projection_type(&place, concerns).is_none_or(|ty| {
-                            terminal_semantics::packed_float_array_type(self.types.iter(), ty)
-                                .is_none()
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.types.iter(),
+                                ty,
+                                *primitive,
+                                role,
+                            )
+                            .is_none()
                         })
                     {
                         return Err(self.foreign(
                             concerns,
-                            "packed float operation requires shared [f32; 4] arrays",
+                            "packed float operation requires shared arrays of the expected shape",
                         ));
                     }
                 }
@@ -1016,12 +1048,14 @@ impl<'a> Storage<'a> {
                 }
                 // Preserve how the callee can change each input. An atomic event
                 // through a shared input remains compatible with other shared loans.
-                if let Some(regions) = terminal_semantics::borrowed_storage::call_write_regions(
-                    self.module,
-                    self.lowered,
-                    operation,
-                )
-                .map_err(|detail| self.foreign(concerns, &detail))?
+                if let Some(regions) =
+                    terminal_semantics::borrowed_storage::precise_call_write_regions(
+                        self.module,
+                        self.lowered,
+                        operation,
+                        references,
+                    )
+                    .map_err(|detail| self.foreign(concerns, &detail))?
                 {
                     let (upgrade, raw_write) = self.native_write_ceiling(operation, concerns)?;
                     for write in regions {

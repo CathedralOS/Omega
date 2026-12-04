@@ -17,45 +17,44 @@ public machine main(application: @mutable |model|::Spectrometer) reaches |proces
 invokes |console|::Console
 blocks?
 crashes? Trap
-terminates?
 {
-    transition { _ -> blocks? input(application, 0 as + |numeric_policy|::Wrapping) }
-    machine input(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
+    transition { _ -> blocks? input(application, 0) }
+    machine input(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? {
         transition index >= 0 && index < 27 {
             true -> blocks? token(application, index),
             false -> blocks? trailing(application)
         }
     }
-    machine token(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
+    machine token(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? {
         transition blocks? |input|::read_integer(application) {
             |model|::IntegerRead::Value { value } -> blocks? store(application, index, value),
             _ -> invalid(application)
         }
     }
     machine store(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
-                value: i32 in |numeric_policy|::Wrapping) blocks? terminates? {
-        application.raw[index as - |numeric_policy|::Wrapping] = value;
+                value: i32 in |numeric_policy|::Wrapping) blocks? {
+        application.raw[index] = value;
         transition { _ -> blocks? input(application, index + 1) }
     }
-    machine trailing(application: @mutable |model|::Spectrometer) blocks? terminates? {
+    machine trailing(application: @mutable |model|::Spectrometer) blocks? {
         transition blocks? |input|::read_integer(application) {
             |model|::IntegerRead::End -> validate(application),
             _ -> invalid(application)
         }
     }
-    machine validate(application: @mutable |model|::Spectrometer) terminates? {
+    machine validate(application: @mutable |model|::Spectrometer) {
         transition |input|::load_spectrum(application) {
             true -> analyze(application),
             false -> invalid(application)
         }
     }
-    machine analyze(application: @mutable |model|::Spectrometer) terminates? {
+    machine analyze(application: @mutable |model|::Spectrometer) {
         transition |regions|::find_regions(@application.spectrum, @mutable application.regions) {
             true -> report(application),
             false -> capacity(application)
         }
     }
-    machine report(application: @mutable |model|::Spectrometer) terminates? {
+    machine report(application: @mutable |model|::Spectrometer) {
         |matching|::match_regions(@application.spectrum, @mutable application.regions);
         |output|::print_report(application);
         |process_exit|::ProcessExit::exit_process(0);
@@ -71,11 +70,10 @@ terminates?
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-public machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
 invokes |console|::Console
 blocks?
 crashes? Trap
-terminates?
 {
     let mutable entry_storage: |model|::Spectrometer;
     blocks? main(@mutable entry_storage);

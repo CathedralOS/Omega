@@ -16,5 +16,5 @@ machine entry_start() crashes? Trap {
         _ -> failed()
     }
     machine done() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }

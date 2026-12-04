@@ -123,6 +123,39 @@ discharging its roots, then waits for application claims, quiescence, and
 unload. Static custodians discharge outlives edges at build time without runtime
 ledgers. See [component publication](component_publication.md).
 
+<a id="freestanding-table-views"></a>
+
+## Freestanding table views
+
+Freestanding programs such as `uefi_x86_64::PhysicalEntry` images arrive with
+borrowed firmware tables whose embedded pointer fields (`boot_services`,
+`console_out`, `runtime_services`, `configuration_table`, or ACPI and PCI table
+pointers) are inert `address` or `Ptr<T>` values. Omega does not add a
+`PointerFieldBinding` native locator, target-specific compiler builtins for
+table pointer fields, or `Unsafe` in `system` to turn those fields into checked
+views (ratified 2026-12-03).
+
+Instead, projecting an embedded foreign data-pointer field into a checked `@T`
+view routes through Omega's existing storage-view path:
+
+1. An explicitly admitted, domain-gated establishment route issues an
+   `Extent in Granted` backed by the validated pointer field under the owning
+   table's domain, live phase proof (such as `@EfiBootSession in Active`), and
+   field preconditions (such as nonzero and header checks). The owning domain
+   seals issuance with `Issuance::Only` in its `AccessPlan`, so ordinary code
+   cannot manufacture the extent from raw address bits.
+2. Checked code passes that qualified extent to `|access|::view_extent` with a
+   Build-selected `ResourceProfileSupply<Role>` whose policy checks size,
+   alignment, and representation compatibility for that exact range, producing
+   the checked `@T` view while retaining the storage loan and issuer provenance.
+
+When that `@T` view supplies the table formal of a
+[function-table binding](foreign_bindings.md#function-table-bindings), native
+binding verification traces the view through `|access|::view_extent` back to the
+admitted `Extent in Granted` supplier and its phase or entry provenance. An
+unrelated extent, a raw address, or an ordinary record with matching address
+bits still rejects.
+
 ## Write-only foreign access
 
 Ordinary

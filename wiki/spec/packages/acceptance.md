@@ -2,11 +2,10 @@
 
 Under [staged package inputs](staged_inputs.md), install and update edit source
 and the compiler checks each consumer's reach ceiling, with optional review for
-candidate findings. The lock comparisons and declaration/lock transaction below
-specify the version 4 path during migration. Restricted-execution approvals stay
-caller-owned. The staged design retires assumed provider bindings and enforces
+candidate findings. Restricted-execution approvals stay caller-owned, and
 [Unsafe admission](../resources/native_borrows.md#build-admission-and-diagnostics)
-on each dependency edge.
+is enforced on each dependency edge. The lock comparisons and declaration/lock
+transaction below specify lock-based acceptance.
 
 The package service resolves and installs source dependencies, checks their
 supported graph, and compares compiler-derived authority and assumptions against
@@ -24,8 +23,7 @@ targets, accepted semantic bindings, compiler input identity, and explicit
 project decisions. Dependency rows carry no package-asserted trusted capability
 manifests.
 
-Decision `staged-build-capability-attenuation` (2026-10-28): keep three roles
-distinct:
+Three roles stay distinct:
 
 - Build code requests dependencies and providers and may add restrictions.
 - The lock records reviewed decisions and accepted meaning.
@@ -51,13 +49,12 @@ cached analysis is not an admission certificate, and the compiler keeps no
 implicit disk-backed dependency checking cache or pre-checked bundled-package
 privilege ([compiler storage](../build/compiler_storage.md#the-rule)). Keep
 enough normalized policy to explain changes without the old checkout, not only
-opaque hashes. The lock uses versioned, deterministic LF text owned by
-[its codec](../../../source-rust/subsystems/package-manager/lockfile/README.md).
+opaque hashes. The lock uses versioned, deterministic LF text.
 
 ## Ordinary compilation
 
-The owner ruling of 2026-10-03 separates compilation from accepting new package
-code. Ordinary compilation compares every accepted occurrence's source identity
+Compilation is separate from accepting new package code. Ordinary compilation
+compares every accepted occurrence's source identity
 and compiler input identity against the lock—including the local root and each
 dependency in its exact Product or Build context. On a match, it uses the
 retained occurrence-scoped semantic bindings and skips package review. On a
@@ -91,8 +88,7 @@ An absent lock allows development checking and native compilation through the
 same package route, supplying no accepted semantic bindings, restricted-build
 grants, or receiver permissions and creating no acceptance state. Dependencies
 requiring those inputs still need explicit review. When a lock exists, its exact
-target and occurrence inputs must match before Build execution; malformed,
-obsolete, or stale locks never fall back to unlocked requests. Format version 4
+target and occurrence inputs must match before Build execution; malformed, obsolete, or stale locks never fall back to unlocked requests. A lock
 requires accepted compilation inputs on every route, including review and
 update. Archive an obsolete lock before starting a fresh review; the new lock
 records decisions made against the current candidate.
@@ -123,9 +119,7 @@ explicit empty allows none in that category, and widening rejects. Selected
 demands must fit the effective ceiling. Ordinary noncritical reach and fully
 checked APIs need no approval ceremony, and source effect contracts and
 enforceable authority still apply independently. Accepting an assumption proves
-no environmental premise and grants no host or installation authority. The
-retired `Build::accept_component_assumption` call does not replace this
-workflow.
+no environmental premise and grants no host or installation authority.
 
 Capability and assumption changes (including removals) follow the comparison
 policy; source replacements and root-role changes also require decisions.
@@ -165,15 +159,6 @@ stay commitment-visible but incomplete for model review, recommending standalone
 audit. Exceeding any packet limit rejects instead of silently truncating
 evidence.
 
-## Assumed binding contract acceptance
-
-Historical version 4 approvals could assert a relationship between different
-contracts. The current lock reader rejects those rows. Remove the registration,
-migrate the provider or its adapter to the caller's checked contract, and review
-the new implementation and its actual authority under current package rules.
-[Provider contract migration](../build/assumed_binding_contracts.md) ·
-[Lock migration](locks.md)
-
 ## Restricted-build acceptance
 
 `omega packages install`, `omega packages update`, and package audit report
@@ -203,7 +188,7 @@ activation's grants at use.
 [Program launch](../build/program_launch.md#grant-and-delegation) illustrates
 the rule for computed paths.
 
-In the version 4 lock workflow, before running a restricted build action, the
+In the lock workflow, before running a restricted build action, the
 manager compares its normalized request against the consuming project's lock
 policy. New or widened requests require explicit acceptance through the ordinary
 install/update review and resume flow; removals and other changes stay visible
@@ -294,8 +279,4 @@ root, lineage, relative-dependency base, and source/file identities. Check all
 selected targets and publish only the reviewed declaration/lock pair. The
 transaction is recoverable rather than two simultaneously visible renames:
 recover pending intent before reading accepted state, stop on unrelated edits,
-and never delete pending publication state as disposable cache. Command and
-interruption behavior live with the
-[command](../../../source-rust/subsystems/package-manager/README.md#install-and-update)
-and [publication](../../../source-rust/subsystems/package-manager/lockfile/publication/README.md)
-owners.
+and never delete pending publication state as disposable cache.

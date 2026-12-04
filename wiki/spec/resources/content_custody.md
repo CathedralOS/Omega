@@ -158,9 +158,12 @@ This is general n-to-m conservation. Per-output containment and scalar sums are
 not enough because children could overlap or leave gaps. Split and merge are
 simply opposite directions of the same theorem. Introductions and custody exits
 must be independently authorized frontier rows, not arbitrary algebra terms.
-Establishment proves the projection fits its backing, accesses prove they fit
-the projection, transformations conserve it, and terminal consumers account for
-every exiting remainder.
+Every content-bearing qualification is authority even when its projection
+denotes no storage or device backing: an ordinary `as +D` cast never mints fresh
+root content (purely numeric ranges with no custody use ordinary domains or
+predicates instead). Establishment proves the projection fits its backing,
+accesses prove they fit the projection, transformations conserve it, and
+terminal consumers account for every exiting remainder.
 
 Inference handles identity-preserving moves, forwarding, and transparent
 construction or extraction. Only the primitive changing a partition writes the
@@ -228,8 +231,7 @@ contract accurately describing that swap would pass because guarantees are
 checked against the body rather than the consumed parent. An `ensures` clause
 alone is therefore insufficient.
 
-Named decision: `translation-coordinate-space`, settled 2026-11-10. A
-translation relationship lives in the coordinate space itself. Within one
+A translation relationship lives in the coordinate space itself. Within one
 virtual and one physical address space, a contiguous mapping from virtual
 address `v` to physical address `v + Delta` is represented as its virtual
 interval inside a space indexed by both address spaces and `Delta`:
@@ -293,11 +295,11 @@ data and domains under [mapping and reclamation](extents.md#mapping-and-reclamat
 Splitting preserves the installed association; remapping changes it only
 through that lifecycle.
 
-This decision covers translation only. Any other correspondence requires a
-specified compact content model with decidable containment, restriction,
-equality, and separation, plus checked operations preserving its association
-and custody. Owned decomposition of such a correspondence rejects until that
-model is specified; enumerating individual pages is not an acceptable
+This coordinate-space model covers translation only. Any other correspondence
+requires a specified compact content model with decidable containment,
+restriction, equality, and separation, plus checked operations preserving its
+association and custody. Owned decomposition of such a correspondence rejects
+until that model is specified; enumerating individual pages is not an acceptable
 substitute.
 
 Algebra values and denominators are pure proof data, not authority. Matching

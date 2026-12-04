@@ -8,10 +8,9 @@ mod bit_ranges;
 use numerics::integer_carrier::FixedInteger;
 pub use numerics::integer_carrier::IntegerSign;
 
-/// Bounded realization resource limit for concrete fixed-width integer
-/// carriers across checking, Psi execution, and native multiword lowering.
-/// Aligns with the predicate bit budget (4096 bits = 64 limbs = 512 bytes)
-/// while remaining strictly below the `0xFFFF` parameter sentinel on wire.
+/// Maximum bit width for concrete fixed-width integers across checking, Psi
+/// execution, and native multiword lowering. Matches the predicate bit budget
+/// (4096 bits = 64 limbs = 512 bytes) and stays below the `0xFFFF` wire sentinel.
 pub const MAXIMUM_FIXED_INTEGER_WIDTH: u16 = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -51,7 +50,7 @@ impl PartialOrd for IntegerType {
 
 impl Ord for IntegerType {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // Contract tables retain their ordering across carrier additions.
+        // Keep contract table ordering stable when adding integer kinds.
         (self.carrier(), self.sign(), self.width()).cmp(&(
             other.carrier(),
             other.sign(),
@@ -60,8 +59,8 @@ impl Ord for IntegerType {
     }
 }
 
-// Existing compiler records store carrier, sign, then width. A bare
-// computational type adds a carrier tag and has no width field.
+// Existing compiler records store kind, sign, then width. Unbounded integers
+// store a kind tag and no width field.
 impl record_storage::Record for IntegerType {
     fn write(
         &self,
@@ -365,9 +364,9 @@ impl IntegerType {
         )
     }
 
-    /// Whether every value of this type is one of `target`'s: strictly wider
-    /// fixed carriers, any fixed carrier widening into a sign-compatible
-    /// unbounded carrier, or unbounded `u` widening into unbounded `i`.
+    /// Returns true if every value of `self` fits in `target`: strictly wider
+    /// fixed types, fixed types into sign-compatible unbounded types, or
+    /// unbounded `u` into unbounded `i`.
     pub fn can_widen_to(self, target: Self) -> bool {
         if self == target || self.is_address() || target.is_address() {
             return false;
@@ -420,9 +419,8 @@ impl IntegerType {
         })
     }
 
-    /// Describes a rigid source width, without supplying its value or
-    /// proving its static positivity. Formation remains an ordinary proof
-    /// obligation; this check form supplies no host bounds or admission.
+    /// Creates a rigid symbolic width without knowing its value or proving it
+    /// positive; formation remains an ordinary proof check with no host bounds.
     pub const fn parameterized(sign: IntegerSign, parameter: WidthParameter) -> Self {
         Self {
             kind: IntegerKind::Fixed(IntegerWidth::Parameter(parameter)),
@@ -430,8 +428,8 @@ impl IntegerType {
         }
     }
 
-    /// The carrier of a width binder: a width is a `u64`
-    /// (`wiki/spec/language/generics.md`, "Integer carrier constraints").
+    /// Type of a width binder: `u64` (`wiki/spec/language/generics.md`,
+    /// "Integer carrier constraints").
     pub const fn width_binder() -> Self {
         Self {
             kind: IntegerKind::Fixed(IntegerWidth::Bits(64)),
@@ -521,11 +519,9 @@ impl IntegerType {
         }
     }
 
-    /// Whether `value` is one of this type's values. A parameter width
-    /// has no host-side answer, so nothing is admitted there: a value in
-    /// such a carrier is an obligation for the checker, not a fact here.
-    /// The compact literal field is exact only when both its host word
-    /// and the original integer type can represent the value.
+    /// Converts `value` to a compact `IntegerValue` if both the host 128-bit
+    /// word and this integer type can represent it. Returns `None` for
+    /// parameterized widths, which are checked as proof requirements instead.
     pub fn compact_literal(self, value: &bignum::BigInt) -> Option<IntegerValue> {
         let compact = match self.sign() {
             IntegerSign::Signed => IntegerValue::Signed(i128::try_from(value).ok()?),
@@ -559,7 +555,7 @@ impl IntegerType {
         }
     }
 
-    /// Whether `value` belongs to this carrier at any concrete or unbounded width.
+    /// Returns true if `value` fits in this concrete or unbounded integer type.
     pub fn admits_big(self, value: &bignum::BigInt) -> bool {
         match self.kind {
             IntegerKind::Unbounded => self.sign == IntegerSign::Signed || !value.is_negative(),
@@ -1655,7 +1651,7 @@ impl IntegerMathTerm {
                 IntegerMathLiteral::new(value.is_negative(), magnitude).expect("canonical integer"),
             );
         }
-        // Mathematical bounds can exceed every fixed carrier in the program.
+        // Mathematical bounds can exceed every fixed-width integer in the program.
         let literal =
             ScalarTerm::integer_literal(IntegerType::unbounded(IntegerSign::Signed), value.clone())
                 .expect("the unbounded signed carrier admits every integer");

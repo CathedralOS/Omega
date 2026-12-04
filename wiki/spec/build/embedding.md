@@ -1,6 +1,6 @@
 # Embedding and interpreted components
 
-Embedding runs ordinary Omega programs through an interpreter library that consumes [Psi](../terminal-psi/product.md). It introduces no new source dialect, authority system, module system, or proof relation. This page specifies the target design; [implementation tasks](../../../TASKS.md#embedding-and-interpreted-components) and the [interpreter README](../../../source-rust/subsystems/interpreter/README.md) track what is wired up today. Method names below describe API roles, not frozen SDK spellings or language keywords.
+Embedding runs ordinary Omega programs through an interpreter library that consumes [Psi](../terminal-psi/product.md). It introduces no new source dialect, authority system, module system, or proof relation. Method names below describe API roles, not frozen SDK spellings or language keywords.
 
 ## Products and composition
 
@@ -35,7 +35,7 @@ Ordinary Omega provider bodies run with identical semantics in both engines, so 
 
 A Build running in the [stock sandbox](scoped_execution.md#build-sandbox-bindings) uses that environment's host bindings for files, output, and other admitted services.
 
-Under `hosted-interpreter-abi-library-dependency`, Psi owns interpreted execution and the interface for installing and dispatching host bindings. Target-aware host adapters live outside Psi in Omega-owned host integration, reusing independent ABI, locator, and mechanism libraries rather than compiler drivers or producing stages. The host installs whatever adapters it admits; generic loading and execution need neither those optional adapters nor source recompilation. SDK packaging stays an engineering choice.
+Psi owns interpreted execution and the interface for installing and dispatching host bindings. Target-aware host adapters live outside Psi in Omega-owned host integration, reusing independent ABI, locator, and mechanism libraries rather than compiler drivers or producing stages. The host installs whatever adapters it admits; generic loading and execution need neither those optional adapters nor source recompilation. SDK packaging stays an engineering choice.
 
 Normal entry execution installs every demanded provider slot in the selected closure, including possible dynamic calls. A guest can later load an [owned provider](component_publication.md#owned-runtime-providers) and call through its borrowed operation record, while static imports still require their selected backing. Missing adapter or target support blocks interpretation and names the missing requirement and demand—never falling back to native code, swapping services, or escalating authority. The [test runner](testing.md#execution-plan) may schedule both engines explicitly while keeping their availability and outcomes separate.
 
@@ -46,7 +46,7 @@ The [Build provider-readiness protocol](provider_selection.md#build-provider-rea
 
 `omega run main.omg` lowers the selected Product to Psi and interprets its entry; `omega run app.psi` admits saved Psi for contained interpretation without a producer-trust flag. Both share the same Psi program lifecycle and Product grants: by default the Product sees the caller's working directory read/write at `/`, with live networking and program launch off, and explicit run directory mappings replace that default mount ([standalone directory rules](command_line.md#runtime-directory-mappings)).
 
-`--target` selects the environment whose contracts, provider closure, and host adapters the interpreter must satisfy—it still runs the interpreter. Producer trust, target selection, and native providers grant no extra filesystem access. If any required provider cannot honor the directory grants, or if provider or target support is missing, admission rejects before any guest effects occur and names the gap. Source preparation follows normal package and Build admission. Use `omega build` to compile a native executable and run it on its target host; Build owns [comparison of registered tests](testing.md#comparing-native-and-psi-tests).
+`--target` selects the environment whose contracts, provider closure, and host adapters the interpreter must satisfy—it still runs the interpreter. `omega run` enforces the selected target's actual entry contract without adding a synthetic record-lending slot or `--entry-ram` injection flag for hosted `ProgramEntry` ([entry roots](entry_roots.md#entry-shape-and-arrival-bridge)). Producer trust, target selection, and native providers grant no extra filesystem access. If any required provider cannot honor the directory grants, or if provider or target support is missing, admission rejects before any guest effects occur and names the gap. Source preparation follows normal package and Build admission. Use `omega build` to compile a native executable and run it on its target host; Build owns [comparison of registered tests](testing.md#comparing-native-and-psi-tests).
 
 ## Imports, exports, and provider slots
 
@@ -159,14 +159,6 @@ Psi owns source meaning, descriptions, and portable obligations; the interpreter
 
 Interpreted components run supported checked instruction semantics rather than raw machine code, reusing interpreter operations for ordinary moves, math, and transitions. Block-local scratch registers and flags never leak implicitly across blocks or into surrounding generated code, whereas explicit values, authorized memory, and contracted target state persist across blocks and pauses.
 
-The root selects and the receiving host admits the environment needed by the executable closure. External mechanisms use ordinary scoped bindings and state with no per-block wrapper needed. A modeled device, interrupt mask, or processor is not the host's hardware—live access requires real host authority. Keep device mechanisms in environment providers and OS policy in the interpreted application, never in the compiler.
+The root selects and the receiving host admits the environment needed by the executable closure. External mechanisms use ordinary scoped bindings and state with no per-block wrapper needed. A modeled device, interrupt mask, or processor is not the host's hardware—live access requires real host authority, and simulation validates behavior under its stated model rather than native timing or real hardware correctness. Keep device mechanisms in environment providers and OS policy in the interpreted application, never in the compiler.
 
 The interpreter verifies instruction coverage and environment compatibility before execution and at component installation, rejecting unknown or unsupported effects without native fallback. Halt and external entry follow the target model rather than work-budget pauses, keeping pending effects across pauses without re-executing them on resume. The [assembly contract](../language/assembly.md#interpreted-execution) also governs ordering, state observations, faults, and realization evidence.
-
-## Interpreted Cathedral acceptance
-
-Cathedral's algorithms and state machines must run identically under native and interpreted execution via Build composition and provider selection, without scattering execution-mode branches through shared code. Host providers may realize or model memory, devices, time, external entry, and component execution, but must never replace Cathedral's boot, scheduler, migration, or update policy with host routines.
-
-Required milestones are real startup and memory setup with visible device interaction, event delivery while the guest stays running, and guest-driven replacement of an independent component where an old activation stays alive and later retires—preserving contracts and custody while rejecting incompatible or unauthorized replacements. Simulation validates behavior under its stated model, not native timing or real hardware correctness.
-
-Assembly-bearing startup also tests a device-interaction sequence and a processor idle/external-entry sequence against the selected environment, preserving authority, persistent state, and once-only effects across work pauses. Never substitute host routines for the OS sequence, require removing assembly, or claim support for unimplemented instructions. Generic embedding and component work need not wait for full Cathedral instruction coverage.

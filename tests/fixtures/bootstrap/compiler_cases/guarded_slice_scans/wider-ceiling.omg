@@ -1,0 +1,9 @@
+machine u32_inc(x: u32, d: u32) -> u32 terminates? {
+    let lim: u64 = 4294967296 - (d as u64);
+    match (x as u64) <= lim {
+        true -> x + d,
+        _ -> 4294967295
+    }
+}
+
+machine main() -> u8 terminates? { match u32_inc(10, 32) == 42 { true -> 42, _ -> 7 } }

@@ -20,7 +20,9 @@ use calls::{normalized_foreign_call, scalar_call, table_call};
 use control::{branch_forms, jump};
 pub(crate) use core_encoding::movn_materialization;
 use core_encoding::{enc, encoding_types, plan_words, selected_forms};
-use float_forms::{float_bits, float_result_policy, floating_control, ieee_float_arithmetic};
+use float_forms::{
+    float_bits, float_result_policy, floating_control, ieee_float_arithmetic, scalar_float_reg,
+};
 pub(crate) use hosted::{hosted_exit_process, hosted_read_byte, hosted_write_byte};
 use operations::{atomic, byte_sequences, memory, register_access, trapping_forms};
 

@@ -3,7 +3,7 @@
 From the repository root, run with a built Omega CLI:
 
 ```text
-omega run samples/cli/algorithms/maze_flood/main.omg
+omega run samples/cli/algorithms/maze_flood/build.omg
 ```
 
 To compare the published native program with the interpreter, run
@@ -30,7 +30,12 @@ Each displayed row has two trailing spaces, making 16 bytes before LF. The
 complete expected stdout, including banner, PASS line and closing prompt, is
 235 bytes. The sample gate compares the full stdout fixture and requires empty
 stderr for each engine. To check every distance and wall by breadth-first search,
-run `python3 samples/cli/algorithms/maze_flood/check_distances.py <captured-stdout>`.
+feed the captured stdout to the Omega checker from the repository root. It exits
+0 on success and reports malformed transcripts on stderr with exit 1.
+
+```sh
+omega run tests/support/maze_distances/build.omg < captured-stdout.txt
+```
 
 This example composes guarded array reads/writes, loops, integer arithmetic,
 and byte rendering. `render_row` returns a Boolean while mutating a borrowed

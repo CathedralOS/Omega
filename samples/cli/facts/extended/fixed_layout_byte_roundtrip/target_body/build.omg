@@ -9,6 +9,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::SelectedDecode, |app|::X86Decode>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedDecode, |app|::X86Decode>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedDecode, |app|::ArmDecode>(builder, macos_arm64);
-    Build::select_provider::<|app|::SelectedDecode, |app|::ArmDecode>(builder, macos_x86_64);
+    Build::select_provider::<|app|::SelectedDecode, |app|::X86Decode>(builder, macos_x86_64);
     Build::select_provider::<|app|::SelectedDecode, |app|::ArmDecode>(builder, linux_arm64);
 }

@@ -286,6 +286,8 @@ impl<'a> Storage<'a> {
                 concerns,
             },
             renaming,
+            entry_reads: &[],
+            entry_reads_observable: true,
         })
     }
 

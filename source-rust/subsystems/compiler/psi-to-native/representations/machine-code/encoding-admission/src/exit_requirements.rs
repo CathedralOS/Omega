@@ -313,7 +313,7 @@ pub fn prepare_return_value(
                 fragments.push(machine_code::WholeFunctionReturnFragmentEvidence {
                     virtual_register: operand.virtual_register,
                     view: operand.view,
-                    units: operand.storage_units.clone(),
+                    units: operand.storage_units.to_vec(),
                 });
             }
             WholeFunctionReturnValueEvidence::AggregateV1 { fragments }
@@ -322,7 +322,7 @@ pub fn prepare_return_value(
             let Some(result_view) = result_view else {
                 return Err(ReturnOperandMismatch(selected.id));
             };
-            let [operand]: &[PhysicalOperandFootprint] = machine.operands.as_slice() else {
+            let [operand]: &[PhysicalOperandFootprint] = &machine.operands else {
                 return Err(ReturnOperandMismatch(selected.id));
             };
             if selected.operands.len() != 1
@@ -339,7 +339,7 @@ pub fn prepare_return_value(
             WholeFunctionReturnValueEvidence::ScalarV1 {
                 virtual_register: operand.virtual_register,
                 view: operand.view,
-                units: operand.storage_units.clone(),
+                units: operand.storage_units.to_vec(),
             }
         }
         SelectedInstructionKind::ReturnUnit => {
@@ -869,7 +869,8 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
             | SelectedInstructionKind::PackedConcatU8x8
-            | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
+            | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
+            | SelectedInstructionKind::PackedDot1F32x8,
             MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
                 left_pointer_operand: 0,
                 right_pointer_operand: 1,
@@ -894,6 +895,34 @@ fn validate_non_return_effects(
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1, 2, 3]
                 && effects.external_operand_writes.is_empty()
+        }
+        (
+            SelectedInstructionKind::PackedDot1F32x64,
+            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2, 3]
+                && effects.external_operand_writes == [4]
+        }
+        (
+            SelectedInstructionKind::PackedDot4F32x1024x2048,
+            MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2, 3]
+                && effects.external_operand_writes == [4, 5, 6]
         }
         (
             SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. },

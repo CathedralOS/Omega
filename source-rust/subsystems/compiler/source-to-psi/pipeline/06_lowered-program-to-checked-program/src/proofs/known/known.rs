@@ -49,6 +49,11 @@ pub(crate) trait ProofValues {
     fn is_block_parameter(&self, _: ValueId) -> bool {
         false
     }
+
+    // Declaration-only values have no incoming storage.
+    fn is_entry_storage_content(&self, _: ValueId) -> bool {
+        false
+    }
 }
 
 impl ProofValues for terminal_check_tables::MachineValues {
@@ -78,6 +83,16 @@ impl ProofValues for terminal_check_tables::MachineValues {
     fn is_block_parameter(&self, value: ValueId) -> bool {
         self.get(value)
             .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
+    }
+
+    fn is_entry_storage_content(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            matches!(
+                row.origin,
+                ValueOrigin::StorageContent { after: None, .. }
+                    | ValueOrigin::StorageCase { after: None, .. }
+            )
+        })
     }
 }
 
@@ -109,6 +124,16 @@ impl ProofValues for IdTable<ValueId, ValueRow> {
         self.get(value)
             .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
     }
+
+    fn is_entry_storage_content(&self, value: ValueId) -> bool {
+        self.get(value).is_some_and(|row| {
+            matches!(
+                row.origin,
+                ValueOrigin::StorageContent { after: None, .. }
+                    | ValueOrigin::StorageCase { after: None, .. }
+            )
+        })
+    }
 }
 
 #[cfg(test)]
@@ -138,6 +163,8 @@ enum Origin {
         implication: usize,
         premise: usize,
     },
+    /// Equalities of a term with itself, which hold by reflexivity alone.
+    Reflexivity,
     Transport {
         premise: usize,
         equalities: Vec<usize>,
@@ -269,7 +296,9 @@ impl Fact<'_> {
                         parent.derives_from_assumption_at_or_after(facts, start)
                     });
                 }
-                Origin::SemanticAxiom(_) | Origin::PendingConjunct => return false,
+                Origin::SemanticAxiom(_) | Origin::PendingConjunct | Origin::Reflexivity => {
+                    return false;
+                }
             }
         }
         false
@@ -340,6 +369,24 @@ impl Fact<'_> {
             Origin::EqualitySymmetry { premise } => ProofRule::EqualitySymmetry {
                 equality: Box::new(facts[*premise].proof_with_work(facts, work)),
             },
+            Origin::Reflexivity => {
+                let reflexive = ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality);
+                match self.proposition() {
+                    Proposition::Conjunction(parts) => ProofRule::ConjunctionIntroduction(
+                        parts
+                            .iter()
+                            .map(|part| {
+                                work.record_node();
+                                ProofNode {
+                                    conclusion: part.clone(),
+                                    rule: reflexive.clone(),
+                                }
+                            })
+                            .collect(),
+                    ),
+                    _ => reflexive,
+                }
+            }
             Origin::ImplicationElimination {
                 implication,
                 premise,
@@ -397,7 +444,7 @@ pub(crate) struct TransportInputs {
     indexed_equations: usize,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum DefinitionSubject {
     Value(ValueId),
     Application(ScalarApplicationId, ScalarType),
@@ -472,6 +519,20 @@ fn needs_closed_normalization(proposition: &Proposition) -> bool {
                 || needs_closed_normalization(conclusion)
         }
         _ => false,
+    }
+}
+
+/// Whether `proposition` equates each term with itself and states nothing
+/// else, so the kernel's reflexivity judgment proves it with no premise.
+fn holds_by_reflexivity(proposition: &Proposition) -> bool {
+    let reflexive = |proposition: &Proposition| match proposition {
+        Proposition::Equal(left, right) => left == right,
+        Proposition::IntegerMathEqual(left, right) => left == right,
+        _ => false,
+    };
+    match proposition {
+        Proposition::Conjunction(parts) => !parts.is_empty() && parts.iter().all(reflexive),
+        proposition => reflexive(proposition),
     }
 }
 
@@ -675,11 +736,32 @@ impl<'source> Known<'source> {
                             .position(|candidate| candidate.proposition() == premise.as_ref()),
                         None => None,
                     };
-                    let Some(premise_index) = premise_index else {
-                        next_pending.push(implication);
-                        continue;
-                    };
                     let conclusion = conclusion.as_ref().clone();
+                    let premise_index = match premise_index {
+                        Some(index) => index,
+                        // A clause that calls a helper machine arrives as
+                        // `argument == argument => result`, so that formation
+                        // visits each argument. That premise holds by
+                        // reflexivity; without it the result never becomes an
+                        // equation, and a fact about a field is lost as soon
+                        // as a second such clause relates it to a new value.
+                        None if holds_by_reflexivity(premise) => {
+                            let index = facts.len();
+                            fact_hashes.entry(premise_hash).or_insert(index);
+                            let proposition = Cow::Owned(premise.as_ref().clone());
+                            facts.push(Fact {
+                                proposition,
+                                origin: Origin::Reflexivity,
+                                cached_proof: Arc::new(OnceLock::new()),
+                                axiom: None,
+                            });
+                            index
+                        }
+                        None => {
+                            next_pending.push(implication);
+                            continue;
+                        }
+                    };
                     let before = facts.len();
                     flatten(
                         &conclusion,
@@ -786,10 +868,21 @@ impl<'source> Known<'source> {
                         }
                     }
                 }
-                Proposition::Equal(subject @ ScalarTerm::Application { .. }, definition) => {
-                    subject != definition
-                }
                 _ => false,
+            })
+            .map(|(index, _)| index)
+            .collect();
+        // An application's equation is selected only after the value
+        // definitions are known, so it cannot close a cycle through them.
+        let application_equations: Vec<_> = facts
+            .iter()
+            .enumerate()
+            .filter(|(_, fact)| {
+                matches!(
+                    fact.proposition(),
+                    Proposition::Equal(subject @ ScalarTerm::Application { .. }, definition)
+                        if subject != definition
+                )
             })
             .map(|(index, _)| index)
             .collect();
@@ -885,6 +978,36 @@ impl<'source> Known<'source> {
                     *slot = Some(equation);
                 }
             }
+        }
+        // A supplied `v == application` is oriented `application == v` for
+        // substitution. When `v` already unfolds to that application, as a
+        // read the operation itself defines does, the pair would substitute
+        // into each other and no fact naming either could be transported.
+        let mut selected_applications: Vec<(DefinitionSubject, usize)> = Vec::new();
+        for index in application_equations {
+            let Proposition::Equal(subject, definition) = result.facts[index].proposition() else {
+                continue;
+            };
+            let Some(subject) = DefinitionSubject::of(subject) else {
+                continue;
+            };
+            if selected_applications
+                .iter()
+                .all(|(selected, _)| *selected != subject)
+            {
+                if application_would_create_cycle(
+                    &result.facts,
+                    &result.equations,
+                    &defined,
+                    &selected_applications,
+                    subject,
+                    definition,
+                ) {
+                    continue;
+                }
+                selected_applications.push((subject, index));
+            }
+            result.equations.push(index);
         }
         result.integer_equalities(0, &defined);
         if let Some(scope) = branch.as_deref_mut() {
@@ -985,6 +1108,48 @@ fn would_create_cycle(
                 pending.push(next);
                 true
             });
+        }
+    }
+    false
+}
+
+/// Returns true when substituting `subject -> definition` would lead back to
+/// `subject` through the value definitions and the application equations
+/// already selected.
+fn application_would_create_cycle(
+    facts: &[Fact<'_>],
+    equations: &[usize],
+    defined: &ValueRows<Option<usize>>,
+    selected: &[(DefinitionSubject, usize)],
+    subject: DefinitionSubject,
+    definition: &ScalarTerm,
+) -> bool {
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    definition.visit_terms(|term| pending.extend(DefinitionSubject::of(term)));
+    while let Some(next) = pending.pop() {
+        if next == subject {
+            return true;
+        }
+        if visited.contains(&next) {
+            continue;
+        }
+        visited.push(next);
+        let fact = match next {
+            DefinitionSubject::Value(value) => defined
+                .get(value)
+                .copied()
+                .flatten()
+                .map(|equation| equations[equation]),
+            DefinitionSubject::Application(..) => selected
+                .iter()
+                .find(|(application, _)| *application == next)
+                .map(|(_, fact)| *fact),
+        };
+        if let Some(fact) = fact
+            && let Proposition::Equal(_, rhs) = facts[fact].proposition()
+        {
+            rhs.visit_terms(|term| pending.extend(DefinitionSubject::of(term)));
         }
     }
     false

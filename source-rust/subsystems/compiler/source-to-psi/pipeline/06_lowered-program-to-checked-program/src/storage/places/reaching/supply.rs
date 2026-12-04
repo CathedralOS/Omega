@@ -217,6 +217,29 @@ impl<'a> Storage<'a> {
             };
             let Some(beneath) = beneath else {
                 if self.row_disjoint_from_watched(row, watched, budget) {
+                    // One operation can store several disjoint cells, as an
+                    // array literal stores each element. A row that misses
+                    // the watched cell leaves the operation's earlier rows
+                    // to answer before the walk crosses the operation.
+                    let earlier = self.log[..row_index]
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .take_while(|(_, previous)| {
+                            previous.block == row.block && previous.position == row.position
+                        })
+                        .find(|(_, previous)| {
+                            asked.observed_storage(budget.initialization).ended_by(
+                                self,
+                                watched,
+                                previous,
+                                &budget.crossed_entries,
+                            )
+                        });
+                    if let Some((index, _)) = earlier {
+                        row_index = index;
+                        continue;
+                    }
                     return self.reaching_backing_supply(
                         references,
                         tables,

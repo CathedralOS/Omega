@@ -197,6 +197,36 @@ impl<'program> Program<'program> {
         false
     }
 
+    /// A formal or result whose own carrier (unwrapping references,
+    /// constraints, arrays, and slices) is a rigid type parameter of the
+    /// enclosing trait cannot have scalar or value clauses lowered before
+    /// instantiation. Contrast `Payload in Tagged<Value>`, whose carrier is
+    /// concrete `Payload` and whose rigid parameter appears only in a domain
+    /// index.
+    fn schema_has_rigid_carrier(
+        &self,
+        reference: crate::source_state::types::TypeReferenceHandle,
+        binders: &[SymbolHandle],
+    ) -> bool {
+        use crate::source_state::types::TypeReferenceNode;
+        let typed = self.typed;
+        let mut current = reference;
+        for _ in 0..typed.type_reference_table.type_reference_count() {
+            if !typed.contains_type_reference(current) {
+                return false;
+            }
+            match typed.type_reference_table.type_reference(current) {
+                TypeReferenceNode::Named { symbol, .. } => return binders.contains(symbol),
+                TypeReferenceNode::Reference { referee, .. } => current = *referee,
+                TypeReferenceNode::Constrained { base_type, .. } => current = *base_type,
+                TypeReferenceNode::FixedArray { element_type, .. }
+                | TypeReferenceNode::Slice { element_type } => current = *element_type,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     pub(in crate::read) fn static_envelope(
         &self,
         context: MachineId,
@@ -420,7 +450,14 @@ impl<'program> Program<'program> {
             // the trait's own const/value parameters or rigid type-parameter
             // formals/results cannot be lowered uninstantiated here; its
             // concrete applied requirement instances carry the substituted
-            // contracts.
+            // contracts. When the rigid parameter appears only inside a
+            // concrete carrier's domain index (such as `Payload in
+            // Tagged<Value>`), the trait's own check form holds that parameter
+            // rigid and reads the requirement once so package review has the
+            // declaration to compare against. When a formal or result itself
+            // has a bare rigid carrier (such as `left: Value` with
+            // `requires 0 <= left`), its clauses still wait for closed
+            // applications.
             let has_const_parameters = parameters.iter().any(|parameter| {
                 matches!(
                     parameter.kind,
@@ -437,11 +474,21 @@ impl<'program> Program<'program> {
                     .any(|reference| {
                         typed.type_reference_mentions_any(reference, &scope.source.rigid_parameters)
                     });
+            let formal_or_result_has_rigid_carrier = !scope.source.rigid_parameters.is_empty()
+                && formals
+                    .iter()
+                    .map(|formal| formal.type_reference)
+                    .chain([signature.return_type])
+                    .any(|reference| {
+                        self.schema_has_rigid_carrier(reference, &scope.source.rigid_parameters)
+                    });
             let template = if self.checked_as_template(signature)
                 || (!declaration.lifetime_parameters.is_empty() && !has_const_parameters)
             {
                 Some(signature.symbol)
-            } else if ((has_const_parameters || formal_or_result_is_rigid) && has_clauses)
+            } else if (has_const_parameters && has_clauses)
+                || (formal_or_result_has_rigid_carrier && has_clauses)
+                || (formal_or_result_is_rigid && has_clauses && !(owns_binders && self.rigid))
                 || !declaration.lifetime_parameters.is_empty()
                 || (!owns_binders
                     && formals
@@ -518,6 +565,9 @@ impl<'program> Program<'program> {
                     context,
                     "an abstract content guarantee needs its applied declaration contract",
                 ));
+            }
+            if formal_or_result_is_rigid && has_clauses && owns_binders && self.rigid {
+                self.owned_schema_requirements.push(signature.symbol);
             }
             requirements.push(SourceSchemaRequirement {
                 instance: None,

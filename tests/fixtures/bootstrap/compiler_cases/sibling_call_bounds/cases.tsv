@@ -1,0 +1,8 @@
+immutable-interval	exit	42
+literal-interval	exit	42
+immutable-order	exit	42
+immutable-sum	exit	42
+unproved-interval	refuse	2
+mutable-interval	refuse	2
+mutable-order	refuse	2
+mutable-sum	refuse	2

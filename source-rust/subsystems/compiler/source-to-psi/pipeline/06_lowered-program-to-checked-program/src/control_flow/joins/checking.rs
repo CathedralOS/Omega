@@ -322,10 +322,9 @@ pub(crate) fn check<'a>(
                         unreachable!("CacheOnly is not used when decided is Some")
                     }
                 });
-                *verdicts
-                    .get_mut(index)
-                    .ok_or_else(|| refuse("the obligation is past the end of the verdicts"))? =
-                    Some(verdict);
+                *verdicts.get_mut(index).ok_or_else(|| {
+                    refuse("internal compiler error: proof check index out of bounds for verdicts")
+                })? = Some(verdict);
             } else {
                 save_verdict(slot, index, verdict, &mut saved_verdicts);
             }
@@ -425,11 +424,15 @@ pub(crate) fn check<'a>(
                 target,
                 target_can_weaken,
                 verdict,
-                local_activity,
+                mut local_activity,
                 local_counterexamples,
             ) in item_results.into_iter().flatten()
             {
-                activity.merge(local_activity);
+                if verdict.is_err() && target_can_weaken {
+                    activity.record_continuation_work(&mut local_activity);
+                } else {
+                    activity.merge(local_activity);
+                }
                 if let Some(ce) = counterexamples.as_deref_mut() {
                     ce.extend(local_counterexamples);
                 }
@@ -453,6 +456,7 @@ pub(crate) fn check<'a>(
                 if will_weaken.contains(&item.target) {
                     continue;
                 }
+                let mut local_activity = item.target_can_weaken.then(|| activity.continuation());
                 let verdict = item.formed.and_then(|goal| {
                     let mut certify = |goal| {
                         let knowledge = match &mut knowledge {
@@ -463,6 +467,7 @@ pub(crate) fn check<'a>(
                                     .insert(crate::KnowledgeIndex::new(machine.graph, tables)?),
                             },
                         };
+                        let search_activity = local_activity.as_mut().unwrap_or(activity);
                         crate::decide_indexed_with_arrivals(
                             machine.context,
                             machine.graph,
@@ -476,7 +481,7 @@ pub(crate) fn check<'a>(
                             &machine.plan.verified_arrivals,
                             item.slot,
                             disposition,
-                            activity,
+                            search_activity,
                             counterexamples.as_deref_mut(),
                             want_diagnose && !item.target_can_weaken,
                         )
@@ -560,6 +565,13 @@ pub(crate) fn check<'a>(
                     }
                     certify(goal)
                 });
+                if let Some(mut searched) = local_activity {
+                    if verdict.is_err() {
+                        activity.record_continuation_work(&mut searched);
+                    } else {
+                        activity.merge(searched);
+                    }
+                }
                 record_outcome(
                     item.slot,
                     item.index,

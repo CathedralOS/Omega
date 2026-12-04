@@ -85,6 +85,11 @@ Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
 
-## Open owner question
+## Loop ranking
 
-These programs wait on [OWNER_QUESTIONS.md question 3](../../../../../OWNER_QUESTIONS.md): how a machine ranks a loop inside its assembly block. Termination is the default, so the backward jump owes a ranked decrease, and no specification page says how a `terminates by` clause names a register.
+The machine promises termination, so each cyclic `asm machine` block ranks its
+loop with its own register: `terminates by eax -> |nat|::Nat::Descending` on
+x86-64 and `terminates by w0 -> |nat|::Nat::Descending` on AArch64
+([checked assembly, contracts and clobbers](../../../../../wiki/spec/language/assembly.md#contracts-and-clobbers)).
+Each backedge proves the register strictly smaller, from the block's
+`requires eax > 0` and the `sub`.

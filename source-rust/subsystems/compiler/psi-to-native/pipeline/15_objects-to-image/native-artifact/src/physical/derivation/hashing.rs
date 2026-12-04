@@ -838,7 +838,7 @@ pub(crate) fn physical_evidence_gap_identity(
     subject: &NativePhysicalEvidenceGapSubject,
 ) -> [u8; 32] {
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.native-physical-evidence-gap.sha256.v1\0",
+        b"omega.native-physical-evidence-gap.blake3.v1\0",
     );
     match subject {
         NativePhysicalEvidenceGapSubject::UncoveredPrivateFunction { function } => {

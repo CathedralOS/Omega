@@ -55,7 +55,7 @@ pub(super) fn subject_schema(
         .normalized_nominal_type_identity(schema_type)
         .and_then(|identity| typed.type_identity_text(identity))
         .filter(|identity| !identity.is_empty())
-        .ok_or("the core TypeSchema has no canonical record identity")?;
+        .ok_or("internal compiler error: core TypeSchema is missing its record identity")?;
     let schema = BuildTimeValue::Struct {
         type_name: schema_identity,
         fields: vec![(

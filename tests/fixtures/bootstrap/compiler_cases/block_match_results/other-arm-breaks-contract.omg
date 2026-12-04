@@ -1,0 +1,3 @@
+machine main()->u8 ensures result<=42 {
+        match true {true->{42},_->{43}}
+    }

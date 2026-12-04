@@ -8,18 +8,21 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Keep its microvolt presentation in i64 rather than silently clipping to i32.
 public machine voltage(value: f64)
 invokes |console|::Console
-reaches |process_authority|::StandardOutput terminates? {
+terminates?
+reaches |process_authority|::StandardOutput {
     let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0);
     integer64(scaled as - |numeric_policy|::Saturating);
 }
 public machine integer(value: i32)
 invokes |console|::Console
-reaches |process_authority|::StandardOutput terminates? {
+terminates?
+reaches |process_authority|::StandardOutput {
     integer64(|numeric_conversion|::widen_i32_to_i64(value));
 }
 machine integer64(value: i64)
 invokes |console|::Console
-reaches |process_authority|::StandardOutput terminates? {
+terminates?
+reaches |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(value),
         false -> positive(value)
@@ -37,10 +40,12 @@ reaches |process_authority|::StandardOutput terminates? {
 }
 machine unsigned(value: u64)
 invokes |console|::Console
-reaches |process_authority|::StandardOutput terminates? {
+terminates?
+reaches |process_authority|::StandardOutput {
     transition { _ -> digits(value, 10000000000000000000, false) }
     machine digits(value: u64, divisor: u64, started: bool)
-    requires divisor > 0 terminates?
+    requires divisor > 0
+    terminates?
     {
         let digit: u64 = value / divisor % 10;
         transition started || digit != 0 || divisor == 1 {
@@ -49,7 +54,8 @@ reaches |process_authority|::StandardOutput terminates? {
         }
     }
     machine emit(value: u64, divisor: u64, digit: u64)
-    requires divisor > 0 terminates?
+    requires divisor > 0
+    terminates?
     {
         let byte: u64 in |numeric_policy|::Wrapping = (digit as + |numeric_policy|::Wrapping) + 48;
         |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_saturating(byte as - |numeric_policy|::Wrapping));
@@ -59,7 +65,8 @@ reaches |process_authority|::StandardOutput terminates? {
         }
     }
     machine skip(value: u64, divisor: u64)
-    requires divisor > 0 terminates?
+    requires divisor > 0
+    terminates?
     {
         transition divisor >= 10 {
             true -> digits(value, divisor / 10, false),

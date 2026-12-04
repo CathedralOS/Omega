@@ -1,9 +1,10 @@
 # Compiler-derived package review
 
 The [source-based update workflow](staged_inputs.md#installing-and-updating)
-can report current reach without a stored baseline. Comparisons against
-accepted lock rows below describe version 4. A missing old result leaves the
-change unknown; candidate admission still checks the actual constraints.
+can report current reach without a stored baseline; comparisons against
+accepted lock rows below apply to lock-based acceptance. A missing prior result
+leaves the change unknown; candidate admission still checks the actual
+constraints.
 
 [Acceptance](acceptance.md) owns project decisions and the publication
 transaction. This contract defines the facts shown for that decision, not a
@@ -11,8 +12,8 @@ second acceptance authority or an executable package format.
 
 ## When review runs
 
-Under the owner ruling of 2026-10-03, full-package review and its discovery and
-bound passes run only in explicit review, acceptance, and update workflows.
+Full-package review and its discovery and bound passes run only in explicit
+review, acceptance, and update workflows.
 Ordinary compilation never re-reviews an accepted package: it checks every
 occurrence's source identity and compiler input identity against the lock
 (including root and dependency Product/Build occurrences) and consumes the
@@ -160,12 +161,12 @@ target/purpose, and accepted-versus-candidate state. For instance, if the root
 marks `MotorControl` critical, the default audit highlights every API exposing
 it; if `read_status()` gains that reach inside its dependency's `max_reach`,
 the audit highlights the change when prior findings exist, or reports current
-reach with an unknown delta when no baseline exists. In version 4 locks, new or
-widened critical findings require project acceptance under normal comparison
-rules, while unchanged accepted findings stay visible without recurring
-approval. Unregistered custom reach remains in the full report. Checked-body
-reach and conservative public ceilings stay distinguishable, including
-overdeclaration.
+reach with an unknown delta when no baseline exists. In lock-based acceptance,
+new or widened critical findings require project acceptance under normal
+comparison rules, while unchanged accepted findings stay visible without
+recurring approval. Unregistered custom reach remains in the full report.
+Checked-body reach and conservative public ceilings stay distinguishable,
+including overdeclaration.
 
 Root audit selections enter exact review and acceptance inputs. Registration
 accepts no finding, grants no runtime or build-host authority, and cannot relax
@@ -195,11 +196,11 @@ trust finding.
 - Constants keep their checked carrier and canonical value, not display
   strings. Closed conformance arguments record implementation declaration,
   ordered arguments, target-trait application, and checked call substitution,
-  with no data subject. Remove legacy subject metadata with the
-  [named-implementation migration](../language/conformances.md#data-and-code-are-independent);
-  keeping an empty subject slot does not implement the new identity model.
+  with no data subject (see
+  [data and code independence](../language/conformances.md#data-and-code-are-independent));
+  the identity model has no subject slot.
 - Contracts and mathematical bundles keep exact subjects, laws, witnesses, and
-  dependencies. Their migration follows the [proof contract](../proofs/contracts.md);
+  dependencies as defined in the [proof contract](../proofs/contracts.md);
   unsupported forms fail explicitly rather than producing partial canonical rows.
 
 Public data includes generic shape, properties, fields/cases/payloads,
@@ -283,14 +284,11 @@ parameters as unused and let an otherwise valid package finish auditing (for
 example, an unused `WideCharToMultiByte` binding keeps its generic buffer
 capacities). Each distinct tuple a caller instantiates needs a checked calling
 plan and review of its concrete supply before execution, with no synthetic
-forwarding machine identity or `via` token. Untaken Build calls emit no binding
+forwarding machine identity. Untaken Build calls emit no binding
 row, and unresolved product references must close before product admission.
 Ordinary trait implementations, boundary-trait implementations, and operator
 overloads are distinct requirement roles; disclosing a provider neither selects
 it nor proves it satisfies the contract.
-
-Old external-declaration records cannot be relabeled as direct Build bindings
-without their exact intent and source custody.
 
 Provider selection, representation availability/selection/demand, and supplied
 terminal permissions are distinct facts. A grant does not prove a mechanism ran
@@ -325,13 +323,13 @@ policy cannot make an invalid proof valid.
 
 An arithmetic entailment engine's stand-down is not a final verdict: the
 checker can still prove the guarantee via another route, such as transparent
-propositions or explicit proof evidence. Source contract checking owns those
-engine-local questions; package review does not re-ask them.
+mathematical definitions or ordinary proof evidence. Source contract checking
+owns those engine-local questions; package review does not re-ask them.
 
 Reports separate mechanical checking from admissions and from
 producer/signature/audit metadata. A signature records custody, not review
 quality; a kernel proves only its exact checked logical claim. Reading pathname
-bytes from `current_exe()` does not identify the loaded compiler image and
+bytes from the compiler executable path does not identify the loaded compiler image and
 enters none of package review, lock, conflict, cache, or admission identity.
 Compiler input identity instead combines the build-produced digest embedded in
 the compiler with the selected toolchain library content. Review preserves that

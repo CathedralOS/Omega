@@ -21,18 +21,16 @@ evidence replay, and the target entry shell plus instruction/ABI primitives,
 binding selected source contracts and admitted environment premises to generated
 code. Independent replay verifies source-to-plan-to-realization correspondence—a
 source digest alone is insufficient. Firmware policies have one source
-definition; replay must never depend on a second Rust copy of that policy.
+definition; replay must never depend on a second copy inside the compiler.
 
 Firmware leaves carry explicit validity, provenance, lifecycle, and behavior
 assumptions. Table validation alone neither proves a pointer valid nor mints
 firmware authority. Conversely, admitting those assumptions does not turn
 parsing, allocation sequencing, retry loops, or status handling into compiler
-primitives. If a source implementation is blocked, record the missing general
-capability on the execution board rather than adding a firmware intrinsic.
+primitives. Missing general capabilities are addressed generally rather than by
+adding firmware intrinsics.
 
 ## Physical arrival and semantic roots
-
-Named decision: `uefi-physical-entry-session`, ratified 2026-12-03.
 
 The `uefi_x86_64` target exposes two mutually exclusive Build-bound entry slots
 over the UEFI 2.11 §4.1 arrival ABI (`EFI_IMAGE_ENTRY_POINT`, Microsoft x64
@@ -69,10 +67,13 @@ The physical arrival contract records pointer validity, alignment and lifetime,
 paging/CPU regime, entry/exit control, and firmware lifecycle assumptions—an
 ABI-compatible pointer or register layout establishes none of them. Raw pointer
 fields inside `EfiSystemTable` grant no dereference or call authority; turning
-an embedded pointer (such as `SystemTable.boot_services`) into a checked borrow
-follows [provider-owned views](foreign_storage.md#provider-owned-views-and-completion),
-where the admitted boundary contract—not a null check alone—establishes pointee
-validity and lifetime.
+an embedded pointer (such as `SystemTable.boot_services`, `console_out`, or
+`runtime_services`) into a checked borrow follows
+[freestanding table views](foreign_storage.md#freestanding-table-views)—an
+admitted, domain-gated `Extent in Granted` projected through
+`|access|::view_extent` without `PointerFieldBinding`, target builtins, or
+`Unsafe` in `system`—where the admitted contract, not a null check alone,
+establishes pointee validity and lifetime.
 
 For `uefi_x86_64::ProgramEntry`, the physical shell invokes the source-authored
 target bootstrap adapter. That adapter validates arrival, installs
@@ -92,12 +93,16 @@ adapters delegate firmware authority to subsystems by lending
 `@'p EfiBootSession in Active` (or a qualified handle/table view tied to `'p`).
 The target package owns minimal physical arrival types and phase-transitioning
 Boot Services contracts (`return_to_firmware`, `ExitBootServices`, and the
-`ExitRetry`-permitted Memory Allocation Services). Ordinary packages define
-additional UEFI protocols (`SimpleTextOutput`, `LoadedImage`, `GraphicsOutput`,
-`SimpleFileSystem`, `AcpiTable`, etc.) as Build-admitted boundary traits gated
-on `@'p EfiBootSession in Active`, using
+`ExitRetry`-permitted Memory Allocation Services). Session transitions must be
+non-bypassable: the raw `ExitBootServices` `FunctionFieldBinding` leaf stays
+private to the owning session-transition boundary (or consumes the exact linear
+`EfiBootSession` token directly), so neither direct calls nor Build selection
+can invoke `ExitBootServices` while leaving `EfiBootSession in Active` live.
+Ordinary packages define additional UEFI protocols (`SimpleTextOutput`,
+`LoadedImage`, `GraphicsOutput`, `SimpleFileSystem`, `AcpiTable`, etc.) as
+Build-admitted boundary traits gated on `@'p EfiBootSession in Active`, using
 [function-table bindings](foreign_bindings.md#function-table-bindings) and
-[provider-owned views](foreign_storage.md#provider-owned-views-and-completion).
+[freestanding table views](foreign_storage.md#freestanding-table-views).
 Allocating or freeing pages, reading the memory map, and exiting Boot Services
 reach `UefiBootServices`; calls to outbound firmware and grant providers add
 their published effect rows.
@@ -184,26 +189,42 @@ For an OS handoff, a source-authored loader runs the bounded linear
    Active`. Failures before the first `ExitBootServices` attempt may return to
    firmware by consuming `Active` via `return_to_firmware`.
 2. Allocate map-buffer storage and retain allocations, the live session,
-   surviving-stack evidence, physical invocation, and remaining retries. Read
-   the map using the returned descriptor stride and version, keeping the exact
-   snapshot and map key with every projection checked against the returned byte
-   range.
-3. Call `ExitBootServices`, consuming `Active` (or `ExitRetry` on retry). A
-   stale-key failure retires that snapshot and returns
-   `EfiBootSession in ExitRetry`—never `Active`—decreasing the measure only
-   under `1 <= remaining`. In `ExitRetry`, call only Memory Allocation Services
-   to fetch a fresh map and retry `ExitBootServices`; exhaustion or non-stale
-   errors cannot return to firmware and halt, reset, or abort.
-4. Success consumes `Active` or `ExitRetry` plus the final map into
-   `BootServicesExited in Exited`, transfers allocation custody, and keeps the
-   final-map obligation for typed kernel entry.
+   surviving-stack evidence, physical invocation, and remaining retries. Call
+   `GetMemoryMap` to obtain a transaction-bound `EfiMemoryMapSnapshot` pairing
+   the returned map bytes, descriptor stride, descriptor revision, and `MapKey`
+   together, with every projection checked against the returned byte range.
+3. Call `ExitBootServices` through the non-bypassable session boundary,
+   consuming both the live `EfiBootSession` (`Active` or `ExitRetry`) and that
+   exact `EfiMemoryMapSnapshot`. A stale-key failure retires that snapshot and
+   returns `EfiBootSession in ExitRetry`—never `Active`—decreasing the measure
+   only under `1 <= remaining`. In `ExitRetry`, call only Memory Allocation
+   Services to obtain a fresh `EfiMemoryMapSnapshot` and retry
+   `ExitBootServices`; exhaustion or non-stale errors retire the snapshot,
+   cannot return to firmware, and halt, reset, or abort.
+4. Success consumes `Active` or `ExitRetry` together with the audited
+   `EfiMemoryMapSnapshot` into `BootServicesExited in Exited` paired with the
+   finalized snapshot, transfers allocation custody, and keeps the final-map
+   obligation for typed kernel entry.
 
 No destructor hides this fallible protocol. Boot-scoped providers end, while
 allocated storage keeps its occurrence lineage as custody moves to the program.
-New physical-memory claims require final-map, successful-exit, and target-policy
-evidence; reserved, runtime, ACPI, device, active bootstrap, and excluded ranges
-are never implicitly claimable. Runtime Services survive only under their
-separate post-exit contract.
+Post-exit physical RAM `Extent in Granted` claims follow one checked chain—
+`GetMemoryMap` → `EfiMemoryMapSnapshot` → `ExitBootServices` →
+`BootServicesExited` → post-exit RAM `Extent in Granted`—requiring both
+`BootServicesExited` and the matching finalized snapshot rather than bare
+`(base, length)` integers or an uncoupled `MapKey`. Reserved, runtime, ACPI,
+device, active bootstrap, and excluded ranges are never implicitly claimable.
+
+Unlike `EfiBootServicesTable` (which resides in `EfiBootServicesData` and is
+reclaimed at `ExitBootServices`), `EfiSystemTable` and
+`EfiRuntimeServicesTable` reside in `EfiRuntimeServicesData` (UEFI 2.11 §4.3,
+§7.4, §8.4). Physical-mode views of `EfiSystemTable` and Runtime Services
+therefore survive `ExitBootServices` only until
+`RuntimeServices::SetVirtualAddressMap` executes. `SetVirtualAddressMap` is a
+one-shot linear phase boundary that consumes physical-mode runtime table and
+session authority into a post-relocation virtual-mapping phase, invalidating
+pre-relocation physical borrows and preventing a second relocation call.
+Runtime Services survive only under that separate post-exit contract.
 
 A bodyless handoff backed by a compiler-owned retry loop is not a complete
 source implementation. Generated entry and stack switching belong to the

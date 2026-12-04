@@ -1,0 +1,4 @@
+use part2.omg;
+public machine take(rows:@[|part2|::Row],index:u64)->u8 requires index<rows.length {
+    let moved:|part2|::Row=rows[index]; moved.tag
+}

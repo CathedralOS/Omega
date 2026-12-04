@@ -1226,7 +1226,7 @@ impl<'a> super::super::Storage<'a> {
         {
             return Err(self.unsupported(
                 concerns,
-                "retained reference has no original arrival backing",
+                "internal compiler error: saved reference is missing its original backing storage",
             ));
         }
         if name.path.is_empty() && backing.single_place().is_none() {

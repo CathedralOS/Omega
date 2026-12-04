@@ -8,8 +8,8 @@ these contracts does not guarantee every target supplies every native route.
 
 ## Build-owned native binding
 
-Under `build-owned-native-bindings` (2026-10-27), the owning package's Build
-binds an exact product requirement directly to a typed native locator:
+The owning package's Build binds an exact product requirement directly to a
+typed native locator:
 
 ```omega
 Build::bind_native::<WindowsAudioPlaybackIo::c_play_sound>(
@@ -24,10 +24,9 @@ Build::bind_native::<WindowsAudioPlaybackIo::c_play_sound>(
 );
 ```
 
-Source `via` clauses and bodyless forwarding machines that only name a locator
-are retired. A helper machine returning `ForeignBinding` is optional value
-computation, never required boilerplate, while checked adaptation still uses
-named implementations with real bodies.
+A helper machine returning `ForeignBinding` is optional value computation, never
+required boilerplate, while checked adaptation uses named implementations with
+real bodies.
 
 `builder` is the current activation's original mutable Build value, and `target`
 is an exact validated target-profile reference—neither a declaration keyword nor
@@ -92,7 +91,11 @@ reject.
 
 Those two cases are the entire sum. Function-table bindings use the separate
 `FunctionFieldBinding` operand below rather than a `VtableField` case, numeric
-slot, or encoded field name.
+slot, or encoded field name. No `PointerFieldBinding` locator is added: turning
+an embedded foreign data-pointer field into a checked `@T` view uses
+[freestanding table views](foreign_storage.md#freestanding-table-views)
+(`Extent in Granted` plus `|access|::view_extent`) instead of a new binding
+kind.
 
 | DllImport case | Coordinates |
 | --- | --- |
@@ -109,19 +112,13 @@ and no evaluator reference or dynamically sized byte type crosses this boundary.
 The sum grows only for a genuinely irreducible binding mechanism—it has no
 `Value` or `Instruction` case and no `host:` mini-language.
 
-Legacy `ExternalBinding` forms under `via` (`Syscall`, `CompilerIntrinsic`,
-`VtableField`, `TableFunction`, `VtableSlot`) are migration inputs, not
-supported alternatives. Retiring `via` adds no table or instruction variants to
-`ForeignBinding`: typed table/field bindings and the sealed intrinsic catalog
-keep their own obligations and migrate without a compatibility parser. Foreign
-constants and offsets live in checked target code and
-[layout plans](../layouts/plans.md); table calls name validated fields rather
-than numeric slots; privileged instructions use parsed, contract-emitting `asm`,
-not a second binding instruction language.
+Typed table/field bindings and the sealed intrinsic catalog keep their own
+obligations separate from `ForeignBinding`. Foreign constants and offsets live
+in checked target code and [layout plans](../layouts/plans.md); table calls name
+validated fields rather than numeric slots; privileged instructions use parsed,
+contract-emitting `asm`, not a second binding instruction language.
 
 ## Function-table bindings
-
-Named decision: `native-table-field-binding`, settled 2026-11-11.
 
 When a foreign API exposes functions through a struct of addresses rather than
 exported symbols, Build binds the requirement to one field of the table passed
@@ -185,11 +182,31 @@ names nor special lifecycle rules on operation names.
 An admitted physical entry, handoff, or foreign export contract may establish
 provenance for a borrowed table: the caller supplies a live table with the
 agreed layout and guarantees that the chosen field implements the named boundary
-requirement under its calling plan and contract. Omega may rely on that
-guarantee across the borrow's lifetime—including through helpers that forward
-it—while an independent table with matching type, layout, or address bits needs
-its own justification. Every call still requires its declared reach and resource
-authority.
+requirement under its calling plan and contract. Likewise, a checked table
+view produced by `|access|::view_extent` over an `Extent in Granted` whose
+issuing route is itself an admitted external, entry, or firmware table supplier
+establishes provenance for `FunctionFieldBinding` under
+[freestanding table views](foreign_storage.md#freestanding-table-views). Omega
+may rely on that guarantee across the borrow's lifetime—including through
+helpers that forward it—while an independent table or unrelated extent with
+matching type, layout, or address bits needs its own justification. Every call
+still requires its declared reach and resource authority. Table validity and
+operation authority are separate: calls missing table provenance or field
+correspondence reject, as do calls lacking resource authority on a genuine
+table. This requires no separate table-validity token or firmware issuance;
+program-built tables remain valid whenever ordinary contracts prove the
+required facts.
+
+A table borrow plus raw address or count integers never proves allocation
+ownership or release rights. Use [allocation](../resources/allocation.md) and
+[foreign-storage custody](foreign_storage.md) to bind each allocation to its
+allocator, exact range, and release rights. A foreign release call must require
+release authority, no conflicting live loans or undisposed contents, and an
+available service; success settles the return obligation, while failure accounts
+for actual disposition and returns custody if still live. Both raw leaf
+requirements and public adapters must enforce these checks so neither direct
+calls nor Build selection can bypass them—a safe wrapper over an unrestricted
+raw leaf is insufficient.
 
 Resolve formal and field once and store their exact identities and normalized
 argument correspondence before ABI placement. Provider planning, native
@@ -203,49 +220,6 @@ This mechanism loads one field from one explicit table borrow; checked code
 projects nested tables beforehand. Arbitrary pointer chasing, argument
 reordering/conversion, C++ object-model adaptation, and converting raw addresses
 into Omega callables stay out—real adaptation belongs in checked adapters.
-`VtableField` and `TableFunction` migrate here, retiring their legacy parser
-forms and positional handling together.
-
-### Migration acceptance
-
-Build-owned native bindings carry this contract through existing table fixtures
-and library callers, repairing under-specified customer contracts. Native tests
-must cover non-first table parameters, dispatch-only and also-passed tables, a
-separate receiver, and a non-UEFI table with a different layout on supported
-hosts; reject wrong formal/field owners or applications, unreadable tables,
-non-address fields, bad argument mappings, and tampered correspondence; and
-validate an artifact without source to prove retained identities suffice.
-
-Table validity and operation authority are separate: reject calls missing table
-provenance or field correspondence as well as calls lacking resource authority
-on a genuine table. This needs no new table-validity token or firmware issuance;
-program-built tables stay valid whenever existing contracts prove the required
-facts.
-
-Migration also fixes the UEFI allocation/release boundary in
-`source/library/system/uefi_x86_64_handoff.omg`. A table borrow plus raw
-address/page-count integers never prove allocation ownership or release rights.
-Use [allocation](../resources/allocation.md) and
-[foreign-storage custody](foreign_storage.md) to bind each allocation to its
-allocator, exact range, and release rights. The foreign call must require
-release authority, no conflicting live loans or undisposed contents, and an
-available service; success settles the return obligation, while failure accounts
-for actual disposition and returns custody if still live.
-
-Acceptance covers releasing an owned allocation and rejecting fabricated
-authority, wrong-allocator release, mismatched address/count, double release,
-release with live loans or contents, and post-invalidation use—exercising both
-the raw leaf and public adapter so neither direct calls nor Build selection can
-bypass checks. A safe wrapper over an unrestricted raw leaf is insufficient. Use
-existing qualification, custody, and marshaling rules rather than new allocator
-intrinsics, UEFI-specific checks, or field-extraction recipes.
-
-Run supported interpreter routes in
-[native/Psi comparison tests](testing.md#comparing-native-and-psi-tests).
-Unsupported bindings must reject explicitly without native fallback; adding a
-new interpreter foreign-call route is not required before retiring the legacy
-forms, whose parser spellings and downstream positional handling both leave
-together.
 
 ## Sealed compiler intrinsics
 
@@ -258,33 +232,24 @@ must preserve canonical [ProcessExit](../language/process_exit.md) with explicit
 terminal completion and exact arguments—syscalls, provider names, and physical
 status codes never change that identity.
 
-Named decision: `sealed-runtime-providers`, settled 2026-11-12. Task runtime and
-interrupt/platform providers use checked bodies, contracted target instructions,
-or admitted native bindings over narrowly identified compiler primitives. Only
-exact primitives receive sealed custody; ordinary packages cannot acquire
-compiler backing via `via`, intrinsic locators, copied names/signatures/files,
-or same-shaped providers.
+Task runtime and interrupt/platform providers use checked bodies, contracted
+target instructions, or admitted native bindings over narrowly identified
+compiler primitives. Only exact primitives receive sealed custody; ordinary
+packages cannot acquire compiler backing through intrinsic locators, copied
+names/signatures/files, or same-shaped providers.
 
 Core recognition of task activation requirements stays where needed for plan
 checking and control transfer, but recognizing a requirement, building a
 descriptor, or checking a signature never supplies an executor, hardware op,
 allocation, or execution custody. Unsupported executable demand rejects
-explicitly—never as a fake result or no-op.
-
-Retire fake compiler-backing claims independently of implementing missing
-providers; refusal-only and plan-only tests never finish runtime/platform
-delivery. Migrate each legacy numeric, worker, device, or runtime site by its
-actual contract to a checked body, real native op, or explicit rejection—an
-invented foreign symbol never replaces an invented intrinsic. Pure compiler
-tests may test declaration/plan checking without presenting stubs as supported
-executors.
+explicitly—never as a fake result or no-op—and an invented foreign symbol
+never substitutes for a missing primitive or provider.
 
 Every callable dangerous primitive also enforces
 [initial-call authority](../resources/authority.md#initial-call-authority),
 including low-level routes beneath checked wrappers. Native admission keeps its
-assumptions and permissions, provider selection enforces contract conformance,
-and the [provider delivery plan](../../drafts/designs/runtime_provider_authority.md)
-requires both unauthorized-call negatives and working authorized providers.
+assumptions and permissions, and provider selection enforces contract
+conformance.
 
 ## Exact requirement lifetime application
 
@@ -335,8 +300,7 @@ application, target, immutable supplying package, normalized locator, pinned
 calling policy, and selection/evaluation provenance—distinct owners or contracts
 never collapse when symbol bytes or signatures coincide. Carry that ID, producer
 closure, and evaluation evidence through planning, relocations, image emission,
-replacement, and audit without needing the retired forwarding machine. The
-requirement independently owns its evaluated
+replacement, and audit. The requirement independently owns its evaluated
 [calling-policy application](calling_plans.md#identity-and-selection); the
 binding refines it without copying or reselecting policy from library or symbol
 names.
@@ -416,8 +380,6 @@ entry and the hosted ABIs that treat these controls as callee-preserved like
 callee-saved general registers.
 
 ## Foreign shared-library exports
-
-Named decision: `foreign-shared-library-exports`, ratified 2026-12-01.
 
 `BuildProduct::SharedLibrary { name }` ([project role](declarations.md#project-role))
 builds a C-ABI shared library (`.dll`, `.so`, or `.dylib`) whose exported

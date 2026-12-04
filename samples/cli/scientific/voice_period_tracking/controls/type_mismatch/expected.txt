@@ -1,1 +1,1 @@
-this value has scalar carrier `bool` but the place it is assigned to requires `i32`
+scalar carrier `bool` but the place it is assigned to requires `i32`

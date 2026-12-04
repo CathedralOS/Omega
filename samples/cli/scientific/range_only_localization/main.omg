@@ -13,7 +13,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // These are squared-distance units, not radial error. Search is deterministic,
 // ordered by y then x, and retains no candidate storage or hidden truncation.
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable bytes: [u8; 128];
     let mutable problem: |model|::Problem;
     let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable bytes[..]);
@@ -29,7 +29,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine admitted(bytes: @[u8], count: u64, problem: @mutable |model|::Problem)
-    requires count <= bytes.length terminates?
+    requires count <= bytes.length
+    terminates?
     {
         transition count == 0 {
             true -> demo(problem),
@@ -38,15 +39,15 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine demo(problem: @mutable |model|::Problem) terminates? {
         // Three exact circles through (3,4): radii 5,5,3.
-        problem.values[0] = (-8) as + |numeric_policy|::Wrapping; problem.values[1] = 8 as + |numeric_policy|::Wrapping;
-        problem.values[2] = (-8) as + |numeric_policy|::Wrapping; problem.values[3] = 8;
-        problem.values[4] = 3;
-        problem.values[5] = 0; problem.values[6] = 0;
-        problem.values[7] = 5; problem.values[8] = 5;
-        problem.values[9] = 6; problem.values[10] = 0;
-        problem.values[11] = 5; problem.values[12] = 5;
-        problem.values[13] = 3; problem.values[14] = 1;
-        problem.values[15] = 3; problem.values[16] = 3;
+        problem.values[0] = -8 as + |numeric_policy|::Wrapping; problem.values[1] = 8 as + |numeric_policy|::Wrapping;
+        problem.values[2] = -8 as + |numeric_policy|::Wrapping; problem.values[3] = 8 as + |numeric_policy|::Wrapping;
+        problem.values[4] = 3 as + |numeric_policy|::Wrapping;
+        problem.values[5] = 0 as + |numeric_policy|::Wrapping; problem.values[6] = 0 as + |numeric_policy|::Wrapping;
+        problem.values[7] = 5 as + |numeric_policy|::Wrapping; problem.values[8] = 5 as + |numeric_policy|::Wrapping;
+        problem.values[9] = 6 as + |numeric_policy|::Wrapping; problem.values[10] = 0 as + |numeric_policy|::Wrapping;
+        problem.values[11] = 5 as + |numeric_policy|::Wrapping; problem.values[12] = 5 as + |numeric_policy|::Wrapping;
+        problem.values[13] = 3 as + |numeric_policy|::Wrapping; problem.values[14] = 1 as + |numeric_policy|::Wrapping;
+        problem.values[15] = 3 as + |numeric_policy|::Wrapping; problem.values[16] = 3 as + |numeric_policy|::Wrapping;
         transition { _ -> search(problem, problem.values[0], problem.values[2], 0 as + |numeric_policy|::Wrapping) }
     }
     machine decode(bytes: @[u8], problem: @mutable |model|::Problem) terminates? {
@@ -91,25 +92,28 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> ambiguous()
         }
     }
-    machine inconsistent() { |console|::Console::write_line("status inconsistent"); |process_exit|::ProcessExit::exit_process(0); }
-    machine degenerate_result() { |console|::Console::write_line("status degenerate"); |process_exit|::ProcessExit::exit_process(0); }
-    machine unique() { |console|::Console::write_line("status unique"); |process_exit|::ProcessExit::exit_process(0); }
-    machine ambiguous() { |console|::Console::write_line("status ambiguous"); |process_exit|::ProcessExit::exit_process(0); }
-    machine invalid() { |console|::Console::write_line("error invalid input"); |process_exit|::ProcessExit::exit_process(64); }
+    machine inconsistent() terminates? { |console|::Console::write_line("status inconsistent"); |process_exit|::ProcessExit::exit_process(0); }
+    machine degenerate_result() terminates? { |console|::Console::write_line("status degenerate"); |process_exit|::ProcessExit::exit_process(0); }
+    machine unique() terminates? { |console|::Console::write_line("status unique"); |process_exit|::ProcessExit::exit_process(0); }
+    machine ambiguous() terminates? { |console|::Console::write_line("status ambiguous"); |process_exit|::ProcessExit::exit_process(0); }
+    machine invalid() terminates? { |console|::Console::write_line("error invalid input"); |process_exit|::ProcessExit::exit_process(64); }
 }
 
 machine residuals(problem: @|model|::Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, index: u64)
-reaches |process_authority|::StandardOutput terminates? {
+terminates?
+reaches |process_authority|::StandardOutput {
     transition index < 3 {
         true -> emit(problem, x, y, index),
         false -> done()
     }
     machine emit(problem: @|model|::Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, index: u64)
-    requires index < 3 terminates?
+    requires index < 3
+    terminates?
     {
         let offset: u64 = 5 + index * 4;
         let lower: i32 in |numeric_policy|::Wrapping = problem.values[offset + 2];
-        let residual: i32 in |numeric_policy|::Wrapping = |model|::distance_squared(x, y, problem.values[offset], problem.values[offset + 1]) - lower * lower;
+        let squared: i32 in |numeric_policy|::Wrapping = |model|::distance_squared(x, y, problem.values[offset], problem.values[offset + 1]);
+        let residual: i32 in |numeric_policy|::Wrapping = squared - lower * lower;
         |console|::Console::write(" "); |report|::number(residual);
         transition { _ -> residuals(problem, x, y, index + 1) }
     }
@@ -117,7 +121,7 @@ reaches |process_authority|::StandardOutput terminates? {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start() terminates? blocks? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

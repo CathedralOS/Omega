@@ -55,10 +55,8 @@ set explicit convergence and iteration budgets.
 Every applied optimization and output representation keeps an independent
 validator (for emitted executables, see
 [native backend regression tests](machine_state_evidence.md#final-artifact-validation-placement)).
-Under
-[verification placement](../../../source-rust/subsystems/compiler/README.md#verification-placement)
-(`b1423f5385d`, 2026-10-04), tests and the corpus runner run these validators;
-the default compile path does not re-validate what it just produced. Explicit
+The default compile path does not re-validate what it just produced; test suites
+run these validators independently. Explicit
 [validator selection](command_line.md#independent-stage-validators) runs
 requested applicable validators during compilation and reports actual coverage
 without changing optimization selection or required admission checks.
@@ -101,8 +99,7 @@ representation. The checker knows nothing about which passes ran and has no
 pass- or combination-specific branches or adapters. If the second check rejects
 a pass's output, that is a compiler bug, not a source error. The check does not
 prove behavior preservation; per-pass validators and Psi-versus-native agreement
-handle that in tests and the corpus runner, not on the default compile path
-([verification placement](../../../source-rust/subsystems/compiler/README.md#verification-placement)).
+verify behavior preservation in tests, not on the default compile path.
 
 A producer unable to run a selected pass rejects before publication. The
 execution record lists every selected pass even when its input had no eligible
@@ -240,15 +237,6 @@ independently; replay demands exact context and row equality. Missing,
 malformed, stale, or mismatched supplied decisions reject or take an explicitly
 selected deterministic fallback. Cost estimates only rank candidates—they never
 prove eligibility or correctness.
-
-Current requirements cover structural readiness for a future policy, not an ML
-implementation. Keep deterministic selection working without a model, and build
-no trainer, corpus pipeline, model evaluator, or inference integration in the
-Rust reference compiler. Any future learned policy belongs to separately
-justified work on the Omega-written compiler through these same candidate and
-validation boundaries, never a second compiler path.
-[Learned search](../../drafts/reference/learned_optimization_policy.md) is
-exploratory background, not a requirement.
 
 ## Release rollback and promotion
 

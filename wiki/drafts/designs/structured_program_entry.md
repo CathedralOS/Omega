@@ -1,16 +1,32 @@
 # Who supplies arguments to an Omega program?
 
-Consider the command `editor "release notes.txt" --line 12`. A shell can supply filenames and option text. An IDE that already owns an open document may want to lend the file and pass typed options. A firmware entry receives a live system table. These callers make different promises about the values, memory and authority they hand over.
+Consider the command `editor "release notes.txt" --line 12`. A shell supplies
+filenames and option strings. An IDE with an open document wants to lend that
+file and pass typed options directly. A firmware entry receives a live system
+table. Each caller makes different promises about the values, memory, and
+authority it hands over.
 
-This note asks reviewers to trace each argument from its actual supplier through the [installed entry contract](../../spec/build/entry_roots.md#entry-shape-and-arrival-bridge). Delete it when an authored hosted example and a typed embedding example exercise that contract without adding privileges to a parameter.
+This note asks reviewers to trace each argument from its real supplier through
+the [installed entry contract](../../spec/build/entry_roots.md#entry-shape-and-arrival-bridge).
+Delete it once an authored hosted example and a typed embedding example exercise
+that contract without adding extra privileges to a parameter.
 
 ## One binding, three programs
 
-An executable's Build selects a machine for each target it supports. The target's calling policy describes where the CPU receives its inputs and returns a result. The installed entry contract describes what the caller supplies, including which memory and operations it may delegate. Build can bind the same machine for two targets, or bind different startup machines that call shared application code. The destination is known at build time. [Entry binding](../../spec/build/entry_roots.md#source-selection-is-not-invocation) · [Calling policies](../../spec/build/calling_plans.md#authorship-and-evaluation)
+An executable's Build picks a startup machine for each supported target. The
+target's calling policy specifies where the CPU gets inputs and returns a
+result, while the installed entry contract specifies what the caller supplies —
+including which memory and operations it delegates. Build can bind one machine
+for two targets or bind separate startup machines that call shared app code, and
+resolves the target machine at build time.
+[Entry binding](../../spec/build/entry_roots.md#source-selection-is-not-invocation) ·
+[Calling policies](../../spec/build/calling_plans.md#authorship-and-evaluation)
 
 ### A program that ignores startup arguments
 
-These bindings use the shape in the [existing hosted sample](../../../samples/cli/probes/direct_file_imports/build.omg). Both targets can enter a parameterless machine. A library with no executable entry omits the binding.
+These bindings match the [existing hosted sample](../../../samples/cli/probes/direct_file_imports/build.omg).
+Both targets can enter a parameterless machine. Libraries with no executable
+entry omit the binding.
 
 ```omega
 // heartbeat/build.omg
@@ -28,7 +44,11 @@ public machine main() {}
 
 ### A CLI with two startup machines
 
-This proposal uses the same binding with two illustrative target profiles, each with one required `ProgramEntry`. The profile and argument API names below are proposals. The `system` library would supply the platform adapters as an ordinary dependency. A project can supply its own. [Library responsibilities](../../spec/build/declarations.md#library-responsibilities-and-names)
+This proposal uses the same binding with two illustrative target profiles, each
+requiring a `ProgramEntry`. The profile and argument APIs below are proposals;
+`system` would ship the platform adapters as an ordinary dependency, and any
+project could supply its own.
+[Library responsibilities](../../spec/build/declarations.md#library-responsibilities-and-names)
 
 ```omega
 // tool/build.omg
@@ -67,19 +87,37 @@ public machine main(help: bool) {
 }
 ```
 
-On Linux, `contains_user_argument` is a library helper. It skips slot zero, obtains each user argument by index from the [installed argument view](#how-linux-supplies-the-editors-pathname), and compares its bytes. The parameterless program above needs none of these operations.
+On Linux, `contains_user_argument` is a library helper that skips slot 0, reads
+each user argument from the
+[installed argument view](#how-linux-supplies-the-editors-pathname), and
+compares its bytes. The parameterless program above needs none of this.
 
-On Windows x86-64 the OS starts the executable without a command-line parameter. The proposed `command_line` calls `GetCommandLineW`, scans its system-owned UTF-16 buffer to the first zero code unit and lends a read-only slice of that length. The matcher uses a documented quoting rule (Microsoft C argument quoting in this example). A portable reader can expose successive arguments while preserving boundaries and empty arguments. Any conversion to Unicode text needs a policy for invalid input. A validated filename still conveys no directory or file authority. [Windows physical entry](../../../source/library/system/targets/windows_x86_64/entry.omg) · [Windows command-line buffer](https://learn.microsoft.com/en-us/windows/win32/api/processenv/nf-processenv-getcommandlinew) · [Microsoft argument quoting](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments)
+On Windows x86-64, the OS passes no command-line parameter to the entry point.
+The proposed `command_line` calls `GetCommandLineW`, scans the OS-owned UTF-16
+buffer up to its first zero code unit, and returns a borrowed read-only slice.
+The matcher applies a documented quoting rule (Microsoft C quoting here). A
+portable reader can yield arguments one by one while keeping boundaries and
+empty arguments intact. Converting to Unicode needs an explicit policy for
+invalid input, and even a validated filename grants no file or directory access.
+[Windows physical entry](../../../source/library/system/targets/windows_x86_64/entry.omg) ·
+[Windows command-line buffer](https://learn.microsoft.com/en-us/windows/win32/api/processenv/nf-processenv-getcommandlinew) ·
+[Microsoft argument quoting](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments)
 
 | Invocation | Expected exit | What the matcher observes |
 | --- | --- | --- |
 | `tool --help` | 0 | One user argument equals `--help`. |
 | `tool "--help me"` | 1 | One argument contains a space. |
-| `tool "" --help` | 0 | The first argument is empty and the second matches. |
+| `tool "" --help` | 0 | First argument is empty; second matches. |
 
 ### How Linux supplies the editor's pathname
 
-For `./editor notes.txt`, the shell supplies two arguments and the kernel starts the static x86-64 ELF executable. The Linux target package describes the entry stack. The native compiler emits the stub at the ELF entry address. Build selects the application's startup machine. The proposed `system` interface lends that machine an opaque view of **this launch's arguments**. The count is an ordinary `u64`. [Linux x86-64 process ABI](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex) · [Current Linux entry and calling policy](../../../source/library/system/targets/linux_x86_64/entry.omg)
+For `./editor notes.txt`, the shell passes two arguments and the kernel starts
+the static x86-64 ELF binary. The Linux target package describes the entry
+stack, the native compiler emits the stub at the ELF entry point, and Build
+selects the startup machine. The proposed `system` interface lends that machine
+an opaque view of **this launch's arguments**, with an ordinary `u64` count.
+[Linux x86-64 process ABI](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex) ·
+[Current Linux entry and calling policy](../../../source/library/system/targets/linux_x86_64/entry.omg)
 
 ```omega
 // Proposed Linux argument interface in system
@@ -98,12 +136,18 @@ public boundary trait ProcessArguments {
 
 | What the installed contract binds | What the implementation does |
 | --- | --- |
-| Static Linux x86-64 process entry | Capture the original `rsp` before the first push. Read the count at `[rsp]`. The first pointer slot is at `rsp + 8`. |
-| One argument view for this invocation | Retain the count and table base privately. The admitted loader contract supplies shared, stable access to those slots and to each argument through its first NUL for the startup call. The stub lends the view to the selected startup machine. |
-| Slot `i` of that same view | For a proved in-range index, the Linux implementation reads the pointer at `table_base + 8*i` and scans the referenced bytes to the first zero. It returns a shared slice excluding the terminator, tied to the borrow of `args`. An empty argument produces a zero-length slice. |
-| Completion of this proposed CLI profile | Pass the startup machine's returned `i32` to `exit_group`. Linux enters a process without a caller to return to. |
+| Static Linux x86-64 process entry | Captures initial `rsp` before the first push. Reads the argument count at `[rsp]`, with the first pointer slot at `rsp + 8`. |
+| One argument view for this invocation | Keeps the count and table pointer private. The loader contract guarantees stable shared access to those slots and each NUL-terminated string during startup. The stub lends this view to the startup machine. |
+| Slot `i` of that same view | Given a proved in-range index, reads the pointer at `table_base + 8*i`, scans to the first NUL, and returns a shared slice (without the NUL) tied to `args`'s lifetime. Empty arguments return a zero-length slice. |
+| Completion of this proposed CLI profile | Passes the startup machine's `i32` result to `exit_group`, since Linux processes have no caller to return to. |
 
-The trusted pieces are the installed entry and the selected implementation of `argument`. The foreign contract vouches for the actual pointees. The checker enforces the index precondition, shared access and returned lifetime. Ordinary code has no constructor from a count and table address, and the projection takes no address from its caller. The implementation scans only the requested argument and allocates no table of slice descriptors. [Foreign storage and returned borrows](../../spec/build/foreign_storage.md#provider-owned-views-and-completion)
+Trust stays limited to the installed entry and the selected `argument`
+implementation, whose foreign contract vouches for the pointees. The checker
+enforces the bounds precondition, shared access, and returned lifetime. Ordinary
+code cannot construct an `Arguments` from a raw count and pointer, and
+`argument` takes no address from the caller. It scans only the requested slot
+and allocates no slice table.
+[Foreign storage and returned borrows](../../spec/build/foreign_storage.md#provider-owned-views-and-completion)
 
 ```omega
 // editor/build.omg
@@ -147,13 +191,28 @@ public machine main(document: OpenDocument) -> i32 blocks {
 }
 ```
 
-With two arguments, slot 1 is at `[initial_rsp + 16]`. Its bytes before the NUL are the nine bytes of `notes.txt`. They meet the existing `Path` predicate. The application uses its separately admitted filesystem provider to open and close the file. It returns 0 on success, 66 on open failure, 74 on close failure, and 64 for a missing, empty or extra operand. The proposed Omega entry still requires compiler support. [Path predicate](../../../source/library/system/filesystem_host.omg) · [Filesystem service](../../../source/library/system/filesystem.omg)
+With two arguments, slot 1 sits at `[initial_rsp + 16]` and holds the 9 bytes of
+`notes.txt`, which satisfy `Path`. The app opens and closes the file through its
+separately admitted filesystem provider, returning 0 on success, 66 on open
+failure, 74 on close failure, and 64 for a missing, empty, or extra argument.
+This proposed entry still needs compiler support.
+[Path predicate](../../../source/library/system/filesystem_host.omg) ·
+[Filesystem service](../../../source/library/system/filesystem.omg)
 
-Two counterexamples distinguish this contract. Given genuine `args`, a proven in-range index and an unrelated address, the caller can select only the kernel's pointer in that index's slot. A fabricated copy of the count and table base cannot satisfy the opaque parameter. An out-of-range index must fail the precondition before the provider reads a slot, and a returned slice cannot outlive the view or be used for a write.
+Two counterexamples pin down the contract: given genuine `args`, an in-range
+index, and an unrelated address, the caller can read only the kernel's pointer
+in that slot — a forged count and table address cannot satisfy the opaque type.
+An out-of-range index fails the precondition before reading any slot, and the
+returned slice cannot outlive `args` or be written through.
 
 ### A Cathedral entry that receives a live firmware table
 
-The existing UEFI x64 physical entry receives the image handle in `RCX` and the system-table pointer in `RDX`. Its current application continuation receives two storage grants. This *alternative Cathedral profile* would let its application receive the live table under an explicit domain. The profile, the qualification `LiveFirmwareTable` and this projection into application code are proposed. [UEFI physical declaration and calling plan](../../../source/library/system/uefi_x86_64_entry.omg) · [Current UEFI continuation](../../spec/build/uefi_entry.md#physical-arrival-and-semantic-roots)
+The current UEFI x64 physical entry receives the image handle in `RCX` and the
+system-table pointer in `RDX`, passing two storage grants to the app
+continuation. This *alternative Cathedral profile* would pass the live table
+under a proposed `LiveFirmwareTable` domain instead.
+[UEFI physical declaration and calling plan](../../../source/library/system/uefi_x86_64_entry.omg) ·
+[Current UEFI continuation](../../spec/build/uefi_entry.md#physical-arrival-and-semantic-roots)
 
 ```omega
 // cathedral/build.omg
@@ -175,25 +234,52 @@ public machine start(
 }
 ```
 
-Firmware supplies this image handle and this table on this invocation. The installed physical contract admits their provenance and lifetime. The domain's access plan names the permitted issuer with `Issuance::Only`. The checked adapter validates what it can inspect and lends that same table to `start`. The implementation of `boot` must use qualified handles for the operations it delegates. Firmware errors return under the selected calling policy. Successful OS handoff consumes Boot Services and ends access through boot-scoped handles. [Firmware authority and grants](../../spec/build/uefi_entry.md#firmware-api-authority-and-storage-grants) · [OS handoff](../../spec/build/uefi_entry.md#returning-application-versus-os-handoff)
+Firmware supplies this image handle and table on launch, and the physical
+contract establishes their provenance and lifetime. The domain's access plan
+restricts issuance with `Issuance::Only`. The adapter validates what it can
+inspect and lends that table to `start`, and `boot` must use qualified handles
+for any firmware calls. Errors return under the calling policy, and OS handoff
+consumes Boot Services and ends boot-scoped handles.
+[Firmware authority and grants](../../spec/build/uefi_entry.md#firmware-api-authority-and-storage-grants) ·
+[OS handoff](../../spec/build/uefi_entry.md#returning-application-versus-os-handoff)
 
 | Input to the same `start` | Expected result |
 | --- | --- |
-| Qualified borrow established at the installed firmware entry | The adapter can forward it to `boot`. |
-| An ordinary Omega caller already holds that qualification | It can forward its borrow within the established lifetime and firmware phase. |
-| Writable scratch containing a byte-for-byte copy of the genuine table | Refuse the call. A layout check can validate fields. It cannot establish that firmware supplied this copy or delegated its operations. |
+| Qualified borrow established at the installed firmware entry | Adapter forwards it to `boot`. |
+| Ordinary Omega caller already holding that qualification | Forwards its borrow within the active lifetime and firmware phase. |
+| Writable scratch holding a byte-for-byte copy of the real table | Rejected. Layout checks can validate fields, but cannot prove firmware supplied this copy or delegated its operations. |
 
 ## What the compiler and UEFI show
 
-Build already selects a product entry with `Build::bind(plan, Target::Slot, Product::entry)`. A declaration reference tells the compiler which product code to check, emit into Psi and lower. The Build interpreter never has to execute that code or manufacture its future arguments.
+Build already selects a product entry via `Build::bind(plan, Target::Slot, Product::entry)`.
+That declaration reference tells the compiler which code to check, emit to Psi,
+and lower; the Build interpreter never runs the entry or invents its runtime
+arguments.
 
-At inspected revision `e500217a3254`, [the source entry checker](../../../source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entry_shapes.rs) distinguishes no visible parameters from image plus initial storage. The [native signature checker](../../../source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/entry_signature.rs) also depends on this distinction. The generalization is to derive visible parameters from the selected entry declaration and establish each at launch. Preserve the existing parameterless hosted entry. A different function signature alone cannot change the platform contract.
+At revision `e500217a3254`,
+[the source entry checker](../../../source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entry_shapes.rs)
+and the
+[native signature checker](../../../source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/entry_signature.rs)
+only distinguish parameterless entries from image-plus-storage entries. To
+generalize, derive visible parameters from the selected entry declaration and
+supply each at launch while preserving the parameterless hosted entry. Changing
+a function's signature alone never changes the platform contract.
 
-UEFI shows the trust boundary. Firmware supplies an image handle and a system-table borrow to the target's physical entry. The adapter can delegate only the qualified firmware operations its contract establishes for that phase. Core's [semantic entry](../../../source/library/core/extent.omg) receives granted image and initial-storage extents. Those grants require the actual image mapping, separate storage, disjointness and exclusion of the live stack. Parameter layout and matching addresses establish none of that. The [UEFI contract](../../spec/build/uefi_entry.md#firmware-api-authority-and-storage-grants) and [implementation board](../../../TASKS.md) distinguish the required handoff from the remaining adapter and custody work.
+UEFI illustrates the trust boundary: firmware hands an image handle and
+system-table borrow to the physical entry, and the adapter delegates only the
+qualified operations valid for that phase. Core's
+[semantic entry](../../../source/library/core/extent.omg) receives image and
+initial-storage extents that require real image mappings, separate storage,
+disjointness, and stack exclusion — none of which parameter layouts or matching
+addresses can prove. See the
+[UEFI contract](../../spec/build/uefi_entry.md#firmware-api-authority-and-storage-grants)
+and [implementation board](../../../TASKS.md) for what remains.
 
 ## A launcher that already has a serialized message
 
-An IDE or launcher that owns a framed message can lend a single byte slice directly. The editor owns its decoder. Packing shell arguments into such a message would require an explicit framing step that preserves empty arguments and boundaries.
+An IDE or launcher holding a framed message can lend one byte slice directly
+and let the editor decode it. Packing shell arguments this way would need an
+explicit framing step that preserves empty arguments and boundaries.
 
 ```omega
 // editor/startup.omg
@@ -206,8 +292,8 @@ machine start(payload: @[u8]) {
 
 ## Follow a typed launch
 
-**`editor/document.omg`**, a proposed shared entry shape. Both parties use the
-same declarations. The IDE supplies the borrow and chooses its lifetime.
+**`editor/document.omg`**, a proposed shared entry shape. Both sides share these
+declarations; the IDE provides the borrow and controls its lifetime.
 
 ```omega
 public data EditorOptions {
@@ -221,20 +307,34 @@ public boundary trait OpenDocument {
 }
 ```
 
-Here `ReadableFile` stands for the actual agreed file capability. A flag such
-as `read_only` expresses the caller's options. Only the supplied capability and
-its access rules establish which operations the receiver can perform.
+Here `ReadableFile` represents the agreed file capability, while `read_only` is
+just an option flag; only the capability and its access rules govern what the
+receiver can actually do.
 
-An embedded IDE can select an exported entry whose shared interface takes `EditorOptions` and a document borrow. The IDE owns the file and can lend it for the checked lifetime. The receiving app gets the borrowed file and a typed line number. Across a process boundary the platform must establish a usable local handle or mediated equivalent. Copying the sender's integer or serializing a pointer cannot transfer custody. [Embedding imports and entry contracts](../../spec/build/embedding.md#imports-exports-and-provider-slots)
+An embedded IDE can invoke an exported entry taking `EditorOptions` and a
+borrowed file for a checked lifetime. Across processes, the platform must build
+a local handle or mediated equivalent — copying an integer or serializing a
+pointer never transfers ownership.
+[Embedding imports and entry contracts](../../spec/build/embedding.md#imports-exports-and-provider-slots)
 
 | Caller intent | Suitable input | What must hold |
 | --- | --- | --- |
-| Read a message | `@[u8]` | Preserve backing and lifetime. A typed view needs valid geometry and representation. Decoding can produce an owned editable copy. |
-| Edit the caller's scratch buffer | `@mutable [u8]` | The caller owns or may lend the exact writable range exclusively. Writes affect that range and must satisfy handback obligations. |
-| Delegate operations on a protected live object | Qualified value or borrow under its domain | Respect the authorized issuers, field or whole-subject writer rules, and lifetime. A raw writable view over a restricted field must reject. |
+| Read a message | `@[u8]` | Backing and lifetime stay valid; typed views require valid layout and geometry. Decoding may produce an owned editable copy. |
+| Edit the caller's scratch buffer | `@mutable [u8]` | Caller exclusively owns or lends the exact writable range; writes stay inside it and satisfy handback rules. |
+| Delegate operations on a protected live object | Qualified value or borrow under its domain | Respects authorized issuers, writer rules, and lifetime. A raw writable view over a restricted field fails to compile. |
 
-Review the [recast](../../spec/layouts/recasts.md#shared-and-mutable-views), [access-plan](../../spec/resources/access.md#access-rule-subjects) and [initial authority](../../spec/resources/authority.md#initial-call-authority) rules together. A successful decode of data cannot mint a grant.
+Read the [recast](../../spec/layouts/recasts.md#shared-and-mutable-views),
+[access-plan](../../spec/resources/access.md#access-rule-subjects), and
+[initial authority](../../spec/resources/authority.md#initial-call-authority)
+rules together: decoding data never mints an authority grant.
 
 ## Feedback requested
 
-Review the Linux view against a caller with genuine arguments, an in-range index and an unrelated address. Can any operation use that address or retain the slice past startup? For an entry that also grants mutable access, identify the caller's exclusive backing and the handback. Show how the same project rejects a missing capability before app code executes. The [Console example](component_hot_swap_authorship.md) uses an ordinary zero-argument application entry. The editor owns the loaded provider in an ordinary local and lends its operation record to callers.
+Check the Linux view against a caller with genuine arguments, an in-range index,
+and an unrelated address: can any operation use that address or keep the slice
+past startup? For an entry granting mutable access, verify the caller's
+exclusive backing and handback, and show how the project rejects a missing
+capability before app code runs. The
+[Console example](component_hot_swap_authorship.md) uses a plain zero-argument
+entry where the editor owns the loaded provider in a local and lends its
+operation record to callers.

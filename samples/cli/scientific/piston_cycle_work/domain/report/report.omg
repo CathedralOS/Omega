@@ -8,14 +8,15 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public machine number(value: f64)
 reaches |process_authority|::StandardOutput
 invokes |console|::Console
-crashes? Trap terminates?
+crashes? Trap
+terminates?
 {
     transition value < 0.0 { true -> negative(value), _ -> positive(value) }
-    machine negative(value: f64) terminates? crashes? Trap {
+    machine negative(value: f64) crashes? Trap terminates? {
         |console|::Console::write("-");
         transition { _ -> positive(0.0 - value) }
     }
-    machine positive(value: f64) terminates? crashes? Trap {
+    machine positive(value: f64) crashes? Trap terminates? {
         let scaled: i32 in |numeric_policy|::Trapping = |float_operations|::I32::from_f64(value * 1000000.0 + 0.5);
         digits(scaled as - |numeric_policy|::Trapping);
     }
@@ -35,29 +36,33 @@ machine digits(scaled: i32) reaches |process_authority|::StandardOutput terminat
 
 public machine integer(value: i32)
 reaches |process_authority|::StandardOutput
-invokes |console|::Console terminates?
+invokes |console|::Console
+terminates?
 {
     let wrapped: i32 in |numeric_policy|::Wrapping = value as i32 + |numeric_policy|::Wrapping;
     transition { _ -> emit(wrapped, 1000000000 as i32 + |numeric_policy|::Wrapping, false) }
     machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-        requires divisor > 0 terminates?
+        terminates?
+        requires (divisor as - |numeric_policy|::Wrapping) > 0
     {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
-        transition digit > 0 || started || divisor == 1 {
+        transition (digit as - |numeric_policy|::Wrapping) > 0 || started || (divisor as - |numeric_policy|::Wrapping) == 1 {
             true -> print(value, divisor, digit),
             _ -> advance(value, divisor, false)
         }
     }
     machine print(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping)
-        requires divisor > 0 terminates?
+        terminates?
+        requires (divisor as - |numeric_policy|::Wrapping) > 0
     {
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> advance(value, divisor, true) }
     }
     machine advance(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool)
-        requires divisor > 0 terminates?
+        terminates?
+        requires (divisor as - |numeric_policy|::Wrapping) > 0
     {
-        transition divisor >= 10 {
+        transition (divisor as - |numeric_policy|::Wrapping) >= 10 {
             true -> emit(value % divisor, divisor / 10, started),
             _ -> done()
         }

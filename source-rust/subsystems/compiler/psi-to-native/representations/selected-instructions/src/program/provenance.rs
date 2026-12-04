@@ -11,9 +11,11 @@
 use operation_evidence::provenance::PsiProvenance;
 use operation_evidence::provenance::WorkSettlement;
 use semantic_vocabulary::{EdgeId, ObligationId, OperationId, ValueId};
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SelectedInstructionProvenance {
+pub struct SelectedInstructionProvenanceData {
     pub operations: Vec<OperationId>,
     pub values: Vec<ValueId>,
     pub edges: Vec<EdgeId>,
@@ -21,7 +23,7 @@ pub struct SelectedInstructionProvenance {
     pub work: Vec<WorkSettlement>,
 }
 
-impl SelectedInstructionProvenance {
+impl SelectedInstructionProvenanceData {
     pub fn is_empty(&self) -> bool {
         self.operations.is_empty()
             && self.values.is_empty()
@@ -29,17 +31,121 @@ impl SelectedInstructionProvenance {
             && self.obligations.is_empty()
             && self.work.is_empty()
     }
+}
+
+static EMPTY_PROVENANCE: SelectedInstructionProvenanceData = SelectedInstructionProvenanceData {
+    operations: Vec::new(),
+    values: Vec::new(),
+    edges: Vec::new(),
+    obligations: Vec::new(),
+    work: Vec::new(),
+};
+
+/// Shared copy-on-write provenance payload (8 bytes inline, zero allocation when
+/// empty, refcount-only clone across instruction copies and machine-effect rows).
+#[derive(Clone, Default)]
+pub struct SelectedInstructionProvenance {
+    inner: Option<Arc<SelectedInstructionProvenanceData>>,
+}
+
+const _: () = assert!(std::mem::size_of::<SelectedInstructionProvenance>() == 8);
+
+impl SelectedInstructionProvenance {
+    pub fn from_data(data: SelectedInstructionProvenanceData) -> Self {
+        if data.is_empty() {
+            Self { inner: None }
+        } else {
+            Self {
+                inner: Some(Arc::new(data)),
+            }
+        }
+    }
+
+    #[inline]
+    pub fn as_data(&self) -> &SelectedInstructionProvenanceData {
+        self.inner.as_deref().unwrap_or(&EMPTY_PROVENANCE)
+    }
+
+    pub fn into_data(self) -> SelectedInstructionProvenanceData {
+        self.inner.map(Arc::unwrap_or_clone).unwrap_or_default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.inner
+            .as_deref()
+            .is_none_or(SelectedInstructionProvenanceData::is_empty)
+    }
+
+    pub fn clear_work(&mut self) {
+        if let Some(inner) = self.inner.as_mut()
+            && !inner.work.is_empty()
+        {
+            let data = Arc::make_mut(inner);
+            data.work.clear();
+            if data.is_empty() {
+                self.inner = None;
+            }
+        }
+    }
 
     pub fn work_settles_only_claimed_sites(&self) -> bool {
+        let data = self.as_data();
+        if data.work.is_empty() {
+            return true;
+        }
         let mut settled = std::collections::BTreeSet::new();
-        self.work.iter().all(|settlement| {
+        data.work.iter().all(|settlement| {
             settlement.units != 0
                 && settled.insert(settlement.site)
                 && match settlement.site {
-                    PsiProvenance::Operation(operation) => self.operations.contains(&operation),
-                    PsiProvenance::Edge(edge) => self.edges.contains(&edge),
+                    PsiProvenance::Operation(operation) => data.operations.contains(&operation),
+                    PsiProvenance::Edge(edge) => data.edges.contains(&edge),
                 }
         })
+    }
+}
+
+impl From<SelectedInstructionProvenanceData> for SelectedInstructionProvenance {
+    fn from(data: SelectedInstructionProvenanceData) -> Self {
+        Self::from_data(data)
+    }
+}
+
+impl Deref for SelectedInstructionProvenance {
+    type Target = SelectedInstructionProvenanceData;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.as_data()
+    }
+}
+
+impl DerefMut for SelectedInstructionProvenance {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(
+            self.inner
+                .get_or_insert_with(|| Arc::new(SelectedInstructionProvenanceData::default())),
+        )
+    }
+}
+
+impl PartialEq for SelectedInstructionProvenance {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.inner, &other.inner) {
+            (None, None) => true,
+            (Some(left), Some(right)) if Arc::ptr_eq(left, right) => true,
+            _ => self.as_data() == other.as_data(),
+        }
+    }
+}
+
+impl Eq for SelectedInstructionProvenance {}
+
+impl std::fmt::Debug for SelectedInstructionProvenance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_data(), f)
     }
 }
 

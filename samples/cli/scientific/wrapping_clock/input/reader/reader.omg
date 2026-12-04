@@ -60,8 +60,8 @@ terminates?
 
 public machine read_acquisition(acquisition: @mutable |model|::Acquisition) reaches |process_authority|::StandardInput
 blocks?
-crashes? Trap
 terminates?
+crashes? Trap
 {
     acquisition.used = 0 as i64 + |numeric_policy|::Wrapping;
     acquisition.error = 0 as i64 + |numeric_policy|::Wrapping;

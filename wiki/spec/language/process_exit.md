@@ -136,8 +136,8 @@ represent it with an explicit closed external-completion kind and a terminal
 invocation with no normal result, not an ordinary Unit call. Its `Never` result
 is the core type, following
 [published no-return](state_contracts.md#published-no-return) rules. There is
-no `completes` keyword, `Never` is a core data type (not a keyword), and
-Epsilon's bootstrap `never` rules are unchanged.
+no `completes` keyword, and `Never` is an ordinary core data type rather than a
+keyword.
 
 Conforming providers preserve the terminal outcome, exact arguments, progress,
 and preceding trace; returning mocks, divergence, or abort cannot substitute.
@@ -150,5 +150,6 @@ compare the exact semantic `i32` status. A host exposing fewer status bits
 never authorizes truncating that trace; physical presentation belongs to the
 target contract.
 
-General completion annotations, separately named terminal effects, thread exit,
-reboot, and arbitrary process killing are outside this decision.
+Thread exit, reboot, and terminating other processes are separate contracts not
+covered by `ProcessExit`, and Omega has no general completion annotations or
+separately named terminal effects.

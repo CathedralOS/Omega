@@ -26,24 +26,47 @@ The stable artifact names and task IDs `D` and `C` in older records identify the
 bootstrap compiler and Omega compiler respectively. Implementation and remaining
 closure work are tracked in [`../../TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
 
-The [kernel regression](../../../tests/bootstrap/independent/kernel_arena_reset.py)
+The [math-kernel fixture suite](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel)
+builds the production modules directly. `kernel-certificate` checks a closed
+term of type Two and rejects an ill-typed term. `kernel-source-proof` checks
+the same distinction through the source-declaration verifier.
+`kernel-self-test` compiles and runs the kernel's own thirteen test groups.
+The [construction measurements and replay command](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#complete-math-kernel)
+identify the inputs and emitted Alpha tapes.
+
+The [kernel regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-terms)
 compiles the full product term and universe-level modules. Its [Omega
 driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/complete/main.omg) exercises sparse
 reset, hash collisions, constant storage exhaustion, structural equality on
 separately allocated trees, free-variable lookup and recursor arity.
-The [substitution regression](../../../tests/bootstrap/independent/kernel_substitution.py)
+The [substitution regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-substitution)
 adds the complete substitution module and executes capture-avoiding substitution
 under a lambda, including a free variable that must shift across the binder.
-The [weak-head normalization regression](../../../tests/bootstrap/independent/kernel_normalization.py)
+The [weak-head normalization regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-normalization)
 compiles the complete normalizer with those three modules. It applies an
 identity function, stops under a lambda and checks the exact budget error.
-The [typechecker regression](../../../tests/bootstrap/independent/kernel_typing.py)
+The [typechecker regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-typing)
 adds the complete typing module. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/typing/main.omg)
 checks a constructor against its type and requires the unbound-variable error
 when inferring a variable in an empty context.
-The [quotient regression](../../../tests/bootstrap/independent/kernel_quotient.py)
+The [inductive regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-inductive)
+adds the complete inductive checker. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/inductive/main.omg)
+checks the two-constructor Nat family and requires the empty block to fail.
+The [signature regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-signature)
+adds prefix signature checking. Its [driver](../../../tests/fixtures/bootstrap/kernel_terms/pass/signature/main.omg)
+checks the transitive assumption mask and rejects a declaration whose type
+refers to an unavailable declaration.
+The [quotient signature regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-quotient-signature)
+builds eight production kernel files together. Its driver checks all twenty
+quotient declarations, reads the assumptions of two declarations, and requires
+the signature checker to reject an invalid extension.
+The [quotient regression](../../../tests/fixtures/bootstrap/compiler_cases/math_kernel/kernel-quotient)
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
+
+Boundary traits and their operations retain separate static parameter ranges.
+Each applied reach operand keeps its own type arguments. The native bootstrap
+services accept monomorphic identities. [Service specialization controls](../../../tests/fixtures/bootstrap/compiler_cases/applied_service_reach)
 
 ## Compiler stages
 
@@ -53,7 +76,9 @@ token from end of input and an internal failure. The scalar compiler checks
 the parsed declarations and bodies and calls the Alpha encoder directly.
 These stages share one Epsilon translation unit. Whole-file lexical validation
 and token production use the same identifier and whitespace extents. Only
-token production classifies keywords. A leading `r` goes through the full
+token production classifies keywords. When the parser asks for a significant
+token, it advances past a whitespace run using that same extent. At the end of
+the file it preserves the scanner's trailing whitespace and end observations. A leading `r` goes through the full
 scanner in both passes because it can introduce a raw string.
 
 | Stage | Input and result | Implementation |
@@ -67,6 +92,43 @@ scanner in both passes because it can introduce a raw string.
 The Rust compiler's front end also separates tokenization, parsing and name
 resolution. Its later stages produce Psi. The Epsilon compiler's executable
 product is an Alpha tape. [Rust pipeline](../../../source-rust/subsystems/compiler/source-to-psi/pipeline)
+
+A parameter can borrow a whole scalar binding. Passing `@mutable value`
+to a parameter of type `@mutable u32` lends its storage to the callee.
+Reading or assigning `$parameter` uses that storage. The caller can reuse
+the binding when the call returns. A shared reborrow grants read access.
+A write through an exclusive call invalidates earlier facts about the
+same location. Projected scalar fields and packed array elements require
+additional checks for the owner's invariants and storage width.
+[Scalar borrow cases](../../../tests/fixtures/bootstrap/compiler_cases/scalar_reference_parameters)
+
+A domain declaration retains its carrier type, its declared name and any family
+indices. For `domain<T> View<T>::Ready<T, 7>`, the parser records `View<T>`
+as the carrier and the ordered arguments `T, 7` on `Ready`. File-qualified
+carriers use the same type grammar as unqualified carriers. Resolving a domain
+and checking its access policy are later compiler operations.
+
+A pure numeric `match` can establish a bound for the value it returns.
+Every arm and the fallback must meet that bound. When a predicate selects
+an arm, the checker may use its truth value to bound that arm's result.
+A literal-pattern comparison introduces no predicate fact. [Match bounds](../../../tests/fixtures/bootstrap/compiler_cases/match_bounds)
+
+Inside a transition block, `env.depth > 0` can justify
+`env.depth = env.depth - 1`. The guard applies while the assignment evaluates
+its operands. A write ends a guard over mutable storage, and an effectful
+operand ends it before the operand runs. Guards over immutable scalar inputs
+survive later writes. [Block guard cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_block_guards)
+
+In a guard such as `end > start && marker(tag)`, the true arm can use
+`end - start` when both offsets are immutable. The marker runs normally.
+It can invalidate a comparison over mutable storage. A false disjunction
+likewise establishes that both operands were false.
+[Compound guard cases](../../../tests/fixtures/bootstrap/compiler_cases/compound_guard_facts)
+
+A guard on an exact unsigned sum can justify a narrower result when the
+same operands are added in the selected arm. For example, a source span
+can add its offsets in `u64`, check the sum against 4294967295, and return
+the checked endpoint as `u32`. [Guarded sum casts](../../../tests/fixtures/bootstrap/compiler_cases/guarded_sum_casts)
 
 ### Private helper arrivals
 
@@ -128,17 +190,24 @@ remaining package supplies the trusted core default. Build-only dependencies,
 additional graph edges and overlapping package selections require further
 coverage. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
-with `--embedding FILE`. It checks every Product and Build file against Git.
+with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
+its version-two source-row reader. Use `--omega PATH` to choose the compiler
+or `--reader PATH` to reuse a trusted reader built from
+`tests/bootstrap/independent/deployment_source_rows/build.omg`. The reader
+checks that each source interval fits and consumes the complete declared
+arena before publishing any rows. The host compares each Product and Build
+path and its exact bytes against Git. A source present in only one inventory
+fails the check.
 [Origin verifier](../../../tests/bootstrap/independent/deployment_origins.py)
 
 The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,721,151 bytes with SHA-256
-`a8e289da6ebeaf0106fd7109477cd417544ea105edd62d9573afff1c0d4e5de7`.
-The manifest itself is 10,563 bytes, SHA-256
-`1f497b6b39eb3e40d8624bf2355d4768d7c7137daa65dd12119b0cb2707782fa`;
+The manifest materializes 1,831,114 bytes with SHA-256
+`3016243b53df8444b5e5caa151df08dfa50ce5dcee9ca788c6c4decec0e6dde0`.
+The manifest itself is 12,129 bytes, SHA-256
+`323c55943333f93e71558fe18e7829a4a330c259c5a1f7b7eb9a7c5c52058b6a`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -168,12 +237,13 @@ Alpha emission. When that tree fills, it retries with file-local arenas and a
 shared declaration directory. For multi-file inputs of at least 256 KiB it can
 index each file first. It keeps that result when the counted expressions or
 path members exceed the pooled table's capacity. Otherwise it uses the ordinary
-pooled parse, including its usual diagnostic order. With file-local arenas,
-the first eight files can reuse their parsed bodies across
-checking and emission. Each load sees the current whole-program declaration
-headers. Later files and files using compacted parameter slots are parsed on
-demand. The compiler releases retained syntax on success and refusal. A single
-file retains its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
+pooled parse, including its usual diagnostic order. In the file-local path
+each source unit owns its indexed syntax. Its first load assigns program-wide
+declaration ordinals. Expressions, type references and statement handles stay
+file-local. Each subsequent load restores the current declaration headers.
+Requests that compact parameter slots reparse files against the active slots.
+The compiler releases retained syntax on success and refusal. A single file
+keeps its original resource diagnostic. Free machines may take or return by-value scalars, records or sums,
 and may contain nested states. A [returned shared slice](../../../tests/bootstrap/independent/returned_views.py)
 can borrow quoted image bytes or the signature’s single shared reference input.
 The call keeps the actual input borrowed while its result is in use. Terminal
@@ -182,7 +252,7 @@ activation. The checker verifies that the receiving state consumes the loan
 before its next terminal transfer. It can still forward unrelated input
 references. Transfers that need the local beyond that point retain the caller’s
 frame, which the bootstrap checker refuses on a recursive cycle.
-[Terminal loan checks](../../../tests/bootstrap/independent/terminal_backing.py)
+[Terminal loan checks](../../../tests/fixtures/bootstrap/compiler_cases/terminal_backing)
 
 An [immutable local slice](../../../tests/bootstrap/independent/local_views.py)
 copies the descriptor and preserves its backing through aliases and returns.
@@ -225,7 +295,7 @@ chain of imports. Constructors and signatures use the resulting declaration
 identity. Cycles and public signatures that expose private names reject.
 Applied targets, stored lifetimes and explicit multiplicity assertions still
 require additional checking.
-[Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/bootstrap/independent/type_aliases.py)
+[Alias resolution](resolution/type_aliases.epsilon) · [Executable cases](../../../tests/fixtures/bootstrap/compiler_cases/type_aliases)
 
 A bodiless `boundary data` declaration supplies an opaque nominal type.
 Its shared and exclusive borrows can pass through checked calls without a
@@ -262,7 +332,7 @@ Shared byte-slice parameters carry a borrowed range and its live length across
 a file boundary. Sum predicates and machine entry requirements resolve in the
 declaring file. The checked case bounds, parameter bounds and crash ceilings
 remain available after that file's syntax is released. [Fixed-array value
-parameters](../../../tests/bootstrap/independent/array_parameters.py) retain their
+parameters](../../../tests/fixtures/bootstrap/compiler_cases/array_parameters) retain their
 element identity and extent. Passing a copyable array captures its value before
 the next argument runs. Nested array fields, array results, other references and clauses naming
 services still use the pooled checker. The single-unit public resource limits
@@ -299,6 +369,11 @@ machines may use plain unsigned `u1` through `u32`, `i32`, `u64`, `bool`, `u32 i
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
 locals retain their declared types, and mutable bindings permit checked stores.
+A named record binding on a copyable value evaluates its initializer into one
+local. Each bound field reads that snapshot at its checked layout offset.
+The checker requires full field coverage or an explicit rest. Linear moves still
+require ownership checking before the bootstrap compiler can emit them.
+[Record binding controls](../../../tests/fixtures/bootstrap/compiler_cases/record_bindings)
 It supports
 resolved ordinary free calls, nested argument calls, scalar comparisons,
 short-circuit Boolean operations, and parameterized same-owner tail transfers.
@@ -315,6 +390,13 @@ including `target`. The ordinary name resolver checks that binding.
 Boolean literals and `self` retain their expression roles. Match expressions
 and the type spelling `Self` remain outside this transition-subject slice.
 Constant transition subjects retain their specialized code path.
+
+When a checked Boolean controls a branch, [condition emission](alpha/conditions.epsilon)
+can jump directly on the comparison. A two-arm Boolean transition evaluates its
+subject once. Logical operands run in source order, and a skipped operand has
+no effects. Using the same expression as a value still yields a Boolean word.
+The [short-circuit regression](../../../tests/fixtures/bootstrap/compiler_cases/predicate_transition/boolean-subject-short-circuit.omg)
+checks the mutations observed after taking the false arm.
 
 The bootstrap compiler implements intrinsic equality and inequality for values
 of the same payload-free sum. It reads the left case before evaluating the
@@ -390,7 +472,7 @@ expression. A signed pattern retains the minus and operand spans. The subject
 carrier determines whether the value fits. The POSIX network provider uses
 negative error codes in transition arms. The math kernel dispatches on term tags in
 `term_subterm_count` and `whnf_focus_slot`.
-[Integer match regressions](../../../tests/bootstrap/independent/integer_matches.py)
+[Integer match regressions](../../../tests/fixtures/bootstrap/compiler_cases/integer_matches)
 
 Named case patterns in a value match use the same syntax record as transition
 guards. Each arm owns its qualified case name, payload bindings, waivers and
@@ -400,7 +482,7 @@ The producer executes named patterns on copyable sums with copyable results.
 It evaluates the subject once, selects the first matching case, and exposes
 payload bindings only inside that arm. A match needs all cases or a fallback.
 A match requiring ownership transfer still reports Incomplete.
-[Executed cases and refusals](../../../tests/bootstrap/independent/case_matches.py) ·
+[Executed cases and refusals](../../../tests/fixtures/bootstrap/compiler_cases/case_matches) ·
 [Parser checks](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
 A selected Boolean match or transition arm can use its predicate for exact
@@ -410,7 +492,7 @@ requires its predicate and operands to preserve the compared values.
 An unproved entry bound points at the invoking call or terminal target.
 An unsupported entry predicate points at its authored requirement.
 [Branch checking](checking/branch_facts.epsilon) ·
-[Production universe-level walk](../../../tests/bootstrap/independent/branch_facts.py)
+[Production universe-level walk](../../../tests/fixtures/bootstrap/compiler_cases/branch_facts)
 
 A requirement such as `start + count <= 4096` binds both unsigned parameters
 to one ceiling. Callers can supply a checked sum guard, forward the same bound,
@@ -423,7 +505,7 @@ unsigned term and its inclusive upper limit. A call can discharge the bound
 with constant arguments, a branch guard, or the caller’s bound after argument
 substitution. A write to a participating parameter invalidates the evidence.
 [Literal term ceilings](checking/term_ceilings.epsilon) ·
-[Call and mutation tests](../../../tests/bootstrap/independent/term_ceilings.py)
+[Call and mutation tests](../../../tests/fixtures/bootstrap/compiler_cases/term_ceilings)
 
 Callers can also pass the checked expression as one scalar argument or use it
 as a fixed-array index. If `nm <= 4` and `nc <= 8`, the upper bound of
@@ -434,28 +516,28 @@ Within a selected branch, an unsigned comparison with a bounded immutable
 argument can also prove an arithmetic operand fits. For example, the right
 side of `m < count && (position + m) < limit` can use the ceiling on `count`
 and the independent ceiling on `position`.
-[Guarded argument bounds](../../../tests/bootstrap/independent/guarded_argument_bounds.py)
+[Guarded argument bounds](../../../tests/fixtures/bootstrap/compiler_cases/guarded_argument_bounds)
 
 An ordinary call inside a match arm can use the comparison that selected it.
 The inductive validator saves two bounds in a Boolean local before calling
 the constructor checker. The bounds survive because both inputs are
 immutable. A saved comparison against mutable storage cannot establish its
 current value at the call.
-[Guarded call contracts](../../../tests/bootstrap/independent/guarded_call_contracts.py)
+[Guarded call contracts](../../../tests/fixtures/bootstrap/compiler_cases/guarded_call_contracts)
 
-[Scalar argument and array index cases](../../../tests/bootstrap/independent/argument_ceilings.py)
+[Scalar argument and array index cases](../../../tests/fixtures/bootstrap/compiler_cases/argument_ceilings)
 
 A guard `a <= limit - b` proves `a + b` fits the unsigned carrier of
 `limit` after the subtraction has passed its own check. The universe-level
 normalizer uses this condition before adding a parameter offset to its
 constant floor.
 [Guard comparisons](checking/guard_comparisons.epsilon) ·
-[Production normalizer](../../../tests/bootstrap/independent/universe_normalization.py)
+[Production normalizer](../../../tests/fixtures/bootstrap/compiler_cases/universe_normalization)
 
 [Entry contracts](checking/entry_bounds.epsilon) ·
 [Word bounds](checking/word_bounds.epsilon) ·
-[Level constructors](../../../tests/bootstrap/independent/level_constructors.py) ·
-[Level successor and refusal tests](../../../tests/bootstrap/independent/word_bounds.py)
+[Level constructors](../../../tests/fixtures/bootstrap/compiler_cases/level_constructors) ·
+[Level successor and refusal tests](../../../tests/fixtures/bootstrap/compiler_cases/word_bounds)
 
 Anonymous constant arithmetic retains its mathematical meaning. The bounded
 folder supports integral `+`, `-`, `*`, and `/` when every intermediate lies in
@@ -529,7 +611,7 @@ uses a returning call and forwards its result. The caller's backing survives the
 terminal chain. The invocation checker refuses this lowering if the lending
 edge lies on a cycle, where preserving another caller on each turn could
 accumulate frames. [Terminal backing](checking/terminal_backing.epsilon) ·
-[Execution and refusal tests](../../../tests/bootstrap/independent/terminal_backing.py)
+[Execution and refusal tests](../../../tests/fixtures/bootstrap/compiler_cases/terminal_backing)
 
 The [invocation checker](checking/invocation_cycles.epsilon) groups states that
 can call or transfer back to each other. A machine with `terminates by n` can
@@ -545,11 +627,18 @@ For unranked cycles containing an ordinary call or a cross-owner transfer the
 existing bootstrap rule requires every member to declare `terminates?`.
 Unranked same-owner terminal cycles retain their previous treatment.
 [Natural ranking](checking/natural_ranking.epsilon) ·
-[Ranked cycles](../../../tests/bootstrap/independent/natural_rank_cycles.py) ·
-[Invocation tests](../../../tests/bootstrap/independent/invocation_cycles.py)
+[Ranked cycles](../../../tests/fixtures/bootstrap/compiler_cases/natural_rank_cycles) ·
+[Invocation tests](../../../tests/fixtures/bootstrap/compiler_cases/invocation_cycles)
+
+A fixed-array constant of plain scalar elements owns a checked, immutable
+Alpha image. Forward length and element constants use normal name resolution.
+Array aliases reuse their target's image after checking the element type and
+extent. Assigning the array to a mutable local copies its value. The lexer
+uses this form for its sixteen-byte scan tables.
+[Checking](checking/constant_arrays.epsilon) · [Array constant cases](../../../tests/fixtures/bootstrap/compiler_cases/constant_arrays)
 
 The acyclic emission profile uses fixed addresses. The
-[activation frame tests](../../../tests/bootstrap/independent/activation_frames.py)
+[activation frame tests](../../../tests/fixtures/bootstrap/compiler_cases/activation_frames)
 execute recursive aggregate locals, overlapping evaluation of by-value arguments
 and loans through calls and transitions on Alpha.
 No admitted source operation converts these private addresses to numeric values.
@@ -580,7 +669,7 @@ carrier mask. Both operands execute once in source order.
 Plain `u64` addition by a nonnegative literal is admitted when
 checked upper bounds prove the complete result at most 2147483647. The emitted
 word addition is then exact; unproved plain arithmetic remains unsupported.
-For plain `u32` and `u64`, a [three-operand bound](../../../tests/bootstrap/independent/variable_sum.py)
+For plain `u32` and `u64`, a [three-operand bound](../../../tests/fixtures/bootstrap/compiler_cases/variable_sum)
 such as `a + b <= limit` also proves the sum fits its carrier. Callers can
 supply the bound using the checked remaining capacity `limit - b`. Equality
 requires both directions or an exact subtraction with the same operands.
@@ -589,7 +678,27 @@ the bootstrap compiler retains the checked arithmetic and the identity of
 the slice. A strict bound permits a read at that index. An inclusive bound
 permits the index to reach the end. A caller can forward either fact across
 source files when the operands and the slice match. See the
-[slice extent checks](../../../tests/bootstrap/independent/slice_extent_bounds.py).
+[slice extent checks](../../../tests/fixtures/bootstrap/compiler_cases/slice_extent_bounds).
+For `u64` slice offsets, `count <= bytes.length - start` and
+`start + count <= bytes.length` describe the same range. A caller must
+establish the bound for the slice it actually passes. Within that range,
+`index < count` proves both that `start + index` fits and that it selects
+an element. See the [remaining slice capacity cases](../../../tests/fixtures/bootstrap/compiler_cases/residual_slice_extent).
+A `u64` count can also equal the length of a specific slice. A call checks
+that equality in both directions. Inside the callee, `index < count` then
+suffices to read the slice. See the [slice length equality cases](../../../tests/fixtures/bootstrap/compiler_cases/slice_length_equality).
+The certificate scanner tests a cursor against a shared slice's length before
+passing the indexed byte to a predicate. That guard remains valid across calls
+when both the cursor and descriptor are immutable. Its saturating cursor advance
+also keeps a checked subtraction in a local and compares against that limit.
+[Scanner programs and refusal cases](../../../tests/fixtures/bootstrap/compiler_cases/guarded_slice_scans)
+For a literal scale, the bootstrap checker divides the available unsigned
+capacity by the scale and checks the input against that bound. This covers the
+decimal scanner in `math-kernel/certificate.omg`. On the successful path,
+`acc <= 429496720` and `digit <= 9` leave room for both `acc * 10` and the
+addition. The same rule applies to other literal bases and to commuted operands.
+[Scaled arithmetic cases](../../../tests/fixtures/bootstrap/compiler_cases/scaled_u32)
+
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
@@ -600,7 +709,7 @@ The explicit `+%`, `-%`, and `*%` operators accept unqualified unsigned
 operands of width 1 through 32 or 64. At least one operand establishes the
 carrier. Both operands evaluate once, left to right, and the result is the
 bare carrier reduced modulo its width. An enclosing Exact operation must
-establish its own bounds. The [wrapping operator gate](../../../tests/bootstrap/independent/wrapping_operators.py)
+establish its own bounds. The [wrapping operator gate](../../../tests/fixtures/bootstrap/compiler_cases/wrapping_operators)
 exercises word overflow, narrow underflow, precedence and carrier mismatches.
 
 Qualified `u64 in Wrapping` supports addition, subtraction and multiplication
@@ -679,6 +788,17 @@ field ID. That field retains the resolved element type and logical count after
 the compiler releases the declaring file's syntax. Layout, indexed access and
 borrowed byte ranges all consult those same two values.
 
+A fixed-array store captures the address before checking its right-hand side.
+The captured backing remains available for shared reads through the store.
+The checker refuses a conflicting mutable borrow of the same backing.
+[Indexed store controls](../../../tests/fixtures/bootstrap/compiler_cases/indexed_guard_values)
+
+Exact shifts check the original count against the shifted value's width.
+For a left shift the checker also bounds the significant bits of the result.
+These bounds can discharge a later exact narrowing. Unsigned complement uses
+the operand's own width, including for non-power-of-two carriers.
+[Word operation controls](../../../tests/fixtures/bootstrap/compiler_cases/exact_word_operations)
+
 Records retain declaration identity, field qualification and copy/affine
 multiplicity. In the private Alpha layout, a scalar cell occupies one
 eight-byte word. A fixed array of plain `u8` stores one byte per element.
@@ -713,8 +833,9 @@ element type, layout stride, array length, collection, selector, access mode,
 parent backing and bounds evidence. A call returning a copy record or an indexed record can supply a named field
 in an rvalue. Each field suffix retains its base expression and name span. The
 compiler resolves the field against that record declaration and applies its
-checked field offset. Whole-record stores copy exactly one element while the
-loan covers the parent array. Explicit shared or mutable removal of the array
+checked field offset. Fields of statically indexed records can also be borrowed or written. Each
+field keeps its declared bounds and writability. A literal selector borrows the
+selected element. A computed selector conservatively borrows its backing array. Explicit shared or mutable removal of the array
 shell's `Trapping` domain preserves element types
 and closes its empty restoration debt. Reads use shared views and writes use
 mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. Bare fixed arrays of supported plain integers, Booleans and copy records
@@ -782,19 +903,34 @@ A shared slice of records retains the declared element identity across files.
 A range advances by the checked record size. Indexing it as a value requires a
 copyable record and a proof that the index is within the live element count.
 The resulting record can outlive a later write to the source array.
-[Record slice tests](../../../tests/bootstrap/independent/record_slices.py)
+[Record slice tests](../../../tests/fixtures/bootstrap/compiler_cases/record_slices)
 
-Mutable slices, effectful or inclusive range endpoints, other domains and
-structural equivalence of separately spelled array value types remain outside
-this profile. Dynamic ranges do not yet supply a derived length to a callee's
-entry contract; that unsupported proof cannot become an assumed fact.
+An exclusive parameter `view: @mutable [T]` can receive a writable array
+range or a reborrow of another exclusive descriptor. The caller holds the
+backing loan while it evaluates the other arguments. A callee can forward
+the descriptor to a shared reader or assign `view[i] = value` after proving
+`i < view.length`. Copyable records use their complete layout and packed
+bytes retain their neighbors. Two explicit constant endpoints give the
+narrowed descriptor a known length, including zero for an empty range.
+[Exclusive slice tests](../../../tests/fixtures/bootstrap/compiler_cases/exclusive_slices)
 
-`tests/bootstrap/independent/shared_subranges.py CONSTRUCTOR NEW_DIRECTORY`
-runs normal closed-set requests, then executes accepted tapes on Alpha. It
-covers endpoint order, backing identity, empty/open ranges, argument staging,
-tail reuse and refusal twins. `--product-helpers` additionally requires all
-three unchanged Build-path helper callers to execute; this remains a separate
-acceptance while later guard/call coverage is unfinished.
+Exclusive locals and results still need backing-lifetime support. Effectful
+or inclusive endpoints and bounds relating arbitrary dynamic subrange
+lengths also remain outside this profile.
+
+The [shared subrange cases](../../../tests/fixtures/bootstrap/compiler_cases/shared_subranges/)
+cover endpoint order, backing identity, empty and open ranges, argument staging
+and tail reuse. Run the suite through the constructor and execute the accepted
+tapes on Alpha. The second command separately exercises the live Build-path
+helpers on a valid path, a traversal and an empty path component.
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/shared_subranges "$constructor" "$output"
+python3 tests/bootstrap/independent/directory_names.py "$constructor" \
+  --case quoted-image-original-valid-path --case quoted-image-original-traversal \
+  --case quoted-image-original-empty-component
+```
 
 The storage test runs the production `path_length` on two nonzero `SourceRange`
 elements of the production `SourceSet`. It checks a copy taken before a write,
@@ -818,7 +954,7 @@ profile supports `true`, conjunction, and unsigned formal or projected-field
 bounds against a literal using `<`, `<=`, `>` and `>=`. An exact unsigned addition by a literal translates both endpoints. For
 example, a checked `i + 3` is at least three, and `i < 100` also bounds the
 result by 102. The caller must first establish that the addition fits its carrier.
-[Record-field order contracts](../../../tests/bootstrap/independent/record_order.py)
+[Record-field order contracts](../../../tests/fixtures/bootstrap/compiler_cases/record_order)
 can compare an unsigned parameter with a field of a shared record parameter.
 A caller must prove the inequality for the actual record and field it supplies.
 A comparison can use an immutable copy of a shared parameter’s field. The
@@ -838,6 +974,9 @@ the same expression; disjoint sibling ranges preserve their evidence. When a tra
 machine, its target may use independently established bounds that survived
 the call. The checker discards proof derived from the condition itself and
 checks retained writes before reusing an entry bound.
+The [call-effect history](checking/call_effects.epsilon) indexes these writes
+by caller state. A terminal match arm rewinds to its saved prefix before the
+checker visits its sibling.
 The collection is captured before
 the selector and the resulting destination before the RHS; selector mutation
 cannot redirect a pending store. A scoped collection loan remains live during
@@ -1005,6 +1144,21 @@ belongs to its named constructor. Both closers in `>>` keep their own positions
 in type syntax. Generic layout and substitution still require resolution.
 [Type syntax tests](../../../tests/bootstrap/interpreted/omega-parser/main.epsilon)
 
+Machine, state and trait signatures retain `suspends` and `suspends?` as
+distinct clauses. Scalar construction reports incomplete at an unsupported
+suspension clause. Opaque data such as `ReadyActivation` uses the ordinary
+ordered lifetime, type and const parameter list before its multiplicity.
+Records and sums retain `[linear]` on the declaration. The scalar constructor
+reports incomplete when a layout would require exactly-once ownership checks.
+The [multiplicity controls](../../../tests/fixtures/bootstrap/compiler_cases/data_multiplicity)
+exercise a copyable record, both linear shapes and conflicting properties.
+
+In `Supply::<Role>::profile::<Handler>(storage)`, the receiver is the
+applied type `Supply<Role>`. The call selects `profile` and owns the single
+machine argument `Handler`. Both statement calls and value calls retain the
+type receiver. Scalar lowering reports incomplete at the call until it can
+resolve that applied requirement.
+
 A qualified type owns its carrier and the domain terms selected by the author,
 in order. In `Extent in Granted & Resident<P, Source>` the second term retains
 both static arguments. Scalar and array checking select a built-in numeric
@@ -1046,9 +1200,14 @@ For a shared slice result, its lifetime selects the matching input. A call
 retains the loan on that argument alone. A result lifetime carried by no
 input can use immutable image bytes. Multiple possible input backings still
 require a broader return relation. The [machine lifetime
-regression](../../../tests/bootstrap/independent/machine_lifetimes.py)
+regression](../../../tests/fixtures/bootstrap/compiler_cases/machine_lifetimes)
 checks selection of the second argument, mutation of the other backing, and refusal
 when a body returns the wrong input.
+A boundary operation's final `requires` or `ensures` expression can end at
+the declaration semicolon. For example, `ArrayAccess::index` retains
+`index < items.length` as an entry obligation. A bodyless free machine still
+needs its designated implementation before its contract can be used.
+
 Each boundary operation owns its ordered type, lifetime and const parameters.
 Machine and operation declarations share the binder parser. A type or const
 parameter cannot stand in for a lifetime in the signature. The Linux `ProcessArguments::argument` signature retains the same
@@ -1071,7 +1230,9 @@ proof obligations.
 
 Domains, ordinary traits, free machines and nested states use the same ordered
 parameter list. A bare type binder such as `T` and a typed `const` binder
-have distinct kinds and share duplicate-name checking. For example, `posix_console_read_byte<const Raw:
+have distinct kinds and share duplicate-name checking. Each type binder retains
+its own optional `[copy]` or `[linear]` requirement, independently of the
+enclosing declaration and its other binders. For example, `posix_console_read_byte<const Raw:
 PosixConsoleRawOperations>()` in `source/library/system/console.omg` owns a
 parameter named `Raw` with that declared type. Nested states and sibling
 declarations own separate parameter ranges and may reuse a name. A duplicate
@@ -1112,7 +1273,7 @@ or an explicitly imported file. The checker closes each reach over the exact
 parent graph and rejects inheritance cycles. The parser also retains named
 arguments on parent applications. Checking an ordinary applied parent such as
 `Calling<Policy>` or inheriting an operation-bearing service remains incomplete.
-[Boundary parent checks](../../../tests/bootstrap/independent/service_parents.py)
+[Boundary parent checks](../../../tests/fixtures/bootstrap/compiler_cases/service_parents)
 
 An ordinary call contributes its callee's published
 reach. An omitted ceiling infers that reach through every checked call. An
@@ -1121,6 +1282,14 @@ contributing call. The construction suite uses the actual core process service
 declarations across a package edge and runs the resulting tape on Alpha.
 [Service checker](resolution/services.epsilon) ·
 [Construction suite](../../../tests/bootstrap/independent/service_reach.py)
+
+A Build can receive the core sandbox stream declarations before it selects a
+provider. The bootstrap checker resolves each requirement's parameter and result
+types, public reach and supported numeric result predicates. Loading the
+declarations alone supplies no callable host endpoint. The regression executes
+an entry that imports the bundled streams, then checks refusal of an uninstalled
+write and malformed variants of those same declarations.
+[Stream declaration checks](../../../tests/bootstrap/independent/abstract_requirements.py)
 
 A boundary may declare one terminal operation taking an ordinary `i32` and
 returning a fieldless record whose sole default predicate is the literal
@@ -1134,12 +1303,23 @@ Like the product scalar lowerer, the isolated Alpha adapter accepts a
 parameterless entry returning either an ordinary byte or Unit. A normally
 returning Unit entry yields process status zero. An explicit `_ -> {}` (or
 a guarded `true -> {}`) completes a Unit state and returns to its caller.
+A tail `match` inside a Boolean arm can supply the enclosing result. The
+checker follows the join to the enclosing state and checks each leaf against
+its return type and postconditions. A semicolon ends a statement match and
+gives its arms a Unit result. [Nested result cases](../../../tests/fixtures/bootstrap/compiler_cases/nested_block_results)
+
 A braced transition arm can initialize locals, assign to checked places and
 return a final expression. The arm owns its locals. Every arm must satisfy
 the declared result type and exit predicates, including arms skipped at
 runtime. A transfer to another machine with an outstanding exit proof
 still reports incomplete.
 [Transition checking](checking/transition_blocks.epsilon)
+
+A transition arm can call a Unit machine before yielding its result. A call
+such as `reset(kernel);` resolves its target, checks arguments and effects,
+and executes only when its arm runs. A call can invalidate a guard over
+mutable storage. [Statement calls](checking/statement_calls.epsilon) ·
+[Regression cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_statement_calls)
 
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)
@@ -1706,7 +1886,7 @@ and [initializer order](../../../tests/bootstrap/conformance/omega/payload_field
 
 ### Nested expression call controls
 
-`python3 tests/bootstrap/independent/nested_calls.py CONSTRUCTOR NEW_DIRECTORY`
+`python3 tests/bootstrap/independent/compiler_cases.py tests/fixtures/bootstrap/compiler_cases/nested_calls CONSTRUCTOR NEW_DIRECTORY`
 runs a supplied source-built Epsilon constructor on closed-source-set requests.
 The positive cases execute the emitted tapes on the audited Alpha seed; twins
 exercise signatures, lexical visibility, runtime capture, entry requirements,
@@ -1751,8 +1931,8 @@ The hosted CLI uses `vpcmpeqb` for sixteen byte comparisons and `vpmovmskb`
 to pack their high bits into a `u32`. The compiler also lowers `vpaddb` as
 sixteen wrapping byte additions. Alpha computes the result into temporary
 storage so either input can alias the output. All three use the same
-destination checks as source assignment. The independent `packed_bytes.py`
-suite executes the emitted tapes and checks operand refusals.
+destination checks as source assignment. The [packed-byte test suite](../../../tests/fixtures/bootstrap/compiler_cases/packed_bytes)
+executes the emitted tapes and checks operand refusals.
 
 ### Top-level scalar constants and `Console` / `ProcessExit` entry lowering
 
@@ -1771,7 +1951,7 @@ its declaring file. `Size::VALUE` and `Cost::VALUE` have distinct declaration
 identities. `|sizes|::Size::VALUE` checks the visibility of both the carrier
 and the constant. A sum case and a constant cannot share a member name on
 the same carrier. Aggregate-valued initializers still report `Incomplete`.
-[Scoped constant coverage](../../../tests/bootstrap/independent/attached_constants.py)
+[Scoped constant coverage](../../../tests/fixtures/bootstrap/compiler_cases/attached_constants)
 
 For standalone process entry lowering (`source/application/construction/main.omg::entry_start`),
 `resolution/services.epsilon`, `resolution/providers.epsilon`, `construction/build.epsilon`,

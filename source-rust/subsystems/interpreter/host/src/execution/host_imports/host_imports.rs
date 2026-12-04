@@ -57,6 +57,7 @@ mod io;
 mod native_provider;
 mod numerics;
 mod process;
+pub(super) mod program_launch;
 mod storage;
 mod windows_gui;
 
@@ -297,6 +298,9 @@ pub struct HostContext<'host> {
     addresses: std::sync::Arc<std::sync::Mutex<network_address::AddressValues>>,
     native: native_provider::NativeContext,
     filesystem: filesystem::FilesystemContext,
+    mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>,
+    program_launch: program_launch::TerminalProgramLaunchDelegation,
+    guest_arguments: Vec<String>,
     allocations: std::sync::Arc<std::sync::Mutex<allocation::AllocationValues>>,
 }
 impl<'host> HostContext<'host> {
@@ -305,6 +309,19 @@ impl<'host> HostContext<'host> {
         limits: Option<super::TerminalOutputLimits>,
     ) -> Self {
         self.output.limits = limits;
+        self
+    }
+
+    pub(crate) fn with_program_launch(
+        mut self,
+        program_launch: program_launch::TerminalProgramLaunchDelegation,
+    ) -> Self {
+        self.program_launch = program_launch;
+        self
+    }
+
+    pub(crate) fn with_guest_arguments(mut self, guest_arguments: Vec<String>) -> Self {
+        self.guest_arguments = guest_arguments;
         self
     }
 
@@ -348,6 +365,10 @@ impl<'host> HostContext<'host> {
             }
             command
         });
+        let mapped_directories = match &filesystem {
+            super::TerminalFilesystemDelegation::Mapped(mappings) => Some(mappings.clone()),
+            _ => None,
+        };
         let allocations = std::sync::Arc::new(std::sync::Mutex::new(
             allocation::AllocationValues::default(),
         ));
@@ -358,6 +379,9 @@ impl<'host> HostContext<'host> {
                 std::sync::Arc::clone(&allocations),
             ),
             filesystem: filesystem::FilesystemContext::new(filesystem)?,
+            mapped_directories,
+            program_launch: program_launch::TerminalProgramLaunchDelegation::Unprovided,
+            guest_arguments: Vec::new(),
             output: buffered_output::BufferedStreams::new(None),
             input: input.map(|reader| std::sync::Arc::new(std::sync::Mutex::new(reader))),
             clock: clock.map(|snapshot| std::sync::Arc::new(std::sync::Mutex::new(snapshot))),
@@ -483,7 +507,19 @@ pub(super) fn bind<'host>(
             emulates_allocation |= allocation::emulates_allocation(binding)?;
         }
     }
+    let linux_cmdline_cursor = std::sync::Arc::new(std::sync::Mutex::new(None));
     for slot in imports {
+        if let Some(declaration) = instance.import(*slot)
+            && let Some(adapter) = program_launch::ProgramLauncherImport::admit(
+                program,
+                declaration,
+                &context.program_launch,
+                context.mapped_directories.as_ref(),
+            )?
+        {
+            instance.bind_import(*slot, adapter)?;
+            continue;
+        }
         let provision = provisions
             .and_then(|provisions| {
                 provisions
@@ -550,6 +586,21 @@ pub(super) fn bind<'host>(
                     &[][..],
                     TerminalRuntimeHostProvisions::borrowed_storage_layouts,
                 );
+                bind_admitted!(process::LinuxCommandLineImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    &context.guest_arguments,
+                    std::sync::Arc::clone(&linux_cmdline_cursor),
+                ));
+                bind_admitted!(process::MacosCommandLineImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    &context.guest_arguments,
+                ));
                 bind_admitted!(filesystem::linux::LinuxFilesystemImport::admit(
                     &context.filesystem,
                     program,
@@ -675,6 +726,7 @@ pub(super) fn bind<'host>(
                     declaration,
                     binding,
                     layouts,
+                    &context.guest_arguments,
                 ));
                 bind_admitted!(native_provider::NativeImport::admit(
                     program,

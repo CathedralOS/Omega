@@ -1,0 +1,365 @@
+// Parser for `omega --timings-tsv` stderr streams (`# omega-timings-tsv/1`
+// stage rows and `# omega-timings-counters/1` work-counter summaries).
+
+use text.omg as text;
+
+public const MAX_STAGE_ROWS: u64 = 80;
+public const SCOPE_CAP: u64 = 40;
+public const STAGE_CAP: u64 = 84;
+public const KIND_CAP: u64 = 28;
+
+public data StageRow [copy] {
+    scope: [u8; 40];
+    scope_len: u64;
+    stage: [u8; 84];
+    stage_len: u64;
+    elapsed_us: u64;
+    measurements: u64;
+    has_input: bool;
+    input_units: u64;
+    input_kind: [u8; 28];
+    input_kind_len: u64;
+    has_output: bool;
+    output_units: u64;
+    output_kind: [u8; 28];
+    output_kind_len: u64;
+}
+
+public data WorkCounters [copy] {
+    present: bool;
+    kernel_verifications: u64;
+    join_prepares: u64;
+    join_plan_discards: u64;
+    result_summary_evals: u64;
+    compile_time_judgments: u64;
+    lowered_machines: u64;
+    total_elapsed_us: u64;
+}
+
+public data TimingsProfile [copy] {
+    saw_header: bool;
+    rows: [StageRow; 80];
+    row_count: u64;
+    total_stage_us: u64;
+    counters: WorkCounters;
+}
+
+public machine profile_clear(p: @mutable TimingsProfile) terminates? {
+    p.saw_header = false;
+    p.row_count = 0;
+    p.total_stage_us = 0;
+    p.counters.present = false;
+    p.counters.kernel_verifications = 0;
+    p.counters.join_prepares = 0;
+    p.counters.join_plan_discards = 0;
+    p.counters.result_summary_evals = 0;
+    p.counters.compile_time_judgments = 0;
+    p.counters.lowered_machines = 0;
+    p.counters.total_elapsed_us = 0;
+}
+
+// Parse a full captured stderr buffer from `omega --timings-tsv` into `out`.
+// Returns `true` when the header was seen and at least one stage row parsed.
+public machine parse_stderr(stderr_bytes: @[u8], out: @mutable TimingsProfile) -> bool terminates? {
+    profile_clear(out);
+    walk_lines(stderr_bytes, 0, out);
+    out.saw_header && out.row_count > 0
+
+    machine walk_lines(buf: @[u8], pos: u64, out: @mutable TimingsProfile)
+    requires pos <= buf.length terminates? {
+        transition pos < buf.length {
+            true -> next_line(buf, pos, out),
+            false -> {}
+        }
+    }
+    machine next_line(buf: @[u8], pos: u64, out: @mutable TimingsProfile)
+    requires pos < buf.length terminates? {
+        let nl: u64 = |text|::find_byte(buf, pos, 10);
+        let trimmed_end: u64 = strip_cr(buf, pos, nl);
+        process_line(@buf[pos..trimmed_end], out);
+        let next_pos: u64 = match nl < buf.length {
+            true -> nl + 1,
+            false -> buf.length
+        };
+        transition { _ -> walk_lines(buf, next_pos, out) }
+    }
+    machine strip_cr(buf: @[u8], start: u64, end: u64) -> u64
+    requires start <= end && end <= buf.length
+    ensures result >= start && result <= end terminates? {
+        transition end > start {
+            true -> check_cr(buf, start, end),
+            false -> end
+        }
+    }
+    machine check_cr(buf: @[u8], start: u64, end: u64) -> u64
+    requires start < end && end <= buf.length
+    ensures result >= start && result <= end terminates? {
+        transition buf[end - 1] == 13 {
+            true -> (end - 1),
+            false -> end
+        }
+    }
+}
+
+machine process_line(line: @[u8], out: @mutable TimingsProfile) terminates? {
+    transition line.length == 0 {
+        true -> {},
+        false -> dispatch_line(line, out)
+    }
+    machine dispatch_line(line: @[u8], out: @mutable TimingsProfile)
+    requires line.length > 0 terminates? {
+        transition |text|::bytes_starts_with(line, "# omega-timings-tsv/1\t") {
+            true -> mark_header(out),
+            false -> check_counters(line, out)
+        }
+    }
+    machine mark_header(out: @mutable TimingsProfile) terminates? {
+        out.saw_header = true;
+    }
+    machine check_counters(line: @[u8], out: @mutable TimingsProfile)
+    requires line.length > 0 terminates? {
+        transition |text|::bytes_starts_with(line, "# omega-timings-counters/1\t") {
+            true -> parse_counters_line(line, @mutable out.counters),
+            false -> check_data_row(line, out)
+        }
+    }
+    machine check_data_row(line: @[u8], out: @mutable TimingsProfile)
+    requires line.length > 0 terminates? {
+        transition out.saw_header && line[0] != 35 && out.row_count < MAX_STAGE_ROWS {
+            true -> parse_stage_row(line, out),
+            false -> {}
+        }
+    }
+}
+
+machine parse_counters_line(line: @[u8], counters: @mutable WorkCounters) terminates? {
+    counters.present = true;
+    let first_tab: u64 = |text|::find_byte(line, 0, 9);
+    transition first_tab < line.length {
+        true -> walk_fields(line, first_tab + 1, counters),
+        false -> {}
+    }
+    machine walk_fields(line: @[u8], pos: u64, counters: @mutable WorkCounters)
+    requires pos <= line.length terminates? {
+        transition pos < line.length {
+            true -> next_field(line, pos, counters),
+            false -> {}
+        }
+    }
+    machine next_field(line: @[u8], pos: u64, counters: @mutable WorkCounters)
+    requires pos < line.length terminates? {
+        let tab: u64 = |text|::find_byte(line, pos, 9);
+        apply_counter_kv(@line[pos..tab], counters);
+        let next_pos: u64 = match tab < line.length {
+            true -> tab + 1,
+            false -> line.length
+        };
+        transition { _ -> walk_fields(line, next_pos, counters) }
+    }
+}
+
+machine apply_counter_kv(kv: @[u8], counters: @mutable WorkCounters) terminates? {
+    let eq: u64 = |text|::find_byte(kv, 0, 61);
+    transition eq < kv.length {
+        true -> apply_pair(@kv[0..eq], @kv[(eq + 1)..kv.length], counters),
+        false -> {}
+    }
+    machine apply_pair(key: @[u8], val_bytes: @[u8], counters: @mutable WorkCounters) terminates? {
+        let parsed: |text|::ParsedU64 = |text|::parse_u64(val_bytes);
+        transition parsed.ok {
+            true -> store_counter(key, parsed.value, counters),
+            false -> {}
+        }
+    }
+    machine store_counter(key: @[u8], val: u64, counters: @mutable WorkCounters) terminates? {
+        transition |text|::bytes_eq(key, "kernel_verifications") {
+            true -> { counters.kernel_verifications = val; },
+            false -> c2(key, val, counters)
+        }
+    }
+    machine c2(key: @[u8], val: u64, counters: @mutable WorkCounters) terminates? {
+        transition |text|::bytes_eq(key, "join_prepares") {
+            true -> { counters.join_prepares = val; },
+            false -> c3(key, val, counters)
+        }
+    }
+    machine c3(key: @[u8], val: u64, counters: @mutable WorkCounters) terminates? {
+        transition |text|::bytes_eq(key, "join_plan_discards") {
+            true -> { counters.join_plan_discards = val; },
+            false -> c4(key, val, counters)
+        }
+    }
+    machine c4(key: @[u8], val: u64, counters: @mutable WorkCounters) terminates? {
+        transition |text|::bytes_eq(key, "result_summary_evals") {
+            true -> { counters.result_summary_evals = val; },
+            false -> c5(key, val, counters)
+        }
+    }
+    machine c5(key: @[u8], val: u64, counters: @mutable WorkCounters) terminates? {
+        transition |text|::bytes_eq(key, "compile_time_judgments") {
+            true -> { counters.compile_time_judgments = val; },
+            false -> c6(key, val, counters)
+        }
+    }
+    machine c6(key: @[u8], val: u64, counters: @mutable WorkCounters) terminates? {
+        transition |text|::bytes_eq(key, "lowered_machines") {
+            true -> { counters.lowered_machines = val; },
+            false -> c7(key, val, counters)
+        }
+    }
+    machine c7(key: @[u8], val: u64, counters: @mutable WorkCounters) terminates? {
+        transition |text|::bytes_eq(key, "total_elapsed_us") {
+            true -> { counters.total_elapsed_us = val; },
+            false -> {}
+        }
+    }
+}
+
+machine parse_stage_row(line: @[u8], out: @mutable TimingsProfile)
+requires out.row_count < MAX_STAGE_ROWS terminates? {
+    // Expect 8 tab-separated columns:
+    // 0:scope  1:stage  2:elapsed_us  3:measurements  4:in_units  5:in_kind  6:out_units  7:out_kind
+    let t0: u64 = |text|::find_byte(line, 0, 9);
+    transition t0 < line.length {
+        true -> col1(line, t0, out),
+        false -> {}
+    }
+    machine col1(line: @[u8], t0: u64, out: @mutable TimingsProfile)
+    requires t0 < line.length && out.row_count < MAX_STAGE_ROWS terminates? {
+        let s1: u64 = t0 + 1;
+        let t1: u64 = |text|::find_byte(line, s1, 9);
+        transition t1 < line.length {
+            true -> col2(line, t0, s1, t1, out),
+            false -> {}
+        }
+    }
+    machine col2(line: @[u8], t0: u64, s1: u64, t1: u64, out: @mutable TimingsProfile)
+    requires t0 < line.length && s1 <= t1 && t1 < line.length && out.row_count < MAX_STAGE_ROWS terminates? {
+        let s2: u64 = t1 + 1;
+        let t2: u64 = |text|::find_byte(line, s2, 9);
+        transition t2 < line.length {
+            true -> col3(line, t0, s1, t1, s2, t2, out),
+            false -> {}
+        }
+    }
+    machine col3(line: @[u8], t0: u64, s1: u64, t1: u64, s2: u64, t2: u64, out: @mutable TimingsProfile)
+    requires t0 < line.length && s1 <= t1 && t1 < line.length && s2 <= t2 && t2 < line.length && out.row_count < MAX_STAGE_ROWS terminates? {
+        let s3: u64 = t2 + 1;
+        let t3: u64 = |text|::find_byte(line, s3, 9);
+        transition t3 < line.length {
+            true -> col4(line, t0, s1, t1, s2, t2, s3, t3, out),
+            false -> {}
+        }
+    }
+    machine col4(line: @[u8], t0: u64, s1: u64, t1: u64, s2: u64, t2: u64, s3: u64, t3: u64, out: @mutable TimingsProfile)
+    requires t0 < line.length && s1 <= t1 && t1 < line.length && s2 <= t2 && t2 < line.length && s3 <= t3 && t3 < line.length && out.row_count < MAX_STAGE_ROWS terminates? {
+        let s4: u64 = t3 + 1;
+        let t4: u64 = |text|::find_byte(line, s4, 9);
+        transition t4 < line.length {
+            true -> col5(line, t0, s1, t1, s2, t2, s3, t3, s4, t4, out),
+            false -> {}
+        }
+    }
+    machine col5(line: @[u8], t0: u64, s1: u64, t1: u64, s2: u64, t2: u64, s3: u64, t3: u64, s4: u64, t4: u64, out: @mutable TimingsProfile)
+    requires t0 < line.length && s1 <= t1 && t1 < line.length && s2 <= t2 && t2 < line.length && s3 <= t3 && t3 < line.length && s4 <= t4 && t4 < line.length && out.row_count < MAX_STAGE_ROWS terminates? {
+        let s5: u64 = t4 + 1;
+        let t5: u64 = |text|::find_byte(line, s5, 9);
+        transition t5 < line.length {
+            true -> col6(line, t0, s1, t1, s2, t2, s3, t3, s4, t4, s5, t5, out),
+            false -> {}
+        }
+    }
+    machine col6(line: @[u8], t0: u64, s1: u64, t1: u64, s2: u64, t2: u64, s3: u64, t3: u64, s4: u64, t4: u64, s5: u64, t5: u64, out: @mutable TimingsProfile)
+    requires t0 < line.length && s1 <= t1 && t1 < line.length && s2 <= t2 && t2 < line.length && s3 <= t3 && t3 < line.length && s4 <= t4 && t4 < line.length && s5 <= t5 && t5 < line.length && out.row_count < MAX_STAGE_ROWS terminates? {
+        let s6: u64 = t5 + 1;
+        let t6: u64 = |text|::find_byte(line, s6, 9);
+        transition t6 < line.length {
+            true -> commit_row(line, t0, s1, t1, s2, t2, s3, t3, s4, t4, s5, t5, s6, t6, out),
+            false -> {}
+        }
+    }
+    machine commit_row(
+        line: @[u8],
+        t0: u64,
+        s1: u64, t1: u64,
+        s2: u64, t2: u64,
+        s3: u64, t3: u64,
+        s4: u64, t4: u64,
+        s5: u64, t5: u64,
+        s6: u64, t6: u64,
+        out: @mutable TimingsProfile
+    )
+    requires t0 < line.length && s1 <= t1 && t1 < line.length && s2 <= t2 && t2 < line.length && s3 <= t3 && t3 < line.length && s4 <= t4 && t4 < line.length && s5 <= t5 && t5 < line.length && s6 <= t6 && t6 < line.length && out.row_count < MAX_STAGE_ROWS terminates? {
+        let p_us: |text|::ParsedU64 = |text|::parse_u64(@line[s2..t2]);
+        let p_n: |text|::ParsedU64 = |text|::parse_u64(@line[s3..t3]);
+        let slot: u64 = out.row_count;
+        transition p_us.ok && p_n.ok {
+            true -> write_slot(
+                out,
+                slot,
+                @line[0..t0],
+                @line[s1..t1],
+                p_us.value,
+                p_n.value,
+                @line[s4..t4],
+                @line[s5..t5],
+                @line[s6..t6],
+                @line[(t6 + 1)..line.length]
+            ),
+            false -> {}
+        }
+    }
+    machine write_slot(
+        out: @mutable TimingsProfile,
+        idx: u64,
+        scope: @[u8],
+        stage: @[u8],
+        elapsed_us: u64,
+        measurements: u64,
+        in_u: @[u8],
+        in_k: @[u8],
+        out_u: @[u8],
+        out_k: @[u8]
+    )
+    requires idx < MAX_STAGE_ROWS terminates? {
+        out.rows[idx].scope_len = |text|::copy_slice_clamped(scope, @mutable out.rows[idx].scope[..]);
+        out.rows[idx].stage_len = |text|::copy_slice_clamped(stage, @mutable out.rows[idx].stage[..]);
+        out.rows[idx].elapsed_us = elapsed_us;
+        out.rows[idx].measurements = measurements;
+
+        let pin: |text|::ParsedU64 = |text|::parse_u64(in_u);
+        match pin.ok && !|text|::bytes_eq(in_k, "-") {
+            true -> {
+                out.rows[idx].has_input = true;
+                out.rows[idx].input_units = pin.value;
+                out.rows[idx].input_kind_len = |text|::copy_slice_clamped(in_k, @mutable out.rows[idx].input_kind[..]);
+            },
+            false -> {
+                out.rows[idx].has_input = false;
+                out.rows[idx].input_units = 0;
+                out.rows[idx].input_kind_len = 0;
+            }
+        };
+
+        let pout: |text|::ParsedU64 = |text|::parse_u64(out_u);
+        match pout.ok && !|text|::bytes_eq(out_k, "-") {
+            true -> {
+                out.rows[idx].has_output = true;
+                out.rows[idx].output_units = pout.value;
+                out.rows[idx].output_kind_len = |text|::copy_slice_clamped(out_k, @mutable out.rows[idx].output_kind[..]);
+            },
+            false -> {
+                out.rows[idx].has_output = false;
+                out.rows[idx].output_units = 0;
+                out.rows[idx].output_kind_len = 0;
+            }
+        };
+
+        // Guard against overflow when summing stage durations.
+        match elapsed_us <= 18446744073709551615 - out.total_stage_us {
+            true -> { out.total_stage_us = out.total_stage_us + elapsed_us; },
+            false -> {}
+        };
+        out.row_count = idx + 1;
+    }
+}

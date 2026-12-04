@@ -25,7 +25,7 @@ machine number(value: f64) reaches |process_authority|::StandardOutput terminate
     |console|::Console::write_byte(character as - |numeric_policy|::Saturating);
         transition { _ -> digit(expanded - ((integer as - |numeric_policy|::Saturating) as f64), position + 1) }
     }
-    machine done() { }
+    machine done() terminates? { }
 }
 public machine emit(feed: @|input|::Feed, solution: @|flash|::Solution) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap terminates? {
     |console|::Console::write_line("model: fixed_temperature_pressure supplied_K; ideal equilibrium y=K*x");
@@ -37,12 +37,12 @@ public machine emit(feed: @|input|::Feed, solution: @|flash|::Solution) reaches 
         4 -> bubble(feed, solution),
         _ -> dew(feed, solution)
     }
-    machine liquid(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: liquid"); summary(feed, solution); }
-    machine vapor(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: vapor"); summary(feed, solution); }
-    machine split(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: two_phase"); summary(feed, solution); }
-    machine bubble(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: bubble_boundary"); summary(feed, solution); }
-    machine dew(feed: @|input|::Feed, solution: @|flash|::Solution) crashes? Trap terminates? { |console|::Console::write_line("status: dew_boundary"); summary(feed, solution); }
-    machine ambiguous(feed: @|input|::Feed) terminates? {
+    machine liquid(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? crashes? Trap { |console|::Console::write_line("status: liquid"); summary(feed, solution); }
+    machine vapor(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? crashes? Trap { |console|::Console::write_line("status: vapor"); summary(feed, solution); }
+    machine split(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? crashes? Trap { |console|::Console::write_line("status: two_phase"); summary(feed, solution); }
+    machine bubble(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? crashes? Trap { |console|::Console::write_line("status: bubble_boundary"); summary(feed, solution); }
+    machine dew(feed: @|input|::Feed, solution: @|flash|::Solution) terminates? crashes? Trap { |console|::Console::write_line("status: dew_boundary"); summary(feed, solution); }
+    machine ambiguous(feed: @|input|::Feed) terminates? crashes? Trap {
         |console|::Console::write_line("status: non_identifiable");
         |console|::Console::write_line("vapor_fraction: undetermined; all positive-abundance K=1");
         |console|::Console::write_line("phase_presence: undetermined; if_present_composition: feed; closure_scope: every_admissible_split");
@@ -58,7 +58,7 @@ machine summary(feed: @|input|::Feed, solution: @|flash|::Solution) reaches |pro
             false -> done()
         }
     }
-    machine row(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? {
+    machine row(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? crashes? Trap {
         |console|::Console::write("component: "); |console|::Console::write_byte((position as i32) + 48);
         |console|::Console::write(" feed="); number(feed.fractions[position]);
         transition solution.beta < 1.0 {
@@ -66,22 +66,22 @@ machine summary(feed: @|input|::Feed, solution: @|flash|::Solution) reaches |pro
             false -> absent_liquid(feed, solution, position)
         }
     }
-    machine liquid(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? { |console|::Console::write(" liquid="); number(solution.liquid[position]); transition { _ -> vapor_kind(feed, solution, position) } }
-    machine absent_liquid(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? { |console|::Console::write(" liquid=absent"); transition { _ -> vapor_kind(feed, solution, position) } }
-    machine vapor_kind(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? {
+    machine liquid(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? crashes? Trap { |console|::Console::write(" liquid="); number(solution.liquid[position]); transition { _ -> vapor_kind(feed, solution, position) } }
+    machine absent_liquid(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? crashes? Trap { |console|::Console::write(" liquid=absent"); transition { _ -> vapor_kind(feed, solution, position) } }
+    machine vapor_kind(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? crashes? Trap {
         transition solution.beta > 0.0 {
             true -> vapor(feed, solution, position),
             false -> absent_vapor(feed, solution, position)
         }
     }
-    machine vapor(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? { |console|::Console::write(" vapor="); number(solution.vapor[position]); transition { _ -> closure(feed, solution, position) } }
+    machine vapor(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? crashes? Trap { |console|::Console::write(" vapor="); number(solution.vapor[position]); transition { _ -> closure(feed, solution, position) } }
     machine absent_vapor(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? { |console|::Console::write(" vapor=absent"); transition { _ -> closure(feed, solution, position) } }
     machine closure(feed: @|input|::Feed, solution: @|flash|::Solution, position: u32) requires position < 8 terminates? {
         |console|::Console::write(" reconstructed="); number(solution.reconstructed[position]);
         |console|::Console::write(" closure="); number(solution.closure[position]); |console|::Console::write_line("");
         transition { _ -> scan(feed, solution, position + 1) }
     }
-    machine done() { }
+    machine done() terminates? { }
 }
 
 // With every active K=1, conservation has zero constant and beta coefficients.
@@ -94,11 +94,11 @@ machine ambiguous_rows(feed: @|input|::Feed) reaches |process_authority|::Standa
             false -> done()
         }
     }
-    machine row(feed: @|input|::Feed, position: u32) requires position < 8 terminates? {
+    machine row(feed: @|input|::Feed, position: u32) requires position < 8 terminates? crashes? Trap {
         |console|::Console::write("component_identity: "); |console|::Console::write_byte((position as i32) + 48);
         |console|::Console::write(" feed="); number(feed.fractions[position]);
         |console|::Console::write_line(" closure=0.000000000000000");
         transition { _ -> scan(feed, position + 1) }
     }
-    machine done() { }
+    machine done() terminates? { }
 }

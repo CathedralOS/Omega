@@ -4,13 +4,19 @@
 machine OmegaScalarCompiler::core_root_name(
     @mutable self, source: @[u8], name: OmegaRelativeSpan, spelling: @[u8]
 ) -> i32 {
+    return self.package_root_name(source, name, 1, spelling);
+}
+
+machine OmegaScalarCompiler::package_root_name(
+    @mutable self, source: @[u8], name: OmegaRelativeSpan, role: i32, spelling: @[u8]
+) -> i32 {
     let unit: i32 = self.parser.sources.unit_at(name.start);
     transition unit >= 0 {
         true -> owner(self.parser.sources.units[unit])
         _ -> return 0
     }
     machine owner(unit: OmegaSourceUnit) {
-        return (self.parser.sources.packages[unit.package].role == 1) &&
+        return (self.parser.sources.packages[unit.package].role == role) &&
             (unit.is_root_file == 1) && (self.span_equals(source, name.start, name.end, spelling) == 1);
     }
 }
@@ -258,7 +264,7 @@ machine OmegaScalarCompiler::forwards_exit_status(
     }
     machine call(row: OmegaCallStatementSyntax) {
         let name: OmegaRelativeSpan = self.parser.members[row.target_member];
-        transition (row.acknowledgements == 0) && (row.receiver_starts_at_self == 0) &&
+        transition (row.owner_type < 0) && (row.acknowledgements == 0) && (row.receiver_starts_at_self == 0) &&
             (row.receiver_member_count + 1 == row.name_member_count) && (row.machine_argument_count == 0) &&
             (row.argument_count == 1) && (self.forwarded_primitive(source, self.parser.members[row.first_receiver_member].start,
                 name.end) == 1) {

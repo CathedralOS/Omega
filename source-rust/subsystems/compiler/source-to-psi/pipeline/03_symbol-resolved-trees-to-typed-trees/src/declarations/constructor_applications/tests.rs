@@ -1427,3 +1427,73 @@ fn predicate_result_overloads_are_distinct_stable_across_operators_and_reject_al
         "{error:?}"
     );
 }
+
+/// A constructor of lifetime-bearing data does not name its type without
+/// its lifetime tuple, so the generic payload around it takes its argument
+/// from the destination instead of a bare `Decoded`.
+#[test]
+fn a_lifetime_bearing_payload_does_not_infer_a_bare_type_argument() {
+    checked(&[(
+        "main.omg",
+        r#"
+            data Wrap<T> { value: T; }
+            data Decoded<'backing> { value: @'backing u64; }
+            machine decode<'backing>(backing: @'backing u64) -> Wrap<Decoded<'backing>> {
+                Wrap { value: Decoded { value: backing } }
+            }
+        "#,
+    )])
+    .unwrap();
+}
+
+/// Whether each call named `target` resolved to a declaration.
+fn resolved_call_targets(program: &TypedTrees, target: &str) -> Vec<bool> {
+    program
+        .expression_table
+        .expression_entries()
+        .filter_map(|(_, node)| match node {
+            ExpressionNode::Call(call) if call.target.as_str() == target => {
+                Some(call.target_symbol.is_valid())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A call written as another call's operand selects its overload from its
+/// own operand types, as a call at the root of a statement does.
+#[test]
+fn a_nested_call_selects_its_overload_from_its_operands() {
+    let program = checked(&[(
+        "main.omg",
+        r#"
+            machine plain(value: u32) -> u32 { value }
+            machine plain(value: u64) -> u64 { value }
+            machine helper(x: u32) -> u32 {
+                let a: u32 = plain(plain(x));
+                a
+            }
+        "#,
+    )])
+    .unwrap();
+    assert_eq!(resolved_call_targets(&program, "plain"), [true, true]);
+}
+
+/// Written type arguments do not name one member of a generic family, so
+/// the operand types select it (`quiet::<f32>(value)` in the float library).
+#[test]
+fn written_type_arguments_select_a_generic_overload_by_its_operands() {
+    let program = checked(&[(
+        "main.omg",
+        r#"
+            machine probe<T>(value: u32) -> bool requires T == u32 { value == 0u32 }
+            machine probe<T>(value: u64) -> bool requires T == u64 { value == 0u64 }
+            machine helper(x: u32) -> bool {
+                let q: bool = probe::<u32>(x);
+                q
+            }
+        "#,
+    )])
+    .unwrap();
+    assert_eq!(resolved_call_targets(&program, "probe"), [true]);
+}

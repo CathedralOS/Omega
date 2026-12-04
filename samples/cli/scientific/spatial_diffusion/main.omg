@@ -34,10 +34,10 @@ machine count(value:u64 in |numeric_policy|::Saturating) reaches |process_exit|:
  machine failure() { |console|::Console::write_line("REJECT report count"); |process_exit|::ProcessExit::exit_process(70); }
 }
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console blocks? terminates? {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console terminates? blocks? {
  let request:|console|::ByteRead=blocks? |console|::Console::read_byte();
  transition request { |console|::ByteRead::Byte { value } -> blocks? ending(value), _ -> input_error() }
- machine ending(value:i32) blocks? terminates? {
+ machine ending(value:i32) terminates? blocks? {
   let tail:|console|::ByteRead=blocks? |console|::Console::read_byte();
   transition tail { |console|::ByteRead::Eof -> setup(value), _ -> input_error() }
  }
@@ -100,15 +100,15 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
   |console|::Console::write("CELL "); count(index); field(grid.solution[(index%144) as - |numeric_policy|::Saturating]); |console|::Console::write_line("");
   transition { _ -> report(grid,status,index+1) }
  }
- machine finish(status:i32) { transition status { 0 -> success(), _ -> nonconvergence() } }
- machine success() { |console|::Console::write_line("CONVERGED"); |process_exit|::ProcessExit::exit_process(0); }
- machine nonconvergence() { |console|::Console::write_line("NOT_CONVERGED"); |process_exit|::ProcessExit::exit_process(2); }
- machine invalid() { |console|::Console::write_line("REJECT grid: positive finite diffusion, nonnegative reaction, four valid anchored boundaries, bounded mesh and controls required"); |process_exit|::ProcessExit::exit_process(65); }
- machine input_error() { |console|::Console::write_line("REJECT input: expected exactly one byte 0..9 or a..f"); |process_exit|::ProcessExit::exit_process(64); }
+ machine finish(status:i32) terminates? { transition status { 0 -> success(), _ -> nonconvergence() } }
+ machine success() terminates? { |console|::Console::write_line("CONVERGED"); |process_exit|::ProcessExit::exit_process(0); }
+ machine nonconvergence() terminates? { |console|::Console::write_line("NOT_CONVERGED"); |process_exit|::ProcessExit::exit_process(2); }
+ machine invalid() terminates? { |console|::Console::write_line("REJECT grid: positive finite diffusion, nonnegative reaction, four valid anchored boundaries, bounded mesh and controls required"); |process_exit|::ProcessExit::exit_process(65); }
+ machine input_error() terminates? { |console|::Console::write_line("REJECT input: expected exactly one byte 0..9 or a..f"); |process_exit|::ProcessExit::exit_process(64); }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console blocks? terminates? {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput invokes |console|::Console terminates? blocks? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

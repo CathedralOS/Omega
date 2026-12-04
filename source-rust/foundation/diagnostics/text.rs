@@ -1,8 +1,36 @@
 //! Text forms used by subsystem errors and callers that display individual diagnostics.
 use crate::{Diagnostic, DiagnosticSeverity};
+use std::borrow::Cow;
 use std::fmt;
+use std::path::Path;
 
 const MAXIMUM_MESSAGE_BYTES: usize = 4_096;
+
+/// Format a source path for human-facing diagnostics, stripping the Windows
+/// verbatim extended-length prefix (`\\?\` / `\\?\UNC\`) added by
+/// `std::fs::canonicalize`.
+pub fn display_diagnostic_path(path: &Path) -> Cow<'_, str> {
+    match path.to_string_lossy() {
+        Cow::Borrowed(text) => {
+            if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+                Cow::Owned(format!(r"\\{unc}"))
+            } else if let Some(stripped) = text.strip_prefix(r"\\?\") {
+                Cow::Borrowed(stripped)
+            } else {
+                Cow::Borrowed(text)
+            }
+        }
+        Cow::Owned(text) => {
+            if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+                Cow::Owned(format!(r"\\{unc}"))
+            } else if let Some(stripped) = text.strip_prefix(r"\\?\") {
+                Cow::Owned(stripped.to_owned())
+            } else {
+                Cow::Owned(text)
+            }
+        }
+    }
+}
 
 pub type WriteDiagnosticList<'a> =
     dyn Fn(&mut fmt::Formatter<'_>, &[Diagnostic]) -> fmt::Result + 'a;
@@ -74,20 +102,17 @@ pub(crate) fn write_location(writer: &mut impl fmt::Write, diagnostic: &Diagnost
         }
     }
     if let Some(location) = &diagnostic.resolved_location {
+        let display_path = display_diagnostic_path(&location.path);
         match &location.package {
             Some(package) => write!(
                 writer,
-                "\n    in package `{package}`, {}:{}:{}",
-                location.path.display(),
-                location.line,
-                location.column
+                "\n    in package `{package}`, {display_path}:{}:{}",
+                location.line, location.column
             ),
             None => write!(
                 writer,
-                "\n    at {}:{}:{}",
-                location.path.display(),
-                location.line,
-                location.column
+                "\n    at {display_path}:{}:{}",
+                location.line, location.column
             ),
         }?;
         if diagnostic.build_context.is_some()
@@ -175,6 +200,22 @@ mod tests {
              error: packaged problem\n    in package `app`, main.omg:2:18\n\
              error: unresolved problem\n    source-unit 3, bytes 7..12\n\
              error: unlocated problem"
+        );
+    }
+
+    #[test]
+    fn windows_verbatim_prefix_is_stripped_when_displaying_diagnostic_paths() {
+        assert_eq!(
+            display_diagnostic_path(Path::new(r"\\?\C:\Development\Omega\main.omg")),
+            r"C:\Development\Omega\main.omg"
+        );
+        assert_eq!(
+            display_diagnostic_path(Path::new(r"\\?\UNC\server\share\main.omg")),
+            r"\\server\share\main.omg"
+        );
+        assert_eq!(
+            display_diagnostic_path(Path::new("/home/user/main.omg")),
+            "/home/user/main.omg"
         );
     }
 }

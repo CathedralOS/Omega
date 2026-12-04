@@ -63,22 +63,20 @@ pub struct TerminalCallStorageRequirements<'handler> {
     pub original: bool,
 }
 
-/// Where a provider operation stands after its guest was discarded.
+/// Status of a provider operation after its guest instance was discarded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalAbandonedEffect {
-    /// The operation completed or its cancellation was confirmed. The provider
-    /// holds nothing more for it.
+    /// Operation completed or was confirmed canceled; the provider holds nothing.
     Settled,
-    /// The provider still holds the operation. `retained_bytes` is the storage
-    /// it keeps pinned for it, which stays charged until it settles.
+    /// Provider still holds the operation. `retained_bytes` stays charged until
+    /// it finishes.
     Outstanding { retained_bytes: u64 },
 }
 
 pub trait TerminalEffectHandler {
-    /// Ask the provider to cancel an operation whose guest was discarded.
-    /// A request releases nothing by itself: the answer is `Settled` only when
-    /// the provider confirms the operation can no longer touch what it was
-    /// given. Without a cancellation contract this only checks for settlement.
+    /// Requests cancellation of an operation whose guest was discarded.
+    /// Returns `Settled` only once the provider confirms it can no longer
+    /// access guest data. Defaults to checking completion.
     fn request_effect_cancellation(
         &mut self,
         effect: &TerminalEffect,
@@ -86,11 +84,9 @@ pub trait TerminalEffectHandler {
         self.settle_abandoned_effect(effect)
     }
 
-    /// Consume a late completion of an operation whose guest was discarded,
-    /// for settlement and cleanup only. The guest is never resumed and the
-    /// effect is never handled. Without its own settlement contract a provider
-    /// settles when it reports the same readiness and completion that
-    /// resumption would have consumed.
+    /// Drains a late completion for cleanup after its guest was discarded.
+    /// Never resumes the guest or handles the effect. Defaults to checking
+    /// readiness and completion.
     fn settle_abandoned_effect(
         &mut self,
         effect: &TerminalEffect,
@@ -242,7 +238,7 @@ pub struct TerminalRuntimeSupplyRequest<'installation> {
     pub entry: Option<terminal_psi::TargetMachineCallable>,
     pub installation: Option<&'installation psi_provider_selections::AdmittedProviderSelections>,
     pub host_imports: &'installation [BoundaryMachineId],
-    /// Selected external leaves. The instance must still obtain authority for its process domain.
+    /// Selected external leaves; the instance still needs process-domain permission.
     pub external_completions: &'installation [BoundaryMachineId],
     pub target_machines: Option<&'installation TerminalTargetContext>,
     pub target_layouts: Option<&'installation AdmittedTargetLayouts>,
@@ -276,9 +272,8 @@ impl TerminalRuntimeSupplies {
         self.native_code_layouts.as_deref()
     }
 
-    /// Bind compiler evaluation to the same provider installation and target
-    /// that source consent admitted. Ordinary instantiation checks code custody;
-    /// this join additionally prevents swapping another accepted supply set.
+    /// Verifies that compile-time evaluation uses the exact provider set and
+    /// target admitted by source consent, preventing supply substitution.
     pub fn require_compiler_evaluation(
         &self,
         code: terminal_codec::TerminalExecutionView<'_>,
@@ -309,7 +304,9 @@ impl TerminalRuntimeSupplies {
             || self.memory_ordering.is_some()
             || self.processor_state.is_some()
         {
-            return Err("compiler evaluation supplies differ from its admitted invocation".into());
+            return Err(
+                "compile-time evaluation inputs do not match the expected invocation".into(),
+            );
         }
         if let Some(scalars) = scalars {
             let primary = scalars.primary();
@@ -319,7 +316,7 @@ impl TerminalRuntimeSupplies {
                 || primary.layouts() != self.target_layouts.as_deref()
             {
                 return Err(
-                    "compiler evaluation scalar observations differ from its admitted invocation"
+                    "compile-time evaluation scalar values do not match the expected invocation"
                         .into(),
                 );
             }
@@ -353,7 +350,7 @@ impl TerminalRuntimeSupplies {
         self.code_identity.semantic()
     }
 
-    /// Attach a host-supplied modeled processor-state environment for system/control
+    /// Attaches a host-supplied processor-state model for system/control
     /// registers, descriptor tables, MSRs, interrupt control, and port reads.
     pub fn with_processor_state(
         mut self,
@@ -381,7 +378,7 @@ impl TerminalEffectRejection {
         }
     }
 
-    /// The host could not supply the resources for this effect.
+    /// Rejects an effect because the host could not supply required resources.
     pub fn sponsor_exhausted(reason: impl Into<String>) -> Self {
         Self {
             reason: reason.into(),
@@ -429,8 +426,8 @@ impl TerminalX86FlagsEnvironment {
     }
 }
 
-/// Modeled x86-64 descriptor-table and segment-selector state supplied to Psi
-/// execution when an assembly region exercises GDTR, TR, or segment-selector ops.
+/// Modeled x86-64 descriptor-table and segment-selector state for Psi
+/// assembly regions using GDTR, TR, or segment-selector ops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TerminalDescriptorTableState {
     pub gdtr_limit: u16,
@@ -471,10 +468,9 @@ impl TerminalDescriptorTableState {
     }
 }
 
-/// Explicitly supplied target processor-state model for interpreted assembly
-/// operations on system/control registers, descriptor tables, MSRs, interrupts,
-/// and I/O ports. Only seeded registers and subsystems are admitted; unmodeled
-/// registers reject explicitly instead of fabricating zero.
+/// Host-supplied target processor-state model for interpreted assembly
+/// (system/control registers, descriptor tables, MSRs, interrupts, I/O ports).
+/// Only explicitly seeded registers are allowed; unmodeled reads reject.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalProcessorStateEnvironment {
     target: terminal_psi::RegisterTargetApplicability,

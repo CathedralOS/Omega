@@ -1,0 +1,27 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "kernel"
+    ],
+    "root": "tests/fixtures/bootstrap/kernel_terms/pass/quotient_signature"
+  },
+  {
+    "name": "kernel",
+    "role": 1,
+    "files": [
+      "quotient.omg",
+      "signature.omg",
+      "inductive.omg",
+      "typing.omg",
+      "whnf.omg",
+      "subst.omg",
+      "term.omg",
+      "levels.omg"
+    ],
+    "root": "source/subsystems/compiler/math-kernel"
+  }
+]

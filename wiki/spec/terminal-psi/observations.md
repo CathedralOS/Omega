@@ -31,7 +31,7 @@ The profile binds seven groups in fixed order:
 6. Ordinary external-event sites ordered by machine, block, and operation, with event kind, public boundary/service identity, ordered argument schemas, and result schema.
 7. Terminal-external sites with exact site, public effect identity, and argument schemas.
 
-The canonical encoding starts with `omega.terminal.observation-profile.v2` and schema version 2; revision 2 appended group 5, so a revision-1 consumer rejects at the domain tag instead of misreading later groups. It uses fixed little-endian coordinates, length-prefixed canonical identities, and explicit row-group tags and counts (including an empty terminal-external group when none exists). Reject unknown schemas, vocabularies, tags, or classifications, malformed ordering, duplicate coordinates, missing or extra sites, zero module commitments, empty profiles, and trailing bytes. Inside group 5, denotation tags 1–8 keep the integer primitive and its two carriers byte-for-byte, and tag 9 carries the non-finite float rule and its IEEE format; older decoders reject tag 9 before reading an integer carrier, and no outer tag shifts existing rows.
+The canonical encoding starts with `omega.terminal.observation-profile.v2` and schema version 2. It uses fixed little-endian coordinates, length-prefixed canonical identities, and explicit row-group tags and counts (including an empty terminal-external group when none exists). Reject unknown schemas, vocabularies, tags, or classifications, malformed ordering, duplicate coordinates, missing or extra sites, zero module commitments, empty profiles, and trailing bytes. Inside group 5, denotation tags 1–8 carry the integer primitive and its two carriers, and tag 9 carries the non-finite float rule and its IEEE format.
 
 A Trapping primitive is observed at its owning operation, not on a synthetic terminator edge or boundary identity: lowering it into a comparison, a `Conditional`, and a `Crash` terminator would erase its primitive denotation. Because a Terminal operation identity names one operation in one block, the same source operation under different guards yields distinct operations and distinct rows — keying the path condition just as edge identity does in group 3. The machine contract must cover the site with the same cause: directly for an unconditional bucket, or via pre-operation facts plus the operation's exact failure predicate for a guarded bucket. Facts that hold only on normal return cannot discharge that failure. The interpreter reports the crash with its current machine-local live claims as the frontier, just as for a boundary crash.
 
@@ -61,7 +61,7 @@ Checking and Terminal declarations record an explicit closed completion kind: in
 
 The exit event preserves earlier ordered events and the exact semantic `i32` status; host status formatting cannot weaken argument comparison. Successful external termination establishes neither zero status nor cleanup or discharge of abandoned obligations. In the interpreter, exit ends only the simulated domain, not the embedding host. A native containment trap after a violated provider premise is never a permitted substitute terminal event.
 
-Unsupported rows reject; never fabricate them from interpreter name matching or backend behavior. The [implementation task](../../../TASKS.md#process-exit-contract) owns the source-to-Terminal route.
+Unsupported rows reject; never fabricate them from interpreter name matching or backend behavior.
 
 ## Other observation domains
 

@@ -1,0 +1,1 @@
+public machine last(items:@[u16])->u16 requires items.length>1 {items[1]}

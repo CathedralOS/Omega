@@ -9,7 +9,8 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // At most 19 digits cover every accepted nonnegative i64 magnitude. Byte output
 // avoids inventing a Utf8 proof for a mutable text carrier.
 public machine number(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
-crashes? Trap terminates?
+crashes? Trap
+terminates?
 {
     let mutable digits: [i32 in |numeric_policy|::Wrapping; 19];
     transition value < 0 {
@@ -27,7 +28,9 @@ crashes? Trap terminates?
         }
     }
     machine append(digits: @mutable [i32 in |numeric_policy|::Wrapping; 19], count: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping)
-    requires count >= 0 && count < 19 terminates? crashes? Trap
+    requires count >= 0 && count < 19
+    terminates?
+    crashes? Trap
     {
         let digit: i64 in |numeric_policy|::Wrapping = value % 10 + 48;
         digits[count as - |numeric_policy|::Wrapping] = |numeric_conversion|::narrow_i64_to_i32_trapping(digit as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
@@ -43,17 +46,20 @@ crashes? Trap terminates?
         }
     }
     machine emit(digits: @[i32 in |numeric_policy|::Wrapping; 19], index: i64 in |numeric_policy|::Wrapping)
-    requires index >= 0 && index < 19 terminates?
+    requires index >= 0 && index < 19
+    terminates?
+    crashes? Trap
     {
         |console|::Console::write_byte(digits[index as - |numeric_policy|::Wrapping] as - |numeric_policy|::Wrapping);
         transition { _ -> drain(digits, index) }
     }
     machine done() { }
-    machine invalid() { crash Trap; }
+    machine invalid() crashes Trap { crash Trap; }
 }
 
 public machine report(acquisition: @|model|::Acquisition) reaches |process_authority|::StandardOutput
-crashes? Trap terminates?
+crashes? Trap
+terminates?
 {
     transition { _ -> row(acquisition, 0 as i64 + |numeric_policy|::Wrapping) }
     machine row(acquisition: @|model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
@@ -63,7 +69,9 @@ crashes? Trap terminates?
         }
     }
     machine emit(acquisition: @|model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
-    requires index >= 0 && index < 16 terminates? crashes? Trap
+    requires index >= 0 && index < 16
+    terminates?
+    crashes? Trap
     {
         |console|::Console::write("row "); number(acquisition.sequence[index as - |numeric_policy|::Wrapping]);
         |console|::Console::write(" raw "); number(acquisition.raw[index as - |numeric_policy|::Wrapping]);

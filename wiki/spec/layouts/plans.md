@@ -8,8 +8,7 @@ type authority. Adding admissible call targets or witnesses changes neither the
 semantic global roster nor the package layout; ordinary code/state dependencies
 and boundary-layout contracts still apply.
 
-Decision `library-authored-representation-families` (2026-10-27): data
-declarations define semantic structure, never an ambient storage layout. A
+Data declarations define semantic structure, never an ambient storage layout. A
 storage declaration or parameter chooses a representation for that structure.
 Library-authored policies compute its geometry, and one general compiler
 mechanism validates and applies the result. No format name receives special
@@ -22,11 +21,10 @@ introduces neither a compiler-owned table schema nor a separate layout mechanism
 
 ## Home-layout realization
 
-Decision `semantics-preserving-home-layout` (2026-11-07): home-layout
-realization may choose any representation that preserves language semantics and
-applicable representation commitments. Field packing, tag elimination, and
-storage elimination are permitted examples, not an exhaustive list. No source
-annotation or authored layout policy is needed to enable them. Optional
+Home-layout realization may choose any representation that preserves language
+semantics and applicable representation commitments. Field packing, tag
+elimination, and storage elimination are permitted examples, not an exhaustive
+list. No source annotation or authored layout policy is needed to enable them. Optional
 optimizations follow the ordinary
 [selection and validation rules](../build/optimizations.md).
 
@@ -118,8 +116,8 @@ This target-resolved `|layout|::Schema` is distinct from the target-neutral
 [`|reflect|::TypeSchema`](../language/reflection.md#schema-and-layout). Their
 checked join preserves exact owner, application, member, relevance, and schema
 revision. Semantic graph indices are neither physical field keys nor byte
-offsets. Reflection descriptions do not inherit the pilot layout carrier's
-fixed capacities; they remain complete or report resource/production failure.
+offsets. Reflection descriptions do not inherit fixed layout-carrier capacities;
+they remain complete or report resource/production failure.
 Layout consumers still follow the validated plan and its supported placement
 constraints.
 
@@ -188,9 +186,6 @@ element. It may prove stronger alignment than a type's layout minimum without
 measuring a reference descriptor or creating access authority. Its runtime and
 interpretation rules are in [location alignment](../language/counts_and_addresses.md#location-alignment).
 
-The Rust compiler’s [layout query tests](../../../source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/tests/layout_queries.rs#L274)
-track selected sizes and alignments across calls and check bounds on their arithmetic.
-
 ## Placement vocabulary
 
 The compiler owns a closed placement vocabulary, and policies compose its
@@ -201,7 +196,7 @@ for one field. Each `FieldEntry` pairs its schema `key` with
 `representation: FieldPlan`, which covers encoding and fragmentation as well as
 byte position.
 
-Decision `fixed-layout-placement-and-overlays` (2026-12-02): a fixed layout
+A fixed layout
 places the fields of the exact type application selected by the caller. Its
 policy computes offsets, alignment, and total extent including tail padding—for
 instance, 13 bytes padded to an eight-byte multiple produces a fixed size of 16,
@@ -231,7 +226,7 @@ public machine to_device(h: Header<1>) -> Header<8> {
 The device policy places `Header<8>`. The return conversion must prove
 `enabled` fits in one bit, report failure, or apply the device protocol's
 explicit decoding rule. A policy cannot swap generic arguments or alter a
-field's integer width or signedness. This retires `IntegerAt`: a record storing
+field's integer width or signedness: a record storing
 a signed byte declares an `i8` field, and a caller wanting `i64` runs an
 ordinary checked conversion. Wire formats encode and decode under their
 [codec contracts](codecs.md).
@@ -409,9 +404,8 @@ using the compiler's existing placement vocabulary. Nested representation
 choices are explicit parts of policy composition so an outer policy never
 accidentally inherits an unrelated native child layout.
 
-`data T in Policy`, layout selection through domain qualification, and a
-layout-specific `@` operator are not source forms. Data declarations stay
-layout-neutral. An unqualified storage declaration or parameter uses the
+Data declarations stay layout-neutral, and domain qualification does not select
+a storage layout. An unqualified storage declaration or parameter uses the
 language's default storage rules for that occurrence, not a layout ambiently
 attached to T. Distinct representations never implicitly coerce, repack, copy
 linear content, or swap references. Recasts keep their compatibility and
@@ -451,7 +445,7 @@ apply.
 
 ## Layout demand and validation
 
-Decision `demand-driven-layout-formation` (2026-11-03): concrete target-layout
+Concrete target-layout
 evaluation is demand-driven. The compiler does not pre-evaluate every
 fixed-representation application in imported library bodies just because those
 bodies are resolved, typed, or checked. A use reached by no entry, no selected

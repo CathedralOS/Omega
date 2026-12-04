@@ -1,0 +1,1 @@
+data Pick [copy]{case Some;} const Pick::Some:u8=42; machine main()->u8{Pick::Some}

@@ -16,7 +16,8 @@ public machine fit_clock(acquisition: @mutable |model|::Acquisition) terminates?
         }
     }
     machine add(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
-    requires index >= 1 && index < 16 terminates?
+    requires index >= 1 && index < 16
+    terminates?
     {
         let ticks: i64 in |numeric_policy|::Wrapping = acquisition.elapsed[index as - |numeric_policy|::Wrapping];
         let host: i64 in |numeric_policy|::Wrapping = acquisition.host[index as - |numeric_policy|::Wrapping] - acquisition.host[0];
@@ -31,7 +32,8 @@ public machine fit_clock(acquisition: @mutable |model|::Acquisition) terminates?
         }
     }
     machine measure(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
-    requires index >= 1 && index < 16 terminates?
+    requires index >= 1 && index < 16
+    terminates?
     {
         let scaled: i64 in |numeric_policy|::Wrapping = (acquisition.host[index as - |numeric_policy|::Wrapping] - acquisition.host[0]) * acquisition.denominator - acquisition.elapsed[index as - |numeric_policy|::Wrapping] * acquisition.numerator;
         transition scaled < 0 {
@@ -40,7 +42,8 @@ public machine fit_clock(acquisition: @mutable |model|::Acquisition) terminates?
         }
     }
     machine maximum(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, scaled: i64 in |numeric_policy|::Wrapping)
-    requires index >= 1 && index < 16 terminates?
+    requires index >= 1 && index < 16
+    terminates?
     {
         transition scaled > acquisition.residual {
             true -> update(acquisition, index, scaled),
@@ -48,7 +51,8 @@ public machine fit_clock(acquisition: @mutable |model|::Acquisition) terminates?
         }
     }
     machine update(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, scaled: i64 in |numeric_policy|::Wrapping)
-    requires index >= 1 && index < 16 terminates?
+    requires index >= 1 && index < 16
+    terminates?
     {
         acquisition.residual = scaled;
         transition { _ -> residual(acquisition, index + 1) }

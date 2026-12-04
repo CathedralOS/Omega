@@ -4,13 +4,11 @@ use posix_filesystem_adapter.omg as adapter;
 use posix_filesystem_host.omg as raw_fs;
 use {omega}/language/core/numeric_conversion.omg as numeric;
 
-// Darwin ABI facts for the shared POSIX portable service. Layout and flag
-// values follow the SDK's sys/stat.h, sys/fcntl.h and sys/dirent.h; the
-// complete raw provider supplies negative errno, never retained libc state.
-// Application data holds no carrier; callers invoke `Filesystem` requirements directly.
+// Darwin `PosixFilesystemTarget` layouts and constants from `sys/stat.h`,
+// `sys/fcntl.h`, and `sys/dirent.h`. Raw calls return negated `errno` directly
+// without caching libc state.
 
-// Borrow the complete aligned stat buffer, including the record's padding.
-// A borrowed byte element cannot supply the rest of that storage.
+// Borrow the whole aligned `stat_buf` (including struct padding).
 machine macos_arm64_posix_decode_metadata(filesystem: @mutable |adapter|::PosixFilesystem) -> |filesystem|::MetadataResult
     satisfies |raw_fs|::PosixFilesystemTarget::decode_metadata {
     let stat: @|darwin|::DarwinStat = @filesystem.stat_buf as @|darwin|::DarwinStat;

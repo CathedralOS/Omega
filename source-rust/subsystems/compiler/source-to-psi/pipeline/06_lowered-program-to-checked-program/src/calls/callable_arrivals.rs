@@ -119,7 +119,7 @@ fn check_witness(
                     RefusalReason::Unsupported,
                     machine,
                     Construct::Machine,
-                    "logical call witness needs its complete loan judgment",
+                    "internal compiler error: call proof is missing its loan check",
                 )),
             );
         }

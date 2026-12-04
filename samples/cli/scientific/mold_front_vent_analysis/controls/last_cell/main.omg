@@ -5,5 +5,5 @@ machine main() crashes? Trap {
     arrival[15] = 1;
     transition arrival[15] == 1 { true -> done(), _ -> failed() }
     machine done() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }

@@ -4081,6 +4081,38 @@ fn a_dispatch_lists_every_declared_case_and_binds_scalar_payloads_as_block_param
 }
 
 #[test]
+fn a_value_match_left_with_no_arm_refuses_its_uncovered_cases() {
+    // f(s: Shape) -> u32 { match s {} }: a specialization can prune every
+    // arm. The tag dispatch still names each case that has no arm.
+    let scalar = ValueType::Scalar(u32_type(), Qualification::NONE);
+    let matched = of_type(
+        ExpressionKind::Match {
+            subjects: vec![crate::body::MatchOperand {
+                capture: arena::Handle::from_arena_index(1),
+                value: place(0, shape()),
+            }],
+            arms: Vec::new(),
+            default: None,
+        },
+        scalar,
+    );
+    let refused = try_lower_sums(
+        Body {
+            assembly_target_requirement: Default::default(),
+            slots: vec![shape()],
+            statements: vec![returns(matched)],
+        },
+        weighs(),
+    )
+    .unwrap_err();
+    assert_eq!(refused.reason, RefusalReason::Unestablished);
+    assert_eq!(
+        refused.detail,
+        "a dispatch selects no arm for a declared case"
+    );
+}
+
+#[test]
 fn a_value_match_joins_its_arms_with_the_result_as_one_block_parameter() {
     // f(s: Shape) -> u32 { (match s { Dot { at } -> at, _ -> 7 }) & 1 }
     let scalar = ValueType::Scalar(u32_type(), Qualification::NONE);

@@ -169,7 +169,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         let missing = self.unbound_imports().collect::<Vec<_>>();
         if self.pending.is_some() || !missing.is_empty() {
             return Err(format!(
-                "component closure is active or has unbound imports: {missing:?}"
+                "component is already active or has unbound imports: {missing:?}"
             ));
         }
         for component in self.components.values() {

@@ -1,16 +1,13 @@
-// Shared byte slices borrow packed array storage. A checked half-open range
-// carries its backing address and live length through calls and transfers.
-// Literal reads require a lower bound on that live length at every arrival.
-
-// A shared range of a packed byte array carries its original address and
-// live length. The backing remains owned by the caller.
+// Range values carry a backing address and a live element count. The element
+// identity and lending mode come from the checked slice type. Reads and
+// writes must prove their index against this particular descriptor.
 data OmegaSliceRange {
     collection: i32;
     start: i32;
     length: i32;
 }
 
-// Reborrowing a shared incoming slice keeps the same backing. Negative endpoint
+// Reborrowing an incoming slice keeps the same backing. Negative endpoint
 // handles denote the omitted zero/length edges; other handles are checked u64s.
 data OmegaSliceBacking {
     case Descriptor(slot: i32);
@@ -35,7 +32,22 @@ machine omega_shared_slice(element: i32) -> i32 {
     }
 }
 
+machine omega_slice_type(element: i32, access: i32) -> i32 {
+    let shared: i32 = omega_shared_slice(element);
+    transition (shared > 0) && (access >= 0) && (access < 2) {
+        true -> return shared + 100000 * access
+        _ -> return 0
+    }
+}
+
 machine omega_slice_element(kind: i32) -> i32 {
+    transition kind >= 505000 {
+        true -> return omega_shared_slice_element(kind - 100000)
+        _ -> return omega_shared_slice_element(kind)
+    }
+}
+
+machine omega_shared_slice_element(kind: i32) -> i32 {
     transition (kind > 405000) && (kind < 407000) {
         true -> validate(kind - 405000)
         _ -> nominal()
@@ -95,7 +107,7 @@ machine OmegaScalarCompiler::check_slice_range(
     }
     // Borrowing the whole array by reference keeps its fixed-array type.
     machine fixed_reference() {
-        transition self.check_place(source, state_index, before, indexed) {
+        transition self.check_place(source, state_index, before, indexed, 0) {
             1 -> fixed_type(self.fixed_array_row(self.place_types[indexed]))
             _ -> return 0
         }
@@ -117,7 +129,7 @@ machine OmegaScalarCompiler::check_slice_range(
         }
     }
     machine fixed_base(collection: i32, range: OmegaRangeExpressionSyntax) {
-        transition self.check_index_base(source, state_index, before, collection) {
+        transition self.check_index_base(source, state_index, before, collection, expected / 100000 - 4) {
             1 -> array(collection, range, self.indexable_array_row(self.place_types[collection], 0))
             _ -> return 0
         }
@@ -155,28 +167,35 @@ machine OmegaScalarCompiler::check_slice_range(
         }
     }
     machine dynamic_range(collection: i32, range: OmegaRangeExpressionSyntax, count: i32) {
-        transition self.retain_array_slice_loan(source, collection) {
+        transition self.retain_array_slice_loan(source, collection, expected / 100000 - 4) {
             1 -> return self.check_slice_endpoints(source, state_index, before, expression, collection,
                 range, expected, OmegaSliceBacking::Array(collection, count))
             _ -> return 0
         }
     }
     machine available(collection: i32, lo: i32, hi: i32) {
-        return self.retain_fixed_slice(source, expression, collection, lo, hi);
+        return self.retain_fixed_slice(source, expression, collection, lo, hi, expected);
     }
     machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
 }
 
-// Keep the array shared from selection through evaluation of the remaining arguments.
-machine OmegaScalarCompiler::retain_array_slice_loan(@mutable self, source: @[u8], collection: i32) -> i32 {
-    transition self.place_available(source, collection, 0) { 1 -> capacity() _ -> return 0 }
+// Hold the selected access through evaluation of the remaining arguments.
+machine OmegaScalarCompiler::retain_array_slice_loan(@mutable self, source: @[u8], collection: i32, access: i32) -> i32 {
+    transition (access == 0) || (self.place_writable[collection] == 1) {
+        true -> available()
+        _ -> unwritable()
+    }
+    machine available() {
+        transition self.place_available(source, collection, access) { 1 -> capacity() _ -> return 0 }
+    }
+    machine unwritable() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
     machine capacity() {
         transition self.loan_count < 16384 { true -> retain() _ -> unsupported() }
     }
     machine retain() {
         self.loan_context[self.loan_count] = 1;
-        self.loan_access[self.loan_count] = 0;
+        self.loan_access[self.loan_count] = access;
         self.loan_roots[self.loan_count] = self.place_roots[collection];
         self.loan_offsets[self.loan_count] = self.place_offsets[collection];
         self.loan_sizes[self.loan_count] = self.place_extent[collection];
@@ -194,7 +213,7 @@ machine OmegaScalarCompiler::check_slice_subrange(
     collection: i32, range: OmegaRangeExpressionSyntax, expected: i32
 ) -> i32 {
     let slot: i32 = self.slice_cell(source, state_index, before, collection);
-    transition (slot >= 0) && (self.view_cell_type(slot) == expected) && (range.end_inclusive == 0) {
+    transition (slot >= 0) && (self.can_forward_reference(source, self.view_cell_type(slot), expected) == 1) && (range.end_inclusive == 0) {
         true -> base(slot)
         _ -> unsupported()
     }
@@ -286,7 +305,7 @@ machine OmegaScalarCompiler::check_slice_endpoints(
         self.slice_subranges[expression].end = range.end;
         transition true { true -> complete() }
     }
-    machine complete() { self.value_kinds[expression] = OmegaCheckedValueKind::SharedSliceSubrange; return 1; }
+    machine complete() { self.value_kinds[expression] = OmegaCheckedValueKind::SliceSubrange; return 1; }
     machine unsupported() { self.record_incomplete(4, range.operator_start); return 0; }
 }
 
@@ -331,7 +350,7 @@ machine OmegaScalarCompiler::view_cell_type(@mutable self, slot: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::shared_slice_cell(
+machine OmegaScalarCompiler::slice_binding(
     @mutable self, source: @[u8], state_index: i32, before: i32, name: OmegaRelativeSpan
 ) -> i32 {
     transition self.pattern_binding(source, name) < 0 {
@@ -353,7 +372,7 @@ machine OmegaScalarCompiler::slice_cell(
     }
     machine path(row: OmegaExpressionSyntax) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
-            true -> return self.shared_slice_cell(source, state_index, before, self.parser.members[row.payload0])
+            true -> return self.slice_binding(source, state_index, before, self.parser.members[row.payload0])
             _ -> return -1
         }
     }
@@ -375,7 +394,7 @@ machine OmegaScalarCompiler::slice_length_cell(
     }
     machine metadata(row: OmegaExpressionSyntax, name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "length") {
-            1 -> return self.shared_slice_cell(source, state_index, before, self.parser.members[row.payload0])
+            1 -> return self.slice_binding(source, state_index, before, self.parser.members[row.payload0])
             _ -> return -1
         }
     }
@@ -493,7 +512,7 @@ machine OmegaScalarCompiler::parameter_order(
     }
     machine guarded() {
         transition (guard >= 0) && (self.pure_value(guard) == 1) &&
-            (self.guard_parameter_order(source, state_index, before, left, right, offset, guard, truth, strict) == 1) {
+            (self.guard_implies(OmegaGuardGoal::OrderedCells(left, right, offset, strict), guard, truth) == 1) {
             true -> return 1
             _ -> entry_operands()
         }
@@ -518,6 +537,7 @@ machine OmegaScalarCompiler::parameter_order(
         transition row.kind {
             OmegaEntryBoundKind::StrictOrder -> identity(index, row, 1)
             OmegaEntryBoundKind::InclusiveOrder -> identity(index, row, 0)
+            OmegaEntryBoundKind::EqualOrder -> identity(index, row, 0)
             _ -> bound(index + 1)
         }
     }
@@ -531,52 +551,6 @@ machine OmegaScalarCompiler::parameter_order(
 
 // Normalize the selected truth of each comparison before matching places. A
 // true conjunction supplies either conjunct; a true disjunction supplies neither.
-machine OmegaScalarCompiler::guard_parameter_order(
-    @mutable self, source: @[u8], state_index: i32, before: i32,
-    left: i32, right: i32, offset: i32, guard: i32, truth: i32, strict: i32
-) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[guard];
-    transition row.kind {
-        OmegaExpressionKind::Binary -> operator(self.parser.binary_expressions[row.payload0])
-        _ -> return 0
-    }
-    machine operator(row: OmegaBinaryExpressionSyntax) {
-        transition row.operator {
-            OmegaBinaryOperatorKind::Less -> relation(row.left, row.right, 1)
-            OmegaBinaryOperatorKind::Greater -> relation(row.right, row.left, 1)
-            OmegaBinaryOperatorKind::LessEqual -> relation(row.left, row.right, 0)
-            OmegaBinaryOperatorKind::GreaterEqual -> relation(row.right, row.left, 0)
-            OmegaBinaryOperatorKind::And -> conjunction(row)
-            _ -> return 0
-        }
-    }
-    machine conjunction(row: OmegaBinaryExpressionSyntax) {
-        transition truth { 1 -> parts(row) _ -> return 0 }
-    }
-    machine parts(row: OmegaBinaryExpressionSyntax) {
-        return (self.guard_parameter_order(source, state_index, before, left, right, offset, row.left, truth, strict) == 1) ||
-            (self.guard_parameter_order(source, state_index, before, left, right, offset, row.right, truth, strict) == 1);
-    }
-    machine relation(a: i32, b: i32, evidence: i32) {
-        transition truth {
-            1 -> operands(a, b, evidence)
-            _ -> operands(b, a, 1 - evidence)
-        }
-    }
-    machine operands(a: i32, b: i32, evidence: i32) {
-        transition evidence >= strict { true -> projection(a, b) _ -> return 0 }
-    }
-    machine projection(a: i32, b: i32) {
-        transition offset {
-            0 -> return (self.ordered_scalar_cell(source, state_index, before, a, 1, 1) == left) &&
-                (self.ordered_scalar_cell(source, state_index, before, b, 1, 1) == right)
-            8 -> return (self.ordered_scalar_cell(source, state_index, before, a, 0, 1) == left) &&
-                (self.slice_length_cell(source, state_index, before, b) == right)
-            _ -> return 0
-        }
-    }
-}
-
 // An unsigned value strictly below another value of its own type, including
 // the u64 length of a slice, can increase by one without exceeding that type.
 // The entry promise survives only while both places retain their values.
@@ -654,6 +628,12 @@ machine OmegaScalarCompiler::checked_field_upper(@mutable self, source: @[u8], s
         _ -> return 0
     }
     machine projection(field: i32) {
+        transition (field < 0) && (self.slice_length_operand(right, self.place_roots[right]) == 1) {
+            true -> return self.prove_index_at_length(source, state, before, left, self.place_roots[right], guard, truth, strict)
+            _ -> record_field(field)
+        }
+    }
+    machine record_field(field: i32) {
         return (field >= 0) && (self.place_extent[right] == 8) &&
             (self.scalar_field_order(source, state, before, left, self.place_roots[right],
                 self.place_offsets[right], field, guard, truth, strict) == 1);
@@ -705,15 +685,45 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     }
 }
 
+// Return a known logical extent only for checked values. Dynamic endpoints
+// keep their standing proof in the caller and never become literal bounds.
+machine OmegaScalarCompiler::known_slice_length(@mutable self, source: @[u8], value: i32) -> i32 {
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::QuotedBytes -> return self.parser.expressions[value].payload2
+        OmegaCheckedValueKind::SliceRange -> return self.slice_ranges[value].length
+        OmegaCheckedValueKind::SliceSubrange -> range(self.slice_subranges[value])
+        _ -> return -1
+    }
+    machine range(view: OmegaSliceSubrange) {
+        transition view.end >= 0 {
+            true -> start(view.start, self.slice_range_bound(source, 1, view.end, 0))
+            _ -> backing(view.start, view.backing)
+        }
+    }
+    machine backing(first: i32, backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Array{place, extent} -> start(first, extent)
+            _ -> return -1
+        }
+    }
+    machine start(first: i32, limit: i32) {
+        transition first >= 0 {
+            true -> span(self.slice_range_bound(source, 1, first, 0), limit)
+            _ -> return limit
+        }
+    }
+    machine span(first: i32, limit: i32) {
+        transition (first >= 0) && (limit >= first) { true -> return limit - first _ -> return -1 }
+    }
+}
+
 machine OmegaScalarCompiler::prove_actual_slice_index(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     index: i32, slice: i32, guard: i32, truth: i32, strict: i32
 ) -> i32 {
     transition self.value_kinds[slice] {
-        OmegaCheckedValueKind::QuotedBytes -> length(self.parser.expressions[slice].payload2)
-        OmegaCheckedValueKind::SharedSliceRange -> length(self.slice_ranges[slice].length)
         OmegaCheckedValueKind::ForwardedReference -> forward(self.value_payloads[slice])
-        _ -> return 0
+        _ -> length(self.known_slice_length(source, slice))
     }
     machine length(count: i32) {
         transition count >= strict {
@@ -722,14 +732,18 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
         }
     }
     machine forward(slot: i32) {
-        let literal: i32 = self.slice_range_bound(source, 1, index, 0);
-        transition (literal >= 0) && (literal <= 2147483647 - strict) {
-            true -> return self.prove_place_bound(source, state_index, before, slot, 8, -1, 64,
-                literal + strict, -1, guard, truth)
-            _ -> base(slot, self.order_base(index))
-        }
+        return self.prove_index_at_length(source, state_index, before, index, slot, guard, truth, strict);
     }
-    machine base(slot: i32, value: i32) {
+}
+
+machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, slot: i32, guard: i32, truth: i32, strict: i32) -> i32 {
+    let literal: i32 = self.slice_range_bound(source, 1, index, 0);
+    transition (literal >= 0) && (literal <= 2147483647 - strict) {
+        true -> return self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, literal + strict, -1, guard, truth)
+        _ -> base(self.order_base(index))
+    }
+    machine base(value: i32) {
         let needed: i32 = strict + (value != index);
         transition needed <= 1 {
             true -> return self.parameter_order(source, state_index, before,
@@ -746,28 +760,39 @@ machine OmegaScalarCompiler::check_slice_read(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     row: OmegaIndexedExpressionSyntax, slot: i32
 ) -> i32 {
-    transition self.check_value(source, self.state_owners[state_index], state_index, before, row.index, 64) {
-        1 -> bound(self.slice_range_bound(source, 1, row.index, 0))
-        _ -> return 0
+    let elem: i32 = omega_slice_element(self.view_cell_type(slot));
+    transition (self.copy_index_element(source, elem) > 0) &&
+        (self.check_slice_index_bound(source, state_index, before, row, slot) == 1) {
+        true -> available()
+        _ -> unsupported()
     }
-    machine bound(index: i32) {
-        transition (index >= 0) && (index < 2147483647) {
-            true -> proved(self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, index + 1, -1, -1, 0))
-            _ -> proved(self.parameter_order(source, state_index, before,
-                self.u64_index_parameter(source, state_index, before, row.index), slot, 8, -1, 0, 1))
-        }
-    }
-    machine proved(proof: i32) {
-        transition ((proof == 1) || (self.slice_term_proves_index(state_index, before, slot, row.index) == 1)) &&
-            (self.copy_index_element(source, omega_slice_element(self.view_cell_type(slot))) > 0) {
-            true -> retain()
-            _ -> unsupported()
+    machine available() {
+        transition self.backing_available(slot, 0, 16, 0) {
+            1 -> retain()
+            _ -> return 0
         }
     }
     machine retain() {
-        self.value_kinds[expression] = OmegaCheckedValueKind::SharedSliceRead;
+        self.value_kinds[expression] = OmegaCheckedValueKind::SliceRead;
         self.value_payloads[expression] = slot;
         return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, row.start); return 0; }
+}
+
+// Read and write use the same proof about this descriptor's live element count.
+machine OmegaScalarCompiler::check_slice_index_bound(@mutable self, source: @[u8], state_index: i32,
+    before: i32, row: OmegaIndexedExpressionSyntax, slot: i32) -> i32 {
+    transition self.check_value(source, self.state_owners[state_index], state_index, before, row.index, 64) {
+        1 -> proved(self.prove_index_at_length(source, state_index, before, row.index, slot,
+            self.value_guard.condition, self.value_guard.truth, 1))
+        _ -> return 0
+    }
+    machine proved(proof: i32) {
+        transition (proof == 1) || (self.slice_term_proves_index(source, state_index, before, slot, row.index) == 1) {
+            true -> return 1
+            _ -> unsupported()
+        }
     }
     machine unsupported() { self.record_incomplete(4, row.start); return 0; }
 }
@@ -795,19 +820,19 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
         _ -> unsupported()
     }
     machine borrowed(operand: OmegaExpressionSyntax) {
-        transition operand.payload1 == 0 {
+        transition operand.payload1 == target / 100000 - 4 {
             true -> borrowed_place(operand.payload0)
             _ -> unsupported()
         }
     }
     machine borrowed_place(collection: i32) {
-        transition self.check_place(source, state, before, collection) {
+        transition self.check_place(source, state, before, collection, target / 100000 - 4) {
             1 -> array(collection, self.fixed_array_row(self.place_types[collection]))
             _ -> return 0
         }
     }
     machine existing_reference() {
-        transition self.check_index_base(source, state, before, cast.value) {
+        transition self.check_index_base(source, state, before, cast.value, target / 100000 - 4) {
             1 -> reference_root(self.place_roots[cast.value])
             _ -> return 0
         }
@@ -836,7 +861,7 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
     }
     machine extent(collection: i32, length: i32) {
         transition length > 0 {
-            true -> return self.retain_fixed_slice(source, expression, collection, 0, length)
+            true -> return self.retain_fixed_slice(source, expression, collection, 0, length, target)
             _ -> unsupported()
         }
     }
@@ -845,13 +870,116 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
 }
 
 machine OmegaScalarCompiler::retain_fixed_slice(@mutable self, source: @[u8],
-    expression: i32, collection: i32, lo: i32, hi: i32) -> i32 {
-    transition self.retain_array_slice_loan(source, collection) { 1 -> retain() _ -> return 0 }
+    expression: i32, collection: i32, lo: i32, hi: i32, expected: i32) -> i32 {
+    transition self.retain_array_slice_loan(source, collection, expected / 100000 - 4) { 1 -> retain() _ -> return 0 }
     machine retain() {
         self.slice_ranges[expression].collection = collection;
         self.slice_ranges[expression].start = lo;
         self.slice_ranges[expression].length = hi - lo;
-        self.value_kinds[expression] = OmegaCheckedValueKind::SharedSliceRange;
+        self.value_kinds[expression] = OmegaCheckedValueKind::SliceRange;
         return 1;
+    }
+}
+
+// An exclusive incoming descriptor owns one backing loan for this invocation.
+// Keep that backing separate from the width of the specific element being stored.
+machine OmegaScalarCompiler::check_slice_index_place(@mutable self, source: @[u8], state: i32,
+    before: i32, expression: i32, row: OmegaIndexedExpressionSyntax, slot: i32) -> i32 {
+    let kind: i32 = self.view_cell_type(slot);
+    transition kind / 100000 == 5 {
+        true -> element(omega_slice_element(kind))
+        _ -> reject()
+    }
+    machine element(elem: i32) {
+        transition self.copy_index_element(source, elem) > 0 {
+            true -> selector(elem)
+            _ -> incomplete()
+        }
+    }
+    machine selector(elem: i32) {
+        transition (self.pure_value(row.index) == 1) &&
+            (self.check_slice_index_bound(source, state, before, row, slot) == 1) {
+            true -> available(elem)
+            _ -> incomplete()
+        }
+    }
+    machine available(elem: i32) {
+        transition self.backing_available(slot, 0, 16, 1) { 1 -> retain(elem) _ -> return 0 }
+    }
+    machine retain(elem: i32) {
+        self.place_roots[expression] = slot;
+        self.place_offsets[expression] = 0;
+        self.place_extent[expression] = 16;
+        self.place_types[expression] = elem;
+        self.place_writable[expression] = 1;
+        self.place_indirect[expression] = 1;
+        self.place_fields[expression] = -1;
+        self.index_plans[expression].parent_root = slot;
+        self.index_plans[expression].parent_offset = 0;
+        self.index_plans[expression].parent_extent = 16;
+        self.index_plans[expression].element_type = elem;
+        self.index_plans[expression].stride = self.slice_element_stride(self.view_cell_type(slot));
+        self.index_plans[expression].bound_kind = OmegaIndexBoundKind::SliceLength;
+        self.index_plans[expression].schema = 2;
+        return 1;
+    }
+    machine reject() { self.record_reject(-1, 4, row.start); return 0; }
+    machine incomplete() { self.record_incomplete(4, row.start); return 0; }
+}
+
+// A count equal to a descriptor length supplies an inclusive upper bound.
+// Establishing equality at a new call requires evidence in both directions.
+machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: @[u8], state: i32, before: i32,
+    value: i32, slice: i32, guard: i32, truth: i32) -> i32 {
+    transition self.value_kinds[slice] {
+        OmegaCheckedValueKind::ForwardedReference -> forwarded(self.value_payloads[slice])
+        _ -> known(self.known_slice_length(source, slice))
+    }
+    machine known(length: i32) {
+        return (length >= 0) && (self.prove_bound(source, state, before, value, length, length, guard, truth) == 1);
+    }
+    machine forwarded(descriptor: i32) {
+        transition self.slice_length_operand(value, descriptor) {
+            1 -> return 1
+            _ -> scalar(descriptor, self.sum_operand(state, value))
+        }
+    }
+    machine scalar(descriptor: i32, cell: i32) {
+        transition cell >= 0 {
+            true -> guarded(descriptor, cell)
+            _ -> return 0
+        }
+    }
+    machine guarded(descriptor: i32, cell: i32) {
+        transition (self.guard_implies(OmegaGuardGoal::PlaceOrder(cell, 0, -1, descriptor, 8, -1, 0), guard, truth) == 1) &&
+            (self.guard_implies(OmegaGuardGoal::PlaceOrder(descriptor, 8, -1, cell, 0, -1, 0), guard, truth) == 1) {
+            true -> return 1
+            _ -> preserved(descriptor, cell)
+        }
+    }
+    machine preserved(descriptor: i32, cell: i32) {
+        transition (self.preserve_entry_place(state, before, descriptor, 8) == 1) &&
+            (self.preserve_entry_place(state, before, cell, 0) == 1) {
+            true -> next(descriptor, cell, 0)
+            _ -> return 0
+        }
+    }
+    machine next(descriptor: i32, cell: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(descriptor, cell, index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine fact(descriptor: i32, cell: i32, index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::EqualOrder -> match_pair(descriptor, cell, index, bound)
+            _ -> next(descriptor, cell, index + 1)
+        }
+    }
+    machine match_pair(descriptor: i32, cell: i32, index: i32, bound: OmegaEntryBound) {
+        transition (bound.root == cell) && (bound.right == descriptor) && (bound.right_offset == 8) && (bound.right_field < 0) {
+            true -> return 1
+            _ -> next(descriptor, cell, index + 1)
+        }
     }
 }

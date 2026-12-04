@@ -121,12 +121,25 @@ impl<'a> Lowering<'a> {
         value: &Expression,
         source: SourceOrigin,
     ) -> Evaluation<()> {
+        // A byte of a view held directly by a binding keeps its descriptor
+        // through any right-hand side, which can only lend the view. A view
+        // held in a field can be replaced there by a call on the right-hand
+        // side, so that byte is captured through the element path below like
+        // any other view element.
         if let ExpressionKind::ByteElement {
             base,
             index,
             contract,
             ..
         } = &destination.kind
+            && !(matches!(base.kind, ExpressionKind::Field { .. })
+                && matches!(
+                    value.kind,
+                    ExpressionKind::Call { .. }
+                        | ExpressionKind::Applied { .. }
+                        | ExpressionKind::Block { .. }
+                        | ExpressionKind::Match { .. }
+                ))
         {
             return self.store_byte_element(base, index, contract, value, source);
         }
@@ -136,6 +149,13 @@ impl<'a> Lowering<'a> {
         let opened_type = projected.as_ref().and(destination.result);
         let (root, steps, place, expected) =
             continuing!(self.capture_place_as(destination, opened_type));
+        let (root, steps, place) = self.capture_stored_referent(
+            root,
+            steps,
+            place,
+            StructuralAccess::MutableBorrow,
+            source,
+        )?;
         let (root, steps, place) =
             self.capture_view_element(root, steps, place, StructuralAccess::MutableBorrow, source)?;
         self.name_passed_clauses(root, &steps)?;
@@ -321,11 +341,78 @@ impl<'a> Lowering<'a> {
             memberships,
             source,
         )?;
-        let suffix = steps[position + 1..].to_vec();
-        for step in &suffix {
+        // The rest of the path now starts at the captured element, so a
+        // later index names its collection beneath that element.
+        let mut suffix = steps[position + 1..].to_vec();
+        for step in &mut suffix {
+            if let Step::Index {
+                collection_place, ..
+            } = step
+            {
+                *collection_place = exact;
+            }
             exact = self.step(exact, *step)?;
         }
-        Ok((captured, suffix, exact))
+        // The captured element can hold another view that the rest of the
+        // path indexes, as `partitions[selected].records[position]` does.
+        // An inner view needs its own captured descriptor, so capture its
+        // element the same way, from the element just captured.
+        self.capture_view_element(captured, suffix, exact, access, source)
+    }
+
+    /// Capture the referent of a reference held in storage before later
+    /// operands execute, as `bundle.raw[0]` captures what `bundle.raw` names.
+    /// Rebinding that reference while the right-hand side evaluates does not
+    /// redirect the store (expressions.md: "Mutating a selector or reference
+    /// binding while evaluating the right-hand side does not redirect the
+    /// store"). A reference at the root is the binding itself and stays.
+    pub(super) fn capture_stored_referent(
+        &mut self,
+        root: PlaceId,
+        steps: Vec<Step>,
+        exact: ExactPlaceId,
+        access: StructuralAccess,
+        source: SourceOrigin,
+    ) -> Checked<(PlaceId, Vec<Step>, ExactPlaceId)> {
+        let Some(position) = steps
+            .iter()
+            .position(|step| matches!(step, Step::Referent { .. }))
+            .filter(|position| *position > 0)
+        else {
+            return Ok((root, steps, exact));
+        };
+        let Step::Referent { owner } = steps[position] else {
+            return Err(self.internal("a captured referent lost its reference step"));
+        };
+        let StorageShape::Reference { referent, .. } = self.record_type(owner)?.shape else {
+            return Err(self.internal("a captured referent has no reference type"));
+        };
+        let block = self.block(source);
+        let site = ExecutionSite::Block(self.current()?);
+        let path = self.storage_path(&steps[..=position], site, source)?;
+        let memberships = self.memberships(referent, Qualification::NONE)?;
+        let (captured, mut exact) = self.forward_borrow(
+            block,
+            StructuralArgument {
+                place: root,
+                path,
+                access,
+            },
+            referent,
+            memberships,
+            source,
+        )?;
+        let mut suffix = steps[position + 1..].to_vec();
+        for step in &mut suffix {
+            if let Step::Index {
+                collection_place, ..
+            } = step
+            {
+                *collection_place = exact;
+            }
+            exact = self.step(exact, *step)?;
+        }
+        self.capture_stored_referent(captured, suffix, exact, access, source)
     }
 
     /// The jump reborrows the same storage with the permission of the actual

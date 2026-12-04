@@ -2087,6 +2087,74 @@ fn ieee_order_search_uses_only_connected_ordered_premises() {
 }
 
 #[test]
+fn ieee_equality_chains_through_signed_zeros_and_refutes_its_complement() {
+    // `value == -0.0` and the kernel's closed `-0.0 == 0.0` chain to
+    // `value == 0.0`, which refutes the premise `value != 0.0`. An order
+    // premise pair carries no equality on, and a NaN literal equals nothing.
+    use semantic_vocabulary::{IeeeFloatComparisonKind as Kind, IeeeFloatFormat, IeeeFloatValue};
+    let mut activity = ProofSearchActivity::default();
+    let format = IeeeFloatFormat::Binary32;
+    let scalar = ScalarType::IeeeFloat(format);
+    let mut values = IdTable::default();
+    let id = values.push(ValueRow {
+        scalar_type: scalar,
+        origin: ValueOrigin::MachineParameter { position: 0 },
+        rigid: None,
+    });
+    let value = ScalarTerm::value(id, scalar);
+    let literal = |bits| ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(bits));
+    let relation = |kind, left, right| Proposition::ScalarIeeeFloatComparison {
+        kind,
+        format,
+        left,
+        right,
+    };
+    let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
+    let negative_zero = literal(0x8000_0000);
+    let zero = literal(0);
+    let assumptions = [relation(Kind::Equal, negative_zero.clone(), value.clone())];
+    let equal = relation(Kind::Equal, zero.clone(), value.clone());
+    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
+        .prove(&equal)
+        .unwrap();
+    proof_admission::accept_certificate(&context, &equal, &assumptions, &[], &proof).unwrap();
+    let refuted = Proposition::Implication {
+        premise: Box::new(relation(Kind::NotEqual, zero.clone(), value.clone())),
+        conclusion: Box::new(Proposition::Falsehood),
+    };
+    let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
+        .prove(&refuted)
+        .unwrap();
+    proof_admission::accept_certificate(&context, &refuted, &assumptions, &[], &proof).unwrap();
+    let ordered = [
+        relation(Kind::LessOrEqual, value.clone(), zero.clone()),
+        relation(Kind::LessOrEqual, zero.clone(), value.clone()),
+    ];
+    assert!(
+        Prover::new(&context, &ordered, &[], &values, &mut activity)
+            .prove(&equal)
+            .is_err()
+    );
+    let nan = literal(0x7fc0_0000);
+    let through_nan = [relation(Kind::Equal, nan.clone(), value.clone())];
+    assert!(
+        Prover::new(&context, &through_nan, &[], &values, &mut activity)
+            .prove(&relation(Kind::Equal, nan, value))
+            .is_ok(),
+        "the premise itself"
+    );
+    assert!(
+        Prover::new(&context, &[], &[], &values, &mut activity)
+            .prove(&relation(
+                Kind::Equal,
+                literal(0x7fc0_0000),
+                literal(0x7fc0_0000)
+            ))
+            .is_err()
+    );
+}
+
+#[test]
 fn ieee_literal_and_copy_equations_reach_the_closed_kernel_judgment() {
     use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue};
     let mut activity = ProofSearchActivity::default();
@@ -3589,6 +3657,56 @@ fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
     proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
 }
 
+/// Zeroed `[u8; N] in Utf8` storage owes the UTF-8 rules over all-zero bytes,
+/// so each multi-byte case becomes a closed implication such as
+/// `224 == 0 => 160 <= 0 && 0 <= 191`. Its premise is false, so the
+/// conclusion follows by contradiction, and the kernel must accept every step
+/// the prover takes to it (sort_visualizer, run_length_encode and
+/// substring_search declare such storage).
+#[test]
+fn zeroed_utf8_byte_cases_follow_from_their_impossible_premises() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let values = IdTable::<ValueId, ValueRow>::default();
+    let context = PropositionContext::default();
+    let byte = |value| ScalarTerm::integer(ty, IntegerValue::Unsigned(value)).unwrap();
+    let within = |low, high| {
+        Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(byte(low), byte(0)),
+            Proposition::LessOrEqual(byte(0), byte(high)),
+        ])
+    };
+    let case = |lead, conclusion| Proposition::Implication {
+        premise: Box::new(Proposition::Equal(byte(lead), byte(0))),
+        conclusion: Box::new(conclusion),
+    };
+    let continuation = |premise, conclusion| Proposition::Implication {
+        premise: Box::new(premise),
+        conclusion: Box::new(conclusion),
+    };
+    let goal = Proposition::Conjunction(vec![
+        Proposition::Disjunction(vec![
+            Proposition::LessOrEqual(byte(0), byte(191)),
+            within(194, 244),
+        ]),
+        case(224, Proposition::Falsehood),
+        case(224, within(160, 191)),
+        case(237, within(128, 159)),
+        case(240, within(144, 191)),
+        case(244, within(128, 143)),
+        continuation(within(128, 191), within(194, 244)),
+        continuation(
+            within(128, 191),
+            Proposition::Disjunction(vec![within(194, 244), within(224, 244)]),
+        ),
+        continuation(within(194, 223), within(128, 191)),
+        continuation(within(240, 244), Proposition::Falsehood),
+    ]);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &[], &[], &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    proof_admission::accept_certificate(&context, &goal, &[], &[], &proof).unwrap();
+}
+
 #[test]
 fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
     // A 250-step chain of non-axiom `v_{k+1} == v_k +| 1` contract equalities
@@ -3646,4 +3764,137 @@ fn deep_saturating_contract_equality_chain_proves_on_two_mib_stack() {
         })
         .unwrap();
     handle.join().unwrap();
+}
+
+/// `result == input & mask` or `result == input | mask`, with `input` in
+/// `low..=high` and `mask` fixed either by the literal in the result equation
+/// or by the premise `mask == literal`.
+fn bitwise_prefix_goal(
+    sign: IntegerSign,
+    and: bool,
+    mask_is_premise: bool,
+    (low, high, mask): (i128, i128, i128),
+    goal: impl Fn(ScalarTerm, &dyn Fn(i128) -> ScalarTerm) -> Proposition,
+) -> Option<bool> {
+    let integer = IntegerType::new(sign, 64).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let mut values = IdTable::default();
+    let mut add_value = |origin| {
+        values.push(ValueRow {
+            scalar_type,
+            origin,
+            rigid: None,
+        })
+    };
+    let input = add_value(ValueOrigin::MachineParameter { position: 0 });
+    let mask_value = add_value(ValueOrigin::MachineParameter { position: 1 });
+    let result = add_value(ValueOrigin::Operation(OperationId::new(1).unwrap()));
+    let term = |id| ScalarTerm::value(id, scalar_type);
+    let literal =
+        |n: i128| ScalarTerm::integer(integer, IntegerValue::for_sign(sign, n).unwrap()).unwrap();
+    let mut assumptions = vec![
+        Proposition::LessOrEqual(literal(low), term(input)),
+        Proposition::LessOrEqual(term(input), literal(high)),
+    ];
+    let sibling = if mask_is_premise {
+        assumptions.push(Proposition::Equal(term(mask_value), literal(mask)));
+        term(mask_value)
+    } else {
+        literal(mask)
+    };
+    let (left, right) = (Box::new(term(input)), Box::new(sibling));
+    let operation = if and {
+        ScalarTerm::IntegerBitwiseAnd {
+            scalar_type: integer,
+            left,
+            right,
+        }
+    } else {
+        ScalarTerm::IntegerBitwiseOr {
+            scalar_type: integer,
+            left,
+            right,
+        }
+    };
+    let axioms = [Proposition::Equal(term(result), operation)];
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let goal = goal(term(result), &literal);
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &axioms, &values, &mut activity);
+    // `None` when unproved or refused by the kernel; otherwise whether the
+    // certificate used the within-prefix form.
+    let proof = prover.prove(&goal).ok()?;
+    let accepted =
+        proof_admission::accept_certificate(&context, &goal, &assumptions, &axioms, &proof).ok()?;
+    Some(
+        accepted
+            .rules
+            .contains(&proof_admission::AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix),
+    )
+}
+
+#[test]
+fn a_mask_or_an_or_with_a_literal_takes_both_bounds_of_its_operand() {
+    for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
+        for mask_is_premise in [false, true] {
+            let lower = |bound: i128| {
+                move |result: ScalarTerm, literal: &dyn Fn(i128) -> ScalarTerm| {
+                    Proposition::LessOrEqual(literal(bound), result)
+                }
+            };
+            let upper = |bound: i128| {
+                move |result: ScalarTerm, literal: &dyn Fn(i128) -> ScalarTerm| {
+                    Proposition::LessOrEqual(result, literal(bound))
+                }
+            };
+            let case = format!("{sign:?}, mask from a premise: {mask_is_premise}");
+            // `112..=127 & 63` is `48..=63`; the one-endpoint step says `0`.
+            let and = (112, 127, 63);
+            assert_eq!(
+                bitwise_prefix_goal(sign, true, mask_is_premise, and, lower(40)),
+                Some(true),
+                "{case}"
+            );
+            assert_eq!(
+                bitwise_prefix_goal(sign, true, mask_is_premise, and, lower(48)),
+                Some(true),
+                "{case}"
+            );
+            assert_eq!(
+                bitwise_prefix_goal(sign, true, mask_is_premise, and, lower(49)),
+                None,
+                "{case}"
+            );
+            // The twin: `64..=127 & 63` reaches zero.
+            assert_eq!(
+                bitwise_prefix_goal(sign, true, mask_is_premise, (64, 127, 63), lower(40)),
+                None,
+                "{case}"
+            );
+            // `16..=31 | 32` is `48..=63`.
+            let or = (16, 31, 32);
+            assert_eq!(
+                bitwise_prefix_goal(sign, false, mask_is_premise, or, lower(48)),
+                Some(true),
+                "{case}"
+            );
+            assert!(
+                bitwise_prefix_goal(sign, false, mask_is_premise, or, upper(63)).is_some(),
+                "{case}"
+            );
+            assert_eq!(
+                bitwise_prefix_goal(sign, false, mask_is_premise, or, upper(62)),
+                None,
+                "{case}"
+            );
+            // The twin: `0..=31 | 32` starts at 32.
+            assert_eq!(
+                bitwise_prefix_goal(sign, false, mask_is_premise, (0, 31, 32), lower(40)),
+                None,
+                "{case}"
+            );
+        }
+    }
 }

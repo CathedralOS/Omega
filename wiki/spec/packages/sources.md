@@ -2,9 +2,9 @@
 
 [Staged package inputs](staged_inputs.md) defines the driver handoff. The Git
 and local sections below specify source verification and custody shared with
-the bundled resolver library. Locked selection and updates refer to version 4;
-in the source-based workflow, an ordinary Git declaration pins the commit and
-may carry a separate update reference.
+the bundled resolver library. Locked selection and updates apply to the
+[lock-based workflow](locks.md); in the source-based workflow, an ordinary Git
+declaration pins the commit and may carry a separate update reference.
 
 [Build declarations](../build/declarations.md) defines package keys and
 interpreted dependency requests, while [acceptance](acceptance.md) is separate
@@ -46,7 +46,7 @@ The standalone compiler handoff serializes this same canonical source-lineage
 structure using the same package-key identity algorithm. Local aliases and
 exact source resolutions stay separate, with no second origin identity. See
 [shared package identity contract](../build/compiler_request.md#shared-package-identity)
-for the encoding rules and pre-release format policy.
+for the encoding rules.
 
 After final graph closure, coordination computes
 [anonymous root identities](../build/declarations.md#default-builds-and-anonymous-owner-identity)
@@ -60,13 +60,6 @@ Orchestration re-roots each package at its exact transitive subgraph in the
 applicable context and compiles product prerequisites first. Acquisition may
 share source custody without merging checked host and product instances or
 turning a helper's build dependencies into its library imports.
-
-The Rust focused-file compatibility entrance resolves only root-relative and
-toolchain imports; package aliases require the validated package-aware
-entrance. That is an implementation limit, not permission to drop owners or a
-separate language rule for roots without build files. Converge it on the same
-default-build graph preparation and compiler handoff; it is not the standalone
-compiler's sealed request protocol.
 
 ## Git acquisition and member selection
 
@@ -158,6 +151,4 @@ lock, and resume uses exact proposal pins. Missing old source limits source
 diagnostics, not comparison with the accepted baseline.
 
 Offline policy changes acquisition only—not compilation, scoped build outputs,
-project decisions, or publication recovery—and is not runtime containment. The
-[resolution owner](../../../source-rust/subsystems/package-manager/dependencies/README.md)
-maps these rules to pin and acquisition APIs.
+project decisions, or publication recovery—and is not runtime containment.

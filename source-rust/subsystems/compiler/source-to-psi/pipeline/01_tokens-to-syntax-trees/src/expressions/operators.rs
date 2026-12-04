@@ -341,7 +341,7 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
         let (block, input) = crate::contracts::effects::operational_modality(after_kw)?;
         if input.at_contextual("suspends") {
             return Err(input.error_here(
-                "call acknowledgements use canonical order `suspends[?] blocks[?]`, never `blocks[?] suspends[?]`",
+                "call modifiers must be written `suspends[?] blocks[?]`, not `blocks[?] suspends[?]`",
             ));
         }
         if input.at_contextual("blocks") {

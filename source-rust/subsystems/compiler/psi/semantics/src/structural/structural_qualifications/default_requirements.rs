@@ -136,6 +136,36 @@ impl<'a> DefaultRequirements<'a> {
             .ok_or_else(|| self.error("a default requirement has no structural carrier"))
     }
 
+    /// Whether `path` from `root` ends at one byte of a byte view that
+    /// declares no membership for its elements, such as `bytes[0]` for
+    /// `bytes: @mutable [u8]`.
+    ///
+    /// Such a byte is a plain `u8`. It has no type row, so `carrier` has
+    /// nothing to return for it, and it owes no clause of its own: no type
+    /// `requires` and no domain. A byte whose view declares an element
+    /// membership is not plain and still reaches `carrier`'s refusal.
+    pub(super) fn plain_view_byte(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {
+        let Some((_, ty, _)) = self.declared.row(root) else {
+            return false;
+        };
+        if !matches!(
+            crate::runtime_read_projection_tip(self.types.iter(), *ty, path),
+            Some(crate::Position::ByteElement)
+        ) {
+            return false;
+        }
+        let mut every_element = path.to_vec();
+        for step in &mut every_element {
+            if matches!(
+                step,
+                StructuralPathSegment::RuntimeIndex { .. } | StructuralPathSegment::FixedIndex(_)
+            ) {
+                *step = StructuralPathSegment::AllElements;
+            }
+        }
+        self.declared.at(root, path).is_empty() && self.declared.at(root, &every_element).is_empty()
+    }
+
     pub(super) fn declaration(
         &self,
         id: StructuralTypeId,

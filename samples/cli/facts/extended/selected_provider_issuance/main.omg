@@ -79,15 +79,15 @@ WriterProvider satisfies Writer {
         Buffer { pointer: pointer }
     }
 }
-machine round_trip(buffer: Buffer in Buffer::Owned) -> Buffer
+machine round_trip(buffer: Buffer in Buffer::Owned) -> Buffer in Buffer::Owned
 reaches Writer
-ensures result in Buffer::Owned, result.pointer == buffer.pointer {
-    let pending: PendingWrite in PendingWrite::Retained = Writer::submit(buffer);
-    Writer::complete(pending)
+ensures result.pointer == buffer.pointer {
+    let pending: PendingWrite in PendingWrite::Retained = Writer::submit(buffer) as +PendingWrite::Retained;
+    Writer::complete(pending) as +Buffer::Owned
 }
 data Main {}
 machine main(context: @mutable Main) reaches InitialSupply + Writer + NativeBytes crashes? Trap {
-    let buffer: Buffer in Buffer::Owned = InitialSupply::acquire();
+    let buffer: Buffer in Buffer::Owned = InitialSupply::acquire() as +Buffer::Owned;
     let original_pointer: address = buffer.pointer;
     let restored: Buffer in Buffer::Owned = round_trip(buffer);
     let same_backing: bool = restored.pointer == original_pointer;

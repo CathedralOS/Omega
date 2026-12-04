@@ -80,6 +80,6 @@ renew unrelated historical row claims, or close the target/native migration
 parent tasks. Windows/Linux native execution and native trap controls remain
 unverified here; wrong-selection controls execute in Terminal Psi.
 
-## Open owner question
+## Where the root comes from
 
-The root of each program enters `Owned` through an ordinary cast in the support package's `issue`. Whether a content-bearing domain without backing authority may introduce content that way is [owner question 1](../../../../../OWNER_QUESTIONS.md#open-questions). Until it is ruled, the checker refuses these programs without a verdict.
+Every content-bearing domain is authority, so no cast can introduce its content ([external roots and issuance](../../../../../wiki/spec/resources/authority.md#external-roots-and-issuance)). Each program therefore takes its root from `RegionRoots::grant`, a boundary requirement the domain names as its only issuer, and its Build accepts and selects the provider `TestRegionRoots` on every bound target. A cast that tries to form the root directly is refused with "fresh content needs an authorized introduction".

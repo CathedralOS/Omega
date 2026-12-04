@@ -119,7 +119,7 @@ fn an_unrelated_declaration_sharing_a_spelling_does_not_make_a_name_known() {
     assert!(
         other_carrier
             .message
-            .contains("domain `Nowhere` does not qualify carrier `i32`"),
+            .contains("domain `Nowhere` does not apply to type `i32`"),
         "a domain of another carrier is found, not an unknown name: {other_carrier:?}"
     );
     let invokes =
@@ -155,6 +155,39 @@ fn a_case_pattern_that_misses_or_repeats_a_payload_field_is_rejected() {
         &program("x as _, x as _, y as _"),
         "names each payload field once",
     );
+}
+
+/// loans.md, "Reborrow lineage and access": a shared ("Read") parent rejects a
+/// mutable child, and "Attenuation never alters the parent's original access".
+/// A shared reference a call returns is an error with a verdict where a match
+/// arm, a local or a record field declares mutable access. The failing twins
+/// remove only `mutable` from `keep`'s result.
+#[test]
+fn a_shared_reference_cannot_supply_a_mutable_destination() {
+    let rule = "this value grants only shared access";
+    let program = |kept: &str, body: &str| {
+        format!(
+            "data Cell {{ value: u64; }}\n\
+             data Carrier<'a> {{ cell: @'a mutable Cell; }}\n\
+             machine keep<'a>(cell: @'a mutable Cell) -> @'a {kept}Cell {{ cell }}\n\
+             machine choose<'a>(cell: @'a mutable Cell, first: bool) -> @'a mutable Cell {{\n\
+                 match first {{ true -> keep(cell), false -> cell }}\n\
+             }}\n\
+             machine caller() -> u64 {{\n\
+                 let mutable cell: Cell = Cell {{ value: 1 }};\n\
+                 {body}\n\
+             }}\n"
+        )
+    };
+    for body in [
+        // The arm of `choose` that calls `keep`.
+        "let held: @mutable Cell = choose(@mutable cell, true); held.value",
+        "let held: @mutable Cell = keep(@mutable cell); held.value",
+        "let carrier: Carrier = Carrier { cell: keep(@mutable cell) }; carrier.cell.value",
+    ] {
+        accepted(&program("mutable ", body));
+        rejected(&program("", body), rule);
+    }
 }
 
 /// ownership.md, "Borrows and aliases": `@T` grants "Shared observation
@@ -435,4 +468,37 @@ fn an_arm_after_an_unconditional_arm_is_accepted_as_unreachable() {
          machine choose(value: u64) -> u64 crashes? Trap {\n    transition {\n        \
          _ -> issue(value),\n        _ -> forbidden()\n    }\n}\n",
     );
+}
+
+/// state_contracts.md: a guard that holds is known in the arm it selects. A
+/// conjunction's right operand runs only after its left one held, so what
+/// that operand read and what its callee guarantees are facts of the `true`
+/// arm, whether the other arm is `_` or `false`. The twin's disjunction
+/// reaches the same arm without evaluating the operand.
+#[test]
+fn a_conjunction_guards_right_operand_is_known_in_the_arm_it_selects() {
+    let program = |connective: &str, other: &str| {
+        format!(
+            "public data Gate {{ open: bool; level: u64; }}\n\
+             machine below(value: u64) -> bool ensures result == (value < 3) {{ value < 3 }}\n\
+             machine need(gate: @Gate) -> u64 requires gate.level < 3 {{ gate.level }}\n\
+             public machine choose(gate: @Gate) -> u64 {{\n    \
+             transition gate.open {connective} below(gate.level) {{\n        \
+             true -> need(gate),\n        {other} -> 0\n    }}\n}}\n"
+        )
+    };
+    accepted(&program("&&", "_"));
+    accepted(&program("&&", "false"));
+    for other in ["_", "false"] {
+        let unguarded = program("||", other);
+        match crate::tests::entryless::judged(&unguarded, false) {
+            RouteVerdict::Rejected { unproved, .. } => assert!(
+                unproved.iter().any(|failure| failure
+                    .statement
+                    .contains("cannot prove requires contract for call need from choose")),
+                "{unproved:?}"
+            ),
+            _ => panic!("a disjunction does not establish its right operand: {unguarded}"),
+        }
+    }
 }

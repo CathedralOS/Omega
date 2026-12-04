@@ -5,7 +5,8 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Decimal output keeps its own bounded divisor loop; no formatter package.
 public machine number(value: i64 in |numeric_policy|::Wrapping)
 reaches |process_authority|::StandardOutput
-invokes |console|::Console terminates?
+invokes |console|::Console
+terminates?
 {
     transition value < 0 {
         true -> negative(value),
@@ -16,7 +17,8 @@ invokes |console|::Console terminates?
         transition { _ -> digits(-value, 1000000000000000000i64 as + |numeric_policy|::Wrapping, false) }
     }
     machine digits(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
-    requires divisor >= 1 terminates?
+    requires divisor >= 1
+    terminates?
     {
         let digit: i64 in |numeric_policy|::Wrapping = value / divisor;
         transition digit != 0 || started || divisor == 1 {
@@ -25,7 +27,8 @@ invokes |console|::Console terminates?
         }
     }
     machine emit(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, digit: i64 in |numeric_policy|::Wrapping)
-    requires divisor >= 1 terminates?
+    requires divisor >= 1
+    terminates?
     {
         decimal_digit(digit);
         transition { _ -> advance(value % divisor, divisor, true) }
@@ -36,7 +39,7 @@ invokes |console|::Console terminates?
             false -> done()
         }
     }
-    machine done() { |console|::Console::write(" "); }
+    machine done() terminates? { |console|::Console::write(" "); }
 }
 machine decimal_digit(digit: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     transition digit {

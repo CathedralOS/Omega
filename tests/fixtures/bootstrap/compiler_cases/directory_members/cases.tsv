@@ -1,0 +1,4 @@
+exact-file-member	exit	7
+missing-file-member	refuse	1	0	|two|
+copy-stem	exit	42
+copy-alias	exit	42

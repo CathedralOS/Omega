@@ -1,0 +1,1 @@
+machine choose(code:bool)->u8 {transition code {-1->42,_->7}} machine main()->u8 {choose(true)}

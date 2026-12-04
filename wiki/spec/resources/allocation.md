@@ -93,8 +93,4 @@ while holding old buffers until reset.
 Total free bytes never prove a contiguous region of the needed size exists.
 Fragmented allocation stays fallible unless exact placement or reservation
 evidence proves fit. A shared allocator interface must not assume bump
-semantics just because bump allocation is its first customer.
-
-The [bump allocator task](../../../TASKS.md#p5---cathedral-over-general-omega-primitives)
-owns implementation and its coexisting-allocation, cleanup, failed-live-reset,
-recomposition, and backing-return controls.
+semantics.

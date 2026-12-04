@@ -47,11 +47,37 @@ fn denied_domain_cast(
     )
 }
 
+/// Every content-bearing domain is authority: a cast can transfer existing
+/// content under a proved law but never introduce it
+/// (`wiki/spec/resources/authority.md#external-roots-and-issuance`).
+fn fresh_content_cast(
+    elaboration: &terminal_check_tables::program::Elaboration,
+    denied: terminal_semantics::DeniedEstablishment,
+) -> Refusal {
+    let domain = elaboration
+        .domain_sources
+        .get(denied.domain)
+        .map(|source| source.label.clone())
+        .unwrap_or_else(|| format!("domain {}", denied.domain.get()));
+    crate::refusal(
+        RefusalReason::Violation,
+        denied.machine,
+        Construct::Edge(denied.edge),
+        &format!(
+            "fresh content needs an authorized introduction: this cast adds {domain}, \
+             which carries content, and no conservation law of this machine transfers \
+             it; take the value from an admitted provider of the domain or an \
+             installed entry parameter"
+        ),
+    )
+}
+
 pub fn prepare_replay<'source>(
     elaboration: &'source mut terminal_check_tables::program::Elaboration,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<ReplayScope<'source>> {
     crate::nominal_calls::validate(elaboration)?;
+    crate::calls::content_summaries::infer(elaboration)?;
     crate::theorems::validate_parameters(&elaboration.module)?;
     crate::theorems::finalize_citations(&mut elaboration.module, activity)?;
     crate::theorems::check_evidence_field_citations(
@@ -247,6 +273,9 @@ pub fn prepare_replay<'source>(
             return match violation {
                 QualificationViolation::Establishment(denied) => {
                     denied_domain_cast(elaboration, denied)
+                }
+                QualificationViolation::FreshContent(denied) => {
+                    fresh_content_cast(elaboration, denied)
                 }
                 QualificationViolation::Conservation {
                     machine,
@@ -547,6 +576,7 @@ impl ReplayScope<'_> {
     pub(crate) fn publish_crash_routes(
         &mut self,
         machine: MachineId,
+        narrowing: crate::crashes::Narrowing,
         routes: Vec<terminal_psi::CrashRouteBucket>,
         incoming: &crate::crashes::IncomingCalls,
         activity: &mut crate::ProofSearchActivity,
@@ -554,7 +584,14 @@ impl ReplayScope<'_> {
         // Crash route publication only updates `contract.crash_routes` and
         // caller `crash_continuations`. None of `MachineProofInputs`,
         // `JoinPlan`, or `ModuleAnalyses` depend on crash routes.
-        crate::crashes::publish(self.elaboration, machine, routes, incoming, activity)
+        crate::crashes::publish(
+            self.elaboration,
+            machine,
+            narrowing,
+            routes,
+            incoming,
+            activity,
+        )
     }
 
     pub(crate) fn require(

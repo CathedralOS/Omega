@@ -1,6 +1,6 @@
 # Standalone Omega compiler request
 
-The bootstrap compiler and the Omega compiler share this logical request and observable wire format, while choosing their own internal representations and algorithms. The [construction contract](../../../bootstrap/CONTRACT.md#source-subjects) lists which sources the bootstrap compiler must build. The tables below specify the wire encoding independently of Rust compiler types.
+The bootstrap compiler and the Omega compiler share this logical request and observable wire format, while choosing their own internal representations and algorithms. The [construction contract](../../../bootstrap/CONTRACT.md#source-subjects) lists which sources the bootstrap compiler must build. The tables below specify the wire encoding independently of any compiler's internal types.
 
 Both compilers must run all semantic validation phases over the decoded fields and return a refusal frame carrying the assigned diagnostic code on failure.
 
@@ -11,7 +11,7 @@ Both compilers must run all semantic validation phases over the decoded fields a
 | `OmegaCompilationSubject` | Resolved source graph, selected root and role, requester-local aliases/edges, declaration owners with separate immutable resolutions, and complete build-visible snapshots. Owners may be named packages or content-identified anonymous roots. |
 | `OmegaInvocation` | Requested product, canonical target profile, canonical external admissions, and exact subject commitment. |
 
-Bootstrap Alpha tape is an explicit requested product—never inferred from a filename, host, or first entry. Its product tag does not require the Rust reference compiler to compile Alpha; the [bootstrap contract](../../../bootstrap/CONTRACT.md#selected-execution-chain) assigns Alpha compilation to the bootstrap compiler and the Omega compiler. Package instances, locks, and source resolution never certify compiler artifacts: the request supplies resolved source, and an empty or omitted row never implies acceptance of a compiled dependency.
+Bootstrap Alpha tape is an explicit requested product—never inferred from a filename, host, or first entry. Its product tag does not require a host reference compiler to compile Alpha; the [bootstrap contract](../../../bootstrap/CONTRACT.md#selected-execution-chain) assigns Alpha compilation to the bootstrap compiler and the Omega compiler. Package instances, locks, and source resolution never certify compiler artifacts: the request supplies resolved source, and an empty or omitted row never implies acceptance of a compiled dependency.
 
 [Default builds and anonymous owners](declarations.md#default-builds-and-anonymous-owner-identity) belong to this logical contract. Source preparation closes and deduplicates the graph and provides default configuration when a root has no build file; the compiler validates those identity inputs rather than a catalog of past builds. Missing build source must stay distinguishable from malformed build declarations, and default configuration cannot inject ambient dependencies, authority, or executable-entry discovery.
 
@@ -19,7 +19,7 @@ The package rows encode named owners identified by name and lineage, not anonymo
 
 External admissions cover the assumptions and authority the requested compilation needs, including build execution. Ordinary artifact production needs no ecosystem receiving policy and claims no execution permission; receiver admission stays a separate step under [service permission](permissions.md#artifact-production-versus-receiver-admission).
 
-When verifying a component, the receiver passes its accepted assumptions through those canonical external admissions. On the legacy package route, the [version 4 lock](../packages/locks.md) carries the consuming project's decisions; staged builds take no plugin-approval input for ordinary artifact production. [Build attenuation](component_publication.md#consumer-acceptance-and-build-attenuation) can only tighten the product's accepted ceiling—never manufacture admissions or swap them for a source digest list—while keeping subject, profile, occurrence, purpose, and target identity intact. Accepting a product does not authorize running a component during Build, and the retired `Build::accept_component_assumption` call adds no request input or approval channel. This clarifies logical ownership without adding wire tags or inferring missing rows.
+When verifying a component, the receiver passes its accepted assumptions through those canonical external admissions. For lock-managed projects, the [version 4 lock](../packages/locks.md) carries the consuming project's decisions; staged builds take no plugin-approval input for ordinary artifact production. [Build attenuation](component_publication.md#consumer-acceptance-and-build-attenuation) can only tighten the product's accepted ceiling—never manufacture admissions or swap them for a source digest list—while keeping subject, profile, occurrence, purpose, and target identity intact. Accepting a product does not authorize running a component during Build.
 
 Discovery, fetching, ambient filesystem walks, and host defaults sit outside the standalone compiler. Compiler-injected build vocabulary is part of compiler identity rather than host-supplied source. The compiler derives providers, roots, generated source, subsystem, and optimizations by running the admitted build (or the default configuration when no build file is selected); the request cannot supply unvalidated conclusions instead. See [build execution](execution.md) for checkpoints, authority, and dependency handoff. Finished dependencies supply durable bundles and evidence rather than live half-compiled checkpoints.
 
@@ -42,7 +42,7 @@ Reject duplicate, dangling, foreign, unreachable, cyclic, role-inconsistent, ide
 
 ### Shared package identity
 
-The request carries the exact structured source-lineage record used by package acquisition and identity, rather than a request-specific origin string or second package key. Acquisition resolves and canonicalizes the source; the standalone compiler decodes the record and recomputes the same `PackageKeyIdentity` offline. This shares logical fields and identity rules, not a Rust memory layout.
+The request carries the exact structured source-lineage record used by package acquisition and identity, rather than a request-specific origin string or second package key. Acquisition resolves and canonicalizes the source; the standalone compiler decodes the record and recomputes the same `PackageKeyIdentity` offline. This shares logical fields and identity rules, not an implementation memory layout.
 
 For named packages, only the declared name and canonical lineage determine the key; requester-local aliases live on dependency edges, while revision, tree, and content identify exact resolution. Identical canonical name/lineage inputs must yield identical keys across package management, the bootstrap compiler, and the Omega compiler—defined once and checked by shared vectors.
 
@@ -136,7 +136,7 @@ The invocation section is also a positional sequence:
 | 3 | `admissions` | `u32` count, then that many admission rows |
 | 4 | `subject_commitment` | exactly 32 bytes, the binding below |
 
-Each admission row is a `u32` `kind` tag plus `bytes` `data`. No admission kinds are assigned yet, so encode count 0; phase 6 rejects any unassigned kind.
+Each admission row is a `u32` `kind` tag plus `bytes` `data`. OCREQ v1 assigns no admission kinds, so encode count 0; phase 6 rejects any unassigned kind.
 
 Phases 2 and 6 check field and tag shapes: extents, counts, `u32` limits, valid tags, and exact section end. Content checks—name/alias grammar, package-key recomputation and ordering, graph validation, snapshot rules, admission checks, and subject commitment—run in their assigned phases.
 
@@ -164,8 +164,6 @@ Failing to find a proof, rejecting a submitted proof, or failing to admit assump
 These semantic outcomes add no wire tags or host exit codes: the halt tags and OCOUT frames below carry them for OCREQ, while other consumers follow their own interfaces.
 
 ### Unproved goal form publication
-
-Named decision: `unproved-goal-form-publication`, settled 2026-11-11.
 
 When the prover has no rule for a required proof goal's form, the compiler returns `Incomplete` naming the unproved obligation (its truth stays undecided). A supported goal not derivable from the program's premises returns `Reject`; hitting a search cap returns that provision's `Incomplete` code.
 
@@ -307,7 +305,7 @@ Codes 13–89 form the syntax `Reject` inventory, split by expected grammar term
 Codes 90–97 cover the remaining checking `Reject` failures:
 - `unresolved_call_target` and `call_arity_mismatch`: call target resolution and argument count on statement and terminal calls.
 - `unresolved_state_target` and `transition_arity_mismatch`: the same on transition rows.
-- `missing_state_terminal`: migration-era name for a body that cannot reach its declared result. These state-named codes must migrate with the unified machine checking path rather than keeping a source `state` construct.
+- `missing_state_terminal`: a body that cannot reach its declared result.
 - `uncovered_transition_subject`: a subjectful transition block whose folded subject matches no arm.
 - `arithmetic_result_out_of_range`: a folded operator result outside its carrier range.
 - `arithmetic_operand_out_of_domain`: an out-of-domain operand (zero divisor or shift count at or above carrier width).

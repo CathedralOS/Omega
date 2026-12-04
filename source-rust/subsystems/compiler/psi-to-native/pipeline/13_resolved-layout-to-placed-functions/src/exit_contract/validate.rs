@@ -220,11 +220,8 @@ pub(super) fn check_ordinary_exit_roster(
                 let (resolved_block, resolved) = layout_rows
                     .get(&key)
                     .ok_or(MissingInstruction(instruction.id))?;
-                let relaxed_comparison = matches!(
-                    contract.layout_custody,
-                    WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8
-                ) && (instruction.comparison_branch()
-                    == Some(actual.alternative.key.family))
+                let relaxed_comparison = contract.layout_custody.relax_conditional_branches
+                    && (instruction.comparison_branch() == Some(actual.alternative.key.family))
                     && actual.alternative.key.variant == 0
                     && resolved.alternative.family == actual.alternative.key.family
                     && resolved.alternative.variant == 1;

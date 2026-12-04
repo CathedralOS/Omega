@@ -23,33 +23,7 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
         tour.route[2] = (code / 4) % 4;
         tour.route[3] = code % 4;
         let valid: bool = evaluate(plan, @mutable tour);
-        transition valid {
-            true -> feasible(plan, certificate, code, @tour),
-            false -> next(plan, certificate, code)
-        }
-    }
-    machine feasible(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) terminates? {
-        certificate.feasible = certificate.feasible + 1;
-        transition certificate.ties == 0 || tour.distance < certificate.best.distance ||
-            (tour.distance == certificate.best.distance && tour.time < certificate.best.time) {
-            true -> better(plan, certificate, code, tour),
-            false -> compare(plan, certificate, code, tour)
-        }
-    }
-    machine better(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) terminates? {
-        certificate.ties = 1 as + |numeric_policy|::Saturating;
-        certificate.code = code;
-        copy_tour(tour, @mutable certificate.best);
-        transition { _ -> next(plan, certificate, code) }
-    }
-    machine compare(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) terminates? {
-        transition tour.distance == certificate.best.distance && tour.time == certificate.best.time {
-            true -> tied(plan, certificate, code),
-            false -> next(plan, certificate, code)
-        }
-    }
-    machine tied(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
-        certificate.ties = certificate.ties + 1;
+        record(certificate, code, @tour, valid);
         transition { _ -> next(plan, certificate, code) }
     }
     machine next(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) terminates? {
@@ -57,6 +31,36 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
             true -> enumerate(plan, certificate, code + 1),
             false -> done()
         }
+    }
+    machine done() { }
+}
+
+machine record(certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour, valid: bool) {
+    transition valid {
+        true -> feasible(certificate, code, tour),
+        false -> done()
+    }
+    machine feasible(certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) {
+        certificate.feasible = certificate.feasible + 1;
+        transition certificate.ties == 0 || tour.distance < certificate.best.distance ||
+            (tour.distance == certificate.best.distance && tour.time < certificate.best.time) {
+            true -> better(certificate, code, tour),
+            false -> compare(certificate, tour)
+        }
+    }
+    machine better(certificate: @mutable |model|::Certificate, code: u64, tour: @|model|::Tour) {
+        certificate.ties = 1 as + |numeric_policy|::Saturating;
+        certificate.code = code;
+        copy_tour(tour, @mutable certificate.best);
+    }
+    machine compare(certificate: @mutable |model|::Certificate, tour: @|model|::Tour) {
+        transition tour.distance == certificate.best.distance && tour.time == certificate.best.time {
+            true -> tied(certificate),
+            false -> done()
+        }
+    }
+    machine tied(certificate: @mutable |model|::Certificate) {
+        certificate.ties = certificate.ties + 1;
     }
     machine done() { }
 }

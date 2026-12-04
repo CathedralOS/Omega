@@ -30,8 +30,8 @@ one-byte view, and `write_line` adds the trailing LF. Code reaching
 
 A helper can reply on a flow its caller already opened without gaining the
 power to pick who receives that reply. A **flow** is a path for exchanging data
-with a peer—such as a connected socket. The `network-service-reach` decision
-(2026-11-23) covers both hosted sockets and in-application protocol stacks.
+with a peer—such as a connected socket. These network reach rules cover both
+hosted sockets and in-application protocol stacks.
 
 Import `{omega}/language/core/network_authority.omg` for the memberless core
 boundary trait `Network` and its five memberless children. Each child names one
@@ -88,13 +88,10 @@ with live networking and program launch disabled and require explicit grants.
 
 ## Three layers
 
-Named decision: `portable-service-per-family-binding-carrier`, settled
-2026-10-13.
-
 1. **Portable service.** The sole API applications call (such as `Filesystem`),
    designed for Cathedral and identical across targets.
 2. **Raw per-OS services.** One boundary trait per OS family (such as
-   `PosixFilesystemHost`, `WindowsFilesystemHost`, and later
+   `PosixFilesystemHost`, `WindowsFilesystemHost`, and
    `CathedralFilesystemHost`). Each declares only what that OS provides, and the
    bound provider covers all of it without stub or sentinel rows. Raw handle
    types (`PosixDescriptor`, `WindowsHandle`) stay per family and never appear
@@ -107,8 +104,6 @@ Named decision: `portable-service-per-family-binding-carrier`, settled
    implementation may serve multiple compatible targets.
 
 ## Provider-closure transport
-
-Named decision: `provider-body-boundary-authority`, settled 2026-10-14.
 
 Applications call only the exact `PortableService` requirement application. The
 selected target implementation's checked provider closure retains every raw

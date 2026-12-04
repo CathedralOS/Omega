@@ -5,27 +5,35 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
     let base: i32 = self.parser.machine_states[self.local_state_row(self.emit_current_state)].first_statement;
     transition true { true -> statement(first, base) }
     machine statement(index: i32, base: i32) {
-        let row: OmegaStatementSyntax = self.parser.statements[index];
-        transition index + 1 == end {
-            true -> result(row.item_index)
-            _ -> nonterminal(index, base, row)
+        transition index < end { true -> item(index, base, self.parser.statements[index]) _ -> complete() }
+    }
+    machine complete() {
+        transition self.state_types[self.emit_current_state] {
+            2 -> return self.emit_unit_return()
+            _ -> return self.tape.emit_ret()
         }
     }
-    machine nonterminal(index: i32, base: i32, row: OmegaStatementSyntax) {
+    machine item(index: i32, base: i32, row: OmegaStatementSyntax) {
         transition row.kind {
+            OmegaStatementKind::Call -> advance(index, base, self.emit_checked_statement_call(index))
             OmegaStatementKind::LocalData -> local(index, base, row.item_index)
             OmegaStatementKind::Assignment -> store(index, base, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::MatchTest -> advance(index, base, self.emit_boolean_test(index, row.item_index))
+            OmegaStatementKind::MatchOtherwise -> advance(index, base, self.emit_boolean_alternative(row.item_index))
+            OmegaStatementKind::MatchEnd -> advance(index, base, self.tape.define_label(self.match_joins[row.item_index]))
+            OmegaStatementKind::ArmJoin -> advance(index, base, self.tape.define_label(self.match_joins[row.item_index]))
+            OmegaStatementKind::ArmResult -> value(index, base, row.item_index)
             _ -> return 0
         }
     }
-    machine result(expression: i32) {
+    machine value(index: i32, base: i32, expression: i32) {
         transition expression >= 0 {
-            true -> value(expression)
-            _ -> return self.emit_unit_return()
+            true -> advance(index, base, self.emit_value(expression))
+            _ -> statement(index + 1, base)
         }
     }
-    machine value(expression: i32) {
-        return (self.emit_value(expression) == 1) && (self.tape.emit_ret() == 1);
+    machine advance(index: i32, base: i32, ok: i32) {
+        transition ok { 1 -> statement(index + 1, base) _ -> return 0 }
     }
     machine local(index: i32, base: i32, item: i32) {
         transition self.emit_declared_local(item, index - base) {
@@ -43,14 +51,27 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
 
 machine OmegaScalarCompiler::emit_declared_local(@mutable self, local: i32, before: i32) -> i32 {
     self.local_befores[local] = before;
-    transition self.parser.local_data_statements[local].has_initial_value {
-        0 -> return self.emit_zero_cell(16384 + local)
-        _ -> initial()
+    transition self.parser.local_data_statements[local].role {
+        OmegaLocalBindingRole::Field{subject, pattern_field} -> return self.emit_pattern_local(local, subject, pattern_field)
+        _ -> declared()
+    }
+    machine declared() {
+        transition self.parser.local_data_statements[local].has_initial_value {
+            0 -> return self.emit_zero_cell(16384 + local)
+            _ -> initial()
+        }
     }
     machine initial() {
         return (self.emit_value(self.parser.local_data_statements[local].initial_value) == 1) &&
             (self.emit_value_store(16384 + local) == 1);
     }
+}
+
+machine OmegaScalarCompiler::emit_pattern_local(@mutable self, local: i32, subject: i32, pattern_field: i32) -> i32 {
+    let field: i32 = self.pattern_field_definitions[pattern_field];
+    return (self.emit_cell_address(0, self.cell_address(16384 + subject) + self.field_offsets[field]) == 1) &&
+        (self.emit_address_value(self.field_types[field], self.field_extents[field]) == 1) &&
+        (self.emit_value_store(16384 + local) == 1);
 }
 
 machine OmegaScalarCompiler::emit_checked_store(@mutable self, target: i32, value: i32) -> i32 {
@@ -62,4 +83,17 @@ machine OmegaScalarCompiler::emit_checked_store(@mutable self, target: i32, valu
             (self.tape.emit_rr(2, 1, 0) == 1) &&
             (self.tape.emit_rr(2, 0, 2) == 1) &&
             (self.emit_store_at(self.place_types[target], self.place_value_size(target)) == 1);
+}
+
+machine OmegaScalarCompiler::emit_boolean_test(@mutable self, test: i32, subject: i32) -> i32 {
+    self.match_alternatives[test] = self.tape.new_label();
+    self.match_joins[test] = self.tape.new_label();
+    return (self.match_alternatives[test] >= 0) && (self.match_joins[test] >= 0) &&
+        (self.emit_value(subject) == 1) &&
+        (self.tape.emit_rx_label(13, 0, self.match_alternatives[test]) == 1);
+}
+
+machine OmegaScalarCompiler::emit_boolean_alternative(@mutable self, test: i32) -> i32 {
+    return (self.tape.emit_jump_label(12, self.match_joins[test]) == 1) &&
+        (self.tape.define_label(self.match_alternatives[test]) == 1);
 }

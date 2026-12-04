@@ -22,7 +22,7 @@ public machine residual(feed: @|input|::Feed, beta: f64) -> f64 terminates? {
         let value: f64 = feed.fractions[position] * difference / (1.0 + beta * difference);
         transition { _ -> scan(feed, beta, position + 1, total + value) }
     }
-    machine done(total: f64) -> f64 { total }
+    machine done(total: f64) -> f64 terminates? { total }
 }
 public machine solve(feed: @|input|::Feed, solution: @mutable Solution) terminates? {
     transition { _ -> identifiable(feed, solution, 0) }
@@ -38,7 +38,7 @@ public machine solve(feed: @|input|::Feed, solution: @mutable Solution) terminat
             false -> identifiable(feed, solution, position + 1)
         }
     }
-    machine ambiguous(solution: @mutable Solution) { solution.status = 3; }
+    machine ambiguous(solution: @mutable Solution) terminates? { solution.status = 3; }
     machine endpoints(feed: @|input|::Feed, solution: @mutable Solution) terminates? {
         let bubble: f64 = residual(feed, 0.0);
         let dew: f64 = residual(feed, 1.0);
@@ -128,7 +128,7 @@ machine compose(feed: @|input|::Feed, solution: @mutable Solution) terminates? {
     }
     machine negative(feed: @|input|::Feed, solution: @mutable Solution, position: u32, error: f64) requires position < 8 terminates? { solution.closure[position] = 0.0 - error; transition { _ -> scan(feed, solution, position + 1) } }
     machine positive(feed: @|input|::Feed, solution: @mutable Solution, position: u32, error: f64) requires position < 8 terminates? { solution.closure[position] = error; transition { _ -> scan(feed, solution, position + 1) } }
-    machine done() { }
+    machine done() terminates? { }
 }
 // Refuse a numerical result if closure or present-phase normalization fails.
 public machine verify(feed: @|input|::Feed, solution: @Solution) -> bool terminates? {
@@ -145,10 +145,10 @@ public machine verify(feed: @|input|::Feed, solution: @Solution) -> bool termina
             false -> bad()
         }
     }
-    machine sums(solution: @Solution, liquid_sum: f64, vapor_sum: f64) -> bool {
+    machine sums(solution: @Solution, liquid_sum: f64, vapor_sum: f64) -> bool terminates? {
         (solution.beta == 1.0 || (liquid_sum >= 0.99999999 && liquid_sum <= 1.00000001)) && (solution.beta == 0.0 || (vapor_sum >= 0.99999999 && vapor_sum <= 1.00000001))
     }
-    machine bad() -> bool { false }
+    machine bad() -> bool terminates? { false }
 }
 
 // Bound cancellation roundoff relative to endpoint term magnitudes, so a small
@@ -169,5 +169,5 @@ machine magnitude(feed: @|input|::Feed, beta: f64) -> f64 terminates? {
             false -> scan(feed, beta, position + 1, total + value)
         }
     }
-    machine done(total: f64) -> f64 { total }
+    machine done(total: f64) -> f64 terminates? { total }
 }

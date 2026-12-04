@@ -34,7 +34,7 @@ pub(crate) fn parse_machine_parameter_contracts<'tokens, 'source>(
         return Err(crate::errors::parse_error::ParseError::with_kind(
             diagnostics::ParseRefusalKind::RetiredSyntax,
             format!(
-                "`requires machine {rendered} satisfies ...` is retired; declare this nominal callable in the parameter list as `const {rendered}: Trait::requirement`"
+                "`requires machine {rendered} satisfies ...` has been removed; declare it in the parameter list as `const {rendered}: Trait::requirement`"
             ),
             requires_span,
         ));
@@ -43,7 +43,7 @@ pub(crate) fn parse_machine_parameter_contracts<'tokens, 'source>(
     Err(crate::errors::parse_error::ParseError::with_kind(
         diagnostics::ParseRefusalKind::RetiredSyntax,
         format!(
-            "`requires machine {rendered}(...)` is retired; declare a callable alias `data Callback = machine(...);` and write `const {rendered}: Callback` in the parameter list"
+            "`requires machine {rendered}(...)` was removed; declare `data Callback = machine(...);` and use `const {rendered}: Callback`"
         ),
         requires_span,
     ))
@@ -120,7 +120,7 @@ pub(crate) fn validate_machine_parameter_contracts(
         })
     {
         return Err(input.error_here(format!(
-            "machine parameter `{}` requires an authored declaration-site contract: use a typed static parameter such as `const {}: Callback`",
+            "machine parameter `{}` requires a declared contract; use a typed static parameter such as `const {}: Callback`",
             missing.name.as_str(syntax_trees),
             missing.name.as_str(syntax_trees),
         )));

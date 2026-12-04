@@ -1,9 +1,6 @@
-//! This reader checks each materialized constant's type, case and values.
-//! Source completion links computed values to their invocation receipts
-//! before it freezes the typed source. The lowered checker judges the exact
-//! retained initializer as an ordinary machine.
-//! A declared domain on a leaf arrives as the `as +D` entry that
-//! materialization wrote, and is judged as any other such cast.
+//! Checks each materialized constant's type, case, and leaf values. The
+//! lowered-form checker checks the retained initializer as an ordinary machine;
+//! domain-qualified leaves arrive as `as +D` casts and are checked normally.
 use crate::read::refuse_at;
 
 use crate::source_state::constant::ConstDeclaration;
@@ -89,9 +86,8 @@ impl ScalarApplications {
 }
 
 impl Program<'_> {
-    /// Signatures reserve their machine ID before their types are read.
-    /// Discover these separate evaluator bodies between complete reads so the
-    /// application cannot take the signature's reserved machine coordinate.
+    /// Resolves deferred scalar evaluator bodies between full signature reads so
+    /// they do not collide with a signature's reserved machine ID.
     pub(crate) fn resolve_scalar_applications(&mut self, id: MachineId) -> Checked<()> {
         let unserved = |reason| refuse_at(id, Unserved::Declaration(reason));
         while let Some(source) = self
@@ -334,19 +330,16 @@ impl Program<'_> {
                     "constant initializer differs from its retained computation",
                 ));
             }
-            // Reading an expression checks its carrier and selections; its
-            // construction obligations are discharged only in a machine body.
-            // Root this exact initializer even when the constant is reached
-            // from a dependency rather than through the subject's machines.
+            // Root the initializer machine even when reached from a dependency
+            // so construction proof checks run inside a real machine body.
             Some(self.machine(actual.symbol)?)
         } else {
             None
         };
         let materialized =
             self.expression(id, &[], constant.materialized_initializer, Some(carrier))?;
-        // A callable leaf lowers to a descriptor, which no longer names its
-        // source declaration. The typed materialization is compared with
-        // the evaluated selection identity instead, leaf by leaf.
+        // Lowered callable leaves become descriptors without source symbols, so
+        // compare callable leaves directly against the typed materialization.
         if materialized.result != Some(carrier)
             || !self.constant_agrees(id, &value, &materialized, initializer)?
             || (selects_callable(&value)
@@ -363,13 +356,9 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Whether the materialized initializer, as the reader typed it, is the
-    /// evaluated canonical value leaf by leaf: each integer has the
-    /// encoding's carrier and value. An aggregate must name its declared
-    /// type and any selected case, then each field agrees with the value
-    /// named by its declared symbol. Data with `requires` and
-    /// policy-qualified leaves still need their checked obligations. A leaf
-    /// with declared domains is compared beneath the entries that added them.
+    /// Checks leaf by leaf that `materialized` matches the canonical `value`
+    /// (stripping `as +D` casts on domain-qualified leaves and matching record
+    /// types, cases, and fields).
     fn constant_agrees(
         &self,
         id: MachineId,
@@ -383,8 +372,7 @@ impl Program<'_> {
             }
             _ => return Ok(false),
         };
-        // Each declared domain was added by an `as +D` entry that the cast
-        // reader judged; the value is the operand beneath those entries.
+        // Unwrap `as +D` casts already checked by the cast reader.
         let mut leaf = materialized;
         while let ExpressionKind::Requalify(operand) | ExpressionKind::Establish { operand, .. } =
             &leaf.kind
@@ -427,7 +415,7 @@ impl Program<'_> {
                 crate::read::types::landed_type(*integer_type, id)? == ScalarType::Integer(integer)
                     && value == current.as_ref()
             }
-            // Its exact selection is compared by `subject_constant`.
+            // Exact callable selection is checked in `subject_constant`.
             (
                 DecodedCanonicalConstValue::StaticCallable { .. },
                 ExpressionKind::MachineValue { .. },
@@ -546,9 +534,8 @@ impl Program<'_> {
         let Some(declaration) = self.typed.data_definition_by_symbol(source.declaration) else {
             return Ok(false);
         };
-        // The canonical value spells a generic declaration with its
-        // arguments (`Choice<u64>`). The arguments are already judged: the
-        // materialized result is the declared carrier.
+        // Canonical values spell generic types with arguments (`Choice<u64>`);
+        // those arguments are already checked against the declared type.
         let name = declaration.name.as_str();
         let spelled = type_name == name
             || (!declaration.type_parameters.is_empty()
@@ -558,14 +545,9 @@ impl Program<'_> {
         if !spelled {
             return Ok(false);
         }
-        // A record's default domain is its authored `requires` and the
-        // predicates of its fields' domains (dependent_values.md). A field
-        // domain is established by the materialized `as +D` entry, which
-        // the cast reader judged with that domain's predicate, so a row
-        // whose clauses all come from field domains holds once every field
-        // operand carries exactly its declared qualification (checked
-        // below). Authored clauses are discharged in the exact retained
-        // initializer body, rooted above and judged with ordinary constructors.
+        // Field domains are already checked by materialized `as +D` casts
+        // (dependent_values.md). Authored `requires` clauses must be proved by
+        // the rooted initializer machine body.
         if !row.requires.is_empty()
             && !declaration.requires_facts.is_empty()
             && initializer.is_none()

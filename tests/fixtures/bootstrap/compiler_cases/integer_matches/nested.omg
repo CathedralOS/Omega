@@ -1,0 +1,3 @@
+machine select(key:u8)->u8 {
+        match key {1->match key {2->7,_->41},2->42,_->7}}
+        machine main()->u8 {match select(1)==41u8 {true->select(2),_->7}}

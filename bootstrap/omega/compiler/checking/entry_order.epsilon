@@ -45,6 +45,7 @@ machine OmegaScalarCompiler::entry_order_path(
         transition row.kind {
             OmegaEntryBoundKind::StrictOrder -> link(index, row.right)
             OmegaEntryBoundKind::InclusiveOrder -> link(index, row.right)
+            OmegaEntryBoundKind::EqualOrder -> link(index, row.right)
             _ -> index_edges(index + 1)
         }
     }

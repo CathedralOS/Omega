@@ -1,13 +1,13 @@
 // Positive bounded inputs only. Binary range reduction and atanh series.
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
-public machine logarithm(value: f64) -> f64 terminates? {
+public machine logarithm(value: f64) -> f64 {
     transition { _ -> reduce(value, 0.0) }
-    machine reduce(value: f64, offset: f64) -> f64 terminates? {
+    machine reduce(value: f64, offset: f64) -> f64 {
         transition value > 2.0 {
  true -> reduce(value / 2.0, offset + 0.6931471805599453),
  false -> small(value, offset) }
     }
-    machine small(value: f64, offset: f64) -> f64 terminates? {
+    machine small(value: f64, offset: f64) -> f64 {
         transition value < 1.0 {
  true -> reduce(value * 2.0, offset - 0.6931471805599453),
  false -> series((value - 1.0) / (value + 1.0), offset) }
@@ -55,7 +55,7 @@ public machine probability(z: f64) -> f64 {
     }
 }
 // Avoid cancellation in log(1+x) when x is close to zero.
-public machine log_one_plus(value: f64) -> f64 terminates? {
+public machine log_one_plus(value: f64) -> f64 {
     transition value < 1.0 { true -> series(value / (2.0 + value)),
         false -> logarithm(1.0 + value) }
     machine series(z: f64) -> f64 {
@@ -71,13 +71,13 @@ public machine log_one_plus(value: f64) -> f64 terminates? {
 // Shift positive arguments to >=12, then use Stirling through x^-11.
 // The next asymptotic term there is <7e-17. Shifting preserves log Gamma.
 // This avoids a loop proportional to count size in each NB likelihood row.
-public machine log_gamma(value: f64) -> f64 terminates? {
+public machine log_gamma(value: f64) -> f64 {
     transition { _ -> shift(value, 0.0) }
-    machine shift(value: f64, correction: f64) -> f64 terminates? {
+    machine shift(value: f64, correction: f64) -> f64 {
         transition value < 12.0 { true -> shift(value + 1.0, correction - logarithm(value)),
             false -> stirling(value, correction) }
     }
-    machine stirling(value: f64, correction: f64) -> f64 terminates? {
+    machine stirling(value: f64, correction: f64) -> f64 {
         let inverse: f64 = 1.0 / value;
         let square: f64 = inverse * inverse;
         let series: f64 = inverse * (1.0 / 12.0 + square * (0.0 - 1.0 / 360.0 + square * (1.0 / 1260.0 + square * (0.0 - 1.0 / 1680.0 + square * (1.0 / 1188.0 - square * 691.0 / 360360.0)))));

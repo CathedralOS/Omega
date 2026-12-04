@@ -80,8 +80,8 @@ Explicit root trust grants use `Build::accept_boundary::<Subject>(builder)`,
 naming an exact selected provider or accepted machine under admission policy
 without selecting a provider or inventing an implementation. The explicit Build
 argument must belong to the current activation, ordinary `accept_boundary`
-declarations grant no authority, and receiver-style acceptance is retired with
-no implicit Build argument.
+declarations grant no authority, receiver-style acceptance is not valid, and
+there is no implicit Build argument.
 
 To supply a provider at build time, name the slot, static provider value, and an
 optional composition mode after `builder`:
@@ -136,17 +136,16 @@ Build::select_provider::<Console, TerminalConsole>(b);
 Bare `Console::write_line` uses that selection (or the target default). Passing
 `Console` to `Provider<Console>` identifies the export contract to match, and
 loading or replacing an owned value affects neither static calls nor other owned
-values. The legacy `Runtime { publisher: ... }` form is retired; explicit
-Independent composition and Build provider readiness keep their installation
-contracts.
+values. Explicit Independent composition and Build provider readiness keep their
+installation contracts.
 
 ### Build-owned target selection
 
-Target-prefixed machine declarations are retired. Per-OS implementations are
-ordinary named implementations, and Build records which one backs each exact
-requirement application per target. The target key belongs on the Build row—not
-the source declaration, name, or body—with no implicit same-path target-body
-families, target-sensitive overloads, or extra body-selection pass.
+Per-OS implementations are ordinary named implementations, and Build records
+which one backs each exact requirement application per target. The target key
+belongs on the Build row—not the source declaration, name, or body—with no
+implicit same-path target-body families, target-sensitive overloads, or extra
+body-selection pass.
 
 For example, one portable `AudioPlayback` requirement can map to
 `WindowsAudioPlayback` for `windows_x86_64` and `windows_arm64`,
@@ -163,11 +162,11 @@ realizable foreign locators on the active target, though their source is still
 checked. Missing, duplicate, incompatible, or unadmitted supply rejects instead
 of guessing by name or source order.
 
-Under `applied-provider-cycle-selection` (2026-11-12), independent source
-checking records requirement calls against that exact requirement application
-rather than connecting all eligible providers as targets. Generic and nongeneric
-bodies check against their contracts, unused implementations never alter another
-product's wiring, and concrete direct calls obey ordinary recursion rules.
+Independent source checking records requirement calls against that exact
+requirement application rather than connecting all eligible providers as
+targets. Generic and nongeneric bodies check against their contracts, unused
+implementations never alter another product's wiring, and concrete direct calls
+obey ordinary recursion rules.
 
 Composition resolves provider-controlled edges through the selected provider per
 application and target, then checks the full possible synchronous graph under
@@ -209,13 +208,12 @@ requirements own their
 packages record `Build::bind_native::<Requirement>(builder, target, locator)`
 for irreducible native supply, where the requirement is a designated product
 reference, target is a validated catalog reference, and locator is compile-time
-data with inferred byte lengths. Source `via` clauses and one-to-one bodyless
-forwarding declarations are retired. Package native rows travel with the
-selected provider closure, so application Builds need not repeat dependency
-symbols or name private raw slots. Native rows supply exact boundary backing,
-not whole-trait conformance evidence, and full schema coverage stays mandatory.
-A native row keyed to the selected target is that target's authored supply for
-its slot: checked implementations in scope (including those selected for other
+data with inferred byte lengths. Package native rows travel with the selected
+provider closure, so application Builds need not repeat dependency symbols or
+name private raw slots. Native rows supply exact boundary backing, not
+whole-trait conformance evidence, and full schema coverage stays mandatory. A
+native row keyed to the selected target is that target's authored supply for its
+slot: checked implementations in scope (including those selected for other
 targets) stay checked without competing against it. Same-target rows from
 different suppliers conflict and reject, while an explicit selection outranks
 both. Build-host readiness stays separate from product rows.
@@ -225,8 +223,7 @@ their full producer closure entering final admission. Changing a foreign
 locator, evaluated plan, or sealed catalog entry changes artifact identity and
 requires fresh admission—Build records intent, never mutable trusted plans.
 Stable native-provider identity retains exact requirement, target, supplying
-package, locator, calling policy, and authored provenance without needing a
-forwarding machine.
+package, locator, calling policy, and authored provenance.
 
 Overrides outrank target defaults and keep authored selection identity and
 order. Missing, private, ambiguous, foreign, and duplicate candidates reject.
@@ -266,18 +263,16 @@ compiler checks the Build (they may come from different packages). The compiler
 checks ownership, visibility, and full satisfaction, rejecting missing,
 incompatible, or unauthorized supply.
 
-`explicit-build-provider-backing` requires an explicit implementation even when
-only one visible provider fits. Waiting for an already selected provider `I`
-backing `R` uses `Build::await_provider::<R, I>(builder)`, with both operands
-resolved before entry; waiting never adds names or alters the resumed program.
-Product provider selections and host capabilities keep separate checks
+Build provider backing requires an explicit implementation even when only one
+visible provider fits. Waiting for an already selected provider `I` backing `R`
+uses `Build::await_provider::<R, I>(builder)`, with both operands resolved
+before entry; waiting never adds names or alters the resumed program. Product
+provider selections and host capabilities keep separate checks
 ([Build admission](execution.md#admission-before-execution)).
 
-Named decision `build-declared-requirement-provider` (2026-11-12): a Build
-program has no syntax to select a provider for a requirement declared in its own
-`build.omg`—since that file owns the requirement, every implementation, and
-every caller, an ordinary helper or branch suffices. A concrete need for
-replaceable Build services may propose a form later.
+A Build program has no syntax to select a provider for a requirement declared in
+its own `build.omg`—since that file owns the requirement, every implementation,
+and every caller, an ordinary helper or branch suffices.
 
 Once installed, calls hit the exact static `R::operation(arguments)` slot, and
 waiting for supplied backing resumes the same admitted code without replay.
@@ -285,12 +280,11 @@ Product `Build::select_provider` rows configure the product's separate context.
 
 ## Toolchain-selected checked implementations
 
-`toolchain-settled-constant-binding` separates who selects an implementation
-from how it runs. A toolchain-owned slot may pick ordinary checked provider
-machines from reviewed packages, carrying explicit satisfaction edges and full
-declaration, conformance, schema, target, and body provenance. Restricting who
-may select candidates never restricts implementations to syscalls, imports, or
-intrinsics.
+Selection authority is separate from how an implementation runs. A
+toolchain-owned slot may pick ordinary checked provider machines from reviewed
+packages, carrying explicit satisfaction edges and full declaration,
+conformance, schema, target, and body provenance. Restricting who may select
+candidates never restricts implementations to syscalls, imports, or intrinsics.
 
 A target-specific constant is an ordinary machine body:
 
@@ -309,9 +303,9 @@ compile-time constants.
 Never add a constant-result provider kind, parallel constant table, intrinsic
 sentinel, or requirement-name folding exemption. Keep the selected
 implementation through plan derivation, review, and lowering; toolchain
-provenance never waives conformance or coverage checks. Missing support for
-selecting a checked body is an implementation gap, never permission to invent a
-body or drop its row. Slot ownership and authority rules stay unchanged.
+provenance never waives conformance or coverage checks. The compiler must never
+invent a body or drop a selection row to work around an unsupported checked-body
+selection. Slot ownership and authority rules stay unchanged.
 
 ## Derivation and retained evidence
 

@@ -1,6 +1,5 @@
-//! A byte view borrows existing storage without creating ownership or access.
-//! Authenticate that storage when lending an array or reading a descriptor;
-//! check slice bounds against the descriptor measured immediately before use.
+//! Checks byte and element views: verifies backing storage without creating ownership
+//! or new access, and checks slice bounds against the length measured directly before use.
 
 use super::super::{Shape, Storage};
 use arena::IdTable;
@@ -14,7 +13,7 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
-/// What a `WholeRepresentation` formation measured and how it scales.
+/// Source length, scaling factor, and extent measured by a `WholeRepresentation` view.
 pub(in crate::storage::places) struct RepresentationCount {
     pub(in crate::storage::places) source_length: ValueId,
     pub(in crate::storage::places) factor: u64,
@@ -40,7 +39,7 @@ pub(in crate::storage::places) fn is_plain_byte_element(
 }
 
 impl<'a> Storage<'a> {
-    /// A byte read observes the descriptor immediately before the instruction.
+    /// Resolves a byte predicate against the descriptor directly before `operation`.
     fn byte_operand_predicate(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -69,9 +68,8 @@ impl<'a> Storage<'a> {
         )
     }
 
-    /// Retain a predicate result only when its subject has a stable meaning:
-    /// literal truth, or this activation's shared input bytes. Other current
-    /// contents cannot become a permanent equation across later writes.
+    /// Returns an equation for a byte predicate only when its subject is stable
+    /// (a literal or shared input bytes), never across mutable storage writes can change.
     pub(in crate::storage::places) fn stable_byte_predicate_equation(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -124,8 +122,8 @@ impl<'a> Storage<'a> {
         Ok(stable.then_some(Proposition::Equal(result, subject)))
     }
 
-    /// A byte read instantiates only elementwise consequences of its source
-    /// predicate. UTF-8 alone supplies no bound of 127 on an individual byte.
+    /// Emits elementwise byte bounds implied by the source's predicate (`AsciiOnly` <= 127,
+    /// `NoNul` >= 1). UTF-8 alone implies no per-byte bound.
     pub(in crate::storage::places) fn byte_read_predicate_premises(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -234,9 +232,8 @@ impl<'a> Storage<'a> {
             })
     }
 
-    /// A slice call borrows the array's real storage. Formation and normal
-    /// return use the same rule, so the callee cannot establish a stronger
-    /// array type or gain authority that its caller did not lend.
+    /// Checks passing a fixed byte array as a borrowed byte slice; uses the same rule as
+    /// view creation so callees cannot strengthen the type or gain ungranted access.
     pub(in crate::storage::places) fn byte_array_presentation(
         &self,
         argument: &StructuralArgument,
@@ -280,8 +277,7 @@ impl<'a> Storage<'a> {
         Ok(true)
     }
 
-    /// A call and a new view can borrow the same array. Check its original
-    /// input or result here before either route decides how to carry the view.
+    /// Checks the original input or result backing an array before passing or creating a view.
     fn collection_backing_source(
         &self,
         argument: &StructuralArgument,
@@ -342,8 +338,8 @@ impl<'a> Storage<'a> {
         Ok(backing)
     }
 
-    /// Forming a view retains the array's storage and creates a descriptor;
-    /// the separate loan judgment still checks authority and the view's lifetime.
+    /// Checks creating an element or byte view over an array or descriptor; loan checking
+    /// separately verifies access and lifetime.
     pub(in crate::storage::places) fn array_view_formation(
         &self,
         operation: &Operation,
@@ -384,7 +380,7 @@ impl<'a> Storage<'a> {
             .as_structural()
             .ok_or_else(|| self.foreign(concerns, "array view has no descriptor result"))?;
         let whole_representation = matches!(region, ElementViewRegion::WholeRepresentation { .. });
-        // byte_views.md: `WholeRepresentation` "supplies no mutable access".
+        // `WholeRepresentation` supplies no mutable access (`byte_views.md`).
         if whole_representation && access != StructuralAccess::SharedBorrow {
             return Err(self.unsupported(
                 concerns,
@@ -418,11 +414,8 @@ impl<'a> Storage<'a> {
                 "array view changes its descriptor type, access or ownership",
             ));
         }
-        // A `u8` array forms its borrowed byte descriptor; another element
-        // type forms an `ElementView` naming that exact element declaration
-        // (byte_views.md, "Collection view establishment"). Both accesses use
-        // the same exact backing judgment; the loan checker separately proves
-        // that an exclusive formation has no competing live borrower.
+        // `u8` arrays form borrowed byte views; other types form `ElementView` (`byte_views.md`).
+        // Loan checking separately proves exclusive views have no competing live borrower.
         let typed = match self.declaration(result.structural_type, concerns)?.shape {
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                 access: Some(declared),
@@ -454,8 +447,7 @@ impl<'a> Storage<'a> {
                 .ok_or_else(|| {
                     self.foreign(concerns, "collection view changes its element type")
                 })?;
-        // The element's own defaults follow its declared identity through a
-        // typed view. A byte descriptor exposes a different account of storage.
+        // Typed views keep element defaults; byte views expose raw byte layout instead.
         let keeps_element = typed
             && matches!(
                 selected.shape,
@@ -479,10 +471,8 @@ impl<'a> Storage<'a> {
                 "a collection view cannot discard an enclosing qualification",
             )
         })?;
-        // A shared byte view observes the qualified backing without moving
-        // its default or granting it to the descriptor. The storage windows
-        // still require that backing's predicates at this read. A typed
-        // window separately transports the domains below every element.
+        // Shared byte views can read qualified backing without taking its qualification;
+        // storage windows still check the backing's predicates at the read.
         let shared_predicate_backing = access == StructuralAccess::SharedBorrow
             && !typed
             && whole.iter().all(|id| {
@@ -549,13 +539,11 @@ impl<'a> Storage<'a> {
                     "symbolic collection view needs its exact whole backing and element descriptor",
                 ));
             }
-            // The selected array itself is the complete backing. A symbolic
-            // extent has no closed byte window to manufacture or enumerate.
+            // Symbolic extents have no concrete byte window to enumerate; return directly.
             return Ok(backing.extent);
         }
         let window = if typed {
-            // A typed view of a raw byte array would hide the byte
-            // descriptor that its element identity requires.
+            // Reject typed element views of raw byte arrays; use byte descriptors instead.
             if terminal_semantics::fixed_byte_extent(self.types.iter(), selected.id).is_some() {
                 return Err(self.foreign(concerns, "a byte array forms a typed element view"));
             }
@@ -565,9 +553,7 @@ impl<'a> Storage<'a> {
                 &source.path,
             )
         } else {
-            // Explicit descriptor establishment can retain a real empty
-            // collection. The raw-call presentation helper separately needs
-            // nonempty byte backing and must not decide this operation.
+            // Allow empty arrays here; call-site presentation separately requires nonempty backing.
             terminal_semantics::fixed_collection_storage_window(
                 self.types.iter(),
                 actual.structural_type,
@@ -581,7 +567,7 @@ impl<'a> Storage<'a> {
         .ok_or_else(|| {
             self.unsupported(
                 concerns,
-                "array view has no closed whole-array storage window",
+                "internal compiler error: array view is missing its whole-array storage scope",
             )
         })?;
         if window.backing_path != source.path
@@ -596,19 +582,11 @@ impl<'a> Storage<'a> {
         Ok(terminal_semantics::CollectionExtent::Fixed(window.length))
     }
 
-    /// A `WholeRepresentation` view re-views the complete captured window of
-    /// an existing shared descriptor (byte_views.md, "Collection view
-    /// establishment"). The shared geometry judgment decides tiling for
-    /// every element layout: both elements have total, padding-free
-    /// representations, the target's size divides the source's, and the
-    /// target needs no stronger alignment. The captured `source_length` must
-    /// be this exact descriptor's measurement directly before the formation,
-    /// so the scaled count names the window the view keeps. The returned
-    /// `source_extent` is the source descriptor's own extent, never the
-    /// re-view's count; `extent_contents` scales it.
-    ///
-    /// Only a borrowed descriptor is re-viewed here: an inline array has no
-    /// captured length observation to authenticate.
+    /// Checks a `WholeRepresentation` re-view of a shared borrowed descriptor (`byte_views.md`):
+    /// both element layouts must be total and padding-free, target size must divide source size
+    /// with no stronger alignment, and `source_length` must be measured directly before this op.
+    /// Returns the source descriptor's extent (unscaled; `extent_contents` scales it).
+    /// Inline arrays are rejected because they have no captured length measurement.
     pub(in crate::storage::places) fn representation_count(
         &self,
         operation: &Operation,
@@ -666,8 +644,7 @@ impl<'a> Storage<'a> {
             .ok_or_else(|| self.foreign(concerns, "a whole-representation view lost its result"))?;
         let result_type = self.declaration(result.structural_type, concerns)?;
         let element_type = self.declaration(*element, concerns)?;
-        // Physical leaves determine tiling, but a byte descriptor still names
-        // the canonical byte element rather than any one-byte record wrapper.
+        // Byte descriptors require the canonical byte element type, not a 1-byte wrapper record.
         if terminal_semantics::collection_backing(
             [result_type, element_type].into_iter(),
             result_type.id,
@@ -757,9 +734,7 @@ impl<'a> Storage<'a> {
         })
     }
 
-    /// The obligation a `WholeRepresentation` view owns: its converted count
-    /// `source_length * factor` fits `u64` (byte_views.md: "A separate
-    /// obligation proves the converted count fits `u64`").
+    /// Returns the overflow check for `WholeRepresentation`: `source_length * factor` fits `u64`.
     pub(in crate::storage::places) fn representation_count_goal(
         &self,
         operation: &Operation,
@@ -775,8 +750,7 @@ impl<'a> Storage<'a> {
             })
     }
 
-    /// The views observed by the two existing pure byte operations. This
-    /// roster drives both storage reads and their exact measurement checks.
+    /// Returns the byte-view operands for `ByteSequenceEqual` or `ByteSequencePredicate`.
     pub(in crate::storage::places) fn byte_observation_operands<'op>(
         &self,
         operation: &'op Operation,
@@ -791,9 +765,8 @@ impl<'a> Storage<'a> {
         }
     }
 
-    /// Byte equality and predicates observe current bytes and store nothing.
-    /// Every operand still owes its own readable descriptor and directly
-    /// preceding length observation; a known Boolean never waives either.
+    /// Checks that every operand of a byte equality or predicate has a readable descriptor
+    /// and an immediately preceding length measurement.
     pub(in crate::storage::places) fn observed_byte_views(
         &self,
         operation: &Operation,
@@ -817,8 +790,7 @@ impl<'a> Storage<'a> {
                 return Err(self.unsupported(concerns, "a byte observation without shared access"));
             }
             self.readable_byte_view(operation, actual.place, &actual.path)?;
-            // `after` counts this operation. There is one measurement per
-            // operand, in order, and no operation between them and the read.
+            // `after` includes this op; one length op per operand must immediately precede it.
             let measured = after.checked_sub(count + 1 - ordinal)
                 .and_then(|position| operations.get(position))
                 .is_some_and(|measurement| {
@@ -840,9 +812,8 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
-    /// A rank observes one descriptor binding at a specified block cut.
-    /// Payload-only calls may keep that binding; replacement and unresolved
-    /// overlapping writes may not reuse its earlier observation.
+    /// Checks whether a descriptor binding stays unchanged between `from` and `until` in `block`.
+    /// Payload-only calls may preserve it; replacements or overlapping writes invalidate it.
     pub(crate) fn rank_descriptor_kept(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -854,9 +825,8 @@ impl<'a> Storage<'a> {
         self.rank_storage_kept(references, source, block, from, until, true)
     }
 
-    /// A rank observes one scalar field at a specified block cut. Any write to
-    /// that field, its enclosing place, or a reference-bearing prefix invalidates
-    /// reusing its earlier observation.
+    /// Checks whether a scalar field stays unchanged between `from` and `until` in `block`.
+    /// Any write to the field, its owner, or a pointer prefix invalidates it.
     pub(crate) fn rank_scalar_field_kept(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -916,8 +886,7 @@ impl<'a> Storage<'a> {
         Ok(true)
     }
 
-    /// Both forms describe one readable operand. Field IDs are resolved by
-    /// the same declared-carrier owner used for field reads and measurements.
+    /// Converts a whole or field byte operand to a shared `StructuralArgument`.
     pub(in crate::storage::places) fn byte_operand_argument(
         &self,
         operand: &terminal_psi::control_flow::ByteSequenceOperand,
@@ -936,9 +905,7 @@ impl<'a> Storage<'a> {
         }
     }
 
-    /// A field operation carries a local field ID beside its enclosing path.
-    /// Resolve that ID only in the selected carrier before using the ordinary
-    /// descriptor access and observation rules.
+    /// Resolves a byte-sequence field ID on the selected type into a `StructuralArgument`.
     pub(in crate::storage::places) fn byte_field_argument(
         &self,
         root: PlaceId,
@@ -1138,8 +1105,7 @@ impl<'a> Storage<'a> {
             access,
             &is_descriptor,
         )?;
-        // Storage::uses separately proves the selected descriptor is available
-        // on every arrival; the descriptor graph above identifies its backing.
+        // `Storage::uses` separately verifies descriptor availability; above checks its backing.
         if !matches!(
             self.shape(&self.argument(source, concerns)?, concerns)?,
             Shape::Typed(_) | Shape::View
@@ -1149,9 +1115,8 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
-    /// Every arrival of the view `source` reaches backing this machine may
-    /// lend with `access`: an incoming view parameter, a fixed array or
-    /// bounded bytes it measured, or (shared bytes) a literal.
+    /// Verifies every arrival of `source` comes from backing usable with `access`:
+    /// a view parameter, a measured fixed array or bounded view, or (for shared bytes) a literal.
     #[allow(clippy::too_many_arguments)]
     fn authenticated_view_backing(
         &self,
@@ -1230,9 +1195,7 @@ impl<'a> Storage<'a> {
                             element: backing_element,
                             length,
                         }) => {
-                            // The view already measured this array. Its const
-                            // parameter belongs to this activation, and the
-                            // separate bounds proof checks the chosen range.
+                            // The view measured this array; const extents must belong here.
                             let local_extent = match length {
                                 ArrayExtent::Literal(length) => *length != 0,
                                 ArrayExtent::Parameter { owner, .. } => *owner == self.machine,
@@ -1283,10 +1246,8 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
-    /// A reference to a view's whole window as `[T; N]`: one affine
-    /// unqualified carrier, formed from a view of `T` with the reference's
-    /// own access, shared or mutable, whose every arrival reaches
-    /// authenticated backing.
+    /// Checks converting a view's whole window to `@[T; N]` or `@mutable [T; N]`:
+    /// produces one affine unqualified reference backed by verified storage.
     pub(in crate::storage::places) fn fixed_array_view(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -1385,8 +1346,7 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
-    /// The fixed-array reference owes its view's measured length equal to
-    /// its extent; the measurement is the operation directly before it.
+    /// Builds the extent-equality check for `ElementViewFixedArray` using its preceding length.
     pub(in crate::storage::places) fn fixed_array_goal(
         &self,
         operation: &Operation,
@@ -1497,9 +1457,7 @@ impl<'a> Storage<'a> {
             .ok_or_else(|| self.foreign(concerns, "a subslice has no canonical bounds goal"))
     }
 
-    /// The reaching-storage walk has already followed copies at their capture
-    /// points and required the same producer on every incoming path. Rebase
-    /// this length observation onto that producer, not an equal-sized view.
+    /// Rebases a length measurement onto the single reaching descriptor producer.
     pub(in crate::storage::places) fn extent_equation(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -1529,9 +1487,7 @@ impl<'a> Storage<'a> {
         )))
     }
 
-    // An endpoint SSA name in a loop may now denote a later occurrence than
-    // the descriptor captured. Until that occurrence correspondence is known,
-    // keep the descriptor available but learn no equation from its old bounds.
+    // Skip length equations for loop-repeated producers whose SSA endpoint values may differ.
     fn repeated_extent(&self, producer: OperationId) -> Checked<bool> {
         let (origin, _) = self.graph.locate(ProgramPoint::AfterOperation(producer))?;
         let mut seen = vec![false; self.graph.block_count()];
@@ -1548,8 +1504,7 @@ impl<'a> Storage<'a> {
         Ok(false)
     }
 
-    /// Substituting a call contract asks what this exact descriptor contains;
-    /// it does not manufacture a length measurement or its bounds evidence.
+    /// Returns the symbolic length term produced by `producer` at `at`, if statically known.
     pub(in crate::storage::places) fn extent_contents(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -1584,8 +1539,7 @@ impl<'a> Storage<'a> {
                 OperationKind::EstablishByteSequenceLiteral { bytes, .. } => {
                     ScalarTerm::integer(integer, IntegerValue::Unsigned(bytes.len() as u128))
                 }
-                // The re-view holds `source_length * factor` target elements of
-                // the window it captured; the count goal keeps that product exact.
+                // Re-views hold `source_length * factor` items; the count check prevents overflow.
                 OperationKind::EstablishElementView {
                     region: terminal_psi::ElementViewRegion::WholeRepresentation { .. },
                     ..
@@ -1682,9 +1636,7 @@ impl<'a> Storage<'a> {
                         }
                     }
                 }
-                // A sequence literal's descriptor holds exactly its elements. Only
-                // an element sequence has an extent leaf to ask about; a fixed
-                // array's length is its type's (`Held::extent_of`).
+                // Array literals have exact length; fixed arrays use `Held::extent_of`.
                 OperationKind::EstablishStructuralArray { elements } => {
                     ScalarTerm::integer(integer, IntegerValue::Unsigned(elements.len() as u128))
                 }

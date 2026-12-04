@@ -154,10 +154,15 @@ impl IssuedProviderDemand<()> {
         let module = artifact.semantic_module();
         let name = profile.target_name();
         let contract = module.program_entry_contract(name).map_err(refuse)?;
-        if let Some(arrival) = profile.program_entry_slot().physical_arrival_requirement {
-            let schema = module
-                .service_schema(contract.schema_declaration, contract.schema_application)
-                .map_err(refuse)?;
+        let schema = module
+            .service_schema(contract.schema_declaration, contract.schema_application)
+            .map_err(refuse)?;
+        let bound_slot = profile
+            .entry_slot_for_boundary_schema(schema.surface.identity_text(schema.surface.trait_name))
+            .unwrap_or_else(|| profile.program_entry_slot());
+        if bound_slot.schema != target::ProgramEntrySchema::UefiPhysicalImage
+            && let Some(arrival) = bound_slot.physical_arrival_requirement
+        {
             let method = schema.surface.entry_requirement(arrival).map_err(refuse)?;
             let requirement = schema.surface.identity_text(method.requirement_identity);
             // The environment calls a selected physical entry before the program's

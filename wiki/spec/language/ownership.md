@@ -118,9 +118,10 @@ independent reconstruction and publication.
 
 Every named local declares its type at the binding, even when initialized from
 another local, a suffixed literal, or a machine with a known return type. Write
-`let name: T = value;` or `let mutable name: T = value;`, and the checker
-verifies the initializer against that type. A local declared before
-initialization also writes its type.
+`let name: T = value;` for a frozen runtime local or `mutable name: T = value;`
+for a writable runtime local (`const` remains strictly compile-time; `let
+mutable` is retired), and the checker verifies the initializer against that
+type. A local declared before initialization also writes its type.
 [Data-decomposition patterns](patterns.md#irrefutable-data-bindings) bind
 fields using the subject's declaration.
 
@@ -140,14 +141,19 @@ still works inside the initializer.
 
 ## Owned local mutability
 
-Under `immutable-binding-exclusive-loan` (owner ruling, 2026-11-12), mutating
-an established local's owned storage requires a `mutable` binding. This covers
-direct assignment, writes to owned fields or array elements, and creating
-`@mutable` or `@write` loans to those places. A callee cannot grant writable
-access that the caller's place lacks. Initialization still follows ordinary
-establishment rules.
+Mutating an established local's owned storage requires declaring it with
+`mutable name: T` (not `let name: T`). This covers direct assignment, writes to
+owned fields or array elements, and creating `@mutable` or `@write` loans to
+those places. A callee cannot grant writable access that the caller's place
+lacks. Initialization still follows ordinary establishment rules.
 
-Binding mutability is not deep immutability. A non-`mutable` local holding an
+Machine parameter declarations are always immutable logical inputs and cannot
+carry a `mutable` binding modifier (`machine f(mutable x: T)` rejects): in a
+signature, `mutable` appears only as exclusive borrow access (`@mutable T`). A
+body that needs a writable local copy of an owned by-value parameter declares a
+`mutable` local with a distinct name (`mutable updated: T = param;`).
+
+Binding mutability is not deep immutability. A frozen `let` local holding an
 existing `@mutable T` or `@write T` can use or reborrow that reference's
 authorized referent without being `mutable` itself: replacing the reference
 carrier and writing through it are separate operations. The same applies to a
@@ -165,19 +171,6 @@ Writable-loan admission and
 [fact validity](../terminal-psi/fact_validity.md#mutation-and-current-storage-facts)
 are separate obligations: rejecting an illegal loan never excuses tracking the
 writes of a legal one.
-
-### Migration acceptance
-
-Keep `fail/constraints/computed_local_value_invalidated` rejecting a writable
-loan from an immutable owned local. Separately verify that a mutable-local
-counterpart rejects a false unchanged-result postcondition for both literal and
-computed initializers, while a counterpart promising the written result passes.
-Cover immutable owned record fields, array elements, and write-only lending,
-plus legal use of an existing mutable reference in a non-`mutable` local. Audit
-fact shortcuts that infer storage stability from binding syntax, including
-reference fields: writes must invalidate overlapping places while
-proved-disjoint siblings keep their facts. Update affected sources to `mutable`
-where they lend owned storage for mutation without changing program behavior.
 
 ## Borrows and aliases
 
@@ -346,15 +339,13 @@ machine application: identical selections merge and differing selections
 conflict, with no overrides or sequencing. The cleanup operation is an
 independent static machine taking exactly one owned parameter (`value: T`), not
 a data-owned method. Exact owner, type, and disposition identity — not a
-receiver flag or `T::drop` name lookup — selects the cleanup edge. The legacy
-`machine T::drop` attachment is retired under `no-data-code-attachment`, and an
-ordinary machine named `drop` has no special meaning.
+receiver flag or `T::drop` name lookup — selects the cleanup edge. An ordinary
+machine named `drop` has no special meaning.
 
-Named decision: `owned-cleanup-consumer`, settled 2026-11-10. Because cleanup
-ends the value, the selected cleanup machine owns it. A value with a selected
-cleanup moves and passes through calls like any owned `T`, ending at one
-explicit place: a complete consuming pattern that dismantles the wrapper into
-its owned components.
+Because cleanup ends the value, the selected cleanup machine owns it. A value
+with a selected cleanup moves and passes through calls like any owned `T`,
+ending at one explicit place: a complete consuming pattern that dismantles the
+wrapper into its owned components.
 
 ```omega
 data Lease [linear] dropped by end_lease {

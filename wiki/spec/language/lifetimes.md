@@ -81,8 +81,6 @@ dropped.
 
 ### Caller-chosen result lifetimes
 
-Named decision: `image-storage-result-lifetime`, ratified 2026-11-13.
-
 Each caller independently instantiates any lifetime that a machine binds and no
 input carries from how the result is used—just as a quoted literal takes
 whatever lifetime its use needs. The body must prove every returned view's
@@ -147,6 +145,15 @@ field neither keeps its former source nor releases a sibling's loans.
 Domain-only casts—including stripping non-owning qualifications—preserve source
 places and access. [Representation recasts](../layouts/recasts.md) require the
 complete validated footprint and overlap check.
+
+A `mutable` local whose view lifetime is elided (such as `mutable cursor: @[u8]`)
+takes the common intersection of every input lifetime assigned to it, outliving
+the body. Reassigning it to a view from another input lifetime ends the prior
+loan and installs the replacement's loan; reading, passing, and reborrowing the
+local inside the body stay valid on that common lifetime. Returning it or
+storing it under a specific lifetime `'a` still rejects unless every reaching
+assignment carries `'a`. A `mutable` local annotated with an explicit lifetime
+(`mutable cursor: @'a [u8]`) remains pinned to `'a`.
 
 Transitions carry references only while their storage outlives the target path.
 Persistent fields keep field, case, and index provenance across control-flow

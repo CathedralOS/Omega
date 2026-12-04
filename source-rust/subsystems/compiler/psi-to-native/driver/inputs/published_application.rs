@@ -416,14 +416,32 @@ fn prepare_issued_program<Publisher>(
     isolated_execution_grant: Option<provider_admission::IsolatedExecutionGrant>,
     timings: &mut CompileTimings,
 ) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
+    let psi_bytes = timings
+        .is_enabled()
+        .then(|| authorization.artifact().semantic_bytes().len() as u64);
+    let psi_ops = timings
+        .is_enabled()
+        .then(|| authorization.artifact().semantic_module().operation_count());
     let admitted = timings
-        .record_result(
+        .record_result_counted(
             StageMeta::new(
                 "Native 00 admission",
                 "IssuedDemand",
                 "AdmittedNativeInputs",
             ),
             || native_inputs::admit(authorization, issued),
+            |result| {
+                let input = psi_bytes.unwrap_or(0);
+                match result {
+                    Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                        input,
+                        "psi_bytes",
+                        psi_ops.unwrap_or(0),
+                        "psi_ops",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_bytes"),
+                }
+            },
         )
         .map_err(|error| {
             vec![
@@ -435,7 +453,7 @@ fn prepare_issued_program<Publisher>(
         .iter()
         .map(|(&package, supplier)| (package, Arc::clone(&supplier.component)))
         .collect();
-    let (terminal, permissions) = timings.record_result(
+    let (terminal, permissions) = timings.record_result_counted(
         StageMeta::new("Native 01 binding", "AdmittedNativeInputs", "BoundProgram"),
         || {
             provider_realization::bind(provider_realization::PublishedApplicationBinding {
@@ -444,6 +462,15 @@ fn prepare_issued_program<Publisher>(
                 components: descriptions,
                 behavior_exclusions,
             })
+        },
+        |result| {
+            let input = psi_ops.unwrap_or(0);
+            match result {
+                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                    input, "psi_ops", input, "psi_ops",
+                ),
+                Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_ops"),
+            }
         },
     )?;
     Ok(crate::NativeProgram {

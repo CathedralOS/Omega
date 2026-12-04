@@ -9,14 +9,14 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected output contains: ERROR syntax
 
 data Main { protocol: |protocol|::Protocol; orbit: |orbit|::Orbit; step: i32 in |numeric_policy|::Wrapping; steps: i32 in |numeric_policy|::Wrapping; time: f64; }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let valid: bool = blocks? |protocol|::read(@mutable main.protocol);
     transition valid { true -> validate(main), false -> syntax(main) }
     machine syntax(main: @mutable Main) {
         |console|::Console::write_line("ERROR syntax: seven finite decimal fields, maximum 512 bytes, EOF");
         |process_exit|::ProcessExit::exit_process(64);
     }
-    machine validate(main: @mutable Main) terminates? {
+    machine validate(main: @mutable Main) {
         transition main.protocol.fields[0] > 0.0 && main.protocol.fields[0] <= 1000000.0
             && main.protocol.fields[1] >= -1000000.0 && main.protocol.fields[1] <= 1000000.0
             && main.protocol.fields[2] >= -1000000.0 && main.protocol.fields[2] <= 1000000.0
@@ -33,11 +33,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |process_exit|::ProcessExit::exit_process(65);
     }
     machine count(main: @mutable Main, count: f64)
-    requires count == count && count >= 1.0 && count <= 4096.0 terminates? {
+    requires count == count && count >= 1.0 && count <= 4096.0 {
         let steps: i32 = |float_operations|::I32::from_f64(count);
         transition |float_operations|::F64::from_i32(steps) == count { true -> configure(main, steps), false -> range(main) }
     }
-    machine configure(main: @mutable Main, steps: i32) terminates? {
+    machine configure(main: @mutable Main, steps: i32) {
         main.steps = steps as i32 + |numeric_policy|::Wrapping;
         main.step = 0 as + |numeric_policy|::Wrapping; main.time = 0.0;
         main.orbit.parameter = main.protocol.fields[0];
@@ -48,7 +48,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             true -> coordinates(main, main.orbit.x, main.orbit.y), false -> range(main)
         }
     }
-    machine coordinates(main: @mutable Main, x: f64, y: f64) terminates? {
+    machine coordinates(main: @mutable Main, x: f64, y: f64) {
         transition x == x && x >= -1000000.0 && x <= 1000000.0
             && y == y && y >= -1000000.0 && y <= 1000000.0 {
             true -> bounded(main, x, y), false -> range(main)
@@ -56,23 +56,23 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine bounded(main: @mutable Main, x: f64, y: f64)
     requires x == x && x >= -1000000.0 && x <= 1000000.0
-        && y == y && y >= -1000000.0 && y <= 1000000.0 terminates? {
+        && y == y && y >= -1000000.0 && y <= 1000000.0 {
         main.orbit.x = |orbit|::coordinate(x); main.orbit.y = |orbit|::coordinate(y);
         transition { _ -> radius(main) }
     }
-    machine radius(main: @mutable Main) terminates? {
+    machine radius(main: @mutable Main) {
         transition main.orbit.x * main.orbit.x + main.orbit.y * main.orbit.y > 0.000000000001 {
             true -> initial(main), false -> collision(main)
         }
     }
-    machine initial(main: @mutable Main) terminates? {
+    machine initial(main: @mutable Main) {
         |orbit|::diagnostics(@mutable main.orbit);
         main.orbit.initial_energy = main.orbit.energy;
         main.orbit.initial_momentum = main.orbit.momentum;
         |console|::Console::write_line("checkpoint,step,time,x,y,vx,vy,energy,angular_momentum,energy_drift,angular_momentum_drift");
         transition { _ -> checkpoint(main) }
     }
-    machine checkpoint(main: @mutable Main) terminates? {
+    machine checkpoint(main: @mutable Main) {
         |console|::Console::write("checkpoint,");
         |protocol|::integer(@mutable main.protocol, main.step);
         |console|::Console::write(",");
@@ -96,16 +96,16 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("");
         transition main.step < main.steps { true -> advance(main), false -> done(main) }
     }
-    machine advance(main: @mutable Main) terminates? {
+    machine advance(main: @mutable Main) {
         |orbit|::step(@mutable main.orbit);
         transition main.orbit.collision { true -> collision(main), false -> advanced(main) }
     }
-    machine advanced(main: @mutable Main) terminates? {
+    machine advanced(main: @mutable Main) {
         main.step = main.step + 1;
         main.time = main.time + main.orbit.timestep;
         transition main.orbit.periapsis { true -> event(main), false -> checkpoint(main) }
     }
-    machine event(main: @mutable Main) terminates? {
+    machine event(main: @mutable Main) {
         |console|::Console::write("periapsis,");
         let time: f64 = main.time - main.orbit.timestep + main.orbit.event_fraction * main.orbit.timestep;
         |protocol|::number(@mutable main.protocol, time);
@@ -123,7 +123,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

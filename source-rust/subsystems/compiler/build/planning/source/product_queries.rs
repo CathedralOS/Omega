@@ -39,7 +39,7 @@ impl PlanningSource {
                 .or_else(|| dependency.inputs.package_name(package));
             if alias != Some(dependency.alias.as_str()) || dependency.generated.is_some() {
                 return Err(refusal(
-                    "Product query dependency differs from its issued authored source registration"
+                    "internal compiler error: Product query dependency does not match its source registration"
                         .into(),
                 ));
             }

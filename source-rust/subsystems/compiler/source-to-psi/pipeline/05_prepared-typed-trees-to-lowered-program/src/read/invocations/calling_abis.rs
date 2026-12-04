@@ -1,5 +1,5 @@
-//! Read declaration ABIs and their selected policy bodies with the product.
-//! Targets evaluate those checked bodies later with their own ABI geometry.
+//! Reads declaration ABIs and selected calling-policy bodies alongside the
+//! product; targets evaluate those checked bodies later with their ABI layout.
 use crate::read::unavailable;
 
 use std::sync::Arc;
@@ -38,16 +38,16 @@ struct PreparedStorage {
 }
 
 impl Program<'_> {
-    /// Keep the body of a selected calling policy. Publication evaluates its
-    /// plan, so `stub_witness_callee` must not replace it with a summary.
+    /// Keeps a selected calling policy's body so `stub_witness_callee` does
+    /// not replace it with a summary before publication evaluates its plan.
     pub(crate) fn retain_calling_policy_body(&mut self, body: MachineId) {
         if !self.calling_policy_bodies.contains(&body) {
             self.calling_policy_bodies.push(body);
         }
     }
 
-    /// A calling policy is checked with the product's other executable roots.
-    /// Target evaluation later supplies ABI geometry to this same retained body.
+    /// Loads selected calling-policy bodies alongside the product's other roots
+    /// so target evaluation can supply ABI layout later.
     pub(crate) fn prepare_calling_policy_roots(&mut self, entry: MachineId) -> Checked<()> {
         if self.declaration_metadata.is_empty() && self.boundaries.rows.is_empty() {
             return Ok(());
@@ -102,8 +102,8 @@ impl Program<'_> {
                 .ok_or_else(|| {
                     unavailable(entry, "calling policy lost its complete owner application")
                 })?;
-                // The retained scope joins the one canonical policy/schema
-                // owner before publication. It grants no calling authority here.
+                // Check the boundary parent contract before publication; this
+                // does not grant calling permission on its own.
                 self.require_boundary_parent_contract(entry, &scope)?;
                 let mut applications = Vec::new();
                 for applied in signatures.calling().signatures(instance) {
@@ -130,10 +130,9 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Read the ABI applications of this module's boundaries and exact nominations.
-    /// Storage is registered before lowering freezes the structural namespace.
-    /// An unsupported storage shape remains an explicit per-declaration refusal;
-    /// requesting metadata does not widen the executable body's feature set.
+    /// Reads ABI applications for this module's boundaries and registers their
+    /// storage before lowering freezes structural types. Unsupported storage
+    /// stays a per-declaration refusal.
     pub(crate) fn prepare_calling_abis(
         &mut self,
         entry: MachineId,
@@ -154,7 +153,7 @@ impl Program<'_> {
         }
         let typed = self.typed;
         let context = ProviderPlanningContext::new(typed, self.purpose);
-        // Every reading of this typed program and purpose shares one catalog.
+        // Every read of this typed program and purpose shares one catalog.
         let catalog = self
             .shared
             .calling_catalog(typed, self.purpose)
@@ -171,10 +170,8 @@ impl Program<'_> {
                 ids.push(id);
             }
         };
-        // Every boundary already read into this module owns its declaration
-        // ABI, including uncalled members of a supplied slot. An open schema
-        // keeps its reason for lacking a physical application; reading its
-        // declaration does not choose static arguments for it.
+        // Every boundary already read into this module owns its ABI, even if
+        // uncalled. Generic schemas without static arguments keep their refusal.
         for (_, boundary) in self.boundaries.rows.iter() {
             if let Some(Ok(application)) = signatures.abi_for_boundary(boundary.source) {
                 add(*application);
@@ -231,9 +228,8 @@ impl Program<'_> {
                 }
             }
         }
-        // A declaration ABI and a boundary's use of it are distinct rows.
-        // Keep the association from the same exact source declaration and
-        // catalog application that produced the requested ABI.
+        // Map each boundary to its ABI declaration from the same source
+        // declaration and catalog entry.
         let boundary_applications = self
             .boundaries
             .rows
@@ -352,9 +348,8 @@ impl Program<'_> {
                     self.calling_abi_parameter(entry, reference)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            // An omitted source return annotation is Unit. Verify
-            // that custody on this original declaration; a lost
-            // projected type of an explicit result is not Unit.
+            // An omitted return type means Unit; confirm that on the original
+            // declaration so a missing projected type is not mistaken for Unit.
             let omitted_unit = !projection.result.is_valid()
                 && {
                     if let Some((_, signature)) = typed.trait_machine_signature(original.source) {
@@ -421,9 +416,8 @@ impl Program<'_> {
         {
             return Err("calling ABI storage lost its retained source type".into());
         }
-        // The ABI key retains this occurrence's full qualified source type.
-        // Only its outer carrier is described here: nested field constraints
-        // still pass through the shared reader and may not be erased.
+        // The ABI key keeps the full qualified type; strip only outer
+        // qualifications here while keeping nested field constraints intact.
         let reference = self
             .storage_carrier(entry, reference)
             .map_err(|error| error.detail)?;
@@ -446,9 +440,8 @@ impl Program<'_> {
         {
             return Err("calling ABI parameter lost its retained source type".into());
         }
-        // Outer qualifications stay in the complete ABI key, while storage
-        // classifies the actual outer borrow shell. Inner reference domains
-        // still pass through the ordinary stored-carrier reader below.
+        // Outer qualifications stay in the ABI key; unwrap only the outer
+        // borrow here while inner reference domains go through the normal reader.
         let reference = self
             .storage_carrier(entry, reference)
             .map_err(|error| error.detail)?;
@@ -460,8 +453,8 @@ impl Program<'_> {
                     lifetime,
                 } => {
                     if let Some(tag) = lifetime {
-                        // The ABI describes the borrowed carrier. Resolve its source
-                        // binder before projecting the representation used for the call.
+                        // Resolve the borrowed parameter's lifetime binder
+                        // before projecting its ABI representation.
                         self.named_reference_region(
                             entry,
                             reference,
@@ -499,9 +492,8 @@ impl Program<'_> {
         } else {
             self.calling_abi_storage(entry, reference)?
         };
-        // Callback closure walks the same direct carrier as the ABI formal,
-        // including a borrowed slice's descriptor. A represented parameter
-        // still needs its callback storage checked.
+        // Record the same structural type for callback checking (including
+        // borrowed slice descriptors).
         let callback_backing = self.records.get(structural_type).map(|_| structural_type);
         Ok(CallingAbiParameter {
             structural_type,
@@ -512,8 +504,8 @@ impl Program<'_> {
 }
 
 impl PreparedCallingAbis {
-    /// Publish while constructing the unaccepted module. This never registers
-    /// a boundary operation or rewrites storage after acceptance/publication.
+    /// Writes ABI declarations into the module under construction without
+    /// registering new boundary operations or mutating published storage.
     pub(crate) fn publish(self, module: &mut TerminalModule) -> Checked<()> {
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let rows = self
@@ -869,8 +861,8 @@ mod descriptor_storage_tests {
                     access,
                 },
             );
-            // Describing the qualified outer reference retains the same
-            // access, borrowed descriptor and complete callback backing.
+            // An outer qualification keeps the same access, descriptor, and
+            // callback backing.
             assert_eq!(
                 program.calling_abi_parameter(entry, qualified).unwrap(),
                 program.calling_abi_parameter(entry, reference).unwrap(),
@@ -933,8 +925,8 @@ mod descriptor_storage_tests {
         }
         let scalar = program.calling_abi_parameter(entry, address).unwrap();
         assert_eq!(scalar.callback_backing, Some(scalar.structural_type));
-        // Only the ordinary outer loan shell is removed. A stored inner
-        // reference still owes its own referent's domain declaration.
+        // Only the outer borrow is unwrapped; a stored inner reference still
+        // requires its referent's domain declaration.
         assert_eq!(
             program
                 .calling_abi_parameter(entry, constrained_nested)
@@ -960,8 +952,8 @@ mod descriptor_storage_tests {
         let entry = MachineId::new(1).unwrap();
         let original = typed.type_reference_table.type_reference(qualified).clone();
         let mut executable = Program::new(&typed, false);
-        // An address remains a scalar. A linear carrier's descriptor is
-        // descriptive metadata, independent of its later claim/grant proof.
+        // Addresses remain scalars; describing a linear record's layout here
+        // does not bypass its claim checks.
         assert_eq!(
             executable.value_type(entry, address).unwrap().scalar(),
             Some(ScalarType::Integer(
@@ -994,8 +986,8 @@ mod descriptor_storage_tests {
             program.records.get(nested).unwrap().multiplicity,
             terminal_psi::StructuralMultiplicity::Affine
         );
-        // ABI metadata must name the represented backing even when the
-        // parameter itself owns a claim or is an ordinary scalar.
+        // ABI metadata still records callback backing for linear and scalar
+        // parameters.
         let parameters = [address, qualified, envelope]
             .map(|reference| program.calling_abi_parameter(entry, reference).unwrap());
         let fields = program.records.get(storage).unwrap().fields();
@@ -1280,8 +1272,8 @@ mod tests {
         assert_eq!(interned.direct_callbacks.len(), 1);
         assert_eq!(interned.direct_callbacks[0].binder, binder);
 
-        // Negative twin: a duplicate source projection with a different callback
-        // telescope in the same context must still be rejected.
+        // Negative twin: a duplicate projection with a different callback
+        // parameter list in the same context must still be rejected.
         let source = row.projections[0].source;
         let result = row.projections[0].storage.as_ref().unwrap().result;
         row.projections.push(projection(source, result));
@@ -1296,9 +1288,8 @@ mod tests {
 
     #[test]
     fn readings_of_one_program_share_one_calling_catalog_per_purpose() {
-        // Conformance witnesses each read the same typed program. The second
-        // reading that asks for boundary metadata must borrow the catalog the
-        // first prepared instead of building another one.
+        // Conformance wrappers read the same typed program; the second read
+        // must reuse the cached catalog instead of building a new one.
         let (typed, row, _) = fixture();
         let shared = crate::shared_reading(&typed);
         let entry = MachineId::new(1).unwrap();
@@ -1328,7 +1319,7 @@ mod tests {
             product.as_ref().unwrap(),
             again.as_ref().unwrap()
         ));
-        // Sharing the catalog leaves each reading's verdict as it was.
+        // Reusing the catalog produces the same refusal.
         assert_eq!(refusals[0], refusals[1]);
         assert_eq!(
             refusals[0],
@@ -1336,10 +1327,8 @@ mod tests {
         );
     }
 
-    /// A conformance witness may replace a callee read after its own
-    /// implementation with that callee's summary. A selected calling
-    /// policy's `plan` must keep its body, because publication evaluates
-    /// it; the same read row without that selection may be summarized.
+    /// A conformance wrapper may summarize ordinary callees, but a selected
+    /// calling policy's `plan` must keep its body for publication.
     #[test]
     fn a_witness_keeps_the_body_of_a_selected_calling_policy() {
         let (typed, _, _) = fixture();

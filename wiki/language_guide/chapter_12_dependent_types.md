@@ -1,7 +1,7 @@
 # Chapter 12: Dependent types
 
-A contract can relate one runtime value to another: an index to a length, a
-count to a capacity stored next to it. That is all "dependent" means here.
+A contract can relate one runtime value to another—an index to a length, or a
+count to a buffer size stored beside it. That is all "dependent" means in Omega.
 
 ## Between parameters
 
@@ -13,8 +13,8 @@ requires index < items.length
 }
 ```
 
-The bound is on `index`, in terms of `items`. The caller proves it, usually
-with a branch, and the body relies on it.
+The caller proves `index < items.length` (usually with a branch), and the body
+indexes without another check.
 
 ## Between fields
 
@@ -23,7 +23,7 @@ data MemoryMap
 requires
     embed(count) * embed(stride) <= embed(len),
     stride >= 40,
-    len <= 4096,
+    len <= 4096
 {
     buf: [u8; 4096];
     len: u32;
@@ -32,20 +32,14 @@ requires
 }
 ```
 
-Every `MemoryMap` anyone can observe satisfies those three lines. `embed`
-states the product in unbounded arithmetic, so the invariant itself cannot
-overflow.
+Every `MemoryMap` satisfies all three lines; `embed` checks the product in
+unbounded math so the invariant itself cannot overflow.
 
-Zero is not a valid `MemoryMap`, since `stride >= 40` fails. Such a type has to
-be constructed with real values; zeroed storage is not yet one. When you need
-an "empty" slot, say so with a case:
+Zero is not a valid `MemoryMap` because `stride >= 40` fails. When you need an
+empty slot, model it with a sum:
 
 ```omega
-data Player
-requires health in 1..=100
-{
-    health: i32;
-}
+data Player requires health in 1..=100 { health: i32; }
 
 data PlayerSlot {
     case Empty;
@@ -55,40 +49,38 @@ data PlayerSlot {
 data Team { roster: [PlayerSlot; 8]; }
 ```
 
-A zeroed `Team` is eight `Empty` slots and contains no invalid `Player`.
+A zeroed `Team` starts as eight `Empty` slots and never holds an invalid
+`Player`.
 
-## Dimensions known at compile time
+## Static and runtime dimensions
+
+Use `const` parameters when sizes are known at compile time
+([Chapter 13](chapter_13_generics.md)):
 
 ```omega
-data Matrix<const R: u64, const C: u64> {
-    cells: [f64; R * C];
-}
+data Matrix<const R: u64, const C: u64> { cells: [f64; R * C]; }
 ```
 
-`Matrix<3, 4>` has twelve cells and stores neither number.
-[Chapter 13](chapter_13_generics.md) covers `const` parameters.
-
-## Dimensions known at run time
+For runtime dimensions, relate coordinates to extent in `requires`:
 
 ```omega
-machine pixel(pixels: @[u8], width: u32, height: u32, x: u32, y: u32) -> u8
-requires width in 1..=1024
-requires height in 1..=1024
-requires x < width
-requires y < height
-requires pixels.length == width * height
+machine pixel(pixels: @[u8], w: u32, h: u32, x: u32, y: u32) -> u8
+requires w in 1..=1024
+requires h in 1..=1024
+requires x < w && y < h
+requires pixels.length == w * h
 {
-    pixels[y * width + x]
+    pixels[y * w + x]
 }
 ```
 
-The size bounds keep `y * width + x` inside `u32`. The coordinate bounds put
-it inside `pixels`.
+The size bounds prevent `y * w + x` from overflowing `u32`, and the coordinate
+bounds prove it lands inside `pixels`.
 
 ## Facts across calls
 
-A call invalidates what you knew about storage it may write, and nothing else.
-The compiler works out which places a machine writes from its body:
+A call invalidates facts only for storage it may write. When the callee's body
+is visible, the compiler tracks which fields it writes:
 
 ```omega
 public machine set_time(entry: @mutable Entry, time: u64) {
@@ -96,54 +88,42 @@ public machine set_time(entry: @mutable Entry, time: u64) {
 }
 
 set_time(@mutable e, 5);
-use(e.owner);        // facts about e.owner survive the call
+use(e.owner); // Facts about e.owner survive the call.
 ```
 
-For a call with no body to inspect, such as a boundary operation or a machine
-held in a field, the compiler assumes everything handed over may be written.
-Two things keep that from costing you:
+For an opaque call (a boundary operation or callback), the compiler assumes any
+mutable borrow passed in may change. Preserve facts by lending only the needed
+field (`@mutable entry.at`) or adding `ensures entry.owner == old(entry.owner)`.
 
-- Lend only what the callee needs: `@mutable entry.at` instead of `@mutable entry`.
-- Have the requirement say what is unchanged:
-  `ensures entry.owner == old(entry.owner)`.
+## Loops that carry a bound
 
-## A loop that carries its bound
-
-Each round must establish what the next round requires:
+Each step of a recursive loop re-establishes the next step's `requires`:
 
 ```omega
-machine clear(buffer: @mutable [u8], remaining: u64)
-requires remaining <= buffer.length
-terminates by remaining -> |nat|::Nat::Descending
+machine clear(buf: @mutable [u8], rem: u64)
+requires rem <= buf.length
+terminates by rem
 {
-    transition remaining == 0 {
+    transition rem == 0 {
         true -> {},
-        false -> step(buffer, remaining)
+        false -> step(buf, rem)
     }
 
-    machine step(buffer: @mutable [u8], remaining: u64)
-    requires remaining > 0
-    requires remaining <= buffer.length
-    terminates by remaining -> |nat|::Nat::Descending
+    machine step(buf: @mutable [u8], rem: u64)
+    requires rem > 0 && rem <= buf.length
+    terminates by rem
     {
-        buffer[remaining - 1] = 0;
-        transition { _ -> clear(buffer, remaining - 1) }
+        buf[rem - 1] = 0;
+        transition { _ -> clear(buf, rem - 1) }
     }
 }
 ```
 
-Start it with `clear(buffer, buffer.length)`. The `false` arm knows
-`remaining > 0`, so `remaining - 1` is a valid index, and the next call's
-`requires` follows.
-
-## When the compiler says no
-
-The error names the missing relationship, for example that `i < count` is not
-known. Add a `requires`, branch on the condition and handle the other side,
-call a validator that returns the value already checked, or cite a proof. The
-compiler does not insert a runtime check for you.
+Start with `clear(buf, buf.length)`. In `step`, `rem > 0` proves `rem - 1` is
+in bounds and re-establishes `rem <= buf.length` for the next step.
 
 ## Where next
 
-[Chapter 13](chapter_13_generics.md) covers generics. The complete rules are
-in [dependent values](../spec/language/dependent_values.md).
+[Chapter 13](chapter_13_generics.md) covers generics and `const` parameters.
+Complete rules live in
+[dependent values](../spec/language/dependent_values.md).

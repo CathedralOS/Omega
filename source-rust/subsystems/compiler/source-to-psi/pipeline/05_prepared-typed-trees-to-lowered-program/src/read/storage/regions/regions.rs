@@ -538,7 +538,7 @@ impl Program<'_> {
             crate::body::StorageShape::Opaque
             | crate::body::StorageShape::TypeParameter(_)
             | crate::body::StorageShape::ByteSequence(_)
-            | crate::body::StorageShape::AtomicCell(_)
+            | crate::body::StorageShape::AtomicCell(..)
             | crate::body::StorageShape::PrimitiveScalar { .. } => false,
         });
         visited.pop();
@@ -635,10 +635,72 @@ impl Program<'_> {
         else {
             return Ok(());
         };
-        if formal_row != actual_row {
+        // Two applications of one data declaration lay out their region
+        // tuples alike even when a const argument still differs, such as
+        // `Holder<Choice<'storage, N>>` read for a callee's `N` against the
+        // caller's: the regions bind here and the arguments are compared
+        // by the call's nominal check.
+        if formal_row != actual_row
+            && !matches!(
+                (self.record_sources.get(formal_row), self.record_sources.get(actual_row)),
+                (Some(formal), Some(actual))
+                    if formal.declaration.is_valid() && formal.declaration == actual.declaration
+            )
+        {
             return Ok(());
         }
         self.unify_regions(id, free, formal, actual, bound)
+    }
+
+    /// The two distinct lifetime parameters a call would bind one of the
+    /// callee's free lifetimes to, if reading `actual` against `formal`
+    /// after `bound` does that. Two lifetime parameters never agree: no
+    /// outlives relation is written between them (lifetimes.md,
+    /// "Caller-chosen result lifetimes": the body "cannot assume the choice
+    /// matches an input lifetime"), so the call is wrong rather than
+    /// undecided. Returns the callee's lifetime, the region already bound
+    /// and the conflicting one.
+    pub(crate) fn conflicting_lifetime_parameters(
+        &self,
+        free: &[LifetimeParameterIdentity],
+        formal: ValueType,
+        actual: ValueType,
+        bound: &Substitution,
+    ) -> Option<(
+        LifetimeParameterIdentity,
+        LifetimeParameterIdentity,
+        LifetimeParameterIdentity,
+    )> {
+        let (ValueType::Record(formal_row, _, formal), ValueType::Record(actual_row, _, actual)) =
+            (formal, actual)
+        else {
+            return None;
+        };
+        let same_declaration = formal_row == actual_row
+            || matches!(
+                (self.record_sources.get(formal_row), self.record_sources.get(actual_row)),
+                (Some(formal), Some(actual))
+                    if formal.declaration.is_valid() && formal.declaration == actual.declaration
+            );
+        let (formal, actual) = (self.region_tuple(formal), self.region_tuple(actual));
+        if !same_declaration || formal.len() != actual.len() {
+            return None;
+        }
+        formal.iter().zip(actual).find_map(|(formal, actual)| {
+            let Region::Parameter(parameter) = formal else {
+                return None;
+            };
+            if !free.contains(parameter) {
+                return None;
+            }
+            let (_, known) = bound.iter().find(|(known, _)| known == parameter)?;
+            match (self.resolved(*known), self.resolved(*actual)) {
+                (Region::Parameter(known), Region::Parameter(actual)) if known != actual => {
+                    Some((*parameter, known, actual))
+                }
+                _ => None,
+            }
+        })
     }
 
     pub(crate) fn unify_regions(
@@ -1088,7 +1150,7 @@ impl Program<'_> {
             | StorageShape::BorrowingOpaque { .. }
             | StorageShape::TypeParameter(_)
             | StorageShape::ByteSequence(_)
-            | StorageShape::AtomicCell(_)
+            | StorageShape::AtomicCell(..)
             | StorageShape::PrimitiveScalar { .. } => vec![false; arity],
         };
         active.pop();

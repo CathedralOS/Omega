@@ -1,0 +1,1 @@
+machine f(x:u8)->u8{x} machine main()->u8{f(1e-2f32)}

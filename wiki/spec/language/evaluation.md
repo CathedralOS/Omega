@@ -175,8 +175,7 @@ Observations name their subject explicitly: address bound for an address space,
 endianness for a data layout, float semantics for a format/mode, or an entry
 guarantee for a target profile. Any subject not fixed by target closure rejects.
 Values and selectors share one heterogeneous typed mechanism, so endianness need
-not be integer-encoded. Source spelling is unsettled; conceptual
-`TargetSemantics::address_bound::<address>()` is not an approved API.
+not be integer-encoded.
 
 Installed memory, devices, page geometry, and live CPU features come from
 explicit providers, capabilities, installation, or admitted hardware input. A
@@ -274,10 +273,10 @@ Eligible atoms are integers, Booleans, fixed arrays, records, cases, and
 declaration order setting aggregate identity. Floats, text, references, slices,
 dynamic identities, and boundary-opaque values are ineligible. Quotients and
 constrained records require a proved canonical representative and required facts
-at use. Until quotient-backed canonical rationals supply that evidence, an
-indexed `Rat` must prove positive denominator, cancelled signed coordinates, and
-gcd-reduced numerator magnitude and denominator at the use site—stricter than
-ordinary evaluation or opaque runtime materialization.
+at use. For an indexed `Rat`, the canonical representative proves a positive
+denominator, cancelled signed coordinates, and gcd-reduced numerator magnitude
+and denominator at the use site—stricter than ordinary evaluation or opaque
+runtime materialization.
 
 ## Result caching and published evidence
 
@@ -308,9 +307,7 @@ including compatibility of differently written indices: the consumer skips proof
 search, and a smaller discovery budget cannot invalidate reuse. Loading and
 preparation keep separate resource admission. Theorem contracts and witness/law
 bundles follow [proof contracts](../proofs/contracts.md); caching never turns
-erased evidence into runtime values. The
-[proof-search-cache draft](../../drafts/reference/proof_search_cache.md)
-explores local search reuse, not an alternate admission route.
+erased evidence into runtime values.
 
 ## Trait bodies and generators
 
@@ -336,10 +333,9 @@ disposition and cleanup; borrowed fields keep their source loan rather than
 copying the carrier. This adds no reference patterns or new binding modes;
 larger borrowed fields need an authorized explicit borrow or waiver.
 
-Body-shape coverage is not a requirable value proposition, and a trait-level
-coverage gate is deferred. Reflection visitation proves member/case coverage
-through checked elaboration, not a body-coverage proposition or generator-unroll
-keyword.
+Body-shape coverage is not a requirable value proposition. Reflection visitation
+proves member/case coverage through checked elaboration, not a body-coverage
+proposition or generator-unroll keyword.
 
 An evaluation root owns reflection selection contexts and lends them to policy
 machines via explicit parameters, then freezes completed selections into a

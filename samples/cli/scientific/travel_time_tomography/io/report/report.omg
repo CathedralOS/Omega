@@ -6,21 +6,21 @@ use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Output { }
-public machine write_scaled(output: @mutable Output, value: f64) reaches |process_authority|::StandardOutput
-invokes |console|::Console terminates?
+public machine write_scaled(output: @mutable Output, value: f64) terminates? reaches |process_authority|::StandardOutput
+invokes |console|::Console
 {
     let converted: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0);
     let units: i64 = (converted as - |numeric_policy|::Saturating) % 2000000000000000;
     transition units < 0 { true -> negative(output, units), false -> positive(output, units) }
-    machine negative(output: @mutable Output, units: i64) requires units > -2000000000000000 requires units < 0 terminates? {
+    machine negative(output: @mutable Output, units: i64) terminates? requires units > -2000000000000000 requires units < 0 {
         |console|::Console::write("-");
         transition { _ -> digits(output, 0 - units, 1000000000000000, false) }
     }
-    machine positive(output: @mutable Output, units: i64) requires units >= 0 requires units < 2000000000000000 terminates? {
+    machine positive(output: @mutable Output, units: i64) terminates? requires units >= 0 requires units < 2000000000000000 {
         transition { _ -> digits(output, units, 1000000000000000, false) }
     }
     machine digits(output: @mutable Output, units: i64, divisor: i64, started: bool)
-    requires units >= 0 requires units < 2000000000000000 requires divisor >= 1 requires divisor <= 1000000000000000 terminates? {
+    terminates? requires units >= 0 requires units < 2000000000000000 requires divisor >= 1 requires divisor <= 1000000000000000 {
         let digit: i64 = (((units as u64) / (divisor as u64)) % 10u64) as i64;
         transition digit != 0 || started || divisor == 1 {
             true -> emit(output, units, divisor, digit),
@@ -28,18 +28,18 @@ invokes |console|::Console terminates?
         }
     }
     machine emit(output: @mutable Output, units: i64, divisor: i64, digit: i64)
-    requires units >= 0 requires units < 2000000000000000 requires divisor >= 1 requires divisor <= 1000000000000000 requires digit >= 0 requires digit <= 9 terminates? {
+    terminates? requires units >= 0 requires units < 2000000000000000 requires divisor >= 1 requires divisor <= 1000000000000000 requires digit >= 0 requires digit <= 9 {
         |console|::Console::write_byte((digit as i32) + 48);
         transition { _ -> advance(output, units, divisor, true) }
     }
     machine advance(output: @mutable Output, units: i64, divisor: i64, started: bool)
-    requires units >= 0 requires units < 2000000000000000 requires divisor >= 1 requires divisor <= 1000000000000000 terminates? {
+    terminates? requires units >= 0 requires units < 2000000000000000 requires divisor >= 1 requires divisor <= 1000000000000000 {
         transition divisor >= 10 { true -> digits(output, units, divisor / 10, started), false -> done(output) }
     }
     machine done(output: @mutable Output) { |console|::Console::write_line(""); }
 }
-public machine report(output: @mutable Output, problem: @|model|::Problem, fit: @|model|::Fit) reaches |process_authority|::StandardOutput
-invokes |console|::Console terminates?
+public machine report(output: @mutable Output, problem: @|model|::Problem, fit: @|model|::Fit) terminates? reaches |process_authority|::StandardOutput
+invokes |console|::Console
 {
     |console|::Console::write_line("travel_time_tomography synthetic two-cell model; numeric fields in micro-units");
     |console|::Console::write("cell_first_micro="); write_scaled(output, fit.first);

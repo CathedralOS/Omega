@@ -36,10 +36,19 @@
 
 (def epsilon_delta_stored_binary_result ((operator EpsilonBinaryOperator)
   (left Int) (right Int)) Bytes
-  (epsilon_emit_call "epsilon_compiled_from_pure"
-    (epsilon_emit_spaced (epsilon_delta_binary_result operator left right)
-      (epsilon_emit_spaced (epsilon_emit_generated "store" right)
-        (epsilon_emit_generated "output" right)))))
+  (let store Bytes (epsilon_emit_generated "store" right)
+    (let output Bytes (epsilon_emit_generated "output" right)
+      (match (epsilon_delta_binary_flow operator)
+        ((EpsilonDeltaCompare predicate reverse invert)
+          (epsilon_emit_stored_integer (epsilon_delta_comparison_text predicate reverse invert left right) store output))
+        (EpsilonDeltaEvaluateBoth (epsilon_emit_call "epsilon_compiled_from_pure"
+          (epsilon_emit_spaced (epsilon_delta_checked_binary_result operator left right) (epsilon_emit_spaced store output))))
+        (EpsilonDeltaShortOnTrue (epsilon_delta_stored_boolean right store output))
+        (EpsilonDeltaShortOnFalse (epsilon_delta_stored_boolean right store output))))))
+
+(def epsilon_delta_stored_boolean ((coordinate Int) (store Bytes) (output Bytes)) Bytes
+  (epsilon_emit_call "epsilon_compiled_from_pure" (epsilon_emit_spaced
+    (epsilon_emit_guarded_boolean coordinate) (epsilon_emit_spaced store output))))
 
 (def epsilon_delta_stored_logical_left ((coordinate Int)
   (stopValue Bytes) (rightText Bytes)) Bytes
@@ -57,32 +66,45 @@
   (coordinate Int) (rightText Bytes)) Bytes
   (match (epsilon_delta_binary_flow operator)
     (EpsilonDeltaEvaluateBoth rightText)
+    ((EpsilonDeltaCompare predicate reverse invert) rightText)
     (EpsilonDeltaShortOnTrue (epsilon_delta_stored_logical_left coordinate "1" rightText))
     (EpsilonDeltaShortOnFalse (epsilon_delta_stored_logical_left coordinate "0" rightText))))
 
-; A literal contributes its checked scalar and passes the incoming store and
-; output through. Other operands can change either effect or stop the expression.
-(def epsilon_delta_stored_operand ((context EpsilonDeltaContext) (expression EpsilonExpression)
-  (literal Int) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
-  (if literal (epsilon_delta_total_scalar context expression)
-    (epsilon_delta_stored_expression context expression store output)))
+(def epsilon_delta_scalar_operand ((context EpsilonDeltaContext)
+  (expression EpsilonExpression)) EpsilonDeltaScalarOperand
+  (if (epsilon_delta_is_total_scalar expression 0) EpsilonDeltaScalarLiteral
+    (if (epsilon_delta_is_total_scalar expression 1)
+      (match (epsilon_delta_local_access context (epsilon_call_head_core expression))
+        ((EpsilonDeltaDirectValue value) (EpsilonDeltaScalarBinding value))
+        ((EpsilonDeltaStoredPlace place) EpsilonDeltaScalarExpression))
+      EpsilonDeltaScalarExpression)))
 
-(def epsilon_emit_stored_operand_then ((literal Int) (coordinate Int) (text Bytes)
-  (store Bytes) (output Bytes) (continuation Bytes)) Bytes
-  (if literal
-    (epsilon_emit_scalar_binding coordinate text
-      (epsilon_emit_stored_alias_effects coordinate store output continuation))
-    (epsilon_emit_stored_scalar_then coordinate text continuation)))
+(def epsilon_delta_stored_operand ((context EpsilonDeltaContext) (expression EpsilonExpression)
+  (operand EpsilonDeltaScalarOperand) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (match operand
+    (EpsilonDeltaScalarLiteral (epsilon_delta_total_scalar context expression))
+    ((EpsilonDeltaScalarBinding value) (EpsilonDeltaCompiled value))
+    (EpsilonDeltaScalarExpression (epsilon_delta_stored_expression context expression store output))))
+
+(def epsilon_emit_stored_operand_then ((operand EpsilonDeltaScalarOperand) (coordinate Int)
+  (text Bytes) (store Bytes) (output Bytes) (continuation Bytes)) Bytes
+  (match operand
+    (EpsilonDeltaScalarLiteral
+      (epsilon_emit_scalar_binding coordinate text
+        (epsilon_emit_stored_alias_effects coordinate store output continuation)))
+    ((EpsilonDeltaScalarBinding value)
+      (epsilon_emit_stored_binding_scalar value coordinate store output continuation))
+    (EpsilonDeltaScalarExpression (epsilon_emit_stored_scalar_then coordinate text continuation))))
 
 (def epsilon_delta_stored_binary_right ((context EpsilonDeltaContext) (operator EpsilonBinaryOperator)
   (leftCoordinate Int) (right EpsilonExpression)) EpsilonDeltaCompilation
   (let rightCoordinate Int (epsilon_expression_start right)
-    (let literal Int (epsilon_delta_is_total_scalar right 0)
+    (let operand EpsilonDeltaScalarOperand (epsilon_delta_scalar_operand context right)
       (let store Bytes (epsilon_emit_generated "store" leftCoordinate)
         (let output Bytes (epsilon_emit_generated "output" leftCoordinate)
-          (match (epsilon_delta_stored_operand context right literal store output)
+          (match (epsilon_delta_stored_operand context right operand store output)
             ((EpsilonDeltaCompiled text)
-              (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then literal rightCoordinate text
+              (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then operand rightCoordinate text
                 store output (epsilon_delta_stored_binary_result operator leftCoordinate rightCoordinate))))
             ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
             ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
@@ -91,12 +113,12 @@
 (def epsilon_delta_stored_binary ((context EpsilonDeltaContext) (operator EpsilonBinaryOperator)
   (left EpsilonExpression) (right EpsilonExpression) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let leftCoordinate Int (epsilon_expression_start left)
-    (let literal Int (epsilon_delta_is_total_scalar left 0)
-      (match (epsilon_delta_stored_operand context left literal store output)
+    (let operand EpsilonDeltaScalarOperand (epsilon_delta_scalar_operand context left)
+      (match (epsilon_delta_stored_operand context left operand store output)
         ((EpsilonDeltaCompiled leftText)
           (match (epsilon_delta_stored_binary_right context operator leftCoordinate right)
             ((EpsilonDeltaCompiled rightText)
-              (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then literal leftCoordinate leftText
+              (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then operand leftCoordinate leftText
                 store output (epsilon_delta_stored_binary_left operator leftCoordinate rightText))))
             ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
             ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))

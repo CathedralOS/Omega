@@ -175,7 +175,8 @@ public machine validate_build_target(cfg: @BuildConfig, target: u8) -> u8 termin
 // --- `build.omg` Parser (`parse_build_file`) ---
 
 // Process one Build::* call at token `idx` (`Build` `::` `method`). Returns next token index or 0 on error.
-machine parse_build_call(src: @[u8], ts: @|lex|::TokenStream, idx: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> u64 terminates? {
+machine parse_build_call(src: @[u8], ts: @|lex|::TokenStream, idx: u64, cfg: @mutable BuildConfig, prov: @mutable |arena|::ProviderTable) -> u64
+requires idx < 4096 terminates? {
     let s_bind: [u8; 4] = "bind";
     let s_sel: [u8; 15] = "select_provider";
     let s_nat: [u8; 11] = "bind_native";
@@ -861,7 +862,7 @@ public machine cli_check_source(
     |driver|::check_source(src, ts, prog, ir, cs)
 }
 
-// Always lowers to canonical `.psi`, round-trips through `decode_psi_module`, and interprets via `run_psi_module`.
+// Always lowers to `.psi`, round-trips through `decode_psi_module`, and interprets via `run_psi_module`.
 public machine cli_run_source_psi(
     src: @[u8],
     budget: u64,
@@ -1399,7 +1400,7 @@ public machine build_dag_add_dep(dag: @mutable BuildDag, pkg: u8, dep: u8) -> bo
     }
 }
 
-// Deterministic Kahn sort (always picks lowest ready package ID). Fails closed with `CHK_BUILD_DEP_CYCLE` on cycles.
+// Deterministic Kahn sort (always picks lowest ready package ID). Rejects cycles with `CHK_BUILD_DEP_CYCLE`.
 public machine build_dag_kahn_sort(dag: @mutable BuildDag) -> u8 terminates? {
     let mutable indeg: [u8; 16];
     let mutable emitted: [u8; 16];
@@ -1504,7 +1505,7 @@ public machine build_dag_kahn_sort(dag: @mutable BuildDag) -> u8 terminates? {
 
 // --- Validated Host Filesystem Path Check & `{system}/filesystem.omg` CLI Read/Write Helpers ---
 
-// Fail-closed host path validation: rejects empty path, NUL bytes (0), or `..` traversal components.
+// Host path validation: rejects empty path, NUL bytes (0), or `..` traversal components.
 public machine validate_host_path(path: @[u8]) -> u8 terminates? {
     transition path.length > 0 && path.length <= 4096 {
         true -> walk(path, 0),

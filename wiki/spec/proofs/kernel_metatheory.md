@@ -1,41 +1,35 @@
 # Kernel metatheory
 
-This document records the metatheory of the implemented proof kernel under the
-[selected unified native inductive profile](inductive_profile.md#native-inductive-declarations).
-Like section 4 of the reference paper, it argues directly over the rules the
-checker implements—it is neither a mechanized proof nor an imported acceptance
-verdict. Each claim states its status: *argued* (justified here), *witnessed*
-(exercised by the named test), or *by construction* (enforced by the
-implementation). Code anchors are relative to
-`source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/`.
-
-<a id="the-implemented-calculus"></a>
+This document states the metatheory of the mathematical proof kernel under the
+[unified native inductive profile](inductive_profile.md#native-inductive-declarations).
+Like section 4 of the reference paper, it argues directly over the kernel's
+typing, conversion, and declaration rules—it is a paper-level metatheoretic
+argument, not a mechanized proof.
 
 ## Calculus and checking judgments
 
 The checking judgments are:
 
-| Judgment | Implementation | Meaning |
-| --- | --- | --- |
-| `Σ ⊢ ok` | `signature.rs::check_signature` | declaration `i` checks under prefix `0..i` |
-| `Σ; Δ; Γ ⊢ t : T` | `typing.rs::infer_type` / `check_type` | typing under signature `Σ`, level arity `Δ`, and context `Γ` |
-| `Σ; Δ; Γ ⊢ s ≡ t : T` | `conversion.rs::convertible` | typed conversion at shared type `T` |
-| certificate `Σ; Δ; Γ ⊢ t : T` | `certificate.rs::verify_mathematical_certificate` | signature check, context formation, then `check_type` |
-| assumption closure | `signature.rs::{assumption_closure, judgment_assumption_closure}` | exact transitive assumption set over stored statements and bodies |
+| Judgment | Meaning |
+| --- | --- |
+| `Σ ⊢ ok` | declaration `i` checks under prefix `0..i` |
+| `Σ; Δ; Γ ⊢ t : T` | typing under signature `Σ`, level arity `Δ`, and context `Γ` |
+| `Σ; Δ; Γ ⊢ s ≡ t : T` | typed conversion at shared type `T` |
+| certificate `Σ; Δ; Γ ⊢ t : T` | signature check, context formation, then type checking |
+| assumption closure | exact transitive assumption set over stored statements and bodies |
 
-Terms (`term.rs::Term`) cover `Variable`, `Sort` (`Type u` relevant / `Strict u`
-irrelevant), `Pi`, `Lambda`, `Apply`, `Sigma`, `Pair`, `Fst`, `Snd`, `Two`,
-`TwoZero`, `TwoOne`, `CaseTwo`, `Id`, `Refl`, `IdElim`, the strict layer
-(`Empty`, `EmptyElim`, `Squash`, `SquashIntro`, `SquashElim`, `Box`, `BoxIntro`,
-`BoxElim`), `Constant{declaration, levels}`, and the arena `Dummy` (never
-well-typed). Universe levels are `Constant`, `Parameter(i)`, `Successor`, and
-`Maximum`—no `imax`, matching the predicative core. Native inductive type
-formers, constructors, and recursors are ordinary `Constant` references whose
-`DeclarationKind` (`Inductive`, `Constructor`, `Recursor`) is validated as a
-contiguous block by `inductive.rs::check_inductive_block`.
+Terms cover `Variable`, `Sort` (`Type u` relevant / `Strict u` irrelevant),
+`Pi`, `Lambda`, `Apply`, `Sigma`, `Pair`, `Fst`, `Snd`, `Two`, `TwoZero`,
+`TwoOne`, `CaseTwo`, `Id`, `Refl`, `IdElim`, the strict layer (`Empty`,
+`EmptyElim`, `Squash`, `SquashIntro`, `SquashElim`, `Box`, `BoxIntro`,
+`BoxElim`), and `Constant{declaration, levels}`. Universe levels are `Constant`,
+`Parameter(i)`, `Successor`, and `Maximum`—no `imax`, matching the predicative
+core. Native inductive type formers, constructors, and recursors are ordinary
+`Constant` references whose declaration kinds (`Inductive`, `Constructor`,
+`Recursor`) are validated as a contiguous block.
 
-Weak-head reduction `t ⟶ t'` (`conversion.rs::weak_head_normalize`) charges one
-budget step per rule along head spines only:
+Weak-head reduction `t ⟶ t'` charges one budget step per rule along head spines
+only:
 
 - δ: `c(ls) ⟶ body[ls]` for a definition constant `c`; assumptions, inductive
   type formers, and constructors stay neutral.
@@ -44,24 +38,24 @@ budget step per rule along head spines only:
 - ι-Two: `caseTwo(C,d0,d1,zero) ⟶ d0`; `… one ⟶ d1`.
 - ι-Id: `J(C,d,y,refl A x) ⟶ d`.
 - ι-Ind: `I_m.rec(ls) params motives minors indices (C_c(ls') params fields) ⟶
-  minor_c fields ihs` in one step (`inductive.rs::reduce_recursor`), where each
-  recursive field `f` of type `Π(x:D). I_j params idxs` contributes induction
-  hypothesis `λ(x:D). I_j.rec(ls) params motives minors idxs (f x)` (or
+  minor_c fields ihs` in one step, where each recursive field `f` of type
+  `Π(x:D). I_j params idxs` contributes induction hypothesis
+  `λ(x:D). I_j.rec(ls) params motives minors idxs (f x)` (or
   `I_j.rec(ls) params motives minors idxs f` when `r = 0`).
 - ι-unsq: `unsq P f (sq A a) ⟶ f a`; `sEmpty_rect` has no constructor to fire
   on.
 - ι-unbox: `unbox P f (box A a) ⟶ f a`.
 
-The public conversion entries (`convertible` and `convertible_retaining`) first
-check that `T` is a type, then check `s : T` and `t : T`, sharing one context,
-one inference cache, and the caller's single `Budget`. A malformed shared type
-errors before operand checking, and an ill-typed operand always raises a typed
-error—even when reduction, reflexivity, or strict irrelevance would otherwise
-mask it. Internal typing continuations reuse their already-checked premises and
-compare directly without re-entering the public judgment.
+Public conversion first checks that `T` is a type, then checks `s : T` and
+`t : T`, sharing one context and the caller's single step budget. A malformed
+shared type errors before operand checking, and an ill-typed operand always
+raises a typed error—even when reduction, reflexivity, or strict irrelevance
+would otherwise mask it. Internal typing continuations reuse their
+already-checked premises and compare directly without re-entering the public
+judgment.
 
-Like `infer_type` and `check_type`, public conversion requires a well-formed
-context and signature (which the certificate route checks first, as described
+Like type inference and type checking, public conversion requires a well-formed
+context and signature (which certificate verification checks first, as described
 under context validity below). It never accepts an unchecked context.
 
 Once the shared type `T` is verified to be a type, conversion `s ≡ t : T` runs
@@ -83,58 +77,53 @@ in stages:
      recursor applications) compare at inferred types.
    - `Id`/`Refl`/`Squash`/`SquashIntro`/`Box`/`BoxIntro` compare at the shared
      type's structure.
-   - Sorts compare via `levels_equal`; assumption, inductive, and constructor
-     constants convert only for the same declaration with equal level
-     instantiations.
+   - Sorts compare by decidable level equality; assumption, inductive, and
+     constructor constants convert only for the same declaration with equal
+     level instantiations.
 
-`typing.rs::check_type` checks introduction forms against the expected head
-constructor rather than comparing whole inferred types: `Pair` checks
-componentwise against `Sigma` (instantiating the codomain with the first
-component), and `Lambda` against `Pi` converts its annotation against the
-expected domain and checks its body against the codomain in the extended
-context. That `Lambda` rule lets a binder body check against a dependent `Sigma`
-componentwise—without it, inference would produce a non-dependent pair type that
-cannot convert to the tagged family.
+Type checking checks introduction forms against the expected head constructor
+rather than comparing whole inferred types: `Pair` checks componentwise against
+`Sigma` (instantiating the codomain with the first component), and `Lambda`
+against `Pi` converts its annotation against the expected domain and checks its
+body against the codomain in the extended context. That `Lambda` rule lets a
+binder body check against a dependent `Sigma` componentwise—without it,
+inference would produce a non-dependent pair type that cannot convert to the
+tagged family.
 
 ## Structural properties
 
 **Weakening.** If `Σ; Δ; Γ ⊢ t : T` and `Γ'` inserts a well-formed binding into
-`Γ`, then `Σ; Δ; Γ' ⊢ ↑t : ↑T` under the induced shift. *Argued:* induction on
-the derivation. Every rule reads variables through `Context::lookup`, which
-shifts stored bindings by `index + 1` (`typing.rs`), while signature and level
-arity do not depend on binders. `Context::extend` is the single-binder case.
-`shift` (`substitution.rs`) performs this exact arithmetic: binders increment
-the cutoff, and constants and level arguments stay fixed.
+`Γ`, then `Σ; Δ; Γ' ⊢ ↑t : ↑T` under the induced shift. By induction on the
+derivation: every rule reads variables through de Bruijn context lookup, which
+shifts stored bindings by `index + 1`, while signature and level arity do not
+depend on binders. Context extension is the single-binder case; de Bruijn
+shifting increments the cutoff under binders while keeping constants and level
+arguments fixed.
 
 **Term substitution.** If `Σ; Δ; Γ, x:A, Γ' ⊢ s : S` and `Σ; Δ; Γ ⊢ a : A`,
-then `Σ; Δ; Γ, Γ'[x:=a] ⊢ s[x:=a] : S[x:=a]`. *Argued:* induction on `s`'s
-derivation. The variable case uses `lookup` plus weakening on `a`. Every other
-case follows by congruence because `substitute_at` distributes over all formers
-and shifts the argument by binder depth at each use—making variable capture
-impossible by de Bruijn construction. This lemma discharges both β-preservation
-and dependent-codomain instantiation in application checking
-(`substitute(codomain, argument)`). *Witnessed:*
-`substitution_shifts_free_variables_under_binders` and the capture-rejection
-controls.
+then `Σ; Δ; Γ, Γ'[x:=a] ⊢ s[x:=a] : S[x:=a]`. By induction on `s`'s derivation:
+the variable case uses lookup plus weakening on `a`, and every other case
+follows by congruence because de Bruijn substitution distributes over all
+formers and shifts the argument by binder depth at each use, making variable
+capture impossible. This lemma discharges both β-preservation and
+dependent-codomain instantiation in application checking.
 
 **Level substitution.** Any judgment checked at level arity `n` holds at every
-well-formed instantiation of its parameters. *Argued:* induction on the
-derivation. `instantiate_levels` rewrites only `Sort` payloads and `Constant`
-level arguments, which typing rules only scope-check. A parametrically checked
+well-formed instantiation of its parameters. By induction on the derivation:
+level instantiation rewrites only `Sort` payloads and `Constant` level
+arguments, which typing rules only scope-check. A parametrically checked
 declaration is therefore sound at every instantiation, justifying instantiated
-`Constant` statements. *Witnessed:* `indexed_levels`' family at `[0]` and `[1]`
-through one checked declaration.
+`Constant` statements.
 
 **Context validity.** Every binding in a checked context is a type under its
-prefix. *By construction* on the certificate route:
-`verify_mathematical_certificate` calls `infer_sort` on each binding under the
-prefix before extending, and `check_signature` checks each declaration closed
-under its level arity so any free `Variable` fails with `UnboundVariable`.
+prefix. Certificate verification checks the sort of each context binding under
+its prefix before extending, and signature checking checks each declaration
+closed under its level arity so any free variable is rejected.
 
 ## Preservation
 
-If `Σ; Δ; Γ ⊢ t : T` and `t ⟶ t'`, then `Σ; Δ; Γ ⊢ t' : T`. *Argued* by cases on
-the reduction step:
+If `Σ; Δ; Γ ⊢ t : T` and `t ⟶ t'`, then `Σ; Δ; Γ ⊢ t' : T`, by cases on the
+reduction step:
 
 - δ: the definition's body checked at its statement under the signature prefix,
   and level substitution preserves typing of the instantiated body.
@@ -145,11 +134,11 @@ the reduction step:
 - ι-Id: typing `J` already verified `endpoint ≡ recorded` (which for `refl A x`
   is `x`), so base `d : C x (refl A x)` has type `C y (refl A x)` up to
   conversion—the standard modulo-conversion shape for typed equality.
-- ι-Ind: `inductive.rs::check_inductive_block` checks that each recursor's
-  stored type converts to the kernel-computed eliminator type and that each
-  constructor returns the target inductive at uniform parameters. When
+- ι-Ind: inductive-block validation checks that each recursor's stored type
+  converts to the kernel-computed eliminator type and that each constructor
+  returns the target inductive at uniform parameters. When
   `I_m.rec(ls) params motives minors indices (C_c(ls') params fields)` reduces,
-  `reduce_recursor` applies `minor_c` to `fields` and the recursive induction
+  recursor reduction applies `minor_c` to `fields` and the recursive induction
   hypotheses, reaching `motive_m indices (C_c(ls') params fields)` by the
   substitution lemma.
 - ι-unsq: the eliminator has type `P`, and `f a : P` by application because
@@ -157,15 +146,11 @@ the reduction step:
 - ι-unbox: the eliminator has type `P x` for scrutinee `x`; when `x = box A a`,
   `f` of type `Π(a:A). P (box A a)` yields `f a : P (box A a)`.
 
-*Witnessed:* computation tests exercise every ι rule with an arbitrary neutral
-child function, and step-ceiling controls verify that exhausted reduction raises
-a typed error rather than hanging.
-
 ## Normalization
 
 Well-typed terms strongly normalize under `⟶`, so weak-head normalization—the
-only reduction conversion runs—terminates on them. *Argued* at the level of the
-reference paper's section 4:
+only reduction conversion runs—terminates on them, at the level of the reference
+paper's section 4:
 
 - The base two-layer calculus (sorts, Π, Σ) is the predicative sMLTT fragment
   covered by the paper's reducibility argument; strict irrelevance acts in
@@ -180,12 +165,11 @@ reference paper's section 4:
 - `Id`/`J`: reduction fires only on `refl`; the candidate for `Id A x y`
   interprets proofs as `refl` (when `x ≡ y`) or neutrals—the standard model of
   intensional identity without K.
-- Native inductive types (`inductive.rs`): `I_m.rec` fires only on a matching
-  constructor `C_c` of its block and recurses only on strict subterms validated
-  strictly positive by `check_inductive_block`, with predicativity enforced by
-  `level_leq`. Strong normalization follows from the standard
-  reducibility-candidate construction for strictly positive predicative
-  inductive families (Lean 4 / Rocq).
+- Native inductive types: `I_m.rec` fires only on a matching constructor `C_c`
+  of its block and recurses only on strict subterms validated strictly positive,
+  with predicativity enforced by level ordering. Strong normalization follows
+  from the standard reducibility-candidate construction for strictly positive
+  predicative inductive families.
 - Typed function eta and strict collapse live in *conversion*, not reduction, so
   they cannot cause diverging reductions; the conversion termination argument
   below accounts for them.
@@ -193,15 +177,15 @@ reference paper's section 4:
   decrease the greatest reachable declaration index on every unfold, forbidding
   recursive definitions.
 
-*Justification:* argued at paper level, not mechanized, matching section 4 of
-the reference paper. Soundness does not rely on normalization; normalization
-makes conversion decidable in principle.
+This justification is paper-level, not mechanized, matching section 4 of the
+reference paper. Soundness does not rely on normalization; normalization makes
+conversion decidable in principle.
 
 ## Conversion is a decision procedure
 
-**Termination.** On two terms checked at `T`, `convertible` terminates absent
-the step ceiling. *Argued* by lexicographic measure on (structure of `T`'s
-weak-head normal form, compared terms):
+**Termination.** On two terms checked at `T`, typed conversion terminates absent
+the step ceiling, by lexicographic measure on (structure of `T`'s weak-head
+normal form, compared terms):
 
 - Weak-head normalization terminates by the argument above.
 - Strict collapse, sorts, nullary constructors, and mismatched heads return
@@ -211,99 +195,79 @@ weak-head normal form, compared terms):
   component, shrinking the *type* (which makes function eta terminate even
   though `f x` is larger than `f`; typedness is essential because only the
   shared type authorizes the descent, and a strict `Pi` already collapsed).
-- Neutral-spine cases and their `infer_type` calls recurse on strict subterms at
-  inferred types.
+- Neutral-spine cases and their type-inference calls recurse on strict subterms
+  at inferred types.
 
-**Soundness.** Under a well-formed signature and context, `convertible`
-returning `true` proves both operand typing judgments and implies `s ≡ t : T`
-declaratively. *Argued:* every branch implements either a declarative rule
-(strict irrelevance, congruence, pair eta, typed function eta, reflexivity) or
-weak-head reduction plus transitivity. Returning `false` on mismatched canonical
-heads is the complementary correctness check, not an equality claim.
+**Soundness.** Under a well-formed signature and context, typed conversion
+succeeding proves both operand typing judgments and implies `s ≡ t : T`
+declaratively: every branch implements either a declarative rule (strict
+irrelevance, congruence, pair eta, typed function eta, reflexivity) or weak-head
+reduction plus transitivity. Returning `false` on mismatched canonical heads is
+the complementary correctness check, not an equality claim.
 
 **Completeness.** On well-typed inputs, every declaratively convertible pair is
-accepted. *Argued:* the reduction rules are orthogonal—each left-hand side has a
-distinct head pattern (`Apply`∘`Lambda`, projection∘`Pair`,
-eliminator∘constructor, or definition constant) with no critical pairs—so
-reduction is confluent and weak-head normalization yields a canonical head. The
-comparison clauses exhaust all normal-form pairs at a shared type: distinct
-canonical heads never convert (former injectivity follows from confluence and
-having no rule equating formers), neutrals never convert to canonical forms, and
-neutrals reduce to spine equality at inferred types. Eta triggers at the exact
-`Pi`/`Sigma` shared types where declarative eta applies.
+accepted: the reduction rules are orthogonal—each left-hand side has a distinct
+head pattern (`Apply`∘`Lambda`, projection∘`Pair`, eliminator∘constructor, or
+definition constant) with no critical pairs—so reduction is confluent and
+weak-head normalization yields a canonical head. The comparison clauses exhaust
+all normal-form pairs at a shared type: distinct canonical heads never convert
+(former injectivity follows from confluence and having no rule equating
+formers), neutrals never convert to canonical forms, and neutrals reduce to
+spine equality at inferred types. Eta triggers at the exact `Pi`/`Sigma` shared
+types where declarative eta applies.
 
-**Resource ceiling.** `Budget` makes conversion total on all inputs: exhaustion
-returns `CoreError::StepCeiling` (a typed error, never `Ok(false)` or a hang).
-Public conversion charges both operand checking and comparison to that single
-ceiling without refreshing it. Under a well-formed signature and context, the
-checker is therefore *sound and bounded-incomplete*: a valid conversion past the
-ceiling is refused, never misdecided. `DEFAULT_CONVERSION_STEPS` is a policy
-default outside the calculus. *Witnessed:*
-`conversion_refuses_at_the_step_ceiling` and the computation ceiling controls.
+**Resource ceiling.** A shared step budget makes conversion total on all inputs:
+exhaustion returns a typed step-ceiling error (never `false` or a hang). Public
+conversion charges both operand checking and comparison to that single ceiling
+without refreshing it. Under a well-formed signature and context, the checker is
+therefore *sound and bounded-incomplete*: a valid conversion past the ceiling is
+refused, never misdecided. Stack-depth exhaustion likewise fails cleanly as a
+typed error instead of aborting the process, without altering the calculus or
+its metatheory.
 
-Stack depth is handled outside the calculus as well. Because checkers and
-bounded denotation recurse over term and proof structure,
-`certificate.rs::run_on_verification_stack` executes public verification and
-denotation on a dedicated 256 MiB worker stack (scoped thread, re-throwing
-panics on the caller). Excessive depth fails cleanly as a typed error instead of
-aborting the process, without altering the recursive algorithm or its
-metatheory.
-
-**Decidable level equality.** `levels_equal` compares `max`-normal forms
+**Decidable level equality.** Level comparison compares `max`-normal forms
 (constant floor plus per-parameter successor offsets with constant-floor
 absorption). Two normal forms match exactly when they define the same function
 over the naturals; because associativity, commutativity, idempotence of `max`,
 distribution of `succ`, and floor absorption form the free algebra for this
 signature, the decision is complete—no level solving, and distinct parameters
-never convert. *By construction* and *witnessed* by
-`the_level_algebra_decides_sort_conversion`.
+never convert.
 
 ## Declarations and exact assumption closure
 
-`check_signature`'s prefix discipline enforces the declaration model: a
-`Constant` can cite only strictly earlier declarations, so self- and
-forward-references fail with `UnknownDeclaration`, recursive definitions cannot
-exist, and δ-unfolding terminates by decreasing declaration index. *Witnessed:*
-`check_signature_rejects_self_and_forward_references`,
-`a_second_declaration_references_only_the_checked_prefix`, and
-`a_definition_constant_unfolds_and_an_assumption_stays_neutral`.
+Prefix discipline enforces the declaration model: a `Constant` can cite only
+strictly earlier declarations, so self- and forward-references reject, recursive
+definitions cannot exist, and δ-unfolding terminates by decreasing declaration
+index.
 
-Assumption closure is *exact* by construction: `collect_references` walks the
+Assumption closure is *exact* by construction: reference collection walks the
 stored statement and body syntax of every reachable declaration and returns all
 transitively reachable assumption indices—the [foundation](foundation.md)'s
 "complete reachable checked declaration graph". Because it inspects stored
 terms rather than post-conversion forms, a theorem whose statement names an
 axiom-dependent definition keeps that assumption even if its proof never unfolds
-the definition. *Witnessed:*
-`assumption_closure_reaches_through_statements_and_bodies`,
-`assumption_statements_carry_the_closure_too`, and wire test
-`an_axiom_dependent_theorem_keeps_its_assumption_through_the_wire`. Whether a
-receiver accepts that closure is policy outside the kernel.
+the definition. Whether a receiver accepts that closure is policy outside the
+kernel.
 
 ## Native inductive declarations and scheme correspondence
 
 Under the [unified native inductive profile](inductive_profile.md#native-inductive-declarations),
 plain recursive data, ADTs, value-indexed families, and mutually recursive
-blocks declare directly as contiguous `DeclarationKind` blocks
-(`[I_0..I_{M-1}, C_0..C_{K-1}, I_0.rec..I_{M-1}.rec]`) validated by
-`inductive.rs::check_inductive_block`:
+blocks declare directly as contiguous blocks
+(`[I_0..I_{M-1}, C_0..C_{K-1}, I_0.rec..I_{M-1}.rec]`):
 
 - **Formation:** each `I_m` checks under the signature prefix and ends in a
-  relevant `Sort::Type(u_m)`, sharing a uniform parameter prefix across the
-  block.
+  relevant `Type(u_m)`, sharing a uniform parameter prefix across the block.
 - **Constructors:** each `C_c` checks with the block's inductive type formers in
-  scope, enforcing universe predicativity (`level_leq` against `u_m`), strict
+  scope, enforcing universe predicativity (level ordering against `u_m`), strict
   positivity of all recursive occurrences, and a return type of
   `I_m params indices`.
 - **Recursor:** each `I_m.rec` must match the kernel-computed dependent
-  eliminator type (`build_recursor_type`), with motive in `Sort::Type(w)`
-  (relevant only; strict targets route through `Box`).
+  eliminator type, with motive in `Type(w)` (relevant only; strict targets route
+  through `Box`).
 - **Computation:** `I_m.rec(ls) params motives minors indices (C_c(ls') params
-  fields) ⟶ minor_c fields ihs` reduces *definitionally* in one step via
-  `reduce_recursor`, including for neutral arguments and ω-branching recursive
-  fields. *Witnessed:* `inductive_profile` tests in `mathematical-kernel`, plus
-  `indexed_vector`, `indexed_derivation`, `indexed_levels`, `indexed_mutual`,
-  `indexed_nested`, and `indexed_relations` in `proof-admission`.
+  fields) ⟶ minor_c fields ihs` reduces *definitionally* in one step, including
+  for neutral arguments and ω-branching recursive fields.
 
 The [quotient](quotients.md#set-quotient-foundation) scheme keeps its admitted
 and derived declarations separate: the seven interface axioms (`Q`, `project`,
@@ -314,18 +278,13 @@ than a conversion rule, a quotient's representative cannot be extracted. No
 other quotient declaration is admitted—for example, a lift whose result also
 depends on a premise about the class needs a function-valued motive and hence
 function extensionality, which the calculus omits, so the kernel provides none.
-*Witnessed:* the `quotient_*` scheme tests, including
-`quotient_beta_is_propositional_evidence_not_conversion` and
-`quotient_assumption_closure_records_the_admitted_interface`.
 
-**Bounded-certificate denotation.** `denote_bounded_certificate` is an untrusted
-elaborator: it emits a `MathematicalCertificate` that
-`verify_mathematical_certificate` re-decides from scratch, reducing soundness to
-the kernel's own judgment.
-[The bounded denotation module](../../../source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation.rs)
-justifies meaning preservation per connective (atoms as `Type 0` assumptions,
-scalar `Equal` as `Id` over its carrier, connectives as `Σ`/tagged sums/`Π`, and
-decided non-reflexive primitives as named decision assumptions).
+**Bounded-certificate denotation.** Bounded-certificate denotation is an
+untrusted elaborator: it emits a mathematical certificate that the kernel
+re-decides from scratch, reducing soundness to the kernel's own judgment. Atoms
+map to `Type 0` assumptions, scalar `Equal` to `Id` over its carrier,
+connectives to `Σ`/tagged sums/`Π`, and decided non-reflexive primitives to
+named decision assumptions.
 
 Every certificate rule family translates cleanly:
 
@@ -353,10 +312,9 @@ Every certificate rule family translates cleanly:
   (larger closed values keep opaque exact-value interning). Outward discreteness
   derives adjacent-literal order from five fixed laws plus mixed transitivity.
   Inward discreteness, open `a < b ⊢ a + 1 <= b`, `IntegerPowerOfTwoOrder`, and
-  the four provisional float rules (`IeeeFloatOrderChain`,
-  `FloatMeaningNormalization`, `FloatIntegerConversion`, `IntegerFloatExact`)
-  map to rule-instance decisions because the core has no IEEE model or power of
-  two to derive them from.
+  the four float rules (`IeeeFloatOrderChain`, `FloatMeaningNormalization`,
+  `FloatIntegerConversion`, `IntegerFloatExact`) map to rule-instance decisions
+  where the core has no IEEE model or power of two to derive them from.
 - **Exact subtraction and correlated add/sub bounds.** Exact scalar subtraction
   translates compositionally over `Int`, including overflowing and nested terms.
   Subtraction order uses fixed subtraction-by-zero and right-antitonicity laws
@@ -391,47 +349,31 @@ Every certificate rule family translates cleanly:
   overflows numerals); direct subtract flips the right operand's direction and
   applies `a ≤ b → d ≤ c → sub a c ≤ sub b d` plus `sub lb rb = k`, covering
   `(Exact, Carrier)` boundaries and negative bounds on unsigned carriers.
-- **Rule-instance fallback.** Remaining families (other bound and
+- **Rule-instance fallback.** Other rule families (other bound and
   correlated-root witnesses, transport through opaque operations, reversed
   identities inside connectives, and extra Boolean normalization) denote a
   *rule-instance decision*: an assumption constant
   `Π(_ : ⟦premise₁⟧). … . ⟦conclusion⟧` re-decided during denotation by the same
-  shared function the bounded checker runs, applied to the denoted premises. The
-  assumption closure then records the exact arithmetic or conversion step.
-  Source invalidity, unsupported valid encodings, and producer defects stay
-  distinct outcomes; exhausting the optional transport producer's construction
-  allowance falls back to this explicit assumption-bearing route without
-  claiming an unchecked derivation or breaking previously accepted evidence.
-
-*Witnessed:* bounded-denotation unit tests check exact law closures and identity
-compositions; `compiler/tests/kernel_discreteness.rs`,
-`compiler/tests/kernel_subtract_order.rs`, `compiler/tests/kernel_add_bound.rs`,
-and `compiler/tests/kernel_equality_transport.rs` independently reconstruct
-obligations and equations from Terminal bytes (dropping source in the transport
-test), verify kernel proofs and wire roundtrips, and check invalid controls
-(non-decreasing ranks, insufficient guards, flipped guards, wrong addends,
-missing equations, altered J endpoints, and negated results). Each receipt logs
-exact closure, term storage, normalization budget, and wire size as per-test
-measurements, not general speed claims. `terminal-codec` bounded-certificate
-tests verify retained declarations, shared-integer closure, quantified order
-laws, fixed-to-mathematical equality citations, and rejection of altered
-endpoints, forged evidence, mismatched conclusions, and bad wire data.
+  shared decision judgment the bounded checker runs, applied to the denoted
+  premises. The assumption closure then records the exact arithmetic or
+  conversion step. Source invalidity, unsupported valid encodings, and producer
+  defects stay distinct outcomes; exhausting the optional transport producer's
+  construction allowance falls back to this explicit assumption-bearing route
+  without claiming an unchecked derivation.
 
 ### Assumed laws of the integer model
 
-The integer model's laws are explicit assumptions—believed, not derived. Any
-proof citing one records it in its assumption closure, and `source_safety_roster`
-in `bounded_denotation.rs` returns the full declared set shared by bounded
-certificates and source integer search for value-indexed data. Adding a law
-follows the [rule for admitting an arithmetic rule](foundation.md#admitting-an-arithmetic-rule).
+The integer model's laws are explicit assumptions recorded in assumption closure
+whenever cited; adding a law follows
+[admitting an arithmetic rule](foundation.md#admitting-an-arithmetic-rule).
 Every variable ranges over `Int`; in division rows, `/` is the exact truncating
 quotient of the named fixed carrier, declared once per carrier.
 
-| Operation | Law (code name) | Statement |
+| Operation | Law | Statement |
 | --- | --- | --- |
 | Order | `EqualityToLessOrEqual`, `LessThanToLessOrEqual` | `x = y → x ≤ y`; `x < y → x ≤ y` |
 | Order | the four transitivity laws | `x ≤ y → y ≤ z → x ≤ z`, and the same with `<` in either or both premises (a strict premise gives a strict conclusion) |
-| Order | the four substitution laws | an equality replaces either side of a `<` or `≤` |
+| Order | the four substitution laws | an equality substitutes either side of a `<` or `≤` |
 | Order | `LessOrEqualAntisymmetry` | `a ≤ b → b ≤ a → a = b` |
 | Order | `LessThanIrreflexive` | `x < x → ⊥` |
 | Numerals | `DoubleZero`, `NegateZero` | `double(0) = 0`; `negate(0) = 0` |
@@ -455,30 +397,8 @@ quotient of the named fixed carrier, declared once per carrier.
 | Integer comparison | `IntegerComparison` | For `x, y : T`, evidence that builtin `equals_T(x,y)` returns true gives `Id T x y`, and conversely. Each direction names the same computational integer type and operation. |
 | Integer representation | `IntegerValueRoundTrip` | Reading the mathematical value of an integer represented in its original computational type returns that integer. Fixed-width types require both range bounds. Plain `u` requires nonnegativity, and every mathematical integer belongs to plain `i`. |
 
-Three laws entered for value-indexed data—`DistributeAdd` (PR #5554) and
-`ZeroRight`/`ZeroLeft` (PR #5587)—each motivated by a concrete program
-(`vector_bound`'s induction step rewriting `10 * (previous + 1)` to
-`10 * previous + 10`, and a tree rank check bounding `left + right + 1` below by
-`left + 1`). They landed alongside the changes that needed them rather than in
-separate per-law PRs as the admission rule requests.
-
-`bounded_denotation/tests/law_arithmetic.rs` tests every law in this table
-against computed arithmetic by declaring each law through the proof builder and
-evaluating the actual kernel statement—not prose—in the standard integer model
-(`+`, `−`, `·`, `double(x) = 2x`, `odd(x) = 2x + 1`, `negate(x) = −x`,
-truncating `/` quotient, and identity casts). Every law holds over all
-assignments in −8..=8; division laws also hold exhaustively on 4-bit carriers
-(and two-variable laws on 8-bit carriers) using each carrier's exact division;
-cast laws hold exhaustively on their source carriers. Adding a `CoreLaw` variant
-without listing it in the test fails compilation.
-
-Every law also pairs with a false twin the model must refute: replacing each
-premise in turn with truth makes the weakened law fail (or divide by zero),
-proving every side condition is necessary; premiseless laws use near misses
-(such as `a + 1 = a` beside `ZeroRight`, or `DivisorCaseSplit` missing `d = 0`).
-This confirms that standard integer arithmetic models every law on tested
-inputs, not that the laws are derived—each row remains provisional until the
-core checks its proof.
+Each law in this table is an explicit assumption recorded in assumption closure
+unless replaced by a derivation checked by the mathematical core.
 
 The source compiler must verify positivity and preserve nominal identity and
 stated propositions during translation; the kernel checks the declaration graph
@@ -487,30 +407,29 @@ it receives.
 ## Reference rule correspondence
 
 Each row compares one rule from Gilbert et al. (POPL 2019, Fig. 1 p. 1:9 for
-MLTT and §§3.2–3.6 pp. 1:9–1:12 for sMLTT) with its kernel implementation in
-`typing.rs`, `typing/judgments/judgments.rs`, and `conversion.rs`. *Matches*
-means identical derivability in both directions; *Restriction* means kernel
-derivations are a strict subset of reference derivations; *Extension* means the
-kernel admits derivations not in the printed rules (which need separate
-justification and are not automatically ratified).
+MLTT and §§3.2–3.6 pp. 1:9–1:12 for sMLTT) with the kernel's typing and
+conversion rules. *Matches* means identical derivability in both directions;
+*Restriction* means kernel derivations are a strict subset of reference
+derivations; *Extension* means the kernel admits derivations not in the printed
+rules (which need separate justification).
 
 | Reference rule | Kernel rule | Correspondence |
 | --- | --- | --- |
-| Empty context; context extension by a type; variable; weakening (Fig. 1) | de Bruijn `Context::extend` with a sort-checked binding; `Variable(i)` looks up and shifts its binding | Matches. Weakening is admissible through shifting rather than a primitive rule. |
-| `Type_i : Type_{i+1}` (Fig. 1); `sProp_i : Type_{i+1}` (§3.2) | `Sort::Type(u)` and `Sort::Strict(u)` both infer `Type (u+1)` | Matches, with universe-polymorphic levels and no `imax`. |
-| Π formation `Type_max(i,j)` with relevant codomain (Fig. 1, §3.2) | `Formation::Pi` with a `Type` codomain sort forms `Type (max)` for either domain sort | Matches. |
-| Π formation into `sProp_max(i,j)` when the codomain is strict (§3.2) | `Formation::Pi` with a `Strict` codomain sort forms `Strict (max)` | Matches the predicative variant; the impredicative variant is not selected. |
+| Empty context; context extension by a type; variable; weakening (Fig. 1) | de Bruijn context extension with a sort-checked binding; `Variable(i)` looks up and shifts its binding | Matches. Weakening is admissible through shifting rather than a primitive rule. |
+| `Type_i : Type_{i+1}` (Fig. 1); `sProp_i : Type_{i+1}` (§3.2) | `Type(u)` and `Strict(u)` both infer `Type (u+1)` | Matches, with universe-polymorphic levels and no `imax`. |
+| Π formation `Type_max(i,j)` with relevant codomain (Fig. 1, §3.2) | `Pi` with a `Type` codomain sort forms `Type (max)` for either domain sort | Matches. |
+| Π formation into `sProp_max(i,j)` when the codomain is strict (§3.2) | `Pi` with a `Strict` codomain sort forms `Strict (max)` | Matches the predicative variant; the impredicative variant is excluded. |
 | Abstraction and application (Fig. 1) | `Lambda` checks its body against the codomain; `Apply` substitutes the argument | Matches. |
-| Relevant Σ formation over two relevant components (Fig. 1) | `Formation::Sigma` forms `Type (max)` | Matches. |
-| Strict `Σs` over two strict components (§3.6) | `Formation::Sigma` with both component sorts `Strict` forms `Strict (max)` | Matches. The paper's note that projections and surjective pairing need no added rules holds here: `Fst`/`Snd` and pair eta are the relevant ones. |
-| Σ with one strict and one relevant component | `Formation::Sigma` forms `Type (max)` (`dependent_pair_type_tracks_component_sorts`, `a_sigma_is_strict_only_when_both_components_are_strict`) | Extension: neither Fig. 1 (both `Type`) nor §3.6 (both `sProp`) prints this rule. |
+| Relevant Σ formation over two relevant components (Fig. 1) | `Sigma` forms `Type (max)` | Matches. |
+| Strict `Σs` over two strict components (§3.6) | `Sigma` with both component sorts `Strict` forms `Strict (max)` | Matches. The paper's note that projections and surjective pairing need no added rules holds here: `Fst`/`Snd` and pair eta are the relevant ones. |
+| Σ with one strict and one relevant component | `Sigma` forms `Type (max)` | Extension: neither Fig. 1 (both `Type`) nor §3.6 (both `sProp`) prints this rule. |
 | Pair introduction (Fig. 1) | `Pair` against `Sigma` checks the second component at the codomain instantiated by the first | Matches the intended rule. The printed premise `Γ, x:A ⊢ M : B` is a typo for `Γ ⊢ N : B{x := M}`. |
 | First and second projection (Fig. 1) | `Fst`, `Snd` | Matches. |
-| Conversion rule (Fig. 1) | `check_type` compares inferred and expected types with `convertible` | Matches. |
+| Conversion rule (Fig. 1) | Type checking compares inferred and expected types with typed conversion | Matches. |
 | β, projection computation, surjective pairing (Fig. 1) | β and π reductions; pair eta in both directions at a `Sigma` shared type | Matches. |
 | Congruence for every constructor (§3.1 text: "congruence rules for every constructor"; Fig. 1 prints "(congruence rules omitted)") | Head-matched typed recursion for every former, introduction and stuck eliminator | Matches. |
-| Definitional proof irrelevance at a strict type (§3.2) | `convertible` accepts any two terms whose shared type has a `Strict` sort | Matches; the shared type decides, never the terms' shapes. |
-| `sEmpty : sProp_i` at every level, no premise (§3.3) | `Empty` infers `Strict 0` only (`empty_proposition_is_typed_only_at_strict_level_zero`) | Restriction: only the `i = 0` instance. Without cumulativity, `sEmpty` is not a `Strict 1` proposition. |
+| Definitional proof irrelevance at a strict type (§3.2) | Typed conversion accepts any two terms whose shared type has a `Strict` sort | Matches; the shared type decides, never the terms' shapes. |
+| `sEmpty : sProp_i` at every level, no premise (§3.3) | `Empty` infers `Strict 0` only | Restriction: only the `i = 0` instance. Without cumulativity, `sEmpty` is not a `Strict 1` proposition. |
 | `sEmpty_rect A e : A` into any `Univ_i` (§3.3) | `EmptyElim` forms a target of either sort and checks the scrutinee against `Empty` | Matches. |
 | Derived `sUnit := sEmpty → sEmpty` (§3.3) | Derived, with no former | Matches. |
 | Squash formation from `Type_i` into `sProp_i`; `sq` (§3.4) | `Squash` requires a `Type` domain and forms `Strict` at its level; `SquashIntro` | Matches the primitive rule. The predicative encoding's `j < i` side condition belongs to the encoding, not to this primitive. |
@@ -521,11 +440,9 @@ justification and are not automatically ratified).
 Beyond the reference figure, the kernel adds typed function eta, relevant
 identity, `Two`, and native inductive blocks, justified in earlier sections.
 Section 4's consistency proof translates sMLTT into extensional type theory
-(Fig. 3, Lemma 4.1, Theorem 4.2), covering all matching and restricted rows but
-not the mixed-sort Σ extension until that rule is selected and justified.
+(Fig. 3, Lemma 4.1, Theorem 4.2), covering all matching and restricted rows; the
+mixed-sort Σ extension requires separate justification beyond that translation.
 Section 4.4's UIP extension stays excluded.
-
-<a id="evidence-ledger"></a>
 
 ## Evidence requirements
 
@@ -539,13 +456,13 @@ both source-level and kernel checks.
 
 ## Trust boundary and explicit non-claims
 
-Trusted code is limited to the kernel proper: `term.rs`, `substitution.rs`,
-`typing.rs`, `conversion.rs`, `signature.rs`, `certificate.rs`, and
-`certificate/batch.rs`—including the batch importer, exact syntax interner, and
-reuse of already-checked ordered signatures. Batch checking imports into one
+Trusted code is limited to the mathematical kernel proper: term representation,
+capture-avoiding substitution, typing, typed conversion, signature checking, and
+certificate verification (including batch import, exact syntax interning, and
+reuse of already-checked ordered signatures). Batch checking imports into one
 owned arena and rechecks every context and judgment under one shared budget;
-numeric handles never imply cross-arena identity. Schemes, theorems, and bounded
-denotation are untrusted *data* the kernel re-decides, so bugs in them cause
+local handles never imply cross-arena identity. Schemes, theorems, and bounded
+denotation are untrusted *data* the kernel re-decides, so defects in them cause
 rejections rather than unsound acceptances.
 
 The strict layer consists of `sEmpty` (with ex falso into either sort),

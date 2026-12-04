@@ -72,14 +72,22 @@ pub(in crate::read) fn retained_regions(
                 arguments,
                 ..
             } => {
-                let declared = typed.unique_data_definition_by_symbol(*base_symbol)?;
-                if lifetime_arguments.is_empty() && !declared.lifetime_parameters.is_empty() {
+                // An implementation applied as a static argument, such as
+                // `Choice<'environment, 7>`, carries its regions as data does.
+                let declared = match typed.unique_data_definition_by_symbol(*base_symbol) {
+                    Some(data) => data.lifetime_parameters.len(),
+                    None => typed
+                        .conformance_by_symbol(*base_symbol)?
+                        .lifetime_parameters
+                        .len(),
+                };
+                if lifetime_arguments.is_empty() && declared != 0 {
                     (
                         &[][..],
-                        declared.lifetime_parameters.len(),
+                        declared,
                         table.type_reference_handles(*arguments).to_vec(),
                     )
-                } else if lifetime_arguments.len() == declared.lifetime_parameters.len() {
+                } else if lifetime_arguments.len() == declared {
                     (
                         lifetime_arguments.as_slice(),
                         0usize,

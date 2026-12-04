@@ -62,14 +62,12 @@ use terminal_check_tables::{Checked, Construct};
 use crate::body::{RecordType, Signature, ValueType};
 use crate::{Unserved, refuse};
 
-/// Refuses a construct of machine `machine` that the reader does not serve.
-/// Nearly every refusal in the reader concerns the whole machine, so this
-/// spares each site the `Construct::Machine` argument.
+/// Refuses a construct of `machine` with `Construct::Machine`.
 pub(crate) fn refuse_at(machine: MachineId, unserved: Unserved) -> terminal_check_tables::Refusal {
     refuse(machine, Construct::Machine, unserved)
 }
 
-/// Refuses machine `machine` with a detail that no `Unserved` family names.
+/// Refuses `machine` as `Unsupported` with a custom detail string.
 pub(crate) fn unavailable(
     machine: MachineId,
     detail: impl Into<String>,
@@ -83,7 +81,7 @@ pub(crate) fn unavailable(
     }
 }
 
-/// What one parameter slot stands for in a static partition alternative.
+/// Value of one parameter slot in a static type partition.
 #[derive(Clone, Copy)]
 pub(crate) enum AlternativeArgument {
     Rigid,
@@ -91,21 +89,17 @@ pub(crate) enum AlternativeArgument {
     CarrierFamily(carriers::CarrierFamily),
 }
 
-/// One member of a complete static type partition. An opaque remainder
-/// excludes exactly the closed types checked by the other members, so an
-/// open classifier's fallback is checked without inventing runtime RTTI.
+/// One branch of a static type partition; `remainder` excludes the closed
+/// types handled by earlier branches without needing runtime RTTI.
 #[derive(Clone)]
 pub(crate) struct TypeAlternative {
     pub arguments: Vec<AlternativeArgument>,
     pub remainder: Option<(usize, Vec<crate::source_state::types::TypeReferenceHandle>)>,
 }
 
-/// A generic check form's input for one computed length its signature
-/// leaves open, such as `[u8; Count + Bias]` under a rigid `Count`. The input
-/// has no definition: the form is checked for every length, and each closed
-/// use evaluates the expression at its actual arguments. Equal canonical
-/// type identities share one input, so `forward(value: Value) -> Value`
-/// returns the same type it received.
+/// Symbolic array length input for a generic check form (for example,
+/// `[u8; Count + Bias]` under rigid `Count`). Equal canonical type identities
+/// share one input so round-trip signatures preserve the type.
 #[derive(Debug, Clone)]
 pub(crate) struct OpenExtent {
     identity: String,
@@ -121,16 +115,15 @@ pub(crate) struct ConstBinding {
     scalar_type: semantic_vocabulary::ScalarType,
 }
 
-/// Source-unit permissions for local inference. Outcome inference changes
-/// executable continuations; result inference currently extends a callable's
-/// contract, so only private bodies may receive those additional clauses.
+/// Machines eligible for local summary inference; result-contract inference
+/// applies only to private bodies.
 pub(crate) struct LocalSummaryBodies {
     pub outcomes: Vec<MachineId>,
     pub result_contracts: Vec<MachineId>,
 }
 
-/// Keeping a generic body's declared inputs does not hide what it returns.
-/// A stored or selected callable instead keeps its full interface contract.
+/// Contracts kept fixed during inference: inputs only for generic bodies,
+/// or full interfaces for stored/selected callables.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FixedContract {
     Inputs(MachineId),
@@ -185,7 +178,7 @@ pub(crate) struct PredicateDefinition {
     pub body: terminal_psi::MathematicalPredicateBody,
 }
 
-/// The reader assigns one construction ID to all the inputs for a public contract.
+/// Public contract inputs keyed by construction ID.
 pub(crate) struct DeclarationContract<'t> {
     pub signature: Signature,
     pub source: &'t crate::source_state::signature::StateSignature,
@@ -193,7 +186,7 @@ pub(crate) struct DeclarationContract<'t> {
     pub selection: Option<DeclarationSelection>,
 }
 
-/// A selected header retains its supplying call and application until publication.
+/// Calling site and static selection kept on a header until publication.
 pub(crate) struct DeclarationSelection {
     pub caller: MachineId,
     pub body: MachineId,
@@ -202,8 +195,7 @@ pub(crate) struct DeclarationSelection {
     pub owner: SymbolHandle,
 }
 
-/// The concrete row a symbolic contract application selected and the equality
-/// relating that operation to a call of its implementation.
+/// Concrete row selected for a symbolic contract call and its result equality.
 pub(crate) struct AppliedOperation {
     pub owner: MachineId,
     pub supplier: SymbolHandle,
@@ -216,53 +208,45 @@ pub(crate) struct AppliedOperation {
 pub(crate) struct Program<'t> {
     pub(crate) field_openings: field_openings::FieldOpenings,
     type_purpose: storage_metadata::TypePurpose,
-    /// Sorted exact record IDs whose complete nested source type was read for a value use.
+    /// Sorted record IDs whose full nested source types were read for value uses.
     value_records: Vec<StructuralTypeId>,
     pub publication: terminal_codec::TerminalPublication,
     pub(super) typed: &'t TypedTrees,
-    /// Exact declarations admitted by this reader form, before source questions are captured.
+    /// Declarations accepted by this reader before source checks run.
     pub(crate) admitted_declarations: crate::source_state::references::DeclarationSelection,
-    /// Source implementations actually read by this form. Synthetic witness
-    /// bodies and signature-only requirements do not admit private source code.
+    /// Source implementations read directly; synthetic proofs and signature-only
+    /// requirements do not pull in private source code.
     pub(crate) admitted_bodies: crate::source_state::references::DeclarationSelection,
-    /// Applied signatures can share a declaration symbol while owning
-    /// different source expressions. Capture the views this reader formed.
+    /// Applied signature views formed during reading (one symbol can have multiple).
     pub(crate) admitted_signature_views: Vec<crate::source_state::signature::StateSignature>,
-    /// The declaration each view above was read for, by position. A
-    /// requirement applied by an implementation names that implementation's
-    /// binders, so its references belong to the implementing machine.
+    /// Owning declaration for each view above; requirement references use the
+    /// implementing machine's binders.
     pub(crate) admitted_signature_view_owners: Vec<SymbolHandle>,
-    /// While set, retained views are read for this implementing machine.
+    /// Current implementing machine owner for retained signature views.
     pub(crate) signature_view_owner: Option<SymbolHandle>,
-    /// Boundary applications whose ordinary parents need contract-owner admission.
-    /// They are not service parents and grant no service reach.
+    /// Boundary applications whose ordinary parents need contract-owner checks
+    /// without granting service reach.
     pub(crate) boundary_parent_contracts:
         Vec<crate::source_state::trait_definition::TraitApplicationEnvironment>,
-    /// Choices made by this reader, prepared once before source admission.
+    /// Operator selections recorded by this reader before source checks.
     pub(crate) completed_operators: crate::publication::selection_questions::CompletedOperators,
     pub purpose: source_provenance::DependencyScope,
-    /// One output slot per source mathematical declaration, not per call.
-    /// Publication assigns portable identities to the prepared definitions.
+    /// One slot per source mathematical declaration, indexed by publication.
     pub predicate_definitions: Vec<Option<PredicateDefinition>>,
     shared: crate::SharedReading,
     calling_policy_boundaries: Vec<SymbolHandle>,
-    /// Rows whose body a selected calling policy publishes. Publication
-    /// evaluates that body's plan, so a witness never replaces it with a
-    /// callee summary.
+    /// Machines whose body a calling policy publishes; never replaced by a summary.
     calling_policy_bodies: Vec<MachineId>,
     /// The typed-tree machine of each discovered `MachineId`.
     pub symbols: IdTable<MachineId, SymbolHandle>,
     pub signatures: IdTable<MachineId, Signature>,
-    /// Symbols and signatures are consumed as dense columns by publication and
-    /// call analysis. The remaining reader state lives together at the same ID.
+    /// Remaining per-machine reader state; `symbols` and `signatures` stay dense.
     machine_rows: IdTable<MachineId, machine::ReservedMachineRow>,
     pub(crate) theorem_parameters: Vec<terminal_psi::TheoremParameter>,
     pub(crate) theorem_parameter_sources: Vec<theorems::PreparedTheoremParameter>,
-    /// Requirement headers keep their exact source parameter origins until
-    /// the call closure completes their omitted bounds.
+    /// Source envelope policies kept until the call closure fills omitted bounds.
     declared_envelope_policies: IdTable<MachineId, Option<services::Policy>>,
-    /// Known invocation and operational limits survive an unrelated open reach.
-    /// These checking headers never enter the executable callable catalog.
+    /// Known call/effect ceilings kept for checking only, outside the executable catalog.
     pub(crate) checking_envelopes:
         IdTable<MachineId, Option<crate::callables::static_contracts::StaticSourceEnvelope>>,
     /// Per-axis `[suspends, blocks]` ceilings authored on a closed
@@ -271,8 +255,7 @@ pub(crate) struct Program<'t> {
     /// Per-cause `[Trap, Abort]` crash ceilings authored on a closed
     /// specialization that may narrow when its selected callbacks are crash-free.
     pub(crate) binder_crash_relaxations: IdTable<MachineId, [bool; 2]>,
-    /// Contracts and exact code selections named by the read program. A
-    /// selection retains code without adding an invocation to its call graph.
+    /// Contracts and code selections named by this program without adding call edges.
     pub callables: crate::callables::CallableNamespace,
     pub boundaries: crate::declare::boundaries::BoundaryNamespace,
     pub(crate) installed_interrupts: Vec<calls::installed_interrupts::SourceInstalledInterrupt>,
@@ -284,23 +267,19 @@ pub(crate) struct Program<'t> {
     pub(crate) access_view_accessors: Vec<access_views::ReadAccessAccessor>,
     pub(crate) access_lifecycles: Vec<access_views::ReadAccessLifecycle>,
     /// Active `(boundary_trait, requirement_template)` while reading a provider
-    /// body or conformance witness contract, so result `ensures` whose domain is
-    /// established by this exact boundary requirement are not re-demanded from
-    /// the provider body.
+    /// or conformance proof, skipping result domain checks guaranteed by the boundary.
     pub(in crate::read) boundary_provider_requirement: Option<(SymbolHandle, SymbolHandle)>,
     pub external_providers: crate::declare::external_providers::ExternalProviderNamespace,
     pub static_contracts: crate::callables::static_contracts::StaticContracts,
     pub declaration_metadata: Vec<SymbolHandle>,
     pub declarations: IdTable<semantic_vocabulary::ContractId, DeclarationContract<'t>>,
-    /// Construction coordinates are coalesced once after reading. Calls keep
-    /// their construction coordinate until lowering translates it; the emitted
-    /// module contains one header for each complete selected application.
+    /// Maps per-call construction IDs to deduplicated headers after reading.
     pub declaration_aliases:
         IdTable<semantic_vocabulary::ContractId, semantic_vocabulary::ContractId>,
     pub declaration_representatives:
         IdTable<semantic_vocabulary::ContractId, semantic_vocabulary::ContractId>,
-    /// Only this root of a refinement witness exposes the member's own
-    /// body contract. Every named call, including recursion, uses its route.
+    /// Refinement proof root exposing the member's body contract; recursive calls
+    /// still use its public route.
     implementation_body: Option<MachineId>,
     services: IdTable<
         semantic_vocabulary::ServiceId,
@@ -310,28 +289,21 @@ pub(crate) struct Program<'t> {
         ),
     >,
     resolving_services: Vec<SymbolHandle>,
-    /// A generic machine read at a call's type arguments resolves its
-    /// authored reach rows at those arguments. Each row names the read
-    /// machine, the template's source service and the applied service.
+    /// Resolved service reach rows `(machine, template_reach, applied_service)` for
+    /// generic machines instantiated at call type arguments.
     applied_reach: Vec<(MachineId, ServiceReachId, ServiceId)>,
-    /// The machines whose bodies a contract clause is unfolding, innermost
-    /// last (`clause_calls`): a recursive predicate is refused.
+    /// Active contract-clause call stack (`clause_calls`); rejects recursion.
     unfolding_calls: Vec<clause_calls::Unfolding>,
-    /// The names a clause is being read through, innermost last: the
-    /// parameters of the named propositions it applies
-    /// (`contracts::named_proposition`) and the `let`s of a generic
-    /// mathematical machine's body (`templates`).
+    /// Active clause substitution scopes: named proposition parameters
+    /// (`contracts::named_proposition`) and generic math `let`s (`templates`).
     applied_propositions: Vec<contracts::AppliedProposition>,
-    /// The values a for-every definition being read binds, innermost last:
-    /// each binder's symbol, the place the clause names it by, and its type
-    /// (`mathematics::universal_application`).
+    /// Active universal binders `(symbol, place, type)` (`mathematics::universal_application`).
     universal_binders: Vec<(
         SymbolHandle,
         semantic_vocabulary::PlaceId,
         crate::body::ValueType,
     )>,
-    /// The generic mathematical machine whose contract is being read, so
-    /// that its body is read in the same scope (`templates`).
+    /// Generic math machine currently being read so contract and body share scope.
     reading_template: Option<SymbolHandle>,
     /// The body of each generic mathematical machine read so far.
     pub(crate) template_bodies: Vec<(MachineId, templates::TemplateBody)>,
@@ -339,16 +311,12 @@ pub(crate) struct Program<'t> {
     pub(crate) quotients: Vec<quotients::QuotientRecord>,
     /// Proof-only field domains allocated while reading mathematical records.
     mathematical_fields: Vec<(mathematics::FieldDomain, StructuralTypeId)>,
-    /// Each executable quotient of custody-free copyable data read so far (`quotients`).
+    /// Executable quotients of copyable, ownership-free data read so far (`quotients`).
     pub(crate) executable_quotients: Vec<quotients::ExecutableQuotient>,
-    /// Each Identity of two classes of an executable quotient a contract
-    /// states, with its relation read at their representatives, by the
-    /// machine whose contract states it (`contracts::identity_clause`).
+    /// Executable quotient class identities stated in contracts (`contracts::identity_clause`).
     pub(crate) quotient_soundness: Vec<(MachineId, terminal_check_tables::QuotientSoundness)>,
-    /// Each machine a contract's clause names by its selected operation
-    /// (`clause_terms::closed_conformance_requirement`), with what a call
-    /// of it returns over its own formals, by the machine whose contract
-    /// names it. Lowering hands each to the machines it was read for.
+    /// Contract-named operations (`clause_terms::closed_conformance_requirement`)
+    /// and their return equalities, passed to lowering per owning machine.
     pub(crate) applied_operations: Vec<AppliedOperation>,
     /// Opaque per-invocation callback result relations (`F::ensures(args, r)`)
     /// established on normal return of each abstract static callback requirement.
@@ -357,24 +325,19 @@ pub(crate) struct Program<'t> {
         semantic_vocabulary::ClauseDeclaration,
         semantic_vocabulary::Proposition,
     )>,
-    /// Each member of an implementation whose own written contract ensures
-    /// something, with those clauses over its formals and result, read
-    /// before its caller-facing contract became its requirement's
-    /// (`machine::signature`). Lowering hands them to the other members of
-    /// the same implementation (`RealizedGuarantee`).
+    /// Written `ensures` clauses on implementation members, saved before switching
+    /// to the requirement contract and shared with sibling members (`RealizedGuarantee`).
     pub(crate) realized_ensures: Vec<(SymbolHandle, Vec<semantic_vocabulary::Proposition>)>,
     /// Each data declaration indexed by values read so far (`families`).
     pub(crate) families: Vec<families::FamilyRecord>,
     /// Each theorem over such data read so far (`families`).
     pub(crate) family_theorems: Vec<(MachineId, families::FamilyTheorem)>,
-    /// What each machine that runs does with evidence of such data
-    /// (`families`).
+    /// Runtime uses of indexed-data evidence (`families`).
     pub(crate) evidence_uses: Vec<families::EvidenceUse>,
     /// Each machine read so far whose body is one `Quotient::lift` or
     /// `Quotient::define` (`quotients`).
     pub(crate) lifted_operations: Vec<(MachineId, quotients::LiftedOperation)>,
-    /// Each active clause retains the arguments an unfolded helper evaluates,
-    /// even when its result does not use them. Frames keep nested scopes apart.
+    /// Arguments evaluated by unfolded clause helpers, stacked per nested scope.
     clause_arguments: Vec<Vec<semantic_vocabulary::ScalarTerm>>,
     /// Entry `requires` clauses already read for the machine whose `ensures`
     /// clauses are currently being read, so clause unfolding can verify
@@ -388,18 +351,16 @@ pub(crate) struct Program<'t> {
         Signature,
         Vec<terminal_check_tables::program::ClauseCall>,
     )>,
-    /// Index equalities owed by same-family record transport, materialized as
-    /// `ObligationKind::RecordIndexCompatibility` rows during elaboration.
+    /// Index equalities required by same-family record transport, emitted as
+    /// `ObligationKind::RecordIndexCompatibility` during lowering.
     pub(crate) record_index_compatibilities: Vec<(
         MachineId,
         semantic_vocabulary::Proposition,
         crate::SourceOrigin,
     )>,
-    /// The services a Build selection awaits a provider for, in first-read
-    /// order (`designate`, `publish_readiness`).
+    /// Services awaiting a Build provider, in first-read order (`designate`, `publish_readiness`).
     readiness: Vec<semantic_vocabulary::ServiceId>,
-    /// Whether this is a generic check form: the entry's implementation
-    /// parameters stay rigid, and a call through one names the requirement.
+    /// True in a generic check form where implementation parameters stay rigid.
     rigid: bool,
     /// The machines that are a requirement's contract with no body.
     pub requirements: Vec<MachineId>,
@@ -411,37 +372,28 @@ pub(crate) struct Program<'t> {
     )>,
     /// Stubbed requirement callees whose original body does not return normally.
     pub(crate) non_returning_requirements: Vec<MachineId>,
-    /// Only the ordinary/callable header reader allocates this family. Record
-    /// member projections retain their separate receiver/member instance key.
+    /// Allocated only by the ordinary/callable header reader; record projections
+    /// keep a separate receiver/member key.
     requirement_headers: Vec<(machine::RequirementHeaderOrigin, MachineId)>,
-    /// Which declared contracts inference must keep unchanged. Ordinary generic
-    /// applications retain their inputs; callable selections retain results too.
+    /// Contracts inference must not weaken: inputs for generics, full contract for callables.
     pub(super) fixed_contracts: Vec<FixedContract>,
-    /// Every declaration in these machines' verification subject is rooted;
-    /// reaching one dependency helper alone does not close its possible uses.
+    /// Rooted verification-subject machines; reaching one helper does not close its uses.
     pub subject_machines: Vec<MachineId>,
-    /// The request fixes which source bodies belong to this verification unit.
-    /// Witnesses inherit that membership without rooting every declaration.
-    /// Neither form supplies the complete caller roster for input inference.
+    /// Source bodies in this verification unit. Conformance proofs inherit membership
+    /// without rooting every declaration, and neither closes the full caller set.
     pub(super) local_summary_scope: Option<LocalSummaryScope>,
     /// Every call through an implementation parameter read so far.
     pub selections: Vec<crate::Selected>,
-    /// What each type parameter in scope stands for while one machine's
-    /// signature or body is read: a type parameter of a generic check
-    /// form's entry is rigid, and a type parameter of a generic machine the
-    /// entry calls is the type the call applies it at. A type that names
-    /// such a parameter by its symbol is that type (`value_type`). Empty
-    /// while a closed machine is read.
+    /// Type parameter bindings in scope while reading a signature or body (rigid in
+    /// a generic check form, instantiated in applied callees; empty for closed machines).
     scope: Vec<(SymbolHandle, ValueType)>,
     source_scope: std::sync::Arc<crate::source_state::SourceTypeScope>,
-    /// A generic declaration checks its contract without claiming executable
-    /// storage for a compound symbolic type. These types belong only to that
-    /// schema form; demanded applications use ordinary formals and loans.
+    /// True while reading a generic schema contract without allocating executable
+    /// storage for compound symbolic types.
     reading_schema: bool,
-    /// Runtime carriers keep their original binder even in applied callees.
+    /// Runtime parameter storage keeps its original binder across applied callees.
     rigid_storage: Vec<Option<type_parameters::ParameterStorage>>,
-    /// Mathematical roots share one signature. Each open declaration binds
-    /// fresh types even when another declaration uses the same parameter name.
+    /// Fresh type binders per open mathematical declaration sharing one signature.
     mathematical_type_binders: Vec<SymbolHandle>,
     /// Binds sibling operations while reading a law supplied by this record.
     clause_supplier: Option<SymbolHandle>,
@@ -450,58 +402,44 @@ pub(crate) struct Program<'t> {
     sibling_operations: Vec<(SymbolHandle, SymbolHandle)>,
     /// Checked mathematical-evidence field citations collected while reading record literals.
     pub(crate) evidence_field_citations: Vec<terminal_check_tables::EvidenceFieldCitation>,
-    /// The implementation whose rows a requirement's clauses name while its
-    /// witness reads that requirement at the implementation's arguments.
+    /// Implementation whose rows supply clauses while reading a conformance proof.
     witness_conformance: Option<SymbolHandle>,
-    /// Static width binders retain the actual machine-local input identity.
-    /// Sorted by source symbol within this declaration's selected telescope.
+    /// Static width binders with local input IDs, sorted by source symbol.
     nominal_calls: Vec<nominal_applications::NominalCallSource>,
     const_scope: Vec<ConstBinding>,
     open_extents: Vec<OpenExtent>,
-    /// While a generic data declaration's template is read
-    /// (`subjects::generic_data`), the next input identity for a type
-    /// equation its rigid binders leave open. `None` everywhere else.
+    /// Next input ID for open type equations while reading a generic data template
+    /// (`subjects::generic_data`); `None` elsewhere.
     open_equation_inputs: Option<u64>,
-    /// The generic machines a generic check form's entry calls at its own
-    /// type parameters, each read once per tuple with its actual body. These
-    /// applications also retain their independent template checks.
+    /// Generic machines called by a generic entry at its own type parameters, read
+    /// once per tuple while keeping independent template checks.
     pub applications: Vec<MachineId>,
-    /// Exact type instances, ordered by machine ID, and the first caller that
-    /// introduced each. Root forms have no caller. This bounds recursive
-    /// expansion while allowing the same tuple to reuse its existing body.
+    /// Instantiated `(machine, type_args, first_caller)` tuples; bounds recursion
+    /// while reusing bodies for equal tuples.
     applied: Vec<(MachineId, Vec<ValueType>, Option<MachineId>)>,
-    /// The source types a static alternative fixes the entry's parameters to.
-    /// Materialize them under this reader's numbering before checking its body;
-    /// record IDs from the reader that discovered the family cannot cross here.
+    /// Source types fixed by the current static partition branch, materialized
+    /// under this reader's own record numbering.
     pub alternative: Option<TypeAlternative>,
-    /// The locals of the body being read whose value is decided statically
-    /// by closed type equations (`static_truth`), by the local's symbol.
+    /// Locals decided statically by closed type equations (`static_truth`).
     static_truths: Vec<(SymbolHandle, bool)>,
-    /// What the premises of the generic check form being read say about
-    /// each rigid type parameter's integer carrier family
-    /// (`carriers::assume_premises`). Empty for every other reading.
+    /// Integer-family premises on rigid type parameters (`carriers::assume_premises`).
     rigid_carriers: Vec<(
         terminal_check_tables::values::RigidType,
         carriers::CarrierFacts,
     )>,
-    /// Whether the signature being read is a generic check form's entry,
-    /// whose requirements are premises rather than obligations.
+    /// True while reading a generic entry's signature, where requirements are premises.
     premise_reading: bool,
     pub generic_binders: Vec<SymbolHandle>,
     pub static_reach_parameters: Vec<terminal_psi::static_reach::StaticReachParameter>,
-    /// Every record type a formal, local, result, field or literal named, in
-    /// discovery order; a nested record is discovered before its owner.
+    /// Discovered record types in dependency order (nested records before owners).
     pub records: IdTable<StructuralTypeId, RecordType>,
     pub byte_domains: Vec<crate::body::SourceByteDomain>,
-    /// Resolve selected consumers after the current signature is registered;
-    /// a record used by its own cleanup must not allocate that machine twice.
+    /// Deferred cleanup lookups so a self-referencing record allocates its cleanup once.
     pending_cleanup: Vec<(StructuralTypeId, SymbolHandle)>,
     pub(crate) scalar_applications: constant_values::ScalarApplications,
-    /// Resolved domain declarations actually used by this verification unit.
-    /// Lowering publishes these meanings, not just the carrier of their values.
+    /// Resolved domain declarations used here; lowering publishes their predicates too.
     pub declared_domains: Vec<DeclaredDomain>,
-    /// Only completed source contracts enter this stage-local query cache.
-    /// It contains no value facts and is never published as evidence.
+    /// Stage-local cache of completed source contracts; holds no value facts or proofs.
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// The symbols each record type was resolved from, by the same identity.
     record_sources: IdTable<StructuralTypeId, places::RecordSource>,
@@ -543,31 +481,25 @@ pub(crate) struct Program<'t> {
     )>,
     package_witnesses: Vec<(SymbolHandle, StructuralTypeId)>,
     pub(crate) package_schemas: Vec<terminal_psi::TerminalPackageSchema>,
-    /// The data declarations being resolved, outermost first: a declaration
-    /// reached again while on this stack contains itself.
+    /// Active data declarations on the resolution stack; cycles mark self-containing types.
     resolving: Vec<(
         SymbolHandle,
         Option<crate::source_state::SourceTypeApplication>,
     )>,
-    /// Set for the reader of the compilation's mathematical declarations
-    /// (`crate::mathematics`). Only that reader admits data that
-    /// contains itself and the machines over it; it lowers nothing.
+    /// True when reading mathematical declarations (`crate::mathematics`), which
+    /// allows self-containing data and lowers no executable code.
     pub(crate) mathematical: bool,
-    /// The records of data that contains itself, in identity order. Such a
-    /// record names a mathematical type and has no storage.
+    /// Self-containing mathematical records in ID order (no runtime storage).
     pub(crate) self_containing: Vec<StructuralTypeId>,
-    /// While a clause over a family indexed by data values is read: each
-    /// name that stands for such an index or payload value, with its type
-    /// and the input a clause names it as (`families::index_place`).
+    /// Active data-index and payload binders while reading indexed-family clauses
+    /// (`families::index_place`).
     pub(crate) data_indices: Vec<(
         SymbolHandle,
         ValueType,
         semantic_vocabulary::StructuralCaseSubject,
     )>,
-    /// The declaration being read, which is the lexical owner of the
-    /// lifetimes its types name when the typed trees retained none for an
-    /// occurrence: the data declaration whose members are read, or the
-    /// machine whose signature or body is (`types`, `value_type`).
+    /// Fallback lexical owner for lifetimes when typed trees retained none
+    /// (`types`, `value_type`).
     lifetime_owner: SymbolHandle,
     /// The region tuples `body::Regions` names, by position; the first is
     /// the empty tuple (`regions`).
@@ -578,8 +510,7 @@ pub(crate) struct Program<'t> {
     fixed_regions: Vec<String>,
     /// Index of interned `fixed_regions` for O(1) deduplication.
     fixed_region_index: std::collections::HashMap<String, regions::Region>,
-    /// Each region variable: what it was decided as, if it was, and the
-    /// region a loan it stands for is within (`regions::RegionVariable`).
+    /// Region variables, their resolved regions, and enclosing loan bounds.
     region_variables: Vec<regions::RegionVariable>,
     /// What an elided lifetime stands for where a type is being read.
     elision: regions::Elision,
@@ -593,55 +524,46 @@ pub(crate) struct Program<'t> {
     /// How many fresh lifetime parameters each machine's signature was
     /// given for its elided applications.
     elided_lifetimes: std::collections::HashMap<usize, usize>,
-    /// The type the expression being read is expected to have, handed from
-    /// `expression` to the call or literal it dispatches to, which takes it
-    /// before reading anything nested (`regions`: a call instantiates its
-    /// callee's lifetimes from it first).
+    /// Expected type passed from `expression` to calls or literals, consumed before
+    /// reading nested subexpressions (`regions`).
     expected: Option<ValueType>,
     /// How many `StructuralFieldId`s the records above hold.
     fields_minted: u64,
     /// How many `StructuralCaseId`s the sums above hold.
     cases_minted: u64,
-    /// The subject of each value-position `match` whose arms are being
-    /// read, outermost first, by the capture identity stage 03 gave the
-    /// match and every `SavedSubject` node of its arms.
+    /// Active value-position `match` subjects, outermost first, keyed by stage 03
+    /// capture IDs for `SavedSubject` nodes.
     captures: Vec<(
         arena::Handle<crate::source_state::expression::CompletedValueCapture>,
         crate::body::Expression,
     )>,
     /// Lexically active subjects of structural matches inside contract clauses.
     clause_match_subjects: Vec<contracts::ClauseMatchSubject>,
+    /// Generic trait requirements read on the trait's own form for package review.
+    owned_schema_requirements: Vec<SymbolHandle>,
     /// The subject's generic machines, set aside by `subject_declarations`.
     pub generic_templates: Vec<SymbolHandle>,
     /// The operations the subject's implementations select, set aside by
     /// `subject_declarations`.
     pub conformance_witnesses: Vec<crate::ConformanceWitness>,
-    /// Polymorphic callbacks supplied to closed specializations, checked in
-    /// separate rigid witness forms so no type-parameter storage enters a
-    /// closed executable closure.
+    /// Polymorphic callbacks passed to closed specializations, checked in separate
+    /// rigid proof forms so type-parameter storage stays out of closed code.
     pub callback_witnesses: Vec<crate::CallbackWitness>,
     /// The machine each chosen provider gives each requirement it supplies,
     /// recorded by `supplied_slots`.
     pub supplied: Vec<crate::SuppliedRequirement>,
     pub witness_boundary_requirement: Option<(MachineId, SymbolHandle)>,
-    /// `Some` while a compilation reports every refusal it meets
-    /// (`elaborate_source_for`): a declaration or body that is refused is
-    /// recorded here and reading goes on with the next one, so one run names
-    /// every machine the checker cannot read yet. `None`, as for a direct
-    /// reading, refuses at the first.
+    /// `Some` when collecting all read refusals across a compilation
+    /// (`elaborate_source_for`); `None` stops at the first refusal.
     pub collected: Option<Vec<terminal_check_tables::Refusal>>,
-    /// A later caller needs the same verdict and source location as the first.
-    /// Keep each failed signature read before adding any caller's context.
+    /// Cached signature read refusals before adding caller context.
     refused_signatures: Vec<(SymbolHandle, terminal_check_tables::Refusal)>,
-    /// The locals of block values in the body statement being read, after
-    /// the body's own slots, with their names. A block reads its statements
-    /// while the enclosing statement is still being read, so its slots are
-    /// numbered here and join the body's slots once that statement is read.
+    /// Locals from block expressions inside the current statement, merged into
+    /// body slots once the statement finishes.
     block_slots: Vec<(Slot, String)>,
     /// How many body slots precede `block_slots`.
     block_slot_base: usize,
-    /// While a block value's statements are read, the first slot that block
-    /// binds: a slot below it is the enclosing scope's.
+    /// First slot bound by the active block expression; lower indices are outer scope.
     block_floor: Option<usize>,
 }
 
@@ -651,15 +573,13 @@ struct Slot {
     symbol: SymbolHandle,
     value_type: ValueType,
     assignable: bool,
-    /// A scalar local declared without an initializer: it is a storage home
-    /// written by a store, not an SSA value rebound by assignment.
+    /// Uninitialized scalar local stored in a stack slot rather than an SSA value.
     homed: bool,
     /// An `[erased]` formal or local. A contract clause and an erased
     /// position may name it; a runtime expression may not.
     erased: bool,
-    /// A reference formal or its captured binding, and its access. Its
-    /// `value_type` is the referent's: the slot names the caller's storage, read and (for
-    /// `@mutable`) written in place, never an SSA value or a root of its own.
+    /// Borrowed reference formal or capture; `value_type` is the referent type
+    /// accessed in place in caller storage.
     borrowed: Option<language_core::ReferenceAccess>,
     borrowed_regions: crate::body::Regions,
 }
@@ -671,8 +591,7 @@ fn crash_cause(cause: crate::source_state::signature::CrashCause) -> CrashCause 
     }
 }
 
-/// Reads a span of a typed-tree arena, refusing an invalid span instead of
-/// reading it as empty.
+/// Reads an arena span, refusing invalid spans instead of treating them as empty.
 fn span<T, Rows>(
     read: impl FnOnce(arena::HandleSpan<T>) -> Option<Rows>,
     span: arena::HandleSpan<T>,
@@ -714,8 +633,7 @@ impl<'t> Program<'t> {
         )
     }
 
-    /// Provider rows and other readings of this program use the same exact
-    /// source identities; publication must not hash the source files per row.
+    /// Cached source file hashes shared across rows so publication hashes files once.
     pub(crate) fn exact_toolchain_sources(
         &self,
     ) -> Result<&[(source_text::SourceId, [u8; 32])], &str> {
@@ -867,6 +785,7 @@ impl<'t> Program<'t> {
             cases_minted: 0,
             captures: Vec::new(),
             clause_match_subjects: Vec::new(),
+            owned_schema_requirements: Vec::new(),
             generic_templates: Vec::new(),
             conformance_witnesses: Vec::new(),
             callback_witnesses: Vec::new(),
@@ -881,9 +800,8 @@ impl<'t> Program<'t> {
         }
     }
 
-    /// Read calls independently, then group their headers once. Sorting the
-    /// complete selected identities avoids rescanning prior headers for every
-    /// call, and keeps different applications of one requirement separate.
+    /// Deduplicates call headers by sorting complete selected identities once,
+    /// keeping distinct requirement applications separate.
     pub fn finish_declarations(&mut self, diagnostic: MachineId) -> Checked<()> {
         let unavailable = |reason| {
             refuse(

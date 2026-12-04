@@ -25,7 +25,21 @@ def mixed_units():
     return (first + constants(0), *middle, last + constants(250))
 
 
+def payload_units():
+    # The second file's record, case, payload field and parameter all follow
+    # different declarations in the same tables in the first file.
+    first = ("use part1.omg; data First [copy]{prefix:u8;} "
+             "data Earlier [copy]{case Empty;case Value(byte:u8);} "
+             "machine earlier(dummy:u8)->u8{dummy} machine main()->u8{|part1|::score(42)}")
+    second = ("data Packet [copy]{answer:u8;} data Choice [copy]{case Miss;case One(packet:Packet);} "
+              "public machine score(raw:u8)->u8{let p:Packet=Packet{answer:raw}; "
+              "let hit:Choice=Choice::One{packet:p}; "
+              "transition hit{Choice::One{packet as found}->found.answer,_->0}}")
+    return (first + constants(0), second + constants(250))
+
+
 if __name__ == "__main__":
     run_cases(__doc__, [("cross-file", (caller + constants(0), provider + constants(250)), 42),
+                        ("linked-payload", payload_units(), 42),
                         ("later-file", mixed_units(), 42)],
               [("cross-file-cycle", (caller, provider.replace("|main|::Seed", "|main|::Answer")), 1)])

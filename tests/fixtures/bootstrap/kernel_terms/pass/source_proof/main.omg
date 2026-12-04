@@ -1,0 +1,13 @@
+use {kernel}/certificate.omg as verifier;
+use {kernel}/levels.omg as levels;
+
+machine main() -> u8 terminates? {
+    let source: @[u8] = "bool false";
+    let valid: [|verifier|::MathDeclDesc; 1] = [|verifier|::math_decl_proof_term(0, 4, 5, 5)];
+    let invalid: [|verifier|::MathDeclDesc; 1] = [|verifier|::math_decl_proof_term(0, 4, 0, 4)];
+    let accepted: u8 = |verifier|::verify_program_math_decls(source, @valid[0..1]);
+    let rejected: u8 = |verifier|::verify_program_math_decls(source, @invalid[0..1]);
+    match accepted == |levels|::ERR_OK && rejected == |levels|::ERR_TYPE_MISMATCH {
+        true -> 42, _ -> 7
+    }
+}

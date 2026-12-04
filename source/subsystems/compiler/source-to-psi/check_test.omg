@@ -8,6 +8,7 @@ use index.omg as index;
 use mono.omg as mono;
 use lower.omg as lower;
 use check.omg as chk;
+use case_copies_test.omg as case_copies;
 
 machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
@@ -384,7 +385,29 @@ machine test_check_sums_and_exhaustiveness(ts: @mutable |lex|::TokenStream, prog
         && !|chk|::check_machine(prog, ir, cs)
         && cs.err_kind == |chk|::CHK_NON_EXHAUSTIVE;
 
-    ok_p && ok_n
+    let alone: [u8; 127] = "data Tag [copy] { case First; case Second; } machine duplicate(value: Tag) { let first: Tag = value; let second: Tag = value; }";
+    let ok_alone: bool = |index|::scan_file(@alone[..], ts, prog)
+        && lower_plain(@alone[..], prog, mono, 2, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+    let with_record: [u8; 154] = "data Other { field: u64; } data Tag [copy] { case First; case Second; } machine duplicate(value: Tag) { let first: Tag = value; let second: Tag = value; }";
+    let ok_with_record: bool = |index|::scan_file(@with_record[..], ts, prog)
+        && lower_plain(@with_record[..], prog, mono, 3, ts, ir)
+        && |chk|::check_machine(prog, ir, cs);
+
+    let calls: [u8; 646] = "data Tag [copy] { case Clear; case Set; } machine take(value: Tag) -> u64 requires value in Tag::Set { 1 } machine good(input: Tag) -> u64 { let saved: Tag = input; transition saved in Tag::Set { true -> take(input), false -> 0 } } machine bad(value: Tag, input: Tag) -> u64 { transition value in Tag::Set { true -> take(input), false -> 0 } } machine observe(value: @Tag) -> u64 requires value in Tag::Set { 1 } machine borrowed(value: Tag) -> u64 { transition value in Tag::Set { true -> observe(@value), false -> 0 } } machine wrong_borrow(value: Tag, other: Tag) -> u64 { transition value in Tag::Set { true -> observe(@other), false -> 0 } }";
+    let ok_calls: bool = |index|::scan_file(@calls[..], ts, prog)
+        && lower_plain(@calls[..], prog, mono, 3, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && lower_plain(@calls[..], prog, mono, 4, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_CALL_PRECOND
+        && lower_plain(@calls[..], prog, mono, 6, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && lower_plain(@calls[..], prog, mono, 7, ts, ir)
+        && !|chk|::check_machine(prog, ir, cs)
+        && cs.err_kind == |chk|::CHK_CALL_PRECOND;
+
+    ok_calls && ok_p && ok_n && ok_alone && ok_with_record && |case_copies|::copied_case_guards(prog, ir, cs)
 }
 
 machine test_check_range_and_record_patterns(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
@@ -428,7 +451,7 @@ machine test_check_never_type(ts: @mutable |lex|::TokenStream, prog: @mutable |a
 }
 
 machine test_check_general_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
-    // Positive: multi-var `requires a + b <= 100` + `ensures result >= a` (callee proof + caller discharge + caller uses ensures).
+    // Positive: multi-var `requires a + b <= 100` + `ensures result >= a` (callee proof, caller check, and caller use).
     let pos: [u8; 144] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { let r: u8 = add_b(30, 40); r - 30 }";
     let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
         && lower_plain(@pos[..], prog, mono, 1, ts, ir)
@@ -967,7 +990,7 @@ machine test_check_m8_reaches_and_crashes(
 ) -> bool terminates? {
     let mutable prov: |arena|::ProviderTable;
 
-    // T1 + T2 + T3 + T4 Positive: boundary-parent closure (`NetSend: Net`), `reaches none` (`Rd::tot`), slot name != op reach (`WC::now` -> `TO`), `crashes Trap` (Must).
+    // T1 + T2 + T3 + T4 Positive: boundary-parent inheritance (`NetSend: Net`), `reaches none` (`Rd::tot`), slot name != op reach (`WC::now` -> `TO`), `crashes Trap` (Must).
     let g34_p: [u8; 637] = "boundary trait Net{} boundary trait NetSend:Net{machine send()->u64 reaches NetSend;} S satisfies NetSend{machine send()->u64{1}} boundary trait Rd{machine tot()->u64 reaches none;} R satisfies Rd{machine tot()->u64{7}} boundary trait TO{} boundary trait WC{machine now()->u64 reaches TO;} W satisfies WC{machine now()->u64{9}} public machine may_trap()->Never crashes Trap{crash(Trap);} machine priv_trap()->Never crashes Trap{crash(Trap);} machine f()->u64 reaches NetSend{NetSend::send()} machine pure()->u64 reaches none{Rd::tot()} machine clk()->u64 reaches TO{WC::now()} machine main()->u64 reaches Net+NetSend+TO{f()^pure()^clk()}";
     |arena|::reset_providers(@mutable prov, 1);
     let ok_p: bool = |index|::scan_file(@g34_p[..], ts, prog)
@@ -1122,7 +1145,7 @@ machine test_check_m9_numeric_policies_and_suffixed_ops(
     ok_p && ok1n && ok2n && ok3n && ok4n && ok8n
 }
 
-// M9 Group 38: User predicate domains, refinement, cast accounting, & carrier-exact membership (T5-T7).
+// M9 Group 38: User predicate domains, refinement, cast accounting, & base-type-exact membership (T5-T7).
 machine test_check_m9_user_domains_refinement_and_casts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -1145,11 +1168,11 @@ machine test_check_m9_user_domains_refinement_and_casts(
     let t6_nb: [u8; 116] = "domain i32::P; domain i32::P::S; machine main()->i32{let s:i32 in P::S=7 as +P::S;let p:i32 in P::S=s as -P =P::S;0}";
     let ok6nb: bool = !compile_and_check_mono(@t6_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_CONFLICT;
 
-    // T7 Negative (a): carrier mismatch `u8 != u16` -> CHK_DOMAIN_MISMATCH!
+    // T7 Negative (a): base-type mismatch `u8 != u16` -> CHK_DOMAIN_MISMATCH!
     let t7_na: [u8; 60] = "domain u16::S; machine main()->u8{let b:u8 in S=7u8 as +S;0}";
     let ok7na: bool = !compile_and_check_mono(@t7_na[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
 
-    // T7 Negative (b): carrier cast on qualified value `a as u32` -> CHK_DOMAIN_MISMATCH!
+    // T7 Negative (b): base-type cast on qualified value `a as u32` -> CHK_DOMAIN_MISMATCH!
     let t7_nb: [u8; 70] = "domain u16::S; machine main()->u32{let a:u16 in S=7u16 as +S;a as u32}";
     let ok7nb: bool = !compile_and_check_mono(@t7_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
 
@@ -1185,7 +1208,7 @@ machine test_check_m9_user_domains_refinement_and_casts(
         && ok_imp_p && ok_imp_n && ok_grp_c && ok_grp_d && ok_ret_in && ok_ret_c2 && ok_car_eq && ok_car_rm
 }
 
-// M9 Group 39: Automatic `dropped by` cleanup, [linear] discharge, & invalid cleanup / stripping refusals (T9).
+// M9 Group 39: Automatic `dropped by` cleanup, [linear] release, & invalid cleanup / stripping refusals (T9).
 machine test_check_m9_dropped_by_cleanup(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -1330,7 +1353,7 @@ machine test_check_m11_erased_param_and_field(
     }
 }
 
-// M11 Group 45: Int/Nat/Rat + embed in specs + runtime exclusion + Nat sub & Rat div obligations (T3, T4).
+// M11 Group 45: Int/Nat/Rat + embed in specs + runtime exclusion + Nat sub & Rat div checks (T3, T4).
 machine test_check_m11_math_types_and_embed(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -1459,7 +1482,7 @@ machine test_check_m11_nat_and_structural_induction(
     }
 }
 
-// M12 Group 49: Storage authority (`Extent::Granted`, routed `IssuedBy`, linear split/merge conservation) (T1, T2).
+// M12 Group 49: Storage permissions (`Extent::Granted`, routed `IssuedBy`, linear split/merge conservation) (T1, T2).
 machine test_check_m12_extent_authority_and_conservation(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -1566,7 +1589,7 @@ machine test_check_m12_atomics_orderings_and_multiplicity(
     }
 }
 
-// M12 Group 52: `native_borrows` Build admission, edge ceilings, parent `Unsafe` rejection, & `upgrade_mutability` (T7, T8).
+// M12 Group 52: `native_borrows` Build approval, edge ceilings, parent `Unsafe` rejection, & `upgrade_mutability` (T7, T8).
 machine test_check_m12_native_borrows_and_admission(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
@@ -1576,7 +1599,7 @@ machine test_check_m12_native_borrows_and_admission(
 ) -> u64 terminates? {
     let mutable prov: |arena|::ProviderTable;
 
-    // T7 positive: borrow_mutable_at with RawMemoryRead + RawMemoryWrite admitted
+    // T7 positive: borrow_mutable_at with RawMemoryRead + RawMemoryWrite allowed
     let t7_p: [u8; 178] = "use {omega}/language/core/unsafe.omg as unsafe; machine raw_ok(a:address)->u8 reaches RawMemoryRead+RawMemoryWrite{let m:@mutable u8=|unsafe|::borrow_mutable_at::<u8>(a);$m=5;$m}";
     |arena|::reset_providers(@mutable prov, 1);
     let adm7: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_RAW_MEM_READ)
@@ -1594,7 +1617,7 @@ machine test_check_m12_native_borrows_and_admission(
     let ok7nb: bool = !|arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_UNSAFE)
         && !prov.ok && prov.err_code == |chk|::CHK_UNSAFE_NOT_ADMITTED;
 
-    // T8 positive: upgrade_mutability admitted with BorrowMutabilityUpgrade; ends `m`, then reads `$r`
+    // T8 positive: upgrade_mutability allowed with BorrowMutabilityUpgrade; ends `m`, then reads `$r`
     let t8_p: [u8; 173] = "use {omega}/language/core/unsafe.omg as unsafe; machine up_ok(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
     |arena|::reset_providers(@mutable prov, 1);
     let adm8: bool = |arena|::enable_unsafe_atom(@mutable prov, |arena|::BOUNDARY_BIT_BORROW_UPGRADE);
@@ -1744,7 +1767,7 @@ machine test_check_m13_recast_padding_and_bit_validity(ts: @mutable |lex|::Token
     }
 }
 
-// Group 56 (T4 + T5 + T6): recast alignment/size, slice<->array, access authority & mutable handback.
+// Group 56 (T4 + T5 + T6): recast alignment/size, slice<->array, access rules & mutable handback.
 machine test_check_m13_recast_geometry_slices_and_authority(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
     let t4_p: [u8; 214] = "data A8{x:u64;}data A4{a:u32;b:u32;}machine ok_g(a8:A8)->u64{let arr:[u8;16];let mutable x:u32=1;let r1:@A4=@a8 as @A4;let r2:@[u8;16]=@arr[0..16] as @[u8;16];let r3:@mutable [u8;4]=@mutable x as @mutable [u8;4];1}";
     let ok4p: bool = |index|::scan_file(@t4_p[..], ts, prog)

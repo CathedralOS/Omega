@@ -26,8 +26,7 @@ fn retired_capability_entry_names_the_boundary_provider_migration() {
     assert!(
         error
             .message
-            .contains("legacy `capability { entry ... }` host scaffold")
-            && error.message.contains("is retired")
+            .contains("`capability { entry ... }` was removed")
             && error.message.contains("`boundary trait`")
             && error.message.contains("Build::bind_native"),
         "got: {}",
@@ -80,11 +79,9 @@ fn retired_explicit_machine_entry_members_name_the_machine_body_migration() {
     ] {
         let error = crate::tests::parse_error(retired);
         assert!(
-            error
-                .message
-                .contains("explicit nested `entry` / `public entry` machine members are retired")
-                && error.message.contains("`machine` head")
-                && error.message.contains("directly in the machine body")
+            error.message.contains("nested `entry` blocks were removed")
+                && error.message.contains("`machine`")
+                && error.message.contains("directly in its body")
                 && error.message.contains("`public machine`"),
             "got for {retired:?}: {}",
             error.message
@@ -102,9 +99,10 @@ fn retired_trailing_boundary_contracts_name_current_boundary_surfaces() {
     ] {
         let error = crate::tests::parse_error(retired);
         assert!(
-            error.message.contains(
-                "trailing `boundary host` and `boundary Name` contract clauses are retired"
-            ) && error.message.contains("leading `boundary trait`")
+            error
+                .message
+                .contains("trailing `boundary host` and `boundary Name` clauses were removed")
+                && error.message.contains("`boundary trait`")
                 && error.message.contains("`boundary machine`")
                 && error.message.contains("Build::bind_native"),
             "got for {retired:?}: {}",
@@ -193,7 +191,7 @@ fn carry_is_refused_on_data_aliases_and_binders() {
         assert!(
             error
                 .message
-                .contains("`carry(...)` is not a type property"),
+                .contains("`carry(...)` is not a valid type property"),
             "{source}: {}",
             error.message
         );
@@ -719,15 +717,15 @@ fn rejects_all_retired_invariant_declaration_forms_with_direction() {
     for (source, expected) in [
         (
             "invariant Positive(value: i32) { value > 0 }",
-            "the `invariant` declaration is retired",
+            "`invariant` declarations were removed",
         ),
         (
             "trait Counter { invariant self.value > 0; }",
-            "the `invariant` clause is retired",
+            "`invariant` clauses are removed",
         ),
         (
             "machine Counter { invariant valid { } }",
-            "the `invariant` machine member is retired",
+            "machine `invariant` members were removed",
         ),
     ] {
         let error = crate::tests::parse_error(source);
@@ -855,7 +853,7 @@ fn rejects_retired_standalone_boundary_requirement() {
         "boundary requirement Package::operation() satisfies Contract::operation;",
     ] {
         let error = crate::tests::parse_error(source);
-        crate::tests::expect_error(&error, "are retired");
+        crate::tests::expect_error(&error, "was removed");
         crate::tests::expect_error(&error, "boundary trait");
     }
 }
@@ -948,7 +946,7 @@ fn parses_machine_contract_clauses() {
 #[test]
 fn parses_named_machine_contract_evidence_bindings() {
     let source = r#"
-        proposition carries(value: i32) evidence i32;
+        proposition carries(value: i32) = value > 0;
         machine forward(value: i32)
         requires input_proof: carries(value)
         ensures output_proof: carries(value)
@@ -1023,7 +1021,7 @@ fn rejects_ambiguous_and_duplicate_outcome_specific_ensures_surfaces() {
         ),
         (
             "machine choose() ensures Outcome::Success() -> { true; } -> Outcome {}",
-            "rejects case-literal-shaped selectors",
+            "does not accept case literals",
         ),
         (
             "machine choose() -> Outcome ensures Outcome::Success -> { true; } ensures Outcome::Success -> { false; } {}",
@@ -1042,7 +1040,7 @@ fn rejects_ambiguous_and_duplicate_outcome_specific_ensures_surfaces() {
 #[test]
 fn rejects_named_contract_with_multiple_propositions() {
     let source = r#"
-        proposition carries(value: i32);
+        proposition carries(value: i32) = value > 0;
         machine invalid(value: i32)
         requires proof: carries(value), carries(value)
         {
@@ -1056,7 +1054,7 @@ fn rejects_named_contract_with_multiple_propositions() {
 fn parses_named_bodyless_signature_contract_bindings() {
     let source = r#"
         trait Evidence { machine witness(); }
-        proposition ready() evidence Evidence;
+        proposition ready() = true;
         trait Worker {
             machine relay()
             requires input_proof: ready()
@@ -1176,7 +1174,7 @@ fn bare_bodyless_machine_signature_parses_and_bodyless_satisfies_without_via_rej
         crate::tests::parse_error("machine realize(value: f32) -> f32 satisfies Math::identity;");
     crate::tests::expect_error(
         &error,
-        "a machine without a body is the ACCEPTED boundary form",
+        "a bodyless machine must be declared `boundary machine ...;`",
     );
 }
 

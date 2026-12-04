@@ -129,10 +129,12 @@ pub(crate) fn prepare(
                     SelectedInstructionKind::Jump,
                     constraints.keys.jump,
                     &[],
-                    SelectedInstructionProvenance {
-                        operations: vec![operation],
-                        ..Default::default()
-                    },
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            operations: vec![operation],
+                            ..Default::default()
+                        },
+                    ),
                     catalog,
                 )?;
                 bridges.push(SelectedBlock {

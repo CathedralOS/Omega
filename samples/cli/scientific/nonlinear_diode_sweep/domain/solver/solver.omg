@@ -24,19 +24,19 @@ public data Solver {
 public machine solve(circuit: @|shockley|::Circuit, solver: @mutable Solver, source: f64,
     budget: i32 in |numeric_policy|::Wrapping) terminates? {
     solver.source = source;
-    solver.iterations = 0 as + |numeric_policy|::Wrapping;
-    solver.evaluations = 1 as + |numeric_policy|::Wrapping;
+    solver.iterations = 0i32 as + |numeric_policy|::Wrapping;
+    solver.evaluations = 1i32 as + |numeric_policy|::Wrapping;
     solver.status = 3;
     solver.previous_voltage = circuit.lower;
     solver.previous_residual = |shockley|::circuit_residual(circuit, circuit.lower, source);
     solver.scan_step = (circuit.upper - circuit.lower) / 64.0;
     solver.scan_position = 1.0;
-    solver.scan_count = 1 as + |numeric_policy|::Wrapping;
+    solver.scan_count = 1i32 as + |numeric_policy|::Wrapping;
     transition solver.previous_residual == 0.0 {
         true -> endpoint(circuit, solver, circuit.lower),
         false -> scan(circuit, solver, budget)
     }
-    machine endpoint(circuit: @|shockley|::Circuit, solver: @mutable Solver, voltage: f64) {
+    machine endpoint(circuit: @|shockley|::Circuit, solver: @mutable Solver, voltage: f64) terminates? {
         solver.voltage = voltage;
         solver.current = |shockley|::diode_current(circuit, voltage);
         solver.residual = 0.0;
@@ -66,7 +66,7 @@ public machine solve(circuit: @|shockley|::Circuit, solver: @mutable Solver, sou
         solver.previous_residual = residual;
         solver.scan_count = solver.scan_count + 1;
         solver.scan_position = solver.scan_position + 1.0;
-        transition solver.scan_count <= 64 {
+        transition (solver.scan_count as - |numeric_policy|::Wrapping) <= 64 {
             true -> scan(circuit, solver, budget),
             false -> absent(solver)
         }
@@ -98,7 +98,7 @@ public machine solve(circuit: @|shockley|::Circuit, solver: @mutable Solver, sou
     }
     machine converged(solver: @mutable Solver) { solver.status = 1; }
     machine limit(circuit: @|shockley|::Circuit, solver: @mutable Solver, budget: i32 in |numeric_policy|::Wrapping) terminates? {
-        transition solver.iterations >= budget {
+        transition (solver.iterations as - |numeric_policy|::Wrapping) >= (budget as - |numeric_policy|::Wrapping) {
             true -> exhausted(solver),
             false -> narrow(circuit, solver, budget)
         }

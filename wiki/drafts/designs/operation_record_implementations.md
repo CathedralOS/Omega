@@ -1,101 +1,96 @@
 # Operation-record implementations
 
 Ratified 2026-11-09 as documentation. An implementation is an ordinary checked
-record of callable selections and evidence; a trait declares its schema and a
-`satisfies` block constructs a named value of it. The rule lives in
+record of callable selections and evidence: a trait declares its schema, and a
+`satisfies` block builds a named value of it. Rules live in
 [conformances](../../spec/language/conformances.md#implementations-are-operation-records)
-and [static callable selections](../../spec/language/machine_values.md#static-callable-selections).
-It supersedes `inline-conformance-members` (2026-10-16). No compiler support or
-fixture outcome is claimed here. Delete this record when
-`OPERATION-RECORD-IMPLEMENTATIONS` on [TASKS.md](../../../TASKS.md) lands and the
-spec is restated in these terms.
+and [static callable selections](../../spec/language/machine_values.md#static-callable-selections),
+superseding `inline-conformance-members` (2026-10-16). This claims no compiler
+support or test results; delete it once `OPERATION-RECORD-IMPLEMENTATIONS` in
+[TASKS.md](../../../TASKS.md) lands and the spec uses this model directly.
 
 The 2026-11-11 decisions `operation-record-source-forms` and
-`implementation-telescope-identity` complete the source rules below. They add
-ordinary fields and constraints to trait schemas, not special law, lemma or
-brand declarations. The examples specify the required source behavior, not
-compiler execution results.
+`implementation-telescope-identity` complete the source rules below, adding
+ordinary fields and constraints to trait schemas rather than special law,
+lemma, or brand syntax. Examples state required behavior, not test runs.
 
 The 2026-11-14 [same-family record transport](../../spec/proofs/contracts.md#exact-matching-and-evidence-transport)
-decision admits explicitly selected records across proved-compatible indices
-without replacement members. A generated requirement field keeps its binding
-to the same requirement at a provably equal application; that is not a
-rebinding. Dependent evidence and mutable handback follow the complete record
-contract. Its implementation acceptance is tracked
-by `SAME-FAMILY-RECORD-TRANSPORT`, not claimed by the earlier construction cases.
+decision allows passing explicit implementation records across provably equal
+indices without wrapper members. A generated requirement field stays bound to
+the same requirement at a provably equal application rather than rebinding.
+Dependent evidence and mutable handback obey the full record contract
+(tracked by `SAME-FAMILY-RECORD-TRANSPORT`, separate from earlier construction
+tests).
 
 ## Context
 
-Runtime dispatch became ordinary records with machine-valued fields on
-2026-11-06. Compile-time dispatch stayed a separate species: named implementation
-maps selected through evidence binders. The same interface was therefore
-declared twice, once as a trait and once as a hand-written operations record.
-Reusing an existing machine in a conformance required a forwarding member, a new
-declaration whose laws had to be re-established. Dictionary transformations had
-to be generic conformance declarations, and derived implementations needed
-reflection selection contexts because conformance evidence was not a value.
+On 2026-11-06 runtime dispatch became ordinary records of machine values, while
+compile-time dispatch stayed separate—named implementation maps passed through
+evidence parameters. Authors therefore declared every interface twice (once as
+a trait, once as an operations record). Reusing an existing machine required a
+forwarding wrapper whose laws had to be re-proved, dictionary adapters had to
+be generic conformances, and derived implementations needed reflection
+selection contexts because implementations were not values.
 
 ## Decisions
 
-1. A trait declares named callable requirements, with identities preserved, and
-  an ordinary record schema of one selected operation per requirement plus
-  explicitly declared ordinary fields and constraints. An implementation is a value of that schema.
-   Ordinary code constructs, passes, projects and returns such values, including
-   from compile-time evaluation.
-2. The new value form is the static callable selection: an exact declaration
-   with its supplied static arguments, complete contract, remaining generic
-   parameters and any binding to a named requirement. It is a canonical static
-   atom identified by declaration and static application. It has no runtime
-   representation.
-3. Selection rows return. `Trait::member = Existing::machine;` in a `satisfies`
-   block, or a field in a record literal, selects an existing machine and keeps
-   its identity. An inline body still declares a new machine.
-4. Every `machine` member contributes a selection bound to its named
-  requirement, even when resultless or used as a theorem. An ordinary typed
-  field stores a value of its type; `[erased]` removes runtime storage only.
-  A schema `requires` clause constrains the assembled record. Callable binding,
-  operator selection and authority routes remain explicit.
-5. Identity is the schema application plus canonical relevant field values.
-  Names and unused constructor arguments create no identity, including for
-  empty and generic implementations. Actual schema indices, selected machine
-  applications and carried lifetime obligations remain. Intentional distinctions
-  use ordinary schema parameters or relevant fields, never a hidden brand.
-6. Explicit evidence fields follow their mathematical types: strict proofs of
-  the same complete proposition are irrelevant, relevant witnesses retain
-  identity when erased, and selected machines retain declaration/application
-  identity. General checked citation supplies evidence in ordinary records as
-  well as traits; it does not store a callable or erase trust dependencies.
-7. Construction establishes every constraint against the final selected
-  operations. Replacing an operation requires repairing dependent evidence and
-  constraints before reuse. No unfinished guarantee is assumed, and fields introduce no
-  implicit receiver or captured state.
-8. One schema serves static and runtime use. A static parameter exposes exact
-   selections; the parameter `const Order: Ranked<T>` denotes one. A
-   runtime value carries callable descriptors under checked envelopes. An open
-   generic callable family is not runtime-materializable. The normalized field
-   type records whether its contract is open, a record refinement supplies the
-   finite runtime bounds, and omission is never reinterpreted by use site.
-   Contracts stay per operation.
-9. Defaults are constructor computation over already-selected prerequisites,
-   never over the record under construction, and capture nothing. A default
-   needing runtime-selected siblings takes the record or a context explicitly.
-10. Inheritance contributes one field per originating member, not merged parent
-  implementation values. Qualified field labels disambiguate distinct origins;
-  short labels require uniqueness. Construction supplies one final initializer
-  per field, and conflicting defaults require an explicit choice. Parent order
-  never resolves them. Projected callable fields retain their existing binding.
-11. Transparent refinements are domains over the record. Adapters are checked
-    record-to-record transformations. Derivation is compile-time code returning
-    records under ordinary typed reflection and access rules.
-12. Operator tokens stay bound to named requirements. Static selection chooses
-    the operation; runtime records use explicit field calls.
-13. Authority stays with its source. The existing Provider argument of
-  `Build::select_provider` accepts a fully evaluated static record, without a
-  naming wrapper, and checks exact slots, realizations and admission. Packing a
-    selection registers no provider and manufactures no satisfaction,
-    establishment or cleanup authority.
-14. No associated-type surface. Related types are parameters; hidden types use
-    `some`. Selection stays explicit; nothing becomes an ambient default.
+1. A trait declares named callable requirements (keeping their identities) plus
+   a record schema holding one selected operation per requirement alongside any
+   explicit ordinary fields and constraints. An implementation is a value of
+   that schema that ordinary code can build, pass, project, and return,
+   including at compile time.
+2. The new value form is a static callable selection: an exact declaration with
+   its static arguments, full contract, remaining generic parameters, and any
+   requirement binding. It is a canonical static value keyed by declaration and
+   static arguments, with no runtime layout.
+3. Selection rows return: `Trait::member = Existing::machine;` in a `satisfies`
+   block (or a record literal field) selects an existing machine and preserves
+   its identity. Inline bodies still declare new machines.
+4. Every `machine` member adds a selection bound to its requirement, even when
+   resultless or used as a theorem. Ordinary fields store values of their type;
+   `[erased]` drops runtime storage only. Schema `requires` clauses constrain
+   the assembled record. Callable bindings, operator selections, and authority
+   routes stay explicit.
+5. Value identity is the schema application plus canonical relevant field
+   values. Names and unused constructor arguments add no identity, even for
+   empty or generic implementations. Schema indices, chosen machine
+   applications, and carried lifetimes still count. Intentional distinctions
+   use schema parameters or relevant fields, never hidden brands.
+6. Explicit evidence fields follow their math types: strict proofs of the same
+   proposition are indistinguishable, relevant witnesses keep identity when
+   erased, and selected machines keep declaration/application identity.
+   Checked citations supply evidence in ordinary records and traits alike
+   without storing callables or dropping trust dependencies.
+7. Construction checks every constraint against the final selected operations.
+   Swapping an operation requires re-proving dependent evidence and constraints
+   before reuse. No partial guarantee is assumed, and fields never add hidden
+   receivers or captured state.
+8. One schema serves both static and runtime uses. Static parameters like
+   `const Order: Ranked<T>` expose exact selections; runtime values carry
+   callable descriptors under checked envelopes. Open generic callables cannot
+   be materialized at runtime. Normalized field types record whether contracts
+   are open, record refinements supply finite runtime bounds, omitted items are
+   never reinterpreted by use site, and contracts stay per operation.
+9. Defaults compute from already-selected prerequisites, never from the record
+   being built, and capture nothing. A default needing runtime-selected
+   siblings takes the record or context explicitly.
+10. Inheritance adds one field per originating member instead of merging parent
+    records. Qualified labels disambiguate distinct origins; short labels must
+    be unique. Construction gives one final initializer per field, and
+    conflicting defaults need an explicit choice—parent order never breaks
+    ties. Projected callable fields keep their bindings.
+11. Transparent refinements are domains over the record; adapters are checked
+    record-to-record functions; derivation is compile-time code returning
+    records under ordinary reflection and access rules.
+12. Operator tokens stay tied to named requirements. Static selection picks the
+    operator; runtime records use explicit field calls.
+13. Authority stays with its source. `Build::select_provider`'s Provider
+    argument accepts a fully evaluated static record directly (no naming
+    wrapper) and checks exact slots, realizations, and admission. Building a
+    record never registers a provider or grants satisfaction, construction, or
+    cleanup authority.
+14. No associated-type syntax: related types are parameters and hidden types
+    use `some`. Selection stays explicit with no ambient defaults.
 
 ## Sketch
 
@@ -121,37 +116,37 @@ machine save_dynamic<T>(format: @Codec<T>, value: @T, out: @mutable [u8]) -> u64
 
 ## Migration
 
-- Add the static callable-selection atom and its canonical encoding.
+- Add static callable-selection atoms and their canonical encoding.
 - Lower `trait` to requirements plus schema and `satisfies` to record
-  construction; admit selection rows and record literals of the schema.
-- Restate evidence binders, row identity, binder contract dependencies and
-  result relations over static record parameters and field identities.
-- Carry open or closed field contracts in normalized types; check runtime
-  materialization and record refinements.
-- Move reflection-derived implementations to compile-time code returning records;
-  retire selection contexts where the record form covers them.
-- Complete ordinary fields, erased evidence and schema constraints in trait
-  declarations and constructors; use general evidence application, not hidden
-  resultless-member classification.
-- Finish result identity where a constructor still stands for itself: an
-  instantiated default, two generic constructors of one schema application, and
-  an implementation passed as a static argument on a call. Selection-row and
-  empty constructors already compare by the value they construct
+  construction, accepting selection rows and record literals.
+- Express evidence binders, row identity, contract dependencies, and result
+  relations over static record parameters and field IDs.
+- Track open vs. closed field contracts in normalized types; enforce runtime
+  materialization and record refinement checks.
+- Move reflection-derived implementations to compile-time functions returning
+  records; drop selection contexts once replaced.
+- Finish ordinary fields, erased evidence, and schema constraints in traits and
+  constructors using general evidence application instead of hidden
+  resultless-member rules.
+- Finish result identity where constructors still compare by constructor rather
+  than value: instantiated defaults, two generic constructors of one schema
+  application, and implementations passed as static call arguments. Selection
+  and empty constructors already compare by value
   (`pass/traits/implementation_value_unused_const_one_value`,
-  `run/traits/implementation_value_same_selections`); keep the schema-index,
-  selected-machine and lifetime/custody mismatch controls.
-- Audit empty-marker and same-selection customers; place intended distinctions
-  in actual schema parameters or relevant fields. A wrapper's distinction does
-  not survive projecting its identical operations.
-- Admit computed provider values through the existing Build argument while
-  retaining all selected supply and admission dependencies.
+  `run/traits/implementation_value_same_selections`); keep schema-index,
+  selected-machine, and lifetime/ownership mismatch negatives.
+- Audit empty-marker and same-selection users; move intended distinctions into
+  schema parameters or relevant fields (a wrapper's distinction does not
+  survive projecting identical operations).
+- Accept computed provider records in Build's existing argument while keeping
+  every supply and admission check.
 
 ## Explicit evidence construction
 
-These two containers use the same expected-evidence application. The trait's
-machine member is a bound selection; the ordinary data record takes that exact
-selection as a static parameter. Neither initializer treats the machine's
-resultless return as proof data.
+Both containers below use the same expected-evidence application. The trait's
+machine member is a bound selection, while the ordinary record takes that
+selection as a static parameter. Neither treats a resultless return as proof
+data.
 
 ```omega
 let positive_number(value: u32): core::Strict<0> = value > 0;
@@ -194,45 +189,44 @@ const ordinary: EncoderEvidence<selected_encode> = EncoderEvidence {
 };
 ```
 
-In both initializers, the expected field type introduces an arbitrary `u32`
-input and checks the citation's guarantee at the exact installed encoder.
-Changing only the encoder to one returning zero rejects; proof of a different
-operation is not evidence for this field. Adding a premise not available for
-every admitted input also rejects. An operational reset cannot substitute for
-this mathematical evidence.
+In both initializers, the expected field type introduces an arbitrary `u32` and
+checks the citation's postcondition against the installed encoder. Swapping in
+an encoder returning zero fails—a proof for another operation does not count.
+Adding a premise not guaranteed for all valid inputs also fails, and an
+operational reset cannot replace mathematical evidence.
 
-To store a particular proof-producing machine instead, declare an ordinary
-`machine positive(...) ...;` requirement and supply its bound selection. Two
-different declarations then give different field values. Relevant witness
-evidence likewise follows its actual type; `core::Identity` is not silently
-squashed into strict evidence. A simple positivity guarantee may instead be
-written directly in `encode`'s `ensures`, with no additional evidence field.
+To store a specific proof-producing machine instead, declare a
+`machine positive(...) ...;` requirement and pass its bound selection; two
+different declarations then yield distinct values. Relevant witnesses likewise
+follow their type (`core::Identity` is never silently collapsed into strict
+evidence). A simple positivity fact can instead live directly in `encode`'s
+`ensures` with no separate evidence field.
 
 ## Acceptance
 
-- A codec assembled from two existing machines and their proof needs no
-  forwarding member, and the existing law applies to the exact selections.
-- One trait declaration is used through a static parameter and as a runtime
-  record with no second operations record.
-- Two names for equal records are one implementation, including empty and
-  generic constructors with different unused arguments. Actual schema indices
-  and relevant fields distinguish values; projected equal operations do not
-  retain a wrapper's identity.
-- Two citations supplying strict evidence for the same complete field type
-  yield one value, in an ordinary record and a trait schema. A relevant witness
-  retains value identity, and two selected proof-machine declarations differ.
-- Wrong-encoder evidence, unaccounted premises and operational-reset supply
-  reject. Assumption and supply dependencies survive equal-value canonicalization.
-- A record with an open generic member rejects runtime materialization and
-  accepts after closing.
-- A default cannot specialize against the record under construction.
-- A diamond yields one field for the same origin; different origins with the
-  same name require disambiguation. Qualified final initialization accepts an
-  already-bound selection; conflicting defaults reject without it. Evidence
-  concerning a discarded operation rejects.
-- Construction, projection, forwarding and mutation follow ordinary dependent
-  record checking. Updating an operation invalidates dependent evidence, and
-  ordinary fields never introduce implicit receivers or runtime captures.
-- A computed record offered through Build's existing Provider argument is
-  checked for complete schema, constraints, native supply, target realization
-  and admission, without a naming wrapper or authority from construction.
+- A codec built from two existing machines and their proof needs no forwarding
+  wrappers, and existing laws apply directly to the selections.
+- One trait serves both static parameters and runtime records without a second
+  operations record.
+- Two names for equal records denote one implementation, including empty and
+  generic constructors with different unused arguments. Schema indices and
+  relevant fields distinguish values; projecting equal operations drops wrapper
+  identity.
+- Two citations proving the same complete strict-evidence field yield one value
+  in both ordinary records and traits; relevant witnesses keep identity, and
+  distinct proof-machine selections stay distinct.
+- Reject wrong-encoder evidence, extra premises, and operational-reset supply.
+  Keep assumption and supply dependencies across equal-value canonicalization.
+- Reject runtime materialization of records with open generic members; accept
+  once closed.
+- Reject defaults that specialize against the record under construction.
+- Diamonds produce one field per shared origin; distinct origins sharing a name
+  need qualification. Qualified initialization accepts bound selections;
+  conflicting defaults fail without one. Reject evidence tied to a discarded
+  operation.
+- Construction, projection, forwarding, and mutation obey ordinary dependent
+  record rules. Updating an operation invalidates dependent evidence; ordinary
+  fields never add implicit receivers or captures.
+- Computed provider records passed to Build's Provider argument undergo full
+  schema, constraint, native-supply, target-realization, and admission checks
+  with no naming wrapper or constructor-granted authority.

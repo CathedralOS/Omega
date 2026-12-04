@@ -32,8 +32,7 @@ initialization, and lifetime rules.
 
 ## Line result and zero initialization
 
-The library result in `source/library/system/console.omg` has this shape
-(native provider and full caller support are still implementation obligations):
+The library result in `source/library/system/console.omg` has this shape:
 
 ```omega
 data LineReadResult {

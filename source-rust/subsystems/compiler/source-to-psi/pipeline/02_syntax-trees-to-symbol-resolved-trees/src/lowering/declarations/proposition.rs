@@ -91,7 +91,7 @@ fn lower_proposition_binders(
             }
             TypeParameterKind::Proposition { .. } => {
                 return Err(Diagnostic::error(format!(
-                    "proposition declaration binder `{}` cannot itself be a generic proposition parameter; generic proposition signatures belong to trait abstraction surfaces",
+                    "proposition parameter `{}` cannot be generic; declare generic proposition signatures on a trait instead",
                     binder.name.as_str(syntax_trees)
                 ))
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPropositionBinder));

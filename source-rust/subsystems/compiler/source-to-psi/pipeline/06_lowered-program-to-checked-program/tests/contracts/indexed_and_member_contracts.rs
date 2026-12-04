@@ -164,6 +164,14 @@ fn a_member_call_owes_the_requirement_of_the_trait_member() {
     let unproved = rejected(&clock(""));
     assert!(unproved.contains("CallRequirement"), "{unproved}");
     accepted(&clock("requires n != 0"));
+
+    // `Clock::tick::<E>(n)` names the requirement and the implementation
+    // parameter that supplies it: the same call as `E::tick(n)`, owing the
+    // same clause.
+    let explicit = |requires: &str| clock(requires).replace("E::tick(n)", "Clock::tick::<E>(n)");
+    let unproved = rejected(&explicit(""));
+    assert!(unproved.contains("CallRequirement"), "{unproved}");
+    accepted(&explicit("requires n != 0"));
 }
 
 /// A machine's reach must cover every service its calls reach. `run` calls
@@ -201,6 +209,34 @@ fn a_boundary_call_is_judged_by_the_selected_members_reach() {
     accepted(
         "boundary trait Device<T> {} machine pass<T>(x: T) -> T reaches Device<T> { x } \
          machine small(x: u8) -> u8 { pass::<u8>(x) } machine flag(x: bool) -> bool { pass::<bool>(x) }",
+    );
+}
+
+/// `relay::<Value, Other>` is read inside `forward::<field::Value>`, so the
+/// row it contributes there is `Identity<field::Value>`, not
+/// `Identity<forward::Value>`: each enclosing caller closes the arguments
+/// the call inside it wrote (`wiki/spec/language/effects.md`, "Boundary
+/// services with parameters"). A generic boundary member called at its
+/// caller's parameter publishes its abstract envelope at that application,
+/// as its reach row does.
+#[test]
+fn a_generic_callee_reaches_its_row_at_every_enclosing_callers_arguments() {
+    accepted(
+        "data Other {} \
+         boundary trait Identity<Value> { machine identity(value: u64) -> u64 reaches none; } \
+         machine relay<Value, Alt>(value: u64) -> u64 reaches Identity<Value> { value } \
+         machine forward<Value>(value: u64) -> u64 reaches Identity<Value> \
+         { relay::<Value, Other>(value) } \
+         machine field<Value>(value: u64) -> u64 reaches Identity<Value> \
+         { forward::<Value>(value) }",
+    );
+
+    accepted(
+        "data Other {} \
+         boundary trait Identity<Value> { machine identity(value: u64) -> u64 reaches none; } \
+         boundary trait Forwarding { machine forward<Value, Alt>(value: u64) -> u64 reaches Identity<Value>; } \
+         machine field<Value>(value: u64) -> u64 reaches Identity<Value>, Forwarding \
+         { Forwarding::forward::<Value, Other>(value) }",
     );
 }
 
@@ -588,4 +624,109 @@ fn a_nested_generic_record_formal_reads_the_callers_element() {
              } \
          }",
     );
+}
+
+/// Each partition borrows its own `records` window; `store` picks one
+/// partition at run time and writes the next record into it.
+const PARTITIONS: &str = "data Partition<'storage> { records: @'storage mutable [i32]; count: u64; } \
+     machine store<'storage>(partitions: @mutable [Partition<'storage>], selected: u64, value: i32) \
+     requires selected < partitions.length \
+     requires partitions[selected].count < partitions[selected].records.length \
+     { let position: u64 = partitions[selected].count; \
+       partitions[selected].records[position] = value; }";
+
+/// A contract may name a cell through a runtime index, as
+/// `partitions[selected].records.length` does, and the body may store
+/// through the view kept in that element. The entry clause bounds the
+/// store only while it names the selected partition's own `count` and
+/// `records`: the twin whose clause bounds `count` by the number of
+/// partitions instead cannot prove the store's index in range.
+#[test]
+fn a_runtime_selected_clause_bounds_a_store_through_the_selected_view() {
+    accepted(PARTITIONS);
+    let twin = rejected(&PARTITIONS.replace(
+        "partitions[selected].count < partitions[selected].records.length",
+        "partitions[selected].count < partitions.length",
+    ));
+    assert!(unproved(&twin), "{twin}");
+}
+
+/// After lending `@mutable partitions[..]`, the caller must forget what it
+/// knew about the storage each partition's `records` view borrows: `store`
+/// may have written `first[0]`, so requiring its old value afterwards is
+/// refused. The twin lends the same partitions shared to `peek`, which
+/// cannot write through them, and keeps the fact.
+#[test]
+fn lending_a_view_of_partitions_forgets_the_storage_their_views_borrow() {
+    let program = |call: &str| {
+        format!(
+            "{PARTITIONS} machine need(value: i32) requires value == 1 {{}} \
+             machine peek<'storage>(partitions: @[Partition<'storage>]) {{}} \
+             machine main() {{ \
+               let mutable first: [i32; 2] = [1i32, 2i32]; \
+               let mutable partitions: [Partition; 1] = \
+                 [Partition {{ records: @mutable first[..], count: 0 }}]; \
+               {call} need(first[0]); }}"
+        )
+    };
+    accepted(&program("peek(partitions[..]);"));
+    let twin = rejected(&program("store(@mutable partitions[..], 0, 5i32);"));
+    assert!(
+        unproved(&twin) && twin.contains("CallRequirement"),
+        "{twin}"
+    );
+}
+
+/// A state of a looping machine may bound a runtime-selected cell in its
+/// own `requires`, as `store` bounds `boxes[s].count`. The body's read of
+/// that cell is the value the state's entry names, so the store is in
+/// bounds on every visit. The twin first writes `boxes[n].count`, which may
+/// be the same cell, and the store's index is no longer proved.
+#[test]
+fn a_looping_state_reads_the_cell_its_own_requirement_bounds() {
+    let program = |write: &str| {
+        format!(
+            "data Box {{ count: u64; }} \
+             machine fill(values: @mutable [i32], boxes: @mutable [Box], s: u64, n: u64) terminates? \
+             requires n < boxes.length {{ \
+               transition {{ _ -> next(values, boxes, s, n) }} \
+               machine next(values: @mutable [i32], boxes: @mutable [Box], s: u64, n: u64) terminates? \
+               requires n < boxes.length {{ \
+                 transition s < boxes.length {{ true -> cap(values, boxes, s, n), false -> done() }} }} \
+               machine cap(values: @mutable [i32], boxes: @mutable [Box], s: u64, n: u64) terminates? \
+               requires s < boxes.length && n < boxes.length {{ \
+                 transition boxes[s].count < values.length {{ \
+                   true -> store(values, boxes, s, n), false -> done() }} }} \
+               machine store(values: @mutable [i32], boxes: @mutable [Box], s: u64, n: u64) terminates? \
+               requires s < boxes.length && n < boxes.length && boxes[s].count < values.length {{ \
+                 {write} values[boxes[s].count] = 7i32; \
+                 transition {{ _ -> next(values, boxes, s, n) }} }} \
+               machine done() {{}} }}"
+        )
+    };
+    accepted(&program(""));
+    let twin = rejected(&program("boxes[n].count = 9;"));
+    assert!(unproved(&twin), "{twin}");
+}
+
+/// A local reborrow of the whole collection, `output = @mutable
+/// partitions[..]`, selects the same elements, so `output[selected].count`
+/// is the cell the entry clause bounds. The twin first writes
+/// `output[other].count`, which may be the same cell, and the store's index
+/// is no longer proved.
+#[test]
+fn a_whole_collection_reborrow_reads_the_cells_the_entry_clause_names() {
+    let program = |write: &str| {
+        format!(
+            "data Partition<'storage> {{ records: @'storage mutable [i32]; count: u64; }} \
+             machine store<'storage>(partitions: @mutable [Partition<'storage>], selected: u64, other: u64) \
+             requires selected < partitions.length && other < partitions.length \
+             requires partitions[selected].count < partitions[selected].records.length {{ \
+               let output: @mutable [Partition<'storage>] = @mutable partitions[..]; \
+               {write} output[selected].records[output[selected].count] = 5i32; }}"
+        )
+    };
+    accepted(&program(""));
+    let twin = rejected(&program("output[other].count = 9;"));
+    assert!(unproved(&twin), "{twin}");
 }

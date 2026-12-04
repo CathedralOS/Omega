@@ -205,6 +205,24 @@ mutable retained-completion footprint closure remain open.
 Commands and frozen inputs are retained in the existing ignored qualification
 directory `build/compound-index-build-selection-20261102`.
 
+## Current status
+
+The sources follow the current domain rules: `hits` and `grid` are plain
+`i32`, a literal enters `Wrapping` through `as + |numeric_policy|::Wrapping`,
+the index leaves it through `as - |numeric_policy|::Wrapping`, and the nested
+states that can reach `fail` declare `crashes? Trap`. `guarded_store` and
+`Main` are public, so the checker judges the guarded body for an arbitrary
+`Main` and cannot infer `a = 15`, `b = 3` from `run_main`; without that the
+upperless twins are valid programs.
+
+The root and all nine places check and run with native/Psi agreement. Each
+twin is refused at the store with "cannot prove index is within length 200".
+`invalid_parameter` exits 1. The other twins exit 2 ("not supported yet"),
+because an unproved goal over a wrapping operation is reported as incomplete
+unless the checker finds an input that violates it, and it finds one only
+when the wrapped operands are the machine's own parameters. The gate expects
+exit 1, so those twins still fail it.
+
 Governing contracts: [Build selection](../../../../../wiki/spec/build/provider_selection.md),
 [index bounds](../../../../../wiki/spec/language/counts_and_addresses.md),
 [structural access](../../../../../wiki/spec/terminal-psi/structural_access.md), and

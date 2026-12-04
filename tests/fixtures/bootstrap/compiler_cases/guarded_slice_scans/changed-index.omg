@@ -1,0 +1,9 @@
+machine select(bytes: @[u8], input: u64) -> u8 {
+    let mutable index: u64 = input;
+    transition index < bytes.length {
+        true -> { index = bytes.length; bytes[index] },
+        _ -> 7
+    }
+}
+
+machine main() -> u8 { select("x*", 1) }

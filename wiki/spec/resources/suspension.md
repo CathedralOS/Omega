@@ -44,8 +44,5 @@ must enforce both; preemption stays a scheduler concern.
 must also establish controller authority and restore the exact previous state.
 
 Omega has no data property or generic bound for suspension, CPU affinity,
-host-thread affinity, or address stability. `carry(...)` is invalid on nominal
-data, transparent aliases, and binders, even as an exact alias restatement.
-There are no `Carry::` permission atoms or replacement tags. Multiplicity,
-cleanup, loans, storage, and published operation contracts keep their ordinary
-meanings.
+host-thread affinity, or address stability. Multiplicity, cleanup, loans,
+storage, and published operation contracts keep their ordinary meanings.

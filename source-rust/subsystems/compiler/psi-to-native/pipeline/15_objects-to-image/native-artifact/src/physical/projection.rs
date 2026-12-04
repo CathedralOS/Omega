@@ -21,7 +21,7 @@ use super::{
 use semantic_vocabulary::InvocationSite;
 
 const OPTIMIZED_SCOPE_IDENTITY_DOMAIN: &[u8] =
-    b"omega.native-artifact.validated-optimized-physical-scope.sha256.v2\0";
+    b"omega.native-artifact.validated-optimized-physical-scope.blake3.v2\0";
 
 #[derive(Clone, Copy)]
 struct ValidatedProjectionCoordinates {

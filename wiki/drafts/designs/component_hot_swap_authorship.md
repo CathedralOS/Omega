@@ -1,8 +1,8 @@
 # Replacing the editor's preview Console
 
-An editor writes its own messages to the terminal. Its preview pane can use a
-provider built after the editor shipped. Changing the preview should leave
-the editor's messages on the terminal.
+An editor writes its own messages to the terminal, while its preview pane can
+use a provider built after the editor shipped. Swapping the preview provider
+must leave the editor's own messages on the terminal.
 
 ## What each Build produces
 
@@ -12,19 +12,18 @@ the editor's messages on the terminal.
 | Preview V1 | `Build::export_provider::<Console, TerminalConsole>(b)` | Independently built terminal provider image. |
 | Preview V2 | `Build::export_provider::<Console, QuietConsole>(b)` | Quiet provider image for the same target and requirement. |
 
-A supplier may use a target-specific implementation. The host authorizes
-loading and applies its receiver policy to the supplied code, contracts,
-target, imports and resources. The host can accept V2 without knowing its
+A supplier may ship a target-specific implementation. The host authorizes the
+load and checks the supplied code, contracts, target, imports, and resources
+against its receiver policy. The host can accept V2 without knowing its
 implementation name at build time. [Build selection and exports](../../spec/build/provider_selection.md#independent-library-exports-and-owned-providers)
 
 ## What changes in one launch
 
-The editor reads each image through its selected filesystem provider. It
-handles short reads, enforces the receiver's size limits and closes the file.
-This example assumes the release tool also supplies the corresponding
-descriptions from the two provider builds. The loader checks each description
-against its image and receiver policy before returning a provider. `?`
-propagates failure.
+The editor reads each image through its filesystem provider, handling short
+reads, enforcing size limits, and closing the file. This example assumes the
+release tool also provides the matching descriptions from both provider builds.
+The loader checks each description against its image and receiver policy before
+returning a provider; `?` propagates failure.
 
 ```omega
 let mutable preview: Provider<Console> = load_provider::<Console>(v1_image, v1_description)?;
@@ -38,13 +37,13 @@ after.write_line("two");                          // V2 discards this
 Console::write_line("editor is still running");   // still reaches the fixed terminal
 ```
 
-The editor stores the loaded value in its local `preview`. Each provider keeps
-the code and operation record for its own admitted installation alive. V1's last
-borrow ends after the first write. If loading V2 fails, assignment never runs
-and a caller handling the error can keep using V1. In this stateless example V1
-has no outstanding registrations or sessions when the assignment disposes of it.
+The editor stores the loaded provider in its local `preview`. Each provider
+keeps its loaded code and operation record alive. V1's last borrow ends after
+the first write. If loading V2 fails, the assignment never runs and error
+handling can keep using V1. In this stateless example, V1 has no active
+registrations or sessions left when the assignment drops it.
 
-Changing only the lifetime of one callable makes the replacement illegal:
+Extending the lifetime of one callable makes the swap illegal:
 
 ```omega
 let ops: @Console = Provider::get(@preview);
@@ -53,11 +52,11 @@ preview = next;          // rejected: write still borrows the current provider
 write("too late");
 ```
 
-For a stateful provider, a session or callback that needs old code must keep
-its loan or hold independently established custody of that installation.
-Transferring device ownership, draining buffered output and preserving state
-require the service's own handoff contract. [Replacement and coexistence](../../spec/build/component_publication.md#replacement-and-coexistence)
+For a stateful provider, any session or callback that still needs old code must
+keep its loan or hold its own handle to that installation. Handing off device
+ownership, draining buffered output, and preserving state belong to the
+service's own handoff contract. [Replacement and coexistence](../../spec/build/component_publication.md#replacement-and-coexistence)
 
 The [owned provider contract](../../spec/build/component_publication.md#owned-runtime-providers)
 governs these examples. The [implementation board](../../../TASKS.md#embedding-and-interpreted-components)
-tracks loading, projection and the lifetime checks.
+tracks loading, projection, and lifetime checks.

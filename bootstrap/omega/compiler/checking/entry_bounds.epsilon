@@ -35,6 +35,7 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
         transition kind {
             OmegaStatementKind::Expression -> next(offset + 1)
             OmegaStatementKind::JoinedResult -> next(offset + 1)
+            OmegaStatementKind::ArmJoin -> next(offset + 1)
             OmegaStatementKind::ArmResult -> next(offset + 1)
             OmegaStatementKind::Transition -> next(offset + 1)
             _ -> unsupported_exit(start)
@@ -66,12 +67,24 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conjunction(row)
-            OmegaBinaryOperatorKind::Equal -> return self.decode_unsigned_equality(source, state_index, row)
+            OmegaBinaryOperatorKind::Equal -> equality(row)
             OmegaBinaryOperatorKind::Less -> subject(row)
             OmegaBinaryOperatorKind::LessEqual -> subject(row)
             OmegaBinaryOperatorKind::Greater -> subject(row)
             OmegaBinaryOperatorKind::GreaterEqual -> subject(row)
             _ -> unsupported()
+        }
+    }
+    machine equality(row: OmegaBinaryExpressionSyntax) {
+        transition self.slice_length_cell(source, state_index, 0, row.right) >= 0 {
+            true -> pair(row.left, row.right, OmegaEntryBoundKind::EqualOrder)
+            _ -> other_side(row)
+        }
+    }
+    machine other_side(row: OmegaBinaryExpressionSyntax) {
+        transition self.slice_length_cell(source, state_index, 0, row.left) >= 0 {
+            true -> pair(row.right, row.left, OmegaEntryBoundKind::EqualOrder)
+            _ -> return self.decode_unsigned_equality(source, state_index, row)
         }
     }
     machine conjunction(row: OmegaBinaryExpressionSyntax) {
@@ -104,7 +117,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine place(row: OmegaBinaryExpressionSyntax) {
-        transition self.check_place(source, state_index, 0, row.left) {
+        transition self.check_place(source, state_index, 0, row.left, 0) {
             1 -> formal(row, self.place_roots[row.left])
             _ -> return 0
         }
@@ -189,7 +202,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine projected(left: i32, right: i32, kind: OmegaEntryBoundKind) {
-        transition self.check_place(source, state_index, 0, right) {
+        transition self.check_place(source, state_index, 0, right, 0) {
             1 -> projected_type(left, right, kind, self.place_roots[right])
             _ -> return 0
         }
@@ -384,14 +397,22 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::Interval -> scalar_or_reference(index, bound, argument)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
             OmegaEntryBoundKind::VariableSum{limit, relation} -> variable(index, bound, argument, limit, relation)
-            OmegaEntryBoundKind::SliceExtent{term, relation} -> proved_order(index, self.prove_slice_term(source, state_index, before,
-                term, argument, relation, first_argument, count, target, guard, truth, stable_only))
+            OmegaEntryBoundKind::SliceExtent{term, relation, width} -> proved_order(index, self.prove_slice_term(source, state_index, before,
+                term, argument, relation, width, first_argument, count, target, guard, truth, stable_only))
             OmegaEntryBoundKind::Equation{term} -> proved_order(index,
                 self.prove_equation(state_index, term, argument, first_argument, count, target, stable_only))
             OmegaEntryBoundKind::SumCeiling -> sum(index, bound, argument)
             OmegaEntryBoundKind::TermCeiling{term} -> unsupported()
             OmegaEntryBoundKind::StrictOrder -> pair(index, bound, argument, 1)
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)
+            OmegaEntryBoundKind::EqualOrder -> exact_length(index, argument,
+                self.equation_argument(bound.right, first_argument, count, target))
+        }
+    }
+    machine exact_length(index: i32, value: i32, slice: i32) {
+        transition (slice >= 0) && (stable_only == 0) {
+            true -> proved_order(index, self.prove_slice_length_equality(source, state_index, before, value, slice, guard, truth))
+            _ -> unsupported()
         }
     }
     machine variable(index: i32, bound: OmegaEntryBound, argument: i32, limit_slot: i32, relation: OmegaSumRelation) {
@@ -492,14 +513,12 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine length(index: i32, bound: OmegaEntryBound, argument: i32) {
         transition self.value_kinds[argument] {
-            OmegaCheckedValueKind::QuotedBytes -> known(index, bound, self.parser.expressions[argument].payload2)
-            OmegaCheckedValueKind::SharedSliceRange -> known(index, bound, self.slice_ranges[argument].length)
             OmegaCheckedValueKind::ForwardedReference -> forward(index, bound, self.value_payloads[argument])
-            _ -> unsupported()
+            _ -> known(index, bound, self.known_slice_length(source, argument))
         }
     }
     machine known(index: i32, bound: OmegaEntryBound, length: i32) {
-        transition (length >= bound.minimum) && ((bound.maximum < 0) || (length <= bound.maximum)) {
+        transition (length >= 0) && (length >= bound.minimum) && ((bound.maximum < 0) || (length <= bound.maximum)) {
             true -> requirement(index + 1)
             _ -> unsupported()
         }

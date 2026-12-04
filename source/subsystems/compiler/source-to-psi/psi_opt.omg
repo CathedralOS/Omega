@@ -52,7 +52,7 @@ public const OPT_LICM: u32                 = 256;
 public const OPT_INLINE_LEAF_CALL: u64     = 512;   // bit 9:  SelectedAcyclicCallInlining
 public const OPT_SIMD_FUSION: u64          = 1024;  // bit 10: SelectedPackedVectorPromotion
 public const OPT_POW2_REM_MASK: u64        = 2048;  // bit 11: UnsignedPowerOfTwoRemainderMask
-public const OPT_ALL_MASK: u64             = 288230376151711743u64; // Bits 0..=57 (all 58 named passes)
+public const OPT_ALL_MASK: u64             = 1152921504606846975u64; // Bits 0..=59 (all 60 named passes)
 
 public data PsiOptStats [copy] {
     ok: bool;
@@ -1299,6 +1299,8 @@ machine opt_bit_backend_d(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
     let n55: [u8; 29] = "SelectedCopiedCallOperandFold";
     let n56: [u8; 28] = "SelectedStoredLoadForwarding";
     let n57: [u8; 20] = "X86ScaledIndexedLoad";
+    let n58: [u8; 23] = "X86ThreadDirectBranches";
+    let n59: [u8; 24] = "X86ElideFallthroughJumps";
     transition {
         opt_span_eq(buf, start, len, @n47[..]) -> (1u64 << 47),
         opt_span_eq(buf, start, len, @n48[..]) -> (1u64 << 48),
@@ -1311,6 +1313,8 @@ machine opt_bit_backend_d(buf: @[u8], start: u64, len: u64) -> u64 terminates? {
         opt_span_eq(buf, start, len, @n55[..]) -> (1u64 << 55),
         opt_span_eq(buf, start, len, @n56[..]) -> (1u64 << 56),
         opt_span_eq(buf, start, len, @n57[..]) -> (1u64 << 57),
+        opt_span_eq(buf, start, len, @n58[..]) -> (1u64 << 58),
+        opt_span_eq(buf, start, len, @n59[..]) -> (1u64 << 59),
         _ -> 0
     }
 }

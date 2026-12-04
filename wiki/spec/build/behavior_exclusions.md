@@ -21,7 +21,7 @@ The root build selects finite sets of exact exclusions in three distinct categor
 
 | Exclusion kind | Required absence |
 | --- | --- |
-| Crash cause | No reachable semantic outcome with that cause (initially `Trap` or `Abort`). |
+| Crash cause | No reachable semantic outcome with that cause (`Trap` or `Abort`). |
 | Abstract service | No reachable boundary requirement or primitive operation names that exact service identity, including through boundary parents. |
 | Physical authority class | No selected mechanism exercises that terminal authority class under the shared mechanism classification. |
 
@@ -100,24 +100,3 @@ Because the no-op implementation can return normally without checking, a shared 
 The compiler does not synthesize assertions from arbitrary preconditions, postconditions, or admissions. Ordinary optimization may eliminate an assertion that repeats an admitted fact; keeping checks against assumptions requires a separate design. Assertion failure adds no implicit unwind, flush, recovery, or authority. The [admission and diagnostics rules](../proofs/contracts.md#admission-and-runtime-diagnostics) stay unchanged: admissions require no runtime checks.
 
 [Build-time tests](testing.md) use mandatory checks for their verdict, not optional checking/no-op diagnostics. A registered test requirement may permit `Trap` and its satisfiers inherit that allowance, without attributes or global switches widening contracts. Test and application roots stay separate: an application's `Trap` exclusion does not block a failing check in a separately admitted test closure, and running tests cannot weaken the application's exclusion.
-
-## Implementation acceptance
-
-| Case | Required result |
-| --- | --- |
-| Same source and public `Trap` ceilings; checking implementation selected | A `Trap`-excluding build rejects a possible failing assertion. |
-| Same source and public `Trap` ceilings; no-op selected | Pass if the entire selected closure excludes `Trap`, without optional optimizations. |
-| No-op selected but predicate evaluation or another helper can `Trap` | Reject; no assertion-specific omission. |
-| `Trap` is not excluded by the build but violates an intermediate API | Ordinary contract checking rejects. |
-| Ordinary silent logger with a broad Console allowance | Pass a Console exclusion when verified implementation evidence proves no Console invocation. |
-| Silent provider selected for an actual Console boundary invocation | Reject a Console exclusion; physical silence is a different property. |
-| No process-output mechanisms, but a Console invocation remains | May satisfy the physical exclusion while failing the service exclusion. |
-| Unknown foreign behavior or precompiled broad allowance only | Refuse absence certification and report the evidence gap. |
-| Callback, startup, cleanup, or generated entry introduces a forbidden behavior | Reject with provenance pointing to that contribution. |
-| Reordered or duplicate bans; another target child added | Same canonical exclusion set and independent child outcome. |
-| Optimization families enabled or disabled | Same exclusion admissibility for the same semantic selection. |
-| Stale scope, provider, entry, policy, or evidence substituted | Independent consumer rejects. |
-| Replacement introduces a previously excluded behavior | Reject under the existing installation envelope. |
-| Only `Trap` is excluded, but another terminal cause remains | No false all-crash or recovery guarantee. |
-
-Acceptance tests must exercise real source selection, dependency compilation, generated source, independent evidence consumption, and physical realization where needed; a hand-built empty summary does not prove the feature. API/codec details and implementation limits belong to their owning tasks. Raise any unresolved semantic or trust change in [owner questions](../../../OWNER_QUESTIONS.md) rather than deciding it silently in code.

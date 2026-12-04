@@ -27,7 +27,7 @@ public machine witness(application: @|model|::Application, candidate: @|model|::
         }
     }
     machine inspect(application: @|model|::Application, candidate: @|model|::Experiment, index: u64, best: u64) -> u64
-    requires index < 12 terminates? {
+    terminates? requires index < 12 {
         let rival: |model|::Experiment = application.rows[index];
         let mask: u64 = violations(@rival, application.budget, application.deadline, application.risk_limit);
         let better: bool = dominates(@rival, candidate);
@@ -46,7 +46,7 @@ public machine duplicate(application: @|model|::Application, identifier: u64, li
         }
     }
     machine compare(application: @|model|::Application, identifier: u64, limit: u64, index: u64) -> bool
-    requires index < 12 terminates? {
+    terminates? requires index < 12 {
         transition application.rows[index].identifier == identifier {
             true -> true,
             false -> scan(application, identifier, limit, index + 1)
