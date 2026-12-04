@@ -79,7 +79,6 @@ pub(crate) fn hypotheses(
             | Justification::TheoremGuarantee { .. }
             | Justification::CalleeGuarantee { .. }
             | Justification::CallCongruence { .. }
-            | Justification::AdmittedComputation { .. }
             | Justification::RealizationGuarantee { .. }
             | Justification::BranchCondition { .. }
             | Justification::ExcludedDispatchCase { .. }

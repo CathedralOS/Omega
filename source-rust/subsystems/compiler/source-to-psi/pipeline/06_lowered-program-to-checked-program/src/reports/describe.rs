@@ -763,9 +763,6 @@ pub(crate) fn premise(
         Justification::CallCongruence { .. } => {
             String::from("the value an earlier call of the same operation returned")
         }
-        Justification::AdmittedComputation { .. } => {
-            String::from("what a named call's body computes")
-        }
         Justification::RealizationGuarantee { .. } => {
             String::from("what a member of the same implementation ensures of itself")
         }

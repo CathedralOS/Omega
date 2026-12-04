@@ -2,8 +2,8 @@
 //! `representation_agreement` sample's `first_decodes`:
 //! `Identity(ReadFirst::try_from(frame), Ok { value: Pair { .. } })`.
 //!
-//! - A machine outside implementations proves such a law from what the call
-//!   computes, and a caller that cites it and then makes the same call learns
+//! - A machine outside implementations proves such a law with the call
+//!   unfolded to its body, and also states it as written, so a caller that cites it and then makes the same call learns
 //!   the case and fields of the value its own call returns.
 //! - A law cited through a named implementation, such as
 //!   `FirstRejects::decode_rejects(frame)`, does the same for the call it
@@ -151,6 +151,18 @@ fn without_the_rejects_law_the_failure_is_unknown() {
     assert!(!rejection.unproved.is_empty(), "{rejection:?}");
 }
 
+/// The owner proves its law from the decoder's body, so a law that swaps
+/// the payload is refused where it is stated.
+#[test]
+fn a_false_law_over_the_call_is_refused_where_it_is_stated() {
+    let false_law = changed(
+        "ensures |proof|::Identity::<|conversion|::Result<Pair, Failure>>(ReadFirst::try_from(frame), |conversion|::Result::Ok { value: Pair { first: frame.first, last: frame.last } }) { }",
+        "ensures |proof|::Identity::<|conversion|::Result<Pair, Failure>>(ReadFirst::try_from(frame), |conversion|::Result::Ok { value: Pair { first: frame.last, last: frame.first } }) { }",
+    );
+    let rejection = program(&false_law).judged(|_| ()).rejected();
+    assert!(!rejection.unproved.is_empty(), "{rejection:?}");
+}
+
 /// The rejects law says the call fails, so a success is refused.
 #[test]
 fn a_rejected_frame_does_not_decode() {
@@ -175,9 +187,11 @@ fn a_reachable_failure_keeps_its_payload_guarantee_owed() {
 }
 
 /// A Psi module never publishes a built value, so the published header of
-/// `first_decodes` keeps none of its law, while the checked program used it.
+/// `first_decodes` keeps only its law with the call unfolded to its body,
+/// while the checked program's callers used the law as written.
 #[test]
 fn a_law_over_a_built_value_stays_out_of_the_published_module() {
+    use semantic_vocabulary::{ClauseOperand, Proposition};
     use source_compiler::test_support::checking::{RouteVerdict, judge_compilation};
     use terminal_check_tables::compilation::TerminalCompilation;
     let program = program(DECODERS);
@@ -188,12 +202,30 @@ fn a_law_over_a_built_value_stays_out_of_the_published_module() {
     };
     let published = closure.prepare_publication().unwrap();
     let decodes = program.position("first_decodes");
-    assert!(
-        published.module().machines[decodes]
-            .contract
-            .ensures
-            .is_empty(),
-        "{:?}",
-        published.module().machines[decodes].contract.ensures
-    );
+    let ensures = &published.module().machines[decodes].contract.ensures;
+    assert_eq!(ensures.len(), 1, "{ensures:?}");
+    let built = |proposition: &Proposition| {
+        let mut found = false;
+        let mut stack = vec![proposition];
+        while let Some(next) = stack.pop() {
+            match next {
+                Proposition::DeclarationIdentity(identity) => {
+                    found |= identity
+                        .values
+                        .iter()
+                        .any(|value| matches!(value.operand, ClauseOperand::Construction { .. }));
+                }
+                Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                    stack.extend(parts);
+                }
+                Proposition::Implication {
+                    premise,
+                    conclusion,
+                } => stack.extend([&**premise, &**conclusion]),
+                _ => {}
+            }
+        }
+        found
+    };
+    assert!(!built(&ensures[0].proposition), "{ensures:?}");
 }

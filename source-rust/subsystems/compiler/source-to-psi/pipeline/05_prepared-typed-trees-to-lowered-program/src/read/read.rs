@@ -322,15 +322,19 @@ pub(crate) struct Program<'t> {
     /// Contract-named operations (`clause_terms::closed_conformance_requirement`)
     /// and their return equalities, passed to lowering per owning machine.
     pub(crate) applied_operations: Vec<AppliedOperation>,
-    /// What a machine's own contract names by a closed member's application
-    /// equals, by the member's admitted computation: each owner checks its
-    /// contract from these, and its callers see only the application.
-    pub(crate) admitted_definitions: Vec<(MachineId, semantic_vocabulary::Proposition)>,
+    /// `ensures` a machine states over a closed member's call as written,
+    /// beside the same clause with the call unfolded to its body: owner,
+    /// written clause, unfolded clause. The owner proves the unfolded one.
+    pub(crate) restated_ensures: Vec<(MachineId, u32, u32)>,
     /// Set while reading the contract of a machine that is no implementation
-    /// member: a closed member's call there denotes its application.
+    /// member: its callers relate a closed member's call it names to their
+    /// own calls of that member.
     pub(in crate::read) denoting: bool,
-    /// Set while reading that application for its admitted definition.
+    /// Set while reading a clause with each closed member's call kept as
+    /// its application rather than unfolded to its body.
     pub(in crate::read) denoting_application: bool,
+    /// How many clause operands were unfolded to a closed member's body.
+    pub(in crate::read) unfolded_operands: u32,
     /// Set while reading a requirement's contract as the public header of
     /// one selected call.
     pub(in crate::read) selected_header: bool,
@@ -729,9 +733,10 @@ impl<'t> Program<'t> {
             executable_quotients: Vec::new(),
             quotient_soundness: Vec::new(),
             applied_operations: Vec::new(),
-            admitted_definitions: Vec::new(),
+            restated_ensures: Vec::new(),
             denoting: false,
             denoting_application: false,
+            unfolded_operands: 0,
             selected_header: false,
             callback_result_relations: Vec::new(),
             realized_ensures: Vec::new(),

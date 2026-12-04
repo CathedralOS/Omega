@@ -432,9 +432,13 @@ pub struct MachineTables {
     pub quotient_soundness: Vec<QuotientSoundness>,
     /// Callees named by operation in this machine's clauses, with return equations.
     pub applied_operations: Vec<AppliedOperation>,
-    /// What each closed member's application this machine's own contract
-    /// names computes, known at its entry (`Justification::AdmittedComputation`).
-    pub admitted_definitions: Vec<semantic_vocabulary::Proposition>,
+    /// `ensures` positions this machine states over a closed member's call as
+    /// written, each with the position of the same clause with the call
+    /// unfolded to its body. A normal return proves the written clause by
+    /// proving the unfolded one: a total, pure call denotes its body
+    /// (domains.md, "Total, pure machines may appear as denotational terms
+    /// inside propositions").
+    pub restated_ensures: Vec<(u32, u32)>,
     /// Sibling implementation members and their extra `ensures` (`RealizedGuarantee`).
     pub realized_guarantees: Vec<RealizedGuarantee>,
     /// Index equalities required by same-family record transport

@@ -256,6 +256,16 @@ fn check_prepared_machine(
         if let ObligationKind::PublishedGuarantee { .. } = row.kind {
             continue;
         }
+        // A clause stated over a closed member's call as written is decided
+        // with the same clause unfolded to the call's body, below.
+        if let ObligationKind::NormalGuarantee { clause, .. } = row.kind
+            && tables
+                .restated_ensures
+                .iter()
+                .any(|(written, _)| *written == clause)
+        {
+            continue;
+        }
         if let ObligationKind::WellFoundedness { component } = row.kind {
             decided[index] = Some(
                 rankings::well_founded(lowered, ranking_bindings, obligation, component)
@@ -844,6 +854,28 @@ fn check_prepared_machine(
         };
         decided[index] = Some(verdict);
     }
+    // A return establishes a clause written over a closed member's call when
+    // it establishes the same clause with the call unfolded to its body: a
+    // total, pure call denotes its body (domains.md, "Total, pure machines may
+    // appear as denotational terms inside propositions").
+    for &(written, unfolded) in &tables.restated_ensures {
+        for (index, (_, row)) in tables.obligations.iter().enumerate() {
+            let ObligationKind::NormalGuarantee { exit, clause, .. } = row.kind else {
+                continue;
+            };
+            if clause != written || decided[index].is_some() {
+                continue;
+            }
+            let proved = tables.obligations.iter().position(|(_, candidate)| {
+                matches!(
+                    candidate.kind,
+                    ObligationKind::NormalGuarantee { exit: other, clause, .. }
+                        if other == exit && clause == unfolded
+                )
+            });
+            decided[index] = proved.and_then(|proved| decided[proved].clone());
+        }
+    }
     // Decide published guarantees from normal-return verdicts before moving results out.
     for (index, (obligation, row)) in tables.obligations.iter().enumerate() {
         if decided[index].is_none()
@@ -1307,21 +1339,6 @@ pub(super) fn fill_contract_facts<'a>(
                 ProgramPoint::BlockEntry(lowered.entry),
                 Justification::EntryRequirement {
                     clause: position(clause, id)?,
-                },
-            );
-        }
-    }
-    for (definition, proposition) in tables.admitted_definitions.clone().iter().enumerate() {
-        let premises =
-            entry_snapshot_conjuncts(proposition, &mut storage.at_entry(references, tables))
-                .map_err(|unbound| unbound.refusal(id, Construct::Machine))?;
-        for stated in premises {
-            push_knowledge(
-                tables,
-                stated,
-                ProgramPoint::BlockEntry(lowered.entry),
-                Justification::AdmittedComputation {
-                    definition: position(definition, id)?,
                 },
             );
         }
