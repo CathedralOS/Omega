@@ -32,6 +32,16 @@ Run the original family from the checkout root on a Linux x86-64 host.
 mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup --target linux_x86_64 --out build/domain-selected-cleanup.json < /dev/null
 ```
 
+## macOS ARM64 qualification
+
+On `macos_arm64` (`Darwin arm64`, based on `6422f866eee`),
+`mbx xtask sample-gate --filter samples/cli/facts/core/domain_selected_cleanup`
+completed 18/18 (full gate). All nine positive places (`local`, `field`,
+`parameter`, `call_result`, `match_join`, `const_name`, `other_state`,
+`other_machine`, and `target_body`) passed with native wait status 0 and Psi
+unit return (native/Psi agreement), and all nine `invalid_*` twins rejected
+with their pinned diagnostic fragments.
+
 ## Historical results
 
 Candidate 33, built from `f2fcf548c9e66e4499ecd5621ede1ad010624262` with
