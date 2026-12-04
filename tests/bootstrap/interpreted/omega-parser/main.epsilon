@@ -11,6 +11,7 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
+    self.check_unit_ownership();
     self.parser.parse_view("machine enter(x: Extent in Extent::Granted) {}");
     self.check_complete();
     self.check_domain_type(1, 0, 27, 42);
@@ -3063,4 +3064,28 @@ machine Main::check_domain_indices(@mutable self, source: @[u8], index: i32) {
         let value: OmegaExpressionSyntax = self.parser.expressions[outer.payload1];
         assert source[value.payload0] == '7';
     }
+}
+
+// An empty interval can share its start or end with a nonempty neighbor.
+machine Main::check_unit_ownership(@mutable self) {
+    self.parser.sources.single(7);
+    self.parser.sources.unit_count = 5;
+    self.parser.sources.units[0].end = 0;
+    self.parser.sources.units[1].start = 0;
+    self.parser.sources.units[1].end = 2;
+    self.parser.sources.units[2].start = 2;
+    self.parser.sources.units[2].end = 2;
+    self.parser.sources.units[3].start = 2;
+    self.parser.sources.units[3].end = 4;
+    self.parser.sources.units[4].start = 5;
+    self.parser.sources.units[4].end = 7;
+    assert self.parser.sources.unit_at(-1) == -1;
+    assert self.parser.sources.unit_at(0) == 1;
+    assert self.parser.sources.unit_at(1) == 1;
+    assert self.parser.sources.unit_at(2) == 3;
+    assert self.parser.sources.unit_at(3) == 3;
+    assert self.parser.sources.unit_at(4) == -1;
+    assert self.parser.sources.unit_at(5) == 4;
+    assert self.parser.sources.unit_at(6) == 4;
+    assert self.parser.sources.unit_at(7) == -1;
 }
