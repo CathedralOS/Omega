@@ -659,11 +659,16 @@ impl<'a> Prover<'a> {
             let ScalarTerm::Value { id, scalar_type } = far else {
                 return false;
             };
+            let Some(Slot::Done(Some(bound))) =
+                self.bounds.get(*id).map(|slots| &slots[direction.index()])
+            else {
+                return false;
+            };
             if *scalar_type != subject.scalar_type()
-                || !matches!(
-                    self.bounds.get(*id).map(|slots| &slots[direction.index()]),
-                    Some(Slot::Done(Some(_)))
-                )
+                || (matches!(self.facts[index].proposition(), Proposition::LessThan(..))
+                    && !scalar_type
+                        .as_integer()
+                        .is_some_and(|ty| bound.literal.stepped(ty, direction).is_some()))
             {
                 return false;
             }
