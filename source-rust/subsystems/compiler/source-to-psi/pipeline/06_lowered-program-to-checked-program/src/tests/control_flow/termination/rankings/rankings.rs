@@ -702,6 +702,62 @@ machine entry() -> u32 {{
 }
 
 #[test]
+fn a_loop_over_a_borrowed_slice_keeps_its_length_across_its_states() {
+    // `scan` and `keep` each receive `events` as their own block parameter,
+    // and the backedges pass copies of the other state's view. Every state's
+    // slice is still the one `compact` entered with, so an exit bounded by
+    // the state's length proves the outer `ensures` over the formal's length.
+    // A bound the loop does not keep is still refused.
+    let run = |kept: &str| {
+        let source = format!(
+            r#"
+machine compact(events: @[u32]) -> u64
+ensures result <= events.length
+{{
+    transition {{ _ -> scan(events, 0, 0) }}
+    machine scan(events: @[u32], cursor: u64, retained: u64) -> u64
+    requires retained <= cursor && cursor <= events.length
+    ensures result <= events.length
+    terminates by cursor -> |nat|::Nat::IncreasingTo(events.length) {{
+        transition cursor < events.length {{
+            true -> keep(events, cursor, retained),
+            _ -> ({kept})
+        }}
+    }}
+    machine keep(events: @[u32], cursor: u64, retained: u64) -> u64
+    requires retained <= cursor && cursor < events.length
+    ensures result <= events.length
+    terminates by cursor -> |nat|::Nat::IncreasingTo(events.length) {{
+        transition {{ _ -> scan(events, cursor + 1, retained + 1) }}
+    }}
+}}
+machine entry() -> u64 {{
+    let events: [u32; 3] = [1, 2, 3];
+    compact(@events[..])
+}}
+"#
+        );
+        crate::tests::boundary_calls::compilation_results_of(&typed_with_ranking_catalog(&source))
+    };
+    let results = run("retained");
+    assert!(
+        !results.is_empty()
+            && results
+                .iter()
+                .all(|result| matches!(result, Ok(RouteVerdict::Accepted(_)))),
+        "{:?}",
+        observed_verdicts(&results)
+    );
+    let past = run("cursor + 1");
+    assert!(
+        past.iter()
+            .any(|result| matches!(result, Ok(RouteVerdict::Rejected { .. }))),
+        "one past the length: {:?}",
+        observed_verdicts(&past)
+    );
+}
+
+#[test]
 fn increasing_to_keeps_the_extent_of_a_mutated_buffer_field() {
     let program = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

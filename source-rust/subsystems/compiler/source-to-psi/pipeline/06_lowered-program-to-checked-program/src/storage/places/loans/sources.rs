@@ -943,6 +943,7 @@ impl<'a> super::super::Storage<'a> {
                 formed_in: cut.0,
                 lifetime,
                 returned_by: None,
+                holder: None,
             });
             while let Some(narrower) = retained.next_if(|loan| loan.position == structural_position)
             {
@@ -1013,6 +1014,7 @@ impl<'a> super::super::Storage<'a> {
                     formed_in: cut.0,
                     lifetime: Some(narrower.lifetime),
                     returned_by: Some(invocation),
+                    holder: None,
                 });
             }
         }
@@ -1141,6 +1143,7 @@ impl<'a> super::super::Storage<'a> {
             formed_in: at.0,
             lifetime: Some(lifetime),
             returned_by: None,
+            holder: None,
         });
         Ok(())
     }

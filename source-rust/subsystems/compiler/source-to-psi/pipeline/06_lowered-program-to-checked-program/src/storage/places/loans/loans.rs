@@ -189,6 +189,10 @@ struct Formed {
     /// For the narrower region a returned reference retains, the call that
     /// formed it. That call's own argument loans cover it only for the call.
     returned_by: Option<InvocationId>,
+    /// For a loan an edge forms into a successor's parameter, that parameter.
+    /// Until the successor first names it, the loan only reserves its storage
+    /// (`reserved_before_use`).
+    holder: Option<semantic_vocabulary::PlaceId>,
 }
 
 #[derive(Clone, Copy)]
