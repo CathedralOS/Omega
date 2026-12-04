@@ -777,7 +777,7 @@ impl<'a> InputCollector<'a> {
     }
 }
 
-fn structural_access(access: ReferenceAccess) -> StructuralAccess {
+pub(super) fn structural_access(access: ReferenceAccess) -> StructuralAccess {
     match access {
         ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
         ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,

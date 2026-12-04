@@ -60,8 +60,28 @@ pub(super) fn multiplicity_retained(
     if !table.contains_type_reference(reference) {
         return false;
     }
-    // A borrow's referent does not declare the borrow's ownership.
     let reference = table.unconstrained_type_reference(reference);
+    if let Some(declaration) = accepted.module().structural_type(structural_type)
+        && let StructuralTypeShape::Reference { access, .. } = declaration.shape
+    {
+        let TypeReferenceNode::Reference {
+            access: authored, ..
+        } = table.type_reference(reference)
+        else {
+            return false;
+        };
+        // The descriptor itself carries the reference's ownership. The
+        // referent's nominal declaration can have a different multiplicity.
+        let expected = match authored {
+            language_core::ReferenceAccess::Shared => StructuralMultiplicity::Unrestricted,
+            language_core::ReferenceAccess::Mutable | language_core::ReferenceAccess::WriteOnly => {
+                StructuralMultiplicity::Affine
+            }
+        };
+        return super::reference_outputs::structural_access(*authored) == access
+            && declaration.multiplicity == multiplicity
+            && multiplicity == expected;
+    }
     let Some(data) = declared_data(accepted, structural_type, reference) else {
         return false;
     };
@@ -195,9 +215,28 @@ pub(super) fn field_domains_retained(
     private_owner: Option<PackageKeyIdentity>,
 ) -> bool {
     let table = &accepted.source().type_reference_table;
-    let peeled_reference = if reference.is_valid() {
+    let mut root = root;
+    let mut path = Vec::new();
+    let peeled_reference = if table.contains_type_reference(reference) {
         let mut current = table.unconstrained_type_reference(reference);
-        if let TypeReferenceNode::Reference { referee, .. } = table.type_reference(current) {
+        if let TypeReferenceNode::Reference {
+            referee, access, ..
+        } = table.type_reference(current)
+        {
+            if let Some(StructuralTypeShape::Reference {
+                referent,
+                access: published,
+            }) = accepted
+                .module()
+                .structural_type(root)
+                .map(|row| &row.shape)
+            {
+                if super::reference_outputs::structural_access(*access) != *published {
+                    return false;
+                }
+                path.push(StructuralPathSegment::Referent);
+                root = *referent;
+            }
             current = table.unconstrained_type_reference(*referee);
         }
         Some(current)
@@ -248,7 +287,7 @@ pub(super) fn field_domains_retained(
         accepted,
         private_owner,
         pending,
-        path: Vec::new(),
+        path,
         active: IdSet::new(),
         empty: IdSet::new(),
     };
