@@ -1,0 +1,2 @@
+use {omega}/language/core/process_exit.omg;
+machine main()->u8 reaches |process_exit|::ProcessExit {|process_exit|::ProcessExit::exit_process();}

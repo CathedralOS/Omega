@@ -1,0 +1,6 @@
+unproved-byte-cast	refuse	2	0	x as
+nine-bit-mask	refuse	2	0	(x &
+noncontiguous-mask	refuse	2	0	&
+overflow-hex	refuse	1	0	0x100
+overflow-wide-hex	refuse	1	0	0x1
+hex-carrier	refuse	1	0	0x2A
