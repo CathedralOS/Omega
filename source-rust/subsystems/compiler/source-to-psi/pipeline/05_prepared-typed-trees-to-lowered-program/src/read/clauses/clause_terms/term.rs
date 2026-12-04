@@ -713,6 +713,57 @@ impl Program<'_> {
                     // That referent is storage, so the clause's consumer
                     // observes it at entry or completion through the same
                     // exact input place as a projected record field.
+                    // `$(@value as @u32)` reads a float value through a
+                    // same-width shared view of its unsigned bits
+                    // (recasts.md): the bits the value presents. This is
+                    // the body of `|float|::to_bits`, so a clause that
+                    // calls it names those bits.
+                    ExpressionNode::Unary(unary)
+                        if unary.operator == UnaryOperator::Dereference
+                            && let ExpressionNode::Cast(cast) = table.expression(unary.operand)
+                            && let Some(borrow) = table.borrow_expression(cast.value)
+                            && borrow.access == language_core::ReferenceAccess::Shared =>
+                    {
+                        // A recast keeps the borrow's access and records the
+                        // referent it presents as its target type.
+                        let referee = match *typed
+                            .type_reference_table
+                            .type_reference(cast.target_type)
+                        {
+                            crate::source_state::types::TypeReferenceNode::Reference {
+                                referee,
+                                access: language_core::ReferenceAccess::Shared,
+                                ..
+                            } => referee,
+                            crate::source_state::types::TypeReferenceNode::Reference { .. } => {
+                                return Err(unavailable(
+                                    "a clause reads a representation view other than a shared one",
+                                ));
+                            }
+                            _ => cast.target_type,
+                        };
+                        let target = self.value_type(id, referee)?;
+                        let (operand, source) = self
+                            .clause_term(id, scope, borrow.target, ClauseUse::Scalar(None))?
+                            .scalar(id)?;
+                        let (
+                            ValueType::Scalar(ScalarType::IeeeFloat(format), Qualification::NONE),
+                            ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE),
+                        ) = (source, target)
+                        else {
+                            return Err(unavailable(
+                                "a clause reads a representation view other than a float's unsigned bits",
+                            ));
+                        };
+                        if integer != format.bits_type() {
+                            return Err(unavailable(
+                                "a clause reads a representation view other than a float's unsigned bits",
+                            ));
+                        }
+                        let term = ScalarTerm::ieee_float_bits(format, operand)
+                            .map_err(|_| unavailable("a float bits view reads another format"))?;
+                        (term, target)
+                    }
                     ExpressionNode::Unary(unary)
                         if unary.operator == UnaryOperator::Dereference =>
                     {
