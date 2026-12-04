@@ -1,18 +1,18 @@
 # Bounded growth
 
-A fixed-capacity value is valid only when every length-affecting construction
-and write proves its resulting live length fits capacity. Missing evidence
-cannot be replaced with a guessed finite bound, silent truncation, or a private
-default size. The author must strengthen the input/cycle invariant, select a
+A fixed-capacity value is valid only when every construction and write changing
+its length proves the resulting live length fits capacity. Missing evidence
+cannot be replaced with a guessed bound, silent truncation, or a private
+default size. The author must strengthen the input or loop invariant, choose a
 larger proved bound, or use explicit [allocation](allocation.md) with its own
 authority, reach, resource, and failure contract.
 
-[Bounded input](bounded_input.md) need not prove that an entire external stream
-or line fits. It writes within an existing supplied range and returns a full
-outcome when that range is exhausted. Reporting a partial prefix is not silent
-truncation; subsequent logical reads retain the remaining input. The reader
-changes neither the owner's live length nor its allocation. A caller that
-assembles prefixes still owes the ordinary growth and owner-update obligations.
+[Bounded input](bounded_input.md) need not prove an entire external stream or
+line fits. It writes within a supplied range and reports a full outcome when
+that range fills. Returning a partial prefix is not silent truncation: later
+logical reads resume the remaining input. The reader changes neither the
+owner's live length nor its allocation. Callers assembling prefixes still owe
+ordinary growth and owner-update checks.
 
 ## Derivation
 
@@ -24,47 +24,45 @@ assembles prefixes still owes the ordinary growth and owner-update obligations.
 | Unconstrained symbolic product | No general finite inference from the intended linear fragment. |
 | Unbounded/data-dependent growth without a finite maximum | No fixed-storage admission. |
 
-The rule applies to text, vectors, encoded output, and other capacity-bearing
-values. A cycle needs a relation between progress and accumulated length;
-independent intervals alone can lose it. Derivation may use a checked relational
-summary or a selected kernel-checkable length law, retaining exact premises and
-trust dependencies. A finite established bound may replace a symbolic coefficient
-with a constant for that obligation. An unconstrained nonlinear product cannot
-be treated as if that premise existed.
+This rule covers text, vectors, encoded output, and other capacity-bearing
+values. A loop needs a relation linking progress to accumulated length, since
+independent intervals alone can lose it. Derivation may use a checked
+relational summary or a selected kernel-checkable length law, keeping exact
+premises and trust dependencies. An established finite bound may replace a
+symbolic coefficient with a constant for that obligation, but the checker never
+treats an unconstrained nonlinear product as if that bound existed.
 
-Length laws describe the selected operation. Normalizing a concat to the sum
-of operand lengths, for example, must cite that operation's exact law, not a
-same-spelled builtin assumption. Failure of a bounded proof procedure is not
-evidence that the requested finite bound holds.
+Length laws belong to the selected operation. Normalizing concatenation to the
+sum of operand lengths must cite that operation's exact law, not a same-spelled
+builtin assumption. A failed bounded-proof search never proves the requested
+bound holds.
 
 ## Carrier invariants
 
-An explicitly declared owned variable-fill bounded carrier, such as
-`FixedVec<T, N>`, has exact capacity and live length. A zero-initialized carrier
-has live length zero. A borrowed slice exposes only the live initialized range,
-not unused capacity. Domain qualification may constrain its elements or content
-but never creates this geometry: `[T; N] in D` remains a fixed array of exactly
-`N` elements. Every length-affecting mutation, assignment, call, return, case
+An explicitly declared owned variable-fill carrier, such as `FixedVec<T, N>`,
+has exact capacity and live length. Zero-initialization sets live length to
+zero. A borrowed slice exposes only the live initialized prefix, never unused
+capacity. Domain qualification may constrain elements or content but never
+creates variable-fill geometry: `[T; N] in D` stays a fixed array of exactly
+`N` elements. Every length-changing mutation, assignment, call, return, case
 payload, and control-flow edge must preserve:
 
-- Length within the same capacity and matching the initialized prefix.
-- Required value qualifications, such as UTF-8.
-- No borrowed exposure beyond the live range.
-- Capacity and live-length meaning through copies and transfers.
+- live length within capacity matching the initialized prefix;
+- required value qualifications, such as UTF-8;
+- no borrowed exposure past the live range; and
+- capacity and live-length invariants across copies and transfers.
 
-An inline `{length, bytes}` representation does not discharge those obligations
-by itself. Checking only construction while allowing unchecked later writes is
-insufficient.
+An inline `{length, bytes}` layout does not discharge these obligations alone;
+checking construction while leaving later writes unchecked is invalid.
 
 ## Allocation and optimization
 
-A proved fixed-storage path requires no allocation-service reach. Inference
-removes an allocation operation only when checked normalized control flow proves
-it unreachable; it neither creates backing nor hides reachable provider use.
-Failure to infer a bound does not select an ambient heap.
-Fixed-storage and allocation-backed variants remain distinct in public type and
-effect identity.
+A proved fixed-storage path needs no allocation-service reach. Inference drops
+an allocation only when checked normalized control flow proves it unreachable;
+it neither creates backing nor hides reachable provider use. Failing to infer a
+bound never falls back to an ambient heap. Fixed-storage and allocation-backed
+variants stay separate in public type and effect identity.
 
-A local growth bound proves only the stated carrier/request fits. It does not
-prove global peak storage, fragmentation, reuse, or allocator selection. Cycle
-summaries and their Terminal evidence must obey these same rules.
+A local growth bound proves only that the stated carrier or request fits—never
+global peak storage, fragmentation, reuse, or allocator selection. Cycle
+summaries and their Terminal evidence obey these same rules.

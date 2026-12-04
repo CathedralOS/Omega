@@ -1,19 +1,12 @@
 # Calls and outcomes
 
-Indirect calls through [machine values](../language/machine_values.md) retain
-these same argument, result, proof and custody rules. [Package openings](../language/some_packages.md#opening-by-stable-subject)
-add exact witness/subject evidence, not another result kind or an implicit
-receiver. A concrete returned borrow keeps its input-relative origin; an
-opened witness cannot escape without a valid enclosing package.
+Indirect calls through [machine values](../language/machine_values.md) follow the same argument, result, proof, and custody rules as direct calls. [Package openings](../language/some_packages.md#opening-by-stable-subject) add exact witness and subject evidence, not another result kind or an implicit receiver. A returned borrow keeps its input-relative origin, and an opened witness cannot escape without a valid enclosing package.
 
-Checking reconstructs call obligations and outcome guards under the
-[fact-validity rules](fact_validity.md).
-[Observations](observations.md) defines which outcomes an execution exposes.
-[Boundary realization](boundary_calls.md) owns provider selection and settlement.
+Checking reconstructs call obligations and outcome guards under [fact validity](fact_validity.md). [Observations](observations.md) defines which outcomes an execution exposes, and [boundary realization](boundary_calls.md) owns provider selection and settlement.
 
 ## Normal results
 
-A machine admitting normal return declares exactly one normal result form:
+A machine that can return normally declares one normal result form:
 
 | Form | Semantic result |
 | --- | --- |
@@ -21,405 +14,155 @@ A machine admitting normal return declares exactly one normal result form:
 | Scalar | One typed value with a stable result pseudo-value. |
 | Structural | An exact structural type, multiplicity, qualifications, and result place. |
 
-Unit contracts may refer to parameters, not an absent result. A Unit call is
-not a scalar call whose result is ignored. `ReturnUnit` is a normal exit;
-it charges its one Terminal edge.
+Unit contracts may refer to parameters, never to an absent result. A Unit call is not a scalar call with a discarded result. `ReturnUnit` is a normal exit and charges one Terminal edge.
 
-`ReturnStructural` transfers a live source place and its exact ordered claim
-set to the declared result place. The verifier checks type, multiplicity,
-qualifications, claims, and content correspondence. Content-identity facts arise
-only at the validated return edge. Scalar and Unit machines cannot declare
-structural result places.
+`ReturnStructural` moves a live source place and its ordered claim set to the declared result place. The verifier checks type, multiplicity, qualifications, claims, and content correspondence. Content-identity facts arise only at the validated return edge. Scalar and Unit machines cannot declare structural result places.
 
-A structural call has a distinct operation-result place. Argument transfer and
-result claim binding are separate records. Each result claim names its path
-beneath the result place and continues the claim the callee's returning edge
-holds at that same path, rather than establishing a new one; the caller names
-no callee claim identity. Different returning edges may hold different claims
-at one path (two inputs exchanged on two arms, or a fresh establishment on
-one), so a result's lineage can depend on the exit taken while its claim
-frontier does not. The result and its claims enter the caller frontier only
-after successful completion. A callee crash creates no result.
+A structural call has its own operation-result place, with separate records for argument transfer and result claim binding. Each result claim names a path beneath the result place and continues the claim the callee's returning edge holds at that path instead of creating a new one; the caller names no callee claim identity. Different returning edges may hold different claims at the same path (two inputs swapped on two arms, or a fresh claim established on one), so a result's lineage can depend on which exit ran while its claim frontier stays fixed. The result and its claims enter the caller frontier only after normal completion; a callee crash creates no result.
 
-Whole-value identity is not determined by ABI fragment width. Source and result
-places remain distinct through lowering, assignment, emission, and installation.
-A result's qualifications and claims are semantic metadata, not additional ABI
-words.
+ABI fragment width does not define whole-value identity. Source and result places stay distinct through lowering, assignment, emission, and installation. Qualifications and claims are semantic metadata, not extra ABI words.
 
-Physical return, arrival and disposal transport use the complete carrier's
-layout without a byte-only qualification whitelist. Psi establishes the result
-membership; retaining a domain label does not mint a proof or disposal right.
-Byte-predicate evaluation separately requires owned or shared-readable byte
-storage and does not decide whether other structural carriers retain domains.
+Physical return, arrival, and disposal transport use the complete carrier layout without a byte-only qualification whitelist. Psi proves result membership; carrying a domain label does not mint a proof or disposal right. Byte-predicate evaluation separately requires owned or shared-readable byte storage and does not control whether other structural carriers keep domains.
 
 ### Scalar qualifications
 
-A scalar declaration retains both its payload carrier and its normalized
-qualification set. The empty set is bare. A matching payload carrier alone does
-not make signatures interchangeable: ordinary successor bindings, calls and
-returns preserve the complete qualification set. A call's qualified result is
-available only on normal completion.
+A scalar declaration keeps both its payload carrier and its normalized qualification set (empty means bare). Matching payload carriers alone do not make signatures interchangeable: successor bindings, calls, and returns preserve the full qualification set. A call's qualified result becomes available only on normal completion.
 
-Predicate-free, route-free scalar domain declarations can be carried in the
-closed scalar qualification catalog. Canonical declarations, normalized sets,
-and exact qualification-change edges participate in semantic identity. A change
-names the machine, edge, argument position, source value and fresh destination
-parameter. Compare the exact domain applications on that input and result.
-A strict addition gains memberships, an erasure drops memberships, and a
-replacement both drops and gains memberships. All three preserve the scalar
-payload and identify the authored [cast](../language/domains.md#domain-casts).
-Identical sets forward the value without a qualification change. An ordinary
-transfer, constant, load or arithmetic operation cannot establish membership by
-itself. The input retains its original qualification.
+Predicate-free, route-free scalar domain declarations live in the closed scalar qualification catalog, where canonical declarations, normalized sets, and qualification-change edges enter semantic identity. A change names the machine, edge, argument position, source value, and fresh destination parameter, comparing the exact domain applications on input and result:
+- Strict addition gains memberships.
+- Erasure drops memberships.
+- Replacement drops and gains memberships in one step.
 
-A replacement is one qualification-change edge with one completion for each
-added domain at that argument. For `distance as -Km +Degrees`, the same
-value loses `Km` and must qualify for `Degrees`. Every removal must preserve
-the authority, ownership and cleanup constraints that survive erasure. Every
-addition owes its own predicate and issuer evidence on that incoming value.
-An erased membership supplies no issuance right. Retained memberships need
-no new origin. Neither written entry order nor the destination's annotation
-can establish a required predicate. Check each arrival independently.
+All three preserve the scalar payload and correspond to an authored [cast](../language/domains.md#domain-casts). Equal sets forward the value with no qualification change. An ordinary transfer, constant, load, or arithmetic operation cannot add membership on its own, and the input keeps its original qualification.
 
-Core arithmetic-policy operator implementations use the same qualification-change
-edges to establish their declared results. Their integer primitives produce
-bare values, including a composed saturating shift; a policy label on a
-primitive result cannot replace the implementation's establishment edge.
-The caller's operand types remain unchanged.
+A replacement is one qualification-change edge with one completion per added domain on that argument. For `distance as -Km +Degrees`, the same value drops `Km` and must qualify for `Degrees`. Every removal must respect authority, ownership, and cleanup constraints that survive erasure; every addition needs its own predicate and issuer evidence on that incoming value. An erased membership grants no issuance right, and kept memberships need no new origin. Neither written entry order nor the destination's annotation proves a required predicate; the checker verifies every arrival independently.
 
-Predicate and routed scalar domains retain their declared theory in the same
-catalog. Establishment additionally names a checked completion under the
-[retained origin rules](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md): a predicate is the exact
-destination invariant proved on every actual arrival, while an issuer route
-must independently match the checked callable or closed conformance. Neither a
-predicate-free tag coercion nor a proved predicate grants issuer authority. A child
-addition accounts for its ancestors on the same incoming argument under the
-[scalar completion rules](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#scalar-completion-prerequisites). Short and
-explicit source spellings carry the same normalized obligations.
-Qualified scalar formals and results retain their predicates in the ordinary
-entry and result contracts; missing predicates reject before those contracts
-can become proof premises. Primitive scalar storage and scalar fields retain
-the complete type too, including through borrowed storage and writes.
-Qualification adds no runtime tag, storage or operation;
-the ordinary edge transports the payload. Host scalar arguments alone do not
-establish a qualified entry contract.
-An interpreter must reject qualified host inputs without the required evidence.
+Core arithmetic-policy operator implementations use these same qualification-change edges to establish their declared results. Their integer primitives yield bare values, including a composed saturating shift; a policy label on a primitive result cannot replace the implementation's establishment edge. The caller's operand types stay unchanged.
+
+Predicate and routed scalar domains keep their declared theory in the same catalog. Establishment names a checked completion under the [retained origin rules](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md): a predicate must be proved on every actual arrival, and an issuer route must match the checked callable or closed conformance. Neither a predicate-free tag cast nor a proved predicate grants issuer authority. Adding a child domain accounts for its ancestors on the same incoming argument under the [scalar completion rules](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#scalar-completion-prerequisites). Short and explicit source spellings produce the same normalized obligations. Qualified scalar formals and results keep their predicates in entry and result contracts; missing predicates reject before those contracts can act as premises. Primitive storage and scalar fields keep the full qualified type as well, including through borrows and writes. Qualification adds no runtime tag, storage, or operation; the ordinary edge carries the payload. Host scalar arguments alone do not satisfy a qualified entry contract, so the interpreter must reject qualified host inputs that lack the required evidence.
 
 ### Structural qualifications
 
-A structural root declares its type's whole-value domains and, as projected
-qualifications, the domains every field beneath it declares (a field's domains
-are part of its owner's default domain). A place beneath a root has the
-memberships its root declares at that path. Call arguments and formals, call
-results and callee results, successor arguments and block parameters, normal
-returns, copies and moves, field initializers and stores each deliver exactly
-the destination's memberships; a matching structural type alone does not.
+A structural root declares its type's whole-value domains and, as projected qualifications, every domain declared by fields beneath it (a field's domains belong to its owner's default domain). A place beneath a root has the memberships its root declares at that path. Call arguments and formals, call results and callee results, successor arguments and block parameters, normal returns, copies and moves, field initializers, and stores must each match the destination's memberships exactly; matching structural types alone are not enough.
 
-`value as +D` and `value as -D` on a structural value are the only changes. Each
-is a successor edge into a fresh block parameter, named by one structural
-qualification change row ([encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md)). A change strictly adds or
-strictly erases whole-value domains and keeps every projected membership. An
-added domain with issuer routes names the route the enclosing callable issues it
-by, matched against that callable's checked declaration exactly as a scalar
-issuer is; a domain with predicates has no structural cast form and is refused.
-A domain governed by an access policy is carried with an empty issuer set: its
-values pass whole and nothing in the program establishes it. Zero
-provisioning may hold only domains without predicates, routes or prerequisites.
-A reference holds its referent's field memberships beneath `Referent`; its type
-cannot name domains of the whole referent, so a reference to a value in a domain
-has no form and is refused. A boundary formal's memberships are judged like any
-formal's; a host presenting a value it alone issues (the Build an evaluator
-lends) presents the memberships the receiving formal declares. A qualified
-boundary result is refused. No other operation produces a
-qualified structural value. The lowered checker
-and artifact ingress share this one judgment; membership adds no runtime tag,
-storage or operation.
+`value as +D` and `value as -D` on a structural value are the only structural qualification changes. Each is a successor edge into a fresh block parameter named by one structural qualification-change row ([encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md)). A change strictly adds or strictly erases whole-value domains while keeping all projected memberships. Adding a domain with issuer routes names the enclosing callable's route, matched against its checked declaration just like a scalar issuer; a domain with predicates has no structural cast form and is refused. A domain governed by an access policy carries an empty issuer set: its values pass whole and nothing in the program creates it. Zero provisioning allows only domains with no predicates, routes, or prerequisites. A reference carries its referent's field memberships beneath `Referent`; its type cannot name whole-referent domains, so a reference to a qualified value has no form and is refused. Boundary formals follow the same rule, except that a host presenting a value only it issues (such as the Build lent to an evaluator) supplies the memberships the receiving formal declares. Qualified boundary results are refused. No other operation creates a qualified structural value. The lowered checker and artifact ingress share this single judgment, and membership adds no runtime tag, storage, or operation.
 
 ### Primitive array construction
 
-`EstablishScalarArray { elements }` establishes one complete owned structural
-value. Its exact result type is a fixed array, recursively containing fixed
-arrays or a primitive scalar. Operands are the already evaluated scalar leaves
-in row-major index order. Their count must equal the product of all dimensions,
-and every operand must dominate the operation and have the exact leaf carrier.
-Construction performs no conversion, arithmetic, or floating-point rounding.
+`EstablishScalarArray { elements }` builds one complete owned structural value whose type is a fixed array recursively containing fixed arrays or a primitive scalar. Its operands are already evaluated scalar leaves in row-major order. Their count must equal the product of all dimensions, and each operand must dominate the operation and match the leaf carrier exactly. Construction performs no conversion, arithmetic, or floating-point rounding.
 
-Dimensions remain in the structural type even when any dimension is zero.
-An empty payload does not erase its element carrier or inner dimensions. Type
-declarations must still exist and be acyclic below an empty dimension; an empty
-array cannot hide an unknown, recursive, or nonprimitive element shape.
+All dimensions remain in the structural type even when one is zero. An empty payload does not erase its element carrier or inner dimensions, and declarations below a zero dimension must still exist and be acyclic; an empty array cannot hide an unknown, recursive, or nonprimitive element shape.
 
-The result is unrestricted, unqualified, and claim-free. Construction establishes
-neither borrowed storage nor content or qualification evidence. Formation and
-operand-availability checks decide this total operation; it introduces no new
-proof obligation or authorized admission. The ordinary structural frontier and
-return rules still check result availability and exact producer/consumer custody.
-It may occur among other ordered operations, not only at a machine's return.
+The result is unrestricted, unqualified, and claim-free. Construction establishes no borrowed storage, content evidence, or qualification. Formation and operand-availability checks suffice for this total operation; it adds no proof obligation or special admission. Ordinary structural frontier and return rules still verify result availability and producer/consumer custody. It may appear anywhere among ordered operations, not only at a machine's return.
 
-Execution retains the actual typed leaf payload, not just an opaque place
-identity. One logical operation unit is charged before the complete array is
-established; insufficient work establishes nothing. A later return charges its
-own edge. Suspension or calls must preserve an already completed construction
-without replaying it. Consumers that cannot carry the payload through an argument,
-result, transfer, or native realization reject that use explicitly; recognizing
-the structural type alone does not establish executable support.
+Execution keeps the typed leaf payload, not just an opaque place identity. One logical operation unit is charged before establishing the array; insufficient work establishes nothing. A later return charges its own edge. Suspension and calls preserve a completed array without replaying construction. Consumers that cannot pass the payload through arguments, results, transfers, or native code must reject that use explicitly; recognizing the structural type alone does not mean executable support.
 
 ### Complete record construction
 
-`EstablishRecord { fields }` retains a complete declaration-order field roster;
-preceding operations preserve authored operand evaluation order. Each scalar
-operand has its exact integer, Boolean, or IEEE carrier. Construction preserves
-payload bits without conversion, rounding, or arithmetic. Bounded integers retain
-an independently checked range obligation; nested fields transfer already
-completed whole owned records. See [structural access](structural_access.md#complete-record-construction)
-for exact child custody and the projected-owned construction limit.
+`EstablishRecord { fields }` carries a complete field roster in declaration order, with earlier operations preserving authored operand evaluation order. Each scalar operand uses its exact integer, Boolean, or IEEE carrier, keeping payload bits intact with no conversion, rounding, or arithmetic. Bounded integers keep an independently checked range obligation, and nested fields transfer already completed whole owned records. See [structural access](structural_access.md#complete-record-construction) for child custody and the projected-owned construction limit.
 
-Construction alone establishes no nominal membership. Results retain Psi's
-checked membership judgments for this exact completed occurrence; the receiving
-annotation cannot supply them. Child memberships still come from the actual
-completed operands, not the field declarations. A record contributes no
-claim of its own: an affine result carries each owned member's claims, rebased
-under that member's field, and a linear member keeps its identity through the
-construction. Erased fields remain outside this operation. Affine results
-retain cleanup and transfer obligations; unrestricted payload availability is
-checked separately.
-Establishment and every subsequent read require their actual dominating producer.
-Each execution creates independent storage. Owned unrestricted call arguments
-copy their complete nested payload; borrowed arguments preserve the referent.
-Integer and Boolean field equations derive from exact initializer values and
-are invalidated by writes. IEEE bit preservation grants no mathematical equality.
+Construction alone grants no nominal membership. Results keep Psi's checked membership judgments for that completed occurrence; the receiving annotation cannot supply them. Child memberships still come from the completed operands, not field declarations. A record adds no claim of its own: an affine result carries each owned member's claims rebased under that member's field, and a linear member keeps its identity through construction. Erased fields sit outside this operation. Affine results keep their cleanup and transfer obligations, while unrestricted payload availability is checked separately. Construction and every later read require their dominating producer. Each execution allocates independent storage. Owned unrestricted call arguments copy their nested payload; borrowed arguments keep the referent. Integer and Boolean field equations derive from the initializer values and expire on writes; IEEE bit preservation grants no mathematical equality.
 
 ## Call contracts
 
-A call names its exact callee and positional actuals. Each published callee
-`requires` clause has one distinct caller obligation at the same position.
-Validation checks the complete scalar/structural signature, defined operands,
-result, transfer rows, obligation arity and uniqueness, and surviving crash
-continuations. Structural qualifications do not occupy scalar proof slots.
+A call names its exact callee and positional actuals. Each published callee `requires` clause has one caller obligation at the same position. Validation checks the scalar and structural signature, defined operands, result, transfer rows, obligation arity and uniqueness, and surviving crash continuations. Structural qualifications do not occupy scalar proof slots.
 
-The verifier substitutes actual value/place identities into requirements before
-importing guarantees. Clause positions and child order survive substitution,
-even when actuals are equal or reordered. Never reverse-match caller expressions
-or compare uninstantiated formal names. A callee's guarantees cannot prove its
-own invocation's requirements; the argument's arithmetic obligations precede the
-call obligation.
+The verifier substitutes actual values and places into requirements before importing guarantees. Clause positions and child order survive substitution even when actuals repeat or swap. Never reverse-match caller expressions or compare uninstantiated formal names. A callee's guarantees cannot prove its own invocation's requirements, and an argument's arithmetic obligations precede the call obligation.
 
-Normal guarantees refer to the actual result and appropriate parameter versions.
-They apply only on normal return; external exit neither establishes them nor
-necessarily violates them. A no-normal-result terminal transfer publishes no
-fictional result or normal-return guarantee.
-The reserved result occurrence belongs to its contract owner, not any local or
-parameter spelled `result`. Declared requirements and published crash routes
-describe invocation entry. Reassigned storage and earlier immutable snapshots
-are distinct values; current reads cannot impersonate entry facts.
+Normal guarantees refer to the actual result and the right parameter versions. They hold only on normal return; external exit neither establishes them nor necessarily violates them. A no-normal-result terminal transfer publishes no result or normal-return guarantee. The reserved result refers to its contract owner, not to any local or parameter named `result`. Declared requirements and crash routes describe invocation entry; reassigned storage and earlier immutable snapshots are different values, so current reads cannot impersonate entry facts.
 
-Surviving crash routes are derived from the pinned callee contract using exact
-actuals. A simplified caller condition is proof information, not a replacement
-callee interface. Empty or untranslated continuation rows cannot erase a crash.
-A true route permits that crash; it does not execute one. An unconditional
-no-return callee crash needs no extra caller branch or fabricated crash event.
+The verifier derives surviving crash routes from the pinned callee contract using the actual arguments. A simplified caller condition is proof information, not a replacement callee interface, and empty or untranslated continuation rows cannot erase a crash. A true route permits a crash without triggering one. An unconditional no-return callee crash needs no extra caller branch or fabricated crash event.
 
 ## Argument and result ordering
 
-Operands evaluate in authored formal-position order, with nested producers
-completing before their enclosing invocation. Mixed scalar and structural
-operands share that order; they do not form two separately evaluated lists.
-Short-circuit control remains selective. A crashing operand prevents later
-operands and the enclosing call from executing.
+Operands evaluate in authored formal-position order, with nested producers finishing before the enclosing call. Mixed scalar and structural operands share this single order rather than forming two separate lists. Short-circuit control remains selective. A crashing operand stops later operands and the enclosing call from running.
 
-Completed scalar operands and structural results retain their identities across
-evaluation and suspension. Private staging coordinates are not source binding
-ordinals. Source lowering must rejoin the authored occurrence and exact
-producer/consumer relationship, even when substituting another same-typed value
-would satisfy Terminal type or ownership checks.
+Completed scalar operands and structural results keep their identities across evaluation and suspension. Private staging coordinates are not source binding ordinals. Source lowering must preserve the authored occurrence and exact producer/consumer link, even when substituting another same-typed value would pass Terminal type or ownership checks.
 
-A completed ordinary bounded-byte result can supply a whole owned argument.
-Its carrier, live contents and length, and declared byte predicates survive the
-handoff; equal capacity alone cannot replace the qualification contract. An
-anonymous unrestricted result needs no fictional statement-local disposal.
-Mutable-receiver producers remain effectful calls, evaluated once in authored
-order under their ordinary loan checks. Scheduling a producer proves neither
-its result predicates nor its receiver permissions.
+A completed bounded-byte result can supply a whole owned argument. Its carrier, live contents, live length, and declared byte predicates cross the handoff; equal capacity alone cannot replace the qualification contract. An anonymous unrestricted result needs no synthetic statement-local disposal. Mutable-receiver producers are still effectful calls evaluated once in authored order under ordinary loan checks; scheduling a producer proves neither its result predicates nor its receiver permissions.
 
-A moved structural result leaves no caller disposal; its receiver owns later
-transfer or cleanup. An unconsumed affine result requires caller cleanup.
-Multiple unconsumed results are disposed in reverse production order before
-older live parameters. Use before production, duplicate moves, forged producers,
-and cleanup of an already transferred result reject.
+A moved structural result needs no caller disposal because the receiver takes over transfer or cleanup. An unconsumed affine result requires caller cleanup, and multiple unconsumed results are disposed in reverse production order before older live parameters. Use before production, duplicate moves, forged producers, and cleanup of an already transferred result all reject.
 
-For a nested whole-result operand, distinguish the actual transfer schedule:
+A nested whole-result operand follows one of three transfer schedules:
 
 | Use | Required ownership relation |
 | --- | --- |
-| Owned transfer | Transfer the temporary exactly once to its enclosing call; no caller-return disposal. |
-| Shared read | Keep the owner live through the consumer, then dispose it on the exact normal continuation. |
-| Partial transfer | Transfer the selected subtree and dispose its exact residual complement at the dying continuation. |
+| Owned transfer | Transfers the temporary once to the enclosing call; no caller-return disposal. |
+| Shared read | Keeps the owner live through the consumer, then disposes it on the normal continuation. |
+| Partial transfer | Transfers the selected subtree and disposes its residual complement at the dying continuation. |
 
-A shared read does not turn the owned result into a returned reference.
-Projected results require retained storage, loans, claim transfers, and exact
-residual cleanup. Admitting a result signature alone establishes none of those.
+A shared read does not turn an owned result into a returned reference. Projected results require storage, loans, claim transfers, and residual cleanup; admitting a result signature alone proves none of these.
 
 ## Scalar evaluation and convergence
 
-Scalar values and structural places retain separate namespaces with complete
-authored argument-position correspondence. Initializers execute in source order;
-their values must dominate every use. Short-circuit expressions evaluate only
-the selected operands. A convergence parameter represents the selected result,
-not permission to execute both branches or change structural ownership.
+Scalar values and structural places use separate namespaces with full authored argument-position correspondence. Initializers run in source order and must dominate every use. Short-circuit expressions evaluate only selected operands. A convergence parameter names the chosen result; it does not authorize running both branches or changing structural ownership.
 
-Every normal-return path performs its complete required cleanup, whether lowering
-duplicates that cleanup on leaves or shares a tail. Sharing must preserve result
-and referent identity, effects, proof premises, and cleanup order. Each preceding
-exact arithmetic operation remains independently justified; a safe final result
-does not establish safe intermediates.
+Every normal-return path performs its full required cleanup, whether lowering duplicates cleanup on leaves or shares a tail. Sharing must preserve result and referent identity, effects, proof premises, and cleanup order. Each preceding exact arithmetic operation must be justified on its own; a safe final result does not prove safe intermediates.
 
 ## Normal cleanup
 
-The [ownership contract](ownership.md) defines claim paths, partial moves,
-residual complements, and nominal cleanup eligibility.
+[Ownership](ownership.md) defines claim paths, partial moves, residual complements, and nominal cleanup eligibility.
 
-Each normal return or successor edge carries an exact ordered cleanup-action
-stream, empty when nothing remains to dispose. Actions distinguish:
+Each normal return or successor edge carries an ordered cleanup-action stream (empty when nothing needs disposal), distinguishing three kinds:
 
 - Whole-root no-code disposal.
 - Typed residual disposal.
 - Executable nominal cleanup.
 
-The verifier reconstructs the complete live frontier and reverse declaration
-order, checking each nominal target and obligation. Evaluation captures outgoing
-results or arguments before cleanup commits. Only the selected edge's actions
-run, after its charge succeeds; destination bindings are established after the
-actions complete. Nominal bodies run resumably; exhaustion preserves the action
-cursor and captured values without repeating effects or charging the edge again.
-Logical-work analysis composes their invocations.
+The verifier reconstructs the live frontier and reverse declaration order, checking every nominal target and obligation. Execution captures outgoing results or arguments before running cleanup. Only the selected edge's actions run, after its work charge succeeds, and destination bindings take effect after cleanup finishes. Nominal bodies run resumably: work exhaustion saves the action cursor and captured values without repeating effects or charging the edge again. Logical-work analysis composes their calls.
 
-Lowering and publication preserve action order and call ownership. A no-code
-disposition produces no target instruction. Register-held results alone are not
-persistent storage for a later projected use.
+Lowering and publication preserve action order and call ownership. No-code disposal emits no target instructions. Register-held results alone are not persistent storage for a later projected use.
 
 ## External process exit
 
-The canonical [process-exit requirement](../language/process_exit.md) carries
-an explicit closed external completion kind and no normal result. Its invocation
-is a terminal transfer retaining the exact requirement and ordered arguments,
-with no normal successor, return postconditions, or implicit cleanup.
-Checking reconstructs its terminal-external observation.
+The canonical [process-exit requirement](../language/process_exit.md) has a closed external completion kind and no normal result. Calling it is a terminal transfer carrying the exact requirement and ordered arguments, with no normal successor, return postconditions, or implicit cleanup. Checking reconstructs its terminal-external observation.
 
-An ordinary helper that conditionally exits still has a normal continuation
-when it returns. The verifier checks the returning branch's result and cleanup
-without joining a fictional frontier from the exit branch. Reach ceilings
-propagate exit permission; they are neither guaranteed exit nor outcome guards.
+An ordinary helper that exits conditionally keeps its normal continuation for the returning path. The verifier checks that path's result and cleanup without merging a fictional frontier from the exit branch. Reach ceilings propagate exit permission; they neither guarantee exit nor act as outcome guards.
 
-Exit abandons the bound domain, including outstanding linear obligations,
-without successful-disposition receipts. Retained local frontier evidence is
-only a lower bound; survivor guarantees require their crossing evidence. Normal
-entry return must still settle or legally transfer task/resource custody under
-the root/runtime contract, even when physical completion uses an exit syscall.
+Exit abandons the bound domain, including open linear obligations, with no disposal receipts. Local frontier evidence is only a lower bound; survivor guarantees require crossing evidence. Normal entry return must still settle or legally transfer task and resource custody under the root/runtime contract, even if physical exit uses an exit syscall.
 
 ## Suspension
 
-Suspension is an interprocedural state of an ordinary call, not a Terminal CFG
-terminator. A possibly suspending call has one local completion continuation.
-While parked:
+Suspension is an interprocedural state of an ordinary call, not a Terminal CFG terminator. A call that may suspend has one local completion continuation. While parked:
 
-- The operation is incomplete and its result is not established.
-- Later operations have not executed.
-- No return, crash, cleanup, or affine-disposition edge commits.
+- The operation is incomplete and its result does not exist yet.
+- Later operations have not run.
+- No return, crash, cleanup, or affine-disposal edge commits.
 
-Parking transfers execution custody of the still-live activation to its owner: a
-runtime, or source holding the activation's linear
-[execution claim](../build/task_runtime.md#owned-activations-and-typed-replies).
-The suspending call itself receives no continuation value. Resumption continues
-the same incomplete call;
-normal completion then establishes the result and reaches its continuation.
-Budget suspension likewise preserves the completed prefix without repeating a
-paid invocation or transfer.
+Parking transfers custody of the live activation to its owner: either a runtime or source code holding the activation's linear [execution claim](../build/task_runtime.md#owned-activations-and-typed-replies). The suspending call gets no continuation value. Resumption finishes the same incomplete call, establishes its result on normal return, and enters its continuation. Budget suspension likewise preserves completed work without repeating a paid call or transfer.
 
-A [terminal machine call selected by a source transition arm](../language/state_contracts.md#terminal-calls-in-transition-arms)
-has the same call lifecycle. Its normal completion forwards the result through
-the enclosing machine's ordinary completion obligations; Unit has no invented
-result. A parked final call cannot commit that completion early. Source nested
-machines obey the same call lifecycle. Lowered block jumps remain CFG transfers,
-not implicit task starts; converting a call to a jump must preserve that lifecycle.
-Tail-call realization cannot erase live loan backing or cleanup duties.
+A [terminal machine call selected by a source transition arm](../language/state_contracts.md#terminal-calls-in-transition-arms) follows the same call lifecycle. On normal return it forwards the result through the enclosing machine's completion obligations (with no invented Unit result), and parking cannot commit completion early. Nested source machines follow the same lifecycle. Lowered block jumps are CFG transfers, not implicit task starts; turning a call into a jump must preserve that lifecycle, and tail-call lowering cannot drop live loan backing or cleanup duties.
 
-Retained loans include caller-originating and aggregate-carried loans needed by
-the incomplete callee, even when there is no later source use in the caller.
-Preserve exact parent lineage, access restrictions and backing through the
-crossing under [loan preservation](../resources/suspension.md#borrows-across-suspension).
-Verifier reconstruction must reject missing loan/claim preservation, not rely
-on terminal source position or a producer's generic safe-to-suspend flag.
+Live loans include caller-originating and aggregate-carried loans needed by the incomplete callee, even with no later source use in the caller. Preserve parent lineage, access limits, and backing across the crossing under [loan preservation](../resources/suspension.md#borrows-across-suspension). The verifier must reject missing loan or claim preservation directly rather than relying on terminal source position or a generic safe-to-suspend flag.
 
-A suspension site binds the exact call, checked crossing, callee, and commitment
-to the complete ordered live frontier. Its plan retains each value/place,
-type, storage role, structural access, exact live claims and loan relationships. Validation checks
-site/plan bijection, target, frontier commitment, membership, visibility/provenance, order, counts,
-and types. Missing, duplicate, redirected, or understated rows reject.
+A suspension site binds the call, checked crossing, callee, and commitment to the ordered live frontier. Its plan records each value and place, type, storage role, structural access, live claims, and loan links. Validation checks site/plan bijection, target, frontier commitment, membership, visibility and provenance, order, counts, and types, rejecting missing, duplicate, redirected, or understated rows.
 
-Completeness requires an independently established possibly-suspending crossing
-roster. Matching a producer's site and plan is not enough: deleting both must not
-erase a required crossing. A scalar/block shape alone cannot establish checked
-liveness or claim custody.
+Completeness requires an independently derived roster of possibly-suspending crossings. Matching a producer's site and plan is not enough: deleting both must not hide a required crossing. Scalar or block shape alone cannot prove liveness or claim custody.
 
-The runtime activation plan binds the live frontier to the selected storage,
-stack lease and runtime provider. Target selection preserves that frontier.
+The runtime activation plan maps the live frontier to selected storage, stack lease, and runtime provider, and target selection preserves that frontier.
 
-`Task::request_cancel(@task)` introduces no parked-state exit and retains the external
-`Task<T>` claim. It changes the eventual ordinary outcome at a checked safe
-point; `Task::finish(move task)` consumes the claim through its explicit owned
-parameter. Crash remains a no-successor outcome.
+`Task::request_cancel(@task)` adds no parked-state exit and keeps the external `Task<T>` claim; it alters the eventual ordinary outcome at a checked safe point. `Task::finish(move task)` consumes the claim through its owned parameter. Crash remains a no-successor outcome.
 
-Preserving a parked frontier proves safety, not finite response. Response
-analysis may report `NoFiniteGuarantee` at the responsible edge and its cyclic
-component. Bounded-response and termination profiles reject that result unless
-accepted finite-wait evidence closes it.
+Preserving a parked frontier proves safety, not finite response. Response analysis may report `NoFiniteGuarantee` at the responsible edge and its cyclic component; bounded-response and termination profiles reject that unless accepted finite-wait evidence closes it.
 
 ### Task activation identity
 
-Task-runtime `start`/`try_start` selection is build-owned. Its strong,
-domain-separated specialization commitment binds the exact checked requirement
-and operation, package-qualified target/entry signature and parameter modes,
-and target machine contract. A compact specialization value is a report
-coordinate only. Runtime receipt invocation identity uses the strong commitment;
-compact equality cannot authorize another specialization. These selections travel
-through the [build-owned companion](product.md#build-owned-companion), not by
-changing target-neutral call meaning.
+Build owns task-runtime `start` and `try_start` selection. Its strong, domain-separated specialization commitment binds the checked requirement and operation, package-qualified target and entry signature, parameter modes, and target machine contract. A compact specialization value is only a report coordinate. Runtime receipt invocation identity uses the strong commitment; compact equality cannot authorize another specialization. These selections ride in the [build-owned companion](product.md#build-owned-companion) without changing target-neutral call meaning.
 
 ## Crash
 
-`Trap` and `Abort` are closed causes on distinct no-successor terminators.
-A crash is not a normal transition or a missing cleanup list.
+`Trap` and `Abort` are closed causes on distinct no-successor terminators. A crash is neither a normal transition nor a missing cleanup list.
 
-Each site carries its canonical guard set, same-cause published route coverage,
-and a statically known local frontier lower bound. The guard retains the exact
-incoming conjunction and any sound canonical consequences used as route
-witnesses. A derived consequence does not replace the exact path identity.
+Each site carries its canonical guard set, same-cause published route coverage, and a static local frontier lower bound. The guard keeps the incoming conjunction plus sound canonical consequences used as route witnesses; a derived consequence does not replace exact path identity.
 
-Published buckets are fingerprinted and normalized by cause. Each contains a
-canonical disjunction of predicates over the same lowered values and places as
-executable Terminal Psi; an unconditional clause contains `Truth`.
+Published buckets are fingerprinted and normalized by cause. Each holds a canonical disjunction of predicates over the same lowered values and places as executable Terminal Psi, with `Truth` for an unconditional clause.
 
-The verifier proves every site guard from independent entry/CFG facts and checks
-same-cause coverage: the published route is `Truth`, or the guard set contains a
-canonical predicate from that route. Call composition substitutes arguments and
-caller path facts. Disproving every route removes that cause's edge from the
-caller's semantic frontier.
+The verifier proves every site guard from entry and CFG facts and checks same-cause coverage: either the published route is `Truth`, or the guard set contains a canonical predicate from that route. Call composition substitutes actual arguments and caller path facts; disproving every route removes that cause's edge from the caller's semantic frontier.
 
-A callee-body fact is available only when the body belongs to the same
-fingerprinted verification unit. Otherwise use the imported published ceiling
-and its certificate.
+A callee-body fact is usable only when the body lies in the same fingerprinted verification unit; otherwise use the imported published ceiling and its certificate.
 
-The frontier lower bound reports obligations definitely live at the site.
-It does not enumerate the dynamically abandoned frontier, certify unlisted
-state or external effects, or authorize survivors. Restart needs separate
-closed-custody, recovery, external-reset, and target-isolation evidence.
+The frontier lower bound lists obligations definitely live at the site. It does not enumerate the dynamically abandoned frontier, certify unlisted state or external effects, or authorize survivors. Restart needs separate closed-custody, recovery, external-reset, and target-isolation evidence.
 
-The interpreter returns a distinct crash outcome with cause and semantic site,
-not ordinary result data. Build-time evaluation rejects an invocation with a
-surviving crash route; an invocation that disproves every route remains admissible.
-Native lowering preserves reachable no-successor leaves. A physical check may
-remain even when a caller proves its semantic edge unreachable, unless valid
-specialization removes it.
+The interpreter returns a distinct crash outcome carrying the cause and semantic site, not normal result data. Build-time evaluation rejects a call with a surviving crash route, while a call that disproves every route stays admissible. Native lowering preserves reachable no-successor leaves. A physical check may stay even after a caller proves its semantic edge unreachable, unless valid specialization removes it.
 
-Crash obligations are semantic and fingerprinted; their proof derivations remain
-replaceable certificate material.
+Crash obligations are semantic and fingerprinted; their proof derivations are replaceable certificate material.
