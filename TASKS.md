@@ -37,10 +37,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Enforce non-bypassable `EfiBootSession` (`Active`/`ExitRetry` -> `BootServicesExited`) with a private `ExitBootServices` `FunctionFieldBinding` leaf and the checked `GetMemoryMap` -> `EfiMemoryMapSnapshot` -> `ExitBootServices` -> `BootServicesExited` -> post-exit RAM `Extent in Granted` chain in `source/library/system/targets/uefi_x86_64/`.
   - Model `EfiSystemTable` and `EfiRuntimeServicesTable` (`EfiRuntimeServicesData`) survival across `ExitBootServices` up to the one-shot linear `RuntimeServices::SetVirtualAddressMap` phase boundary, and verify an end-to-end `uefi_x86_64::PhysicalEntry` image invoking `UefiBootServices` through `view_extent` views.
 
-- **CONTENT-CAST-AUTHORITY.** Enforce the ratified [content custody](wiki/spec/resources/content_custody.md#source-conservation-contracts) and [external roots](wiki/spec/resources/authority.md#external-roots-and-issuance) rule that every content-bearing qualification is authority and ordinary `as +D` casts never mint fresh root content.
-  - Make the lowered-form checker reject root-forming content casts with a verdict (`fresh content needs an authorized introduction`) instead of an internal checker defect.
-  - Update the five facts families (`address_count_partition`, `borrowed_content_partition`, `content_interval_adjacency`, `content_reunion`, `finite_family_owned_field`) to obtain their content root from an admitted provider or installed entry parameter rather than casting a bare local record.
-
 - **GENERIC-LET-CONTRACTS.** Read a parameterized `let` predicate with type or const parameters inside a contract ([mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)).
   - Stage 05 refuses `requires terminal_relation_alias::<i32, 7>(7i32)` over `let terminal_relation_alias<T, const Limit: u32>(value: T)` ("non-builtin mathematical formal" for `T`, and "a static scalar requires its canonical closed value" when the alias forwards `Limit`). The `proposition_surface` probe uses value parameters until this works.
 
