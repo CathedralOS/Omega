@@ -1,0 +1,18 @@
+// Expected exit: 0
+// Fact: A some S package pairs a mutable borrow and matching callable under one witness and opens them together.
+data Counter [copy] { value: u32; }
+data StepFn<S> = machine(state: @mutable S) -> u32 reaches none;
+data Stepper<'a, some S> {
+    state: @'a mutable S;
+    step: StepFn<S>;
+}
+machine read_counter(c: @mutable Counter) -> u32 { c.value }
+machine invoke(s: @mutable Stepper) -> u32 { (s.step)(s.state) }
+machine main() crashes? Trap {
+    let mutable c: Counter = Counter { value: 42 };
+    let mutable s: Stepper = Stepper { state: @mutable c, step: read_counter };
+    let v: u32 = invoke(@mutable s);
+    transition v == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

@@ -1,0 +1,15 @@
+// Expected rejection: a bodyless boundary requirement omitting invokes refuses a provider that synchronously calls f.
+data Handler = machine(x: u32) -> u32 requires x < 100 reaches none;
+boundary trait Runner {
+    machine run(f: Handler, x: u32) -> u32 requires x < 100 reaches none;
+}
+CallingRunner satisfies Runner {
+    machine run(f: Handler, x: u32) -> u32 requires x < 100 { f(x) }
+}
+machine bump(x: u32) -> u32 requires x < 100 { x + 1 }
+machine main() reaches Runner invokes Runner crashes? Trap {
+    let v: u32 = Runner::run(bump, 41);
+    transition v == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

@@ -1,0 +1,12 @@
+// Expected rejection: instantiating apply with a non-terminating callback inside a terminating caller rejects.
+data Step = machine(value: u32) -> u32 requires value <= 42 reaches none terminates?;
+machine apply<const F: Step>(value: u32) -> u32 requires value <= 42 terminates? { F(value) }
+machine loop_step(value: u32) -> u32 requires value <= 42 terminates? {
+    transition value < 42 { true -> loop_step(value + 1), false -> value }
+}
+machine main() crashes? Trap {
+    let v: u32 = apply::<loop_step>(41);
+    transition v == 42 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

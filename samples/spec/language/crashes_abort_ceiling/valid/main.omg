@@ -1,0 +1,10 @@
+// Expected exit: 0
+// Fact: crashes? Abort covers a reachable crash Abort route.
+machine halt() crashes Abort { crash Abort; }
+machine guard(ok: bool) crashes? Abort {
+    transition ok { true -> done(), false -> halt() }
+    machine done() {}
+}
+machine main() crashes? Abort {
+    guard(true);
+}
