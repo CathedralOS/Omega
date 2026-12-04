@@ -176,10 +176,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,811,233 bytes with SHA-256
-`034ea4e45e502bc0b70ef8afdf90354ba4cfec5274bda500bf95e0f5aa1bad1f`.
+The manifest materializes 1,815,058 bytes with SHA-256
+`79ad4526b7ae6792577cdef7d351ac165104322b4005f71e2db67094e8af8797`.
 The manifest itself is 11,099 bytes, SHA-256
-`cbb4b48d0fe4f42d3169589bce8dd180f73c33c2d740bda21a4a50add1c641ec`;
+`58e92859ab4cd5417b0af0b96c981af49308ed73c60b6e8abad21bd23a6517bc`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -795,8 +795,9 @@ element type, layout stride, array length, collection, selector, access mode,
 parent backing and bounds evidence. A call returning a copy record or an indexed record can supply a named field
 in an rvalue. Each field suffix retains its base expression and name span. The
 compiler resolves the field against that record declaration and applies its
-checked field offset. Whole-record stores copy exactly one element while the
-loan covers the parent array. Explicit shared or mutable removal of the array
+checked field offset. Fields of statically indexed records can also be borrowed or written. Each
+field keeps its declared bounds and writability. A literal selector borrows the
+selected element. A computed selector conservatively borrows its backing array. Explicit shared or mutable removal of the array
 shell's `Trapping` domain preserves element types
 and closes its empty restoration debt. Reads use shared views and writes use
 mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. Bare fixed arrays of supported plain integers, Booleans and copy records
