@@ -203,17 +203,20 @@ fn a_reunion_with_unrelated_content_marks_its_exact_published_guarantee() {
         "../../../../../../../../../samples/spec/resources/content_reunion/invalid_local/main.omg"
     );
     let typed = with_content(source);
-    let entry = symbol(&typed, "rejoin");
+    let entry = symbol(&typed, "main");
     let prepared = crate::prepare_fixture(typed);
-    let lowered = crate::lowering::elaborate_for(
-        prepared.trees(),
+    let compilation = crate::lowering::prepare_compilation(
+        &prepared,
         roster(&[entry], &[Some(package())], DependencyScope::Product),
         terminal_codec::TerminalPublication::Invocation,
     )
     .unwrap();
-    let RouteVerdict::Rejected { unproved, .. } = crate::verdict::judge(Ok(lowered)).unwrap()
-    else {
-        panic!("reuniting an independently issued region must fail the content guarantee")
+    let verdict = crate::tests::entryless::whole_subject_result(crate::judge_compilation(
+        compilation.program,
+    ))
+    .unwrap();
+    let RouteVerdict::Rejected { unproved, .. } = verdict else {
+        panic!("expected the content guarantee to fail, got {verdict:?}")
     };
     let [failure] = &unproved[..] else {
         panic!("expected the one failed guarantee, got {unproved:?}")
