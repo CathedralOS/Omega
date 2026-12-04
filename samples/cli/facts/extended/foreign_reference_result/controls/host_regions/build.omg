@@ -1,6 +1,11 @@
 use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
  builder.product = BuildProduct::Application { name: "host_reference_regions" };
+ Build::select_provider::<|app|::Memory, |app|::HostFill>(builder, macos_arm64);
+ Build::select_provider::<|app|::Memory, |app|::HostFill>(builder, macos_x86_64);
+ Build::select_provider::<|app|::Memory, |app|::HostFill>(builder, linux_x86_64);
+ Build::select_provider::<|app|::Memory, |app|::HostFill>(builder, linux_arm64);
+ Build::select_provider::<|app|::Memory, |app|::HostFill>(builder, windows_x86_64);
  Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
  Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
  Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
