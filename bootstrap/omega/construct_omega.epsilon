@@ -569,23 +569,29 @@ machine Main::replay_deployment(@mutable self, source: @[u8], owner: i32, roots:
             _ -> root_choices()
         }
     }
-    machine locate(index: i32, supplier: i32) {
+    machine locate(edge: i32, supplier: i32) {
         transition self.relative_location(roots, self.package_roots[owner], self.package_roots[supplier]) {
-            1 -> find(index, 0)
+            1 -> find(edge, supplier, 0)
             _ -> return 0
         }
     }
-    machine find(edge: i32, index: i32) {
+    machine find(edge: i32, supplier: i32, index: i32) {
         transition index < self.compiler.build.registration_count {
-            true -> compare(edge, index, self.compiler.build.registrations[index])
+            true -> compare(edge, supplier, index, self.compiler.build.registrations[index])
             _ -> return 0
         }
     }
-    machine compare(edge: i32, index: i32, span: OmegaRelativeSpan) {
-        transition self.compiler.span_equals(source, span.start, span.end, self.relative_path.as_slice[0..self.relative_length]) {
-            1 -> registrations(edge + 1)
-            _ -> find(edge, index + 1)
+    machine compare(edge: i32, supplier: i32, index: i32, selection: GroundSource) {
+        transition selection {
+            GroundSource::Path{location} -> matched(edge, supplier, index,
+                self.compiler.span_equals(source, location.start, location.end, self.relative_path.as_slice[0..self.relative_length]))
+            GroundSource::Bundled{name} -> matched(edge, supplier, index,
+                (self.compiler.parser.sources.packages[supplier].role == 2) &&
+                (self.compiler.parser.sources.equal_name(source, name, self.compiler.parser.sources.packages[supplier].name) == 1))
         }
+    }
+    machine matched(edge: i32, supplier: i32, index: i32, result: i32) {
+        transition result { 1 -> registrations(edge + 1) _ -> find(edge, supplier, index + 1) }
     }
     machine root_choices() {
         self.deployment_entry = self.compiler.build.entry_definition;

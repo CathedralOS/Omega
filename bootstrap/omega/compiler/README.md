@@ -199,9 +199,8 @@ canonical path relative to the application. The capture supplies the default
 alias and source bytes. Every registered package runs its own Build, selects
 a `BuildProduct::Package`, and may select providers for its targets. Conflicting
 selections for the same service and target refuse the deployment. A captured
-core package supplies its empty default Build. Registrations made by a
-dependency, bundled registrations and per-edge service grants need further
-coverage. To prepare this embedding, pass the snapshot, immutable commit,
+core package supplies its empty default Build. Transitive dependency registration and per-edge service grants still
+need implementation. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
 with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
 its version-two source-row reader. Use `--omega PATH` to choose the compiler
@@ -217,10 +216,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,885,824 bytes with SHA-256
-`7e54e1038303003299dbffeb1b27451c59f8e6c62b022e63ac966e8200da51bc`.
-The manifest itself is 12,304 bytes, SHA-256
-`ce88f4351f24f5886705b2b3eba6bfd6f1e70e3a020251aab3c40704bc375458`;
+The manifest materializes 1,889,955 bytes with SHA-256
+`6a29703d471b67e2fcc7606bab99802b6ea75754aac4cbca10069bcd2ee12afa`.
+The manifest itself is 12,305 bytes, SHA-256
+`a4240d25b2de441214c8baba24c2c36ba27722568d7f8061e4ee7d5bbd827bab`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -365,6 +364,13 @@ private records. Every supplied declaration is checked, including unused
 units and bodies. Run `python3 tests/bootstrap/independent/directory_names.py CONSTRUCTOR`
 to check file selection, visibility, path validation and rejection of retired
 imports. Successful cases execute the emitted Alpha tape.
+
+The ground Build evaluator resolves immutable locals within the declaring machine.
+A source value can pass through a dependency description before registration.
+Evaluating the registration publishes one edge even when its result is discarded.
+A path selects an invocation-supplied package root. A bundled name selects the
+invocation's designated bundled package by identity.
+[Build value evaluation](construction/dependencies.epsilon)
 
 The construction application is [construct_omega.epsilon](../construct_omega.epsilon).
 It reads package, direct-alias and unit rows followed by a shared 8 MiB arena

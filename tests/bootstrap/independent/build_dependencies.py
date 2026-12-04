@@ -26,7 +26,7 @@ def deployments():
                b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); ')
     default = (ROOT / 'source/library/core/defaults/build.omg').read_bytes()
 
-    def case(registrations, *, helper=b'', left_body=b'', roots=ROOTS, edges=EDGES, entry=main):
+    def case(registrations, *, helper=b'', left_body=b'', roots=ROOTS, edges=EDGES, entry=main, packages=PACKAGES):
         units = [(0, entry), (1, b'public machine one()->u8 {42}'), (2, b'public machine two(value:u8)->u8 {value}')]
         files = [(0, 'build.omg', prelude + registrations + b'}' + helper)]
         for owner, name, extra in [(1, b'left', left_body), (2, b'right', b'')]:
@@ -34,16 +34,38 @@ def deployments():
             files.append((owner, 'build.omg', imports + b'machine build(builder:@mutable BuildPlan){'
                           b'builder.product=BuildProduct::Package{name:"' + name + b'"};' + extra + b'}'))
         files.append((3, 'defaults/build.omg', default))
-        wire, _, _, rows = encode(PACKAGES, edges, units, 0, b'entry_start',
+        wire, _, _, rows = encode(packages, edges, units, 0, b'entry_start',
                                   paths=['main.omg', 'one.omg', 'two.omg'], build_sources=files,
                                   build_entries=[(i, i) for i in range(len(PACKAGES))])
         arena_size, = struct.unpack_from('<I', wire, 32)
         build_start = wire[-arena_size:].index(prelude)
         return wire, roots, rows[0][1], build_start
 
+    source = b'let origin: Source = Source::Path {location:"../left"};'
+    describe = b'let specification: DependencyDescription = |dependency|::from_source(origin);'
+    install = b'_ = Build::dependency(builder, specification);'
+    indirect = source + describe + install
+    bundled = (b'let specification: DependencyDescription = '
+               b'|dependency|::from_source(Source::Bundled {name:"left"});' + install)
+    toolchain = [PACKAGES[0], ('left', 2), *PACKAGES[2:]]
     # Codes are the constructor guest's outcome. Successful tapes must run
     # through the Alpha model and the Linux seed in process_domain.py.
     for name, data, status in [
+        ('local-source', case(indirect + right), 42),
+        ('local-description', case(source + describe +
+            b'let alias: DependencyDescription = specification;' + install.replace(b'specification', b'alias') + right), 42),
+        ('unregistered-description', case(source + describe + right), None),
+        ('forward-local', case(describe + source + install + right), None),
+        ('wrong-value-type', case(indirect.replace(b'origin: Source', b'origin: DependencyDescription') + right), None),
+        ('wrong-call-operand', case(source + install.replace(b'specification', b'origin') + right), None),
+        ('provider-role', case(bundled + right, packages=toolchain), 42),
+        ('wrong-provider-role', case(bundled + right), None),
+        ('wrong-provider-name', case(bundled.replace(b'"left"', b'"right"') + right, packages=toolchain), None),
+        ('helper-local', case(right + b'resolve(builder);', helper=b'machine resolve(builder:@mutable BuildPlan){' + indirect + b'}'), 42),
+        ('helper-capture', case(source + describe + right + b'resolve(builder);',
+            helper=b'machine resolve(builder:@mutable BuildPlan){' + install + b'}'), None),
+        ('reused-registration', case(left + b'_ = first;' + right), 42),
+        ('duplicate-descriptor', case(indirect + install), None),
         ('two-paths', case(left + right), 42),
         ('reversed-paths', case(right + left), 42),
         ('missing-path', case(left), None),
