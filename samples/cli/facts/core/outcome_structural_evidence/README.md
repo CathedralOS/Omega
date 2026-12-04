@@ -1,5 +1,11 @@
 # Outcome structural evidence
 
+The checker currently refuses every program of this family: `proposition above(limit: u32)
+evidence Evidence;` and the named `selected` output are forms the specification excludes and names
+no replacement for. See the open [owner question](../../../../../OWNER_QUESTIONS.md#open-questions)
+on formula-less and evidence-carrying propositions. The results below were measured on the earlier
+checker.
+
 Selecting `Success` from `pick(Gate { threshold: 5 })` transports exact `above(gate.threshold)`
 evidence and preserves threshold `5`.
 
