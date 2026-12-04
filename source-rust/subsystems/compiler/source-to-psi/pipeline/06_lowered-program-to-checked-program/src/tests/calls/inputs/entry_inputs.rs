@@ -1719,3 +1719,47 @@ fn a_result_summary_names_the_input_observation_its_requires_reads() {
         }
     }
 }
+
+/// A `requires` clause may select an array cell by another field of the same
+/// input, as `c.row.cells[c.idx] <= 80` does. The body reads that cell with
+/// the value it loads from `c.idx`, which is the field's entry value because
+/// nothing writes `c`, so the clause bounds the read and `80 - elem` is exact.
+/// The helper's summary then tells the caller `result == 80 -
+/// c.row.cells[c.idx]`, which with `cells[2] == 50` gives 30. A wider clause
+/// leaves the subtraction unproved, and a body that writes `c` first keeps
+/// nothing of its entry contents.
+#[test]
+fn a_cell_selected_by_another_field_of_the_input_meets_the_cell_the_body_reads() {
+    for (limit, write, expected, accepted) in [
+        (80, "", 30, true),
+        (80, "", 31, false),
+        (81, "", 30, false),
+        (80, "c.row.cells[1] = 100;", 30, false),
+    ] {
+        let source = format!(
+            "data Row [copy] {{ cells: [u64; 4]; }}
+            data Container [copy] {{ row: Row; idx: u64; }}
+            machine spare(mutable c: Container) -> u64
+            requires c.idx < 4 && c.row.cells[c.idx] <= {limit} {{
+                {write}
+                let elem: u64 = c.row.cells[c.idx];
+                80u64 - elem
+            }}
+            machine check(value: u64) -> u64 requires value == {expected} {{ value }}
+            machine entry() -> u64 {{
+                let row: Row = Row {{ cells: [10, 20, 50, 80] }};
+                let c: Container = Container {{ row: row, idx: 2 }};
+                check(spare(c))
+            }}"
+        );
+        match judge_source_arrivals(&source, &[]) {
+            RouteVerdict::Accepted(proved) if accepted => {
+                proved.publish_invocation().unwrap();
+            }
+            RouteVerdict::Rejected { .. } if !accepted => {}
+            verdict => panic!(
+                "limit {limit}, `{write}`, expecting {expected}: {verdict:?}"
+            ),
+        }
+    }
+}
