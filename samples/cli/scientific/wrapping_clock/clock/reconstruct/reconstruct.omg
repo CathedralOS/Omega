@@ -4,12 +4,12 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Each edge admits deltas congruent to the raw difference modulo M. The least
 // admissible delta plus M tests uniqueness, including identical residues and
 // intervals spanning several wraps. Never infer order from raw magnitude.
-public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
+public machine reconstruct(acquisition: @mutable |model|::Acquisition) terminates? {
     transition acquisition.used >= 11 {
         true -> header(acquisition),
         false -> fail(acquisition, 1)
     }
-    machine header(acquisition: @mutable |model|::Acquisition) {
+    machine header(acquisition: @mutable |model|::Acquisition) terminates? {
         acquisition.count = acquisition.tokens[0];
         acquisition.modulus = acquisition.tokens[1];
         acquisition.lower = acquisition.tokens[2];
@@ -23,13 +23,13 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
             false -> fail(acquisition, 2)
         }
     }
-    machine length(acquisition: @mutable |model|::Acquisition) {
+    machine length(acquisition: @mutable |model|::Acquisition) terminates? {
         transition acquisition.used == 5 + 3 * acquisition.count {
             true -> rows(acquisition, 0 as i64 + |numeric_policy|::Wrapping),
             false -> fail(acquisition, 1)
         }
     }
-    machine rows(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) {
+    machine rows(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index < acquisition.count && index >= 0 && index < 16 {
             true -> load(acquisition, index),
             false -> anchor(acquisition)
@@ -37,6 +37,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine load(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
     requires index >= 0 && index < 16
+    terminates?
     {
         let position: i64 in |numeric_policy|::Wrapping = 5 + 3 * index;
         acquisition.sequence[index as - |numeric_policy|::Wrapping] = acquisition.tokens[position as - |numeric_policy|::Wrapping];
@@ -48,7 +49,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
             false -> fail(acquisition, 3)
         }
     }
-    machine anchor(acquisition: @mutable |model|::Acquisition) {
+    machine anchor(acquisition: @mutable |model|::Acquisition) terminates? {
         transition acquisition.modulus >= 2 {
             true -> anchored_residue(acquisition),
             false -> fail(acquisition, 2)
@@ -56,20 +57,21 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine anchored_residue(acquisition: @mutable |model|::Acquisition)
     requires acquisition.modulus >= 2
+    terminates?
     {
         transition acquisition.anchor % acquisition.modulus == acquisition.raw[0] {
             true -> initialize(acquisition),
             false -> fail(acquisition, 4)
         }
     }
-    machine initialize(acquisition: @mutable |model|::Acquisition) {
+    machine initialize(acquisition: @mutable |model|::Acquisition) terminates? {
         acquisition.elapsed[0] = 0 as i64 + |numeric_policy|::Wrapping;
         acquisition.timestamps[0] = acquisition.anchor;
         acquisition.wraps = 0 as i64 + |numeric_policy|::Wrapping;
         acquisition.dropped = 0 as i64 + |numeric_policy|::Wrapping;
         transition { _ -> edge(acquisition, 1 as i64 + |numeric_policy|::Wrapping) }
     }
-    machine edge(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) {
+    machine edge(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping) terminates? {
         transition index >= 1 && index < 16 && index < acquisition.count {
             true -> order(acquisition, index),
             false -> done()
@@ -77,6 +79,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine order(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
+    terminates?
     {
         transition acquisition.sequence[index as - |numeric_policy|::Wrapping] > acquisition.sequence[(index - 1) as - |numeric_policy|::Wrapping] {
             true -> host_order(acquisition, index),
@@ -85,6 +88,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine host_order(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
+    terminates?
     {
         transition acquisition.host[index as - |numeric_policy|::Wrapping] > acquisition.host[(index - 1) as - |numeric_policy|::Wrapping] {
             true -> residue(acquisition, index),
@@ -93,6 +97,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine residue(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
+    terminates?
     {
         transition acquisition.modulus >= 2 {
             true -> difference(acquisition, index),
@@ -102,6 +107,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     machine difference(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
     requires acquisition.modulus >= 2
+    terminates?
     {
         let delta: i64 in |numeric_policy|::Wrapping = (acquisition.raw[index as - |numeric_policy|::Wrapping] - acquisition.raw[(index - 1) as - |numeric_policy|::Wrapping] + acquisition.modulus) % acquisition.modulus;
         transition delta < acquisition.lower {
@@ -112,6 +118,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     machine raise(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, delta: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
     requires acquisition.modulus >= 2
+    terminates?
     {
         let turns: i64 in |numeric_policy|::Wrapping = (acquisition.lower - delta + acquisition.modulus - 1) / acquisition.modulus;
         let proposed: i64 in |numeric_policy|::Wrapping = delta + turns * acquisition.modulus;
@@ -119,6 +126,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine candidate(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, delta: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
+    terminates?
     {
         transition delta <= acquisition.upper {
             true -> unique(acquisition, index, delta),
@@ -127,6 +135,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine unique(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, delta: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
+    terminates?
     {
         transition delta + acquisition.modulus > acquisition.upper {
             true -> span(acquisition, index, delta),
@@ -135,6 +144,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine span(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, delta: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
+    terminates?
     {
         let elapsed: i64 in |numeric_policy|::Wrapping = acquisition.elapsed[(index - 1) as - |numeric_policy|::Wrapping] + delta;
         transition elapsed <= 100000 {
@@ -144,6 +154,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine overflow(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, delta: i64 in |numeric_policy|::Wrapping, elapsed: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
+    terminates?
     {
         transition acquisition.anchor <= 9223372036854775807 - elapsed {
             true -> accept(acquisition, index, delta, elapsed),
@@ -152,6 +163,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     }
     machine accept(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, delta: i64 in |numeric_policy|::Wrapping, elapsed: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
+    terminates?
     {
         transition acquisition.modulus >= 2 {
             true -> store(acquisition, index, delta, elapsed),
@@ -161,6 +173,7 @@ public machine reconstruct(acquisition: @mutable |model|::Acquisition) {
     machine store(acquisition: @mutable |model|::Acquisition, index: i64 in |numeric_policy|::Wrapping, delta: i64 in |numeric_policy|::Wrapping, elapsed: i64 in |numeric_policy|::Wrapping)
     requires index >= 1 && index < 16
     requires acquisition.modulus >= 2
+    terminates?
     {
         // Preserve the divisor fact before mutating other storage projections.
         let crossings: i64 in |numeric_policy|::Wrapping = (acquisition.raw[(index - 1) as - |numeric_policy|::Wrapping] + delta) / acquisition.modulus;

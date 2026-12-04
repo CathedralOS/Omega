@@ -8,10 +8,11 @@ public machine read_integer(reader: @mutable Reader) reaches |process_authority|
 invokes |console|::Console
 blocks?
 crashes? Trap
+terminates?
 {
     reader.value = 0.0;
     transition { _ -> blocks? skip(reader) }
-    machine skip(reader: @mutable Reader) blocks? {
+    machine skip(reader: @mutable Reader) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(reader),
@@ -19,19 +20,19 @@ crashes? Trap
             |console|::ByteRead::Byte { value } -> blocks? start(reader, value)
         }
     }
-    machine start(reader: @mutable Reader, value: i32) blocks? {
+    machine start(reader: @mutable Reader, value: i32) blocks? terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
             true -> blocks? skip(reader),
             false -> blocks? sign(reader, value)
         }
     }
-    machine sign(reader: @mutable Reader, value: i32) blocks? {
+    machine sign(reader: @mutable Reader, value: i32) blocks? terminates? {
         transition value == 45 {
             true -> blocks? next(reader, -1.0, false),
             false -> blocks? digit(reader, value, 1.0, false)
         }
     }
-    machine next(reader: @mutable Reader, sign: f64, seen: bool) blocks? {
+    machine next(reader: @mutable Reader, sign: f64, seen: bool) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(reader),
@@ -39,39 +40,40 @@ crashes? Trap
             |console|::ByteRead::Byte { value } -> blocks? digit(reader, value, sign, seen)
         }
     }
-    machine digit(reader: @mutable Reader, value: i32, sign: f64, seen: bool) blocks? {
+    machine digit(reader: @mutable Reader, value: i32, sign: f64, seen: bool) blocks? terminates? {
         transition value >= 48 && value <= 57 {
             true -> blocks? accumulate(reader, value, sign),
             false -> separator(reader, value, sign, seen)
         }
     }
-    machine accumulate(reader: @mutable Reader, value: i32, sign: f64) blocks? {
+    machine accumulate(reader: @mutable Reader, value: i32, sign: f64) blocks? terminates? {
         reader.value = reader.value * 10.0 + |float_operations|::F64::from_i32(value) - 48.0;
         transition reader.value <= 100.0 {
             true -> blocks? next(reader, sign, true),
             false -> bad(reader)
         }
     }
-    machine separator(reader: @mutable Reader, value: i32, sign: f64, seen: bool) {
+    machine separator(reader: @mutable Reader, value: i32, sign: f64, seen: bool) terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
             true -> finish(reader, sign, seen),
             false -> bad(reader)
         }
     }
-    machine finish(reader: @mutable Reader, sign: f64, seen: bool) {
+    machine finish(reader: @mutable Reader, sign: f64, seen: bool) terminates? {
         reader.value = reader.value * sign;
         transition seen { true -> done(), false -> bad(reader) }
     }
-    machine bad(reader: @mutable Reader) { reader.valid = false; }
-    machine done() { }
+    machine bad(reader: @mutable Reader) terminates? { reader.valid = false; }
+    machine done() terminates? { }
 }
 public machine end_input(reader: @mutable Reader) reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap
+terminates?
 {
     transition { _ -> blocks? read(reader) }
-    machine read(reader: @mutable Reader) blocks? {
+    machine read(reader: @mutable Reader) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(reader),
@@ -79,12 +81,12 @@ crashes? Trap
             |console|::ByteRead::Byte { value } -> blocks? check(reader, value)
         }
     }
-    machine check(reader: @mutable Reader, value: i32) blocks? {
+    machine check(reader: @mutable Reader, value: i32) blocks? terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
             true -> blocks? read(reader),
             false -> bad(reader)
         }
     }
-    machine bad(reader: @mutable Reader) { reader.valid = false; }
-    machine done() { }
+    machine bad(reader: @mutable Reader) terminates? { reader.valid = false; }
+    machine done() terminates? { }
 }
