@@ -32,10 +32,44 @@ def build_reader(omega, directory):
     return directory / ('omega-program.exe' if os.name == 'nt' else 'omega-program')
 
 
-def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
-    """Return the external root table only after checking every supplied source byte."""
+def git_object(snapshot, *arguments):
+    return subprocess.check_output(['git', '--no-replace-objects', '-C', str(snapshot), *arguments])
+
+
+def check_revision(snapshot, revision):
     if not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', revision):
         raise ValueError('select an exact immutable Git commit')
+    if git_object(snapshot, 'cat-file', '-t', revision).strip() != b'commit':
+        raise ValueError('deployment revision must name a commit')
+
+
+def package_blobs(snapshot, revision, root):
+    """Return ordinary Omega source blobs and their package-relative paths."""
+    if not canonical_path(root):
+        raise ValueError('invalid package root')
+    inventory = {}
+    for record in git_object(snapshot, 'ls-tree', '-rz', revision, '--', root).split(b'\0'):
+        if not record:
+            continue
+        metadata, path = record.split(b'\t', 1)
+        mode, kind, oid = metadata.split()
+        if not path.startswith(root + b'/'):
+            raise ValueError('invalid package root')
+        if (mode, kind) not in ((b'100644', b'blob'), (b'100755', b'blob')):
+            raise ValueError(f'unsupported package entry mode: {path!r}')
+        relative = path[len(root) + 1:]
+        if relative.endswith(b'.omg'):
+            if not canonical_path(relative):
+                raise ValueError(f'invalid package source path: {path!r}')
+            inventory[relative] = oid
+    if not inventory:
+        raise ValueError(f'empty package source inventory at {root!r}')
+    return inventory
+
+
+def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
+    """Return the external root table only after checking every supplied source byte."""
+    check_revision(snapshot, revision)
     roots = [root.encode('ascii') for root in roots]
     if len(roots) != len(set(roots)) or not all(map(canonical_path, roots)):
         raise ValueError('package roots must be distinct canonical relative paths')
@@ -43,11 +77,6 @@ def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
     if any(other.startswith(root + b'/') for root in roots for other in roots):
         raise ValueError('overlapping package roots require a separate package inventory')
 
-    def git(*args):
-        return subprocess.check_output(['git', '--no-replace-objects', '-C', str(snapshot), *args])
-
-    if git('cat-file', '-t', revision).strip() != b'commit':
-        raise ValueError('deployment revision must name a commit')
     if reader is None:
         with TemporaryDirectory(prefix='omega-deployment-reader-') as temporary:
             package_count, arena, rows = read_source_rows(wire, build_reader(omega, Path(temporary)))
@@ -63,24 +92,12 @@ def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):
         supplied[owner][path] = arena[lo:hi]
 
     for root, expected in zip(roots, supplied):
-        inventory = set()
-        for record in git('ls-tree', '-rz', revision, '--', root).split(b'\0'):
-            if not record:
-                continue
-            metadata, path = record.split(b'\t', 1)
-            mode, kind, oid = metadata.split()
-            if not path.startswith(root + b'/'):
-                raise ValueError('invalid package root')
-            relative = path[len(root) + 1:]
-            if (mode, kind) not in ((b'100644', b'blob'), (b'100755', b'blob')):
-                raise ValueError(f'unsupported package entry mode: {path!r}')
-            if not relative.endswith(b'.omg'):
-                continue
-            if relative not in expected or git('cat-file', 'blob', oid) != expected[relative]:
-                raise ValueError(f'package source differs at {path!r}')
-            inventory.add(relative)
-        if not inventory or inventory != expected.keys():
+        inventory = package_blobs(snapshot, revision, root)
+        if inventory.keys() != expected.keys():
             raise ValueError(f'package source inventory differs at {root!r}')
+        for path, oid in inventory.items():
+            if git_object(snapshot, 'cat-file', 'blob', oid) != expected[path]:
+                raise ValueError(f'package source differs at {root!r}/{path!r}')
     return b''.join(root + b'\0' for root in roots)
 
 

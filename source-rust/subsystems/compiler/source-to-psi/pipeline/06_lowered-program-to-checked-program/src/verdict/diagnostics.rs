@@ -299,12 +299,8 @@ pub(super) fn exceeded_reach(
                 ),
                 crate::ceilings::Permission::Entry(
                     terminal_psi::TerminalCallableInvocation::Service(service),
-                ) => module
-                    .interfaces
-                    .services
-                    .iter()
-                    .find(|declaration| declaration.id == *service)
-                    .and_then(|declaration| module.identities.text(declaration.identity))
+                ) => elaboration
+                    .service_display_name(*service)
                     .unwrap_or("an unnamed service")
                     .to_owned(),
                 crate::ceilings::Permission::MaySuspend => "suspension".to_owned(),

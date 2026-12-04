@@ -1,0 +1,18 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process_authority.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "placed_entry_ram" };
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|process_authority|::StandardOutput>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+}

@@ -4,7 +4,7 @@ Mechanism (Notes Last Updated: 2026-11-30)
 This file implements MARK III Layer 18 (`module_resolution_test.omg`): end-to-end
 positive and negative twin tests for exact-file module resolution in the
 Omega-written compiler (`wiki/spec/language/modules.md`):
-  1. `samples/cli/probes/direct_file_imports`: exact-file imports, same-name
+  1. `samples/spec/packages/direct_file_imports`: exact-file imports, same-name
      disambiguation (`|cell|::read`, `cell.read`, `cell::Stored`), `{omega}`
      package-rooted import, private machine returning 7, supplied callable
      returning 9, plus file-local and unqualified-call negative twins.
@@ -155,7 +155,7 @@ machine find_machine_lit(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit
     }
 }
 
-// --- Group 1: `samples/cli/probes/direct_file_imports` + negative twins ---
+// --- Group 1: `samples/spec/packages/direct_file_imports` + negative twins ---
 
 machine g1_direct_file_imports(
     ts: @mutable |lex|::TokenStream,
@@ -168,7 +168,7 @@ machine g1_direct_file_imports(
     let mutable buf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
 
-    // Positive 1: exact `samples/cli/probes/direct_file_imports` (`result()` -> 7, `main()` -> exit 0).
+    // Positive 1: exact `samples/spec/packages/direct_file_imports` (`result()` -> 7, `main()` -> exit 0).
     let pos: [u8; 1217] = "language/core/numeric_conversion.omgm/value-cell.omgm/b.omgmain.omgpublic machine widen_u8_to_u32(value: u8) -> u32 { value as u32 }public data A [copy] { value: i32; } machine read(value: A) -> i32 { value.value }use m/value-cell.omg as cell; public data B { value: |cell|::A; }use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric_conversion.omg as numeric; data Read = machine(value: |cell|::A) -> i32 reaches none; data Reader [copy] { read: Read; } data cell { case Stored; case Supplied; } machine select_read(cell: Reader, kind: cell) -> Read { transition kind { cell::Stored -> |cell|::read, cell::Supplied -> cell.read } } machine supplied(value: |cell|::A) -> i32 { 9 } machine result() -> i32 { let item: |b|::B = |b|::B { value: |cell|::A { value: 7 } }; let cell: Reader = Reader { read: supplied }; let stored: Read = select_read(cell, cell::Stored); let alternate: Read = select_read(cell, cell::Supplied); transition alternate(item.value) == 9 && |numeric|::widen_u8_to_u32(7u8) == 7 { true -> stored(item.value), false -> 0 } } machine main() crashes? Trap { transition result() == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
     |arena|::reset_program(prog);
     let idx_ok: bool = |index|::scan_file_in_pkg(@pos[..], |arena|::PKG_OMEGA, 0, 0, 36, 67, 65, ts, prog)

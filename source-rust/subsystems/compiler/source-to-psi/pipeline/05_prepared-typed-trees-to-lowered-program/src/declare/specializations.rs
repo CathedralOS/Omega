@@ -7,7 +7,7 @@ pub(crate) fn close_specializations(
     bases: &TemplateCommitments,
     applications: Vec<(MachineId, PreparedApplication)>,
     closure: &mut Elaboration,
-) -> Result<(), (MachineId, &'static str)> {
+) -> terminal_check_tables::Checked<()> {
     let (polymorphic, direct): (Vec<_>, Vec<_>) =
         applications.into_iter().partition(|(_, application)| {
             application.telescope.iter().any(|parameter| {
@@ -20,20 +20,29 @@ pub(crate) fn close_specializations(
                 )
             })
         });
-    if !direct.is_empty() {
-        close_specialization_wave(bases, direct, closure)?;
-    }
-    if !polymorphic.is_empty() {
-        close_specialization_wave(bases, polymorphic, closure)?;
+    for wave in [direct, polymorphic] {
+        if !wave.is_empty() {
+            close_specialization_wave(bases, wave, closure).map_err(
+                |SpecializationError(owner, reason)| reason.into_refusal(owner, closure),
+            )?;
+        }
     }
     Ok(())
 }
 
-pub(super) fn close_specialization_wave(
+struct SpecializationError(MachineId, HeaderError);
+
+impl From<(MachineId, &'static str)> for SpecializationError {
+    fn from((owner, reason): (MachineId, &'static str)) -> Self {
+        Self(owner, reason.into())
+    }
+}
+
+fn close_specialization_wave(
     bases: &TemplateCommitments,
     applications: Vec<(MachineId, PreparedApplication)>,
     closure: &mut Elaboration,
-) -> Result<(), (MachineId, &'static str)> {
+) -> Result<(), SpecializationError> {
     let mut chosen = applications
         .iter()
         .flat_map(|(_, application)| {
@@ -136,7 +145,8 @@ pub(super) fn close_specialization_wave(
                     return Err((
                         instance.id,
                         "polymorphic callback instances disagree on their template commitment",
-                    ));
+                    )
+                        .into());
                 }
                 reach.extend_from_slice(&instance.published_service_ceiling);
                 if let Some(decl) = instance.declaration.as_ref() {
@@ -209,7 +219,7 @@ pub(super) fn close_specialization_wave(
     let mut staged = Vec::with_capacity(applications.len());
     let mut identities = std::mem::take(&mut closure.module.identities).into_builder();
     for (owner, application) in applications {
-        let result: Result<Option<StagedApplication>, &'static str> = (|| {
+        let result: Result<Option<StagedApplication>, HeaderError> = (|| {
             let machine = closure
                 .module
                 .machine(owner)
@@ -248,7 +258,9 @@ pub(super) fn close_specialization_wave(
                 };
                 let Some(ClosedReachParameter::Machine(binding)) = telescope.get(binder as usize)
                 else {
-                    return Err("a static callback invocation lost its exact application binder");
+                    return Err(
+                        "a static callback invocation lost its exact application binder".into(),
+                    );
                 };
                 let call_application = if let Some(schema) = &binding.schema {
                     let callee = closure
@@ -269,7 +281,8 @@ pub(super) fn close_specialization_wave(
                         || selected.template_commitment != schema.template_commitment
                     {
                         return Err(
-                            "a polymorphic callback invocation differs from its template schema",
+                            "a polymorphic callback invocation differs from its template schema"
+                                .into(),
                         );
                     }
                     let arguments = selected
@@ -309,7 +322,9 @@ pub(super) fn close_specialization_wave(
                     })
                 } else {
                     if binding.callee != Some(invocation.inputs.callee) {
-                        return Err("a static callback invocation changed its selected machine");
+                        return Err(
+                            "a static callback invocation changed its selected machine".into()
+                        );
                     }
                     None
                 };
@@ -348,7 +363,7 @@ pub(super) fn close_specialization_wave(
             Ok(None) => {}
             Err(reason) => {
                 closure.module.identities = identities.build();
-                return Err((owner, reason));
+                return Err(SpecializationError(owner, reason));
             }
         }
     }
@@ -987,10 +1002,10 @@ pub(super) struct ReachSelection {
 }
 
 impl PreparedParameter {
-    pub(super) fn close(
+    fn close(
         self,
         selections: &[(terminal_psi::TerminalIdentityIndex, ReachSelection)],
-    ) -> Result<ClosedReachParameter, &'static str> {
+    ) -> Result<ClosedReachParameter, HeaderError> {
         let (selected, bounds) = match self {
             Self::Ready(parameter) => return Ok(parameter),
             Self::Machine {
@@ -1002,13 +1017,15 @@ impl PreparedParameter {
             .get(first)
             .filter(|(identity, _)| *identity == selected)
         else {
-            return Err("a selected static callback has no admitted executable declaration");
+            return Err("a selected static callback has no admitted executable declaration".into());
         };
         if selections
             .get(first + 1)
             .is_some_and(|(identity, _)| *identity == selected)
         {
-            return Err("a selected static callback has multiple admitted executable declarations");
+            return Err(
+                "a selected static callback has multiple admitted executable declarations".into(),
+            );
         }
         bounds.admits(
             &callee.reach,
@@ -1089,7 +1106,7 @@ pub(crate) fn template_commitment_for<'form>(
 
 #[cfg(test)]
 mod crash_bound_tests {
-    use super::{CallbackBounds, PreparedParameter, ReachSelection};
+    use super::{CallbackBounds, HeaderError, PreparedParameter, ReachSelection};
     use semantic_vocabulary::MachineId;
     use terminal_psi::{ClosedReachParameter, TerminalIdentityIndex};
 
@@ -1102,7 +1119,7 @@ mod crash_bound_tests {
         crashes: [bool; 2],
         bound_terminates: bool,
         selected_terminates: bool,
-    ) -> Result<ClosedReachParameter, &'static str> {
+    ) -> Result<ClosedReachParameter, HeaderError> {
         let selected = TerminalIdentityIndex(5);
         PreparedParameter::Machine {
             selected,
@@ -1133,18 +1150,24 @@ mod crash_bound_tests {
 
     #[test]
     fn a_crashes_none_binder_refuses_a_callee_with_a_crash_route() {
-        assert_eq!(
-            close([false, false], [true, false], false, false).unwrap_err(),
-            "a selected static callback exceeds its crash bound"
-        );
-        assert_eq!(
-            close([true, false], [false, true], false, false).unwrap_err(),
-            "a selected static callback exceeds its crash bound"
-        );
-        assert_eq!(
-            close([true, true], [false, false], true, false).unwrap_err(),
-            "a selected static callback omits `terminates`, and its binder promises termination"
-        );
+        assert!(matches!(
+            close([false, false], [true, false], false, false),
+            Err(HeaderError::CallbackBound(
+                "a selected static callback exceeds its crash bound"
+            ))
+        ));
+        assert!(matches!(
+            close([true, false], [false, true], false, false),
+            Err(HeaderError::CallbackBound(
+                "a selected static callback exceeds its crash bound"
+            ))
+        ));
+        assert!(matches!(
+            close([true, true], [false, false], true, false),
+            Err(HeaderError::CallbackBound(
+                "a selected static callback omits `terminates`, and its binder promises termination"
+            ))
+        ));
         let Ok(ClosedReachParameter::Machine(binding)) =
             close([false, false], [false, false], false, false)
         else {

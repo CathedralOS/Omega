@@ -40,6 +40,15 @@ impl<'t> Program<'t> {
             });
         }
         let (machine, state) = self.declaration(id, symbol)?;
+        // An admission claim has no statement to read: the signature states
+        // its `ensures` as an assumed law.
+        if self.mathematical && self.is_admission_claim(machine.symbol) {
+            return Ok(Body {
+                assembly_target_requirement: Default::default(),
+                slots: signature.parameters,
+                statements: Vec::new(),
+            });
+        }
         // A theorem over indexed data is an induction over its evidence,
         // read from its own body and not lowered (`families`).
         if self.mathematical && self.is_family_theorem(machine) {
@@ -520,6 +529,12 @@ impl<'t> Program<'t> {
             position += 1;
         }
         self.join_block_slots(&mut slots, &mut slot_names);
+        // Only runtime bodies lower recursion to loops. A mathematical
+        // body's final self-call is a citation of its own law, which the
+        // law reader reads as a statement.
+        if !completed && signature.result.is_none() && !self.mathematical {
+            complete_with_final_unit_call(&mut body);
+        }
         if let Some(names) = self.machine_names_mut(id) {
             for statement in &body {
                 bindings(statement, &slot_names, &mut names.bindings);
@@ -545,6 +560,46 @@ impl Program<'_> {
             slot_names.push(name);
         }
     }
+}
+
+/// A Unit machine whose last statement calls another Unit machine ends with
+/// that call: nothing runs after it, and its Unit result is the machine's.
+/// `step(v) { countdown(v - 1); }` therefore means `-> countdown(v - 1)`,
+/// a call in terminal position, and a recursive cycle through it lowers to
+/// a loop like any other tail call (`wiki/spec/language/termination.md`,
+/// "Calls and productive loops"). Left as an evaluated statement, the call
+/// looked like recursion whose result the caller still used, which runtime
+/// lowering must refuse. Only a statically named machine qualifies: an
+/// indirect call never forms a loop edge, and a discarded non-Unit result
+/// is not the caller's result.
+fn complete_with_final_unit_call(body: &mut [Statement]) {
+    let Some(last) = body.last_mut() else {
+        return;
+    };
+    let Statement::Evaluate {
+        expression,
+        discards_result: false,
+    } = last
+    else {
+        return;
+    };
+    if expression.result.is_some()
+        || !matches!(
+            &expression.kind,
+            ExpressionKind::Call {
+                callee: crate::body::CallTarget::Machine(_),
+                ..
+            }
+        )
+    {
+        return;
+    }
+    let expression = expression.clone();
+    *last = Statement::Arm {
+        guard: ArmGuard::Always,
+        source: expression.source,
+        target: Target::Value(expression),
+    };
 }
 
 /// A two-way Boolean transition whose subject is a conjunction tests the
@@ -831,6 +886,10 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
         | ExpressionKind::Cast(operand)
         | ExpressionKind::Requalify(operand)
         | ExpressionKind::NativeBorrow { operand, .. }
+        | ExpressionKind::EstablishActivationClaim {
+            committed: operand, ..
+        }
+        | ExpressionKind::ReleaseActivationClaim { claim: operand }
         | ExpressionKind::Referent(operand)
         | ExpressionKind::Establish { operand, .. }
         | ExpressionKind::RequireValueIndices { operand, .. } => {

@@ -1,0 +1,38 @@
+// Native binding forms: each boundary-trait method binds one mechanism in
+// `build.omg` — `ForeignBinding::Syscall`, an evaluated typed `DllImport`
+// locator returned by a helper machine (`ForeignBinding<17, 5, 0>`
+// const-generic result), and a `FunctionFieldBinding` citing
+// `NativeTable::via_vtable` — target-scoped to macos_arm64, checked every
+// compile.
+//
+// A syscall binding needs a calling policy whose entry control is
+// `SupervisorCall`, so the syscall leaf sits on its own trait with the
+// `{system}` Linux x86-64 byte-view policy.
+//
+// Compile-checked only: no ProcessExit provider.
+
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {system}/calling.omg;
+use {system}/posix_byte_view_calling.omg as byte_views;
+public data NativeTable { reserved0: address; reserved1: address; via_vtable: address; }
+
+public boundary trait SyscallLeaf: |calling|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine via_syscall() reaches SyscallLeaf;
+}
+
+public boundary trait Mixed {
+    machine via_import() reaches Mixed;
+    machine via_vtable(table: @NativeTable) reaches Mixed;
+}
+
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
+
+machine run_main(main: @mutable Main) {
+    main.hits = 1i32 as + |numeric_policy|::Wrapping;
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+public machine entry_start() {
+    let mutable entry_storage: Main;
+    run_main(@mutable entry_storage);
+}

@@ -781,7 +781,7 @@ machine main() { let a: [u64; 1] = [1u64]; let x: u64 = bad(@a[0..0]); }",
 
 #[test]
 fn code_layout_selected_machine_agrees_native_and_retained_psi() {
-    let positive = fixture("samples/cli/facts/extended/selected_native_code_layout/local");
+    let positive = fixture("samples/spec/layouts/selected_native_code_layout/local");
     let profile = target::TargetProfile::from_omega_target_name(None).unwrap();
     let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
         "code-layout-native-psi",
@@ -886,7 +886,7 @@ fn code_layout_selected_machine_agrees_native_and_retained_psi() {
         "pure Psi interpretation must refuse code_layout without a native image: {pure_report}"
     );
 
-    let negative = fixture("samples/cli/facts/extended/selected_native_code_layout/invalid_local");
+    let negative = fixture("samples/spec/layouts/selected_native_code_layout/invalid_local");
     let (neg_output, neg_report) = check(&negative, "build.omg");
     assert!(
         !neg_output.status.success()

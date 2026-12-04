@@ -1,3 +1,0 @@
-use {depapp}/main.omg as dep;
-
-machine entry() -> i32 { |dep|::depapp_value() }

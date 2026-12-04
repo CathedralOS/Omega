@@ -400,6 +400,11 @@ pub enum LawProof {
         invariant: TermHandle,
         cases: Vec<FamilyLawCase>,
     },
+    /// An admission claim (contracts.md, "Axioms and receiving policy"): a
+    /// bodyless boundary machine's `ensures`, accepted without a proof. Its
+    /// statement stays a kernel assumption, so the closure of every proof
+    /// that cites it records it.
+    Assumed,
     /// Pointwise theorem application (`wiki/spec/proofs/mathematical_bindings.md`):
     /// introduces binders and applies `row` with each premise met by a hypothesis.
     Pointwise { row: u32, binders: u32 },

@@ -1,4 +1,0 @@
-use {kit}/ghost.omg;
-machine entry() -> i32 {
-    |ghost|::entry()
-}

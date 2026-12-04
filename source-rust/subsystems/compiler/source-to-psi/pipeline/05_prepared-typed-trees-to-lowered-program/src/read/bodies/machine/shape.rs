@@ -26,6 +26,11 @@ impl<'t> Program<'t> {
                 row.request
                     != crate::source_state::deferred_refusals::DeferredRequest::LayoutPolicyStorage
             })
+            .filter(|row| {
+                !(self.alternative.is_some()
+                    && row.request
+                        == crate::source_state::deferred_refusals::DeferredRequest::UnresolvedCallTarget)
+            })
             .min_by_key(|row| !row.request.is_violation());
         let Some(row) = row else {
             return Ok(());
@@ -133,13 +138,19 @@ impl<'t> Program<'t> {
         // a call, retaining the authored choice and ordered operands. The
         // spelling contributes no receiver or checking evidence: read this
         // complete machine's signature, contracts and body by the same path.
-        if machine.supply_mode != source_declarations::MachineSupplyMode::CheckedBody {
+        // An admission claim has no body: the mathematical signature states
+        // its `ensures` as an assumed law (contracts.md, "Axioms and
+        // receiving policy"), and its signature is read as any law's is.
+        let claim = self.mathematical && self.is_admission_claim(machine.symbol);
+        if machine.supply_mode != source_declarations::MachineSupplyMode::CheckedBody && !claim {
             return unserved("supply mode other than a checked body");
         }
         if machine.purpose == MachinePurpose::ProviderDefaults {
             return unserved("provider-default purpose");
         }
-        if !machine.body_is_present || machine.body_status != MachineBodyStatus::Complete {
+        if !claim
+            && (!machine.body_is_present || machine.body_status != MachineBodyStatus::Complete)
+        {
             return unserved("no complete body");
         }
         if machine.structural_type_equations_pending {

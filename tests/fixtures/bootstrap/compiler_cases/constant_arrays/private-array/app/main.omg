@@ -1,0 +1,6 @@
+use {table}/values.omg;
+
+machine main() -> u8 {
+    let values: [u8; 3] = |values|::TABLE;
+    values[1]
+}

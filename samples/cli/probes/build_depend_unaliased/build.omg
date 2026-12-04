@@ -1,4 +1,0 @@
-machine build(plan: @mutable BuildPlan) {
-    _ = Build::dependency(plan, Source::Path { location: "dependency" });
-    plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
-}

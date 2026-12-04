@@ -14,6 +14,7 @@ use crate::calls::call_contracts;
 use crate::control_flow::rankings;
 use crate::obligations::{formation, minted};
 use crate::proofs::{equality, laws, membership_tests, theorems};
+use crate::prove;
 use crate::reports::branch_warnings;
 use crate::storage::{owned_cleanup, places};
 use crate::{Carried, ProofSearchActivity};
@@ -37,6 +38,7 @@ pub(super) fn machine(
     id: MachineId,
     tables: &mut MachineTables,
     unreached: &[ValueId],
+    call_witnesses: &[prove::CallResultWitness],
     carried: Option<&Carried<'_>>,
     branches: &[terminal_check_tables::program::Branch],
     law_instances: equality::LawScope<'_>,
@@ -70,6 +72,7 @@ pub(super) fn machine(
                 inhabitation,
                 tables,
                 unreached,
+                call_witnesses,
                 carried,
                 law_instances,
                 proved,
@@ -94,6 +97,7 @@ fn check_prepared_machine(
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     tables: &mut MachineTables,
     unreached: &[ValueId],
+    call_witnesses: &[prove::CallResultWitness],
     carried: Option<&Carried<'_>>,
     law_instances: equality::LawScope<'_>,
     proved: &[(MachineId, &laws::LawJudgment)],
@@ -193,6 +197,15 @@ fn check_prepared_machine(
                         return Ok(false);
                     };
                     equal
+                }
+                places::IndexRelation::LessOrEqual => {
+                    let Some(a) = super::goals::captured_index_term(tables, graph, left)? else {
+                        return Ok(false);
+                    };
+                    let Some(b) = super::goals::captured_index_term(tables, graph, right)? else {
+                        return Ok(false);
+                    };
+                    Proposition::LessOrEqual(a, b)
                 }
             };
             super::goals::decide_storage_predicate(
@@ -347,6 +360,7 @@ fn check_prepared_machine(
                     discharge_point,
                     goal,
                     unreached,
+                    call_witnesses,
                     activity,
                     Some(&mut counterexamples),
                 )
@@ -641,6 +655,7 @@ fn check_prepared_machine(
                     created_at,
                     goal,
                     unreached,
+                    call_witnesses,
                     &mut local_activity,
                     Some(&mut local_counterexamples),
                 )
@@ -668,6 +683,7 @@ fn check_prepared_machine(
                 created_at,
                 goal,
                 unreached,
+                call_witnesses,
                 activity,
                 Some(&mut counterexamples),
             )
@@ -690,6 +706,7 @@ fn check_prepared_machine(
                 ProgramPoint::Edge(edge),
                 goal,
                 unreached,
+                call_witnesses,
                 activity,
                 Some(&mut counterexamples),
             )
@@ -734,6 +751,7 @@ fn check_prepared_machine(
                 row.created_at,
                 goal,
                 unreached,
+                call_witnesses,
                 activity,
                 Some(&mut counterexamples),
             )
@@ -954,6 +972,7 @@ fn check_prepared_machine(
                 consumption.point,
                 goal,
                 unreached,
+                call_witnesses,
                 activity,
                 None,
             )
@@ -1365,8 +1384,9 @@ pub(super) fn fill_contract_facts<'a>(
         // Resolve callee guarantees against call inputs and outputs before updating `tables`.
         let mut propositions = Vec::new();
         for (position, clause) in ensures {
+            let clause = crate::static_contracts::forwarded_at_site(tables, row.site, clause);
             if let Some(bound) = returned_guarantee(
-                clause,
+                &clause,
                 &mut ErasedTerms {
                     terms: &erased,
                     runtime: &mut returned,

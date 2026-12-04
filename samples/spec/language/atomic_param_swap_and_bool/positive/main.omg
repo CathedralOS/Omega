@@ -1,0 +1,21 @@
+// Expected exit: 0
+// Fact: Atomic swap on Atomic<u32 in AtMost<100>> and Atomic<bool in AnyBool> preserve resident domain bounds.
+domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound;
+domain bool::AnyBool requires self == false || self == true;
+data Cell { value: Atomic<u32 in AtMost<100>>; flag: Atomic<bool in AnyBool>; }
+machine do_swap(cell: @Cell, next: u32 in AtMost<100>) -> u32 {
+    let prior: u32 in AtMost<100> = cell.value.swap(next, NoOrdering);
+    prior as -AtMost<100>
+}
+machine main() crashes? Trap {
+    let cell: Cell;
+    cell.value.store(10 as +AtMost<100>, NoOrdering);
+    cell.flag.store(true as +AnyBool, NoOrdering);
+    let prior: u32 = do_swap(@cell, 42 as +AtMost<100>);
+    let now: u32 = cell.value.load(NoOrdering) as -AtMost<100>;
+    let ok: bool = cell.flag.load(NoOrdering) as -AnyBool;
+    let slack: u32 = 100 - now;
+    transition prior == 10 && now == 42 && slack == 58 && ok { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

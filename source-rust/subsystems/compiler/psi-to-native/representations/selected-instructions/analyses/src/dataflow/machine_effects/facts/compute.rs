@@ -587,6 +587,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedDot4F32x1024x2048 => {
             MachineSemanticKind::PackedDot4F32x1024x2048
         }
+        SelectedInstructionKind::PackedStepUpF32x64 => MachineSemanticKind::PackedStepUpF32x64,
+        SelectedInstructionKind::PackedSincDot2F32x8 => MachineSemanticKind::PackedSincDot2F32x8,
         SelectedInstructionKind::PackedAbsDiffI16x8 => MachineSemanticKind::PackedAbsDiffI16x8,
         SelectedInstructionKind::PackedMulI16x8 => MachineSemanticKind::PackedMulI16x8,
         SelectedInstructionKind::PackedTblU8x16 => MachineSemanticKind::PackedTblU8x16,
@@ -772,6 +774,18 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         }
         SelectedInstructionKind::PackedCopy128Reg => MachineSemanticKind::PackedCopy128Reg,
+        SelectedInstructionKind::VZeroUpper => MachineSemanticKind::VZeroUpper,
+        SelectedInstructionKind::PackedLoad256 { .. } => MachineSemanticKind::PackedLoad256,
+        SelectedInstructionKind::PackedStore256 { .. } => MachineSemanticKind::PackedStore256,
+        SelectedInstructionKind::PackedCopy256Reg => MachineSemanticKind::PackedCopy256Reg,
+        SelectedInstructionKind::PackedSplatF32x8Reg => MachineSemanticKind::PackedSplatF32x8Reg,
+        SelectedInstructionKind::PackedAddF32x8Reg => MachineSemanticKind::PackedAddF32x8Reg,
+        SelectedInstructionKind::PackedSubF32x8Reg => MachineSemanticKind::PackedSubF32x8Reg,
+        SelectedInstructionKind::PackedMulF32x8Reg => MachineSemanticKind::PackedMulF32x8Reg,
+        SelectedInstructionKind::PackedFmaF32x8Reg => MachineSemanticKind::PackedFmaF32x8Reg,
+        SelectedInstructionKind::PackedHsumF32x8ToF32Reg => {
+            MachineSemanticKind::PackedHsumF32x8ToF32Reg
+        }
         SelectedInstructionKind::PackedConcatU8x8Reg => MachineSemanticKind::PackedConcatU8x8Reg,
         SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. } => {
             MachineSemanticKind::PackedShuffleGeneralI16x8Reg

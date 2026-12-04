@@ -504,6 +504,13 @@ pub(crate) fn validate_flow(
             return Err("activation carrier root has inconsistent structural types");
         }
     }
+    let locals: BTreeSet<_> = blocks
+        .iter()
+        .flat_map(|block| &block.operations)
+        .filter(|operation| matches!(operation.kind, O::EstablishStructuralLocal { .. }))
+        .filter_map(|operation| operation.result.structural())
+        .map(|result| result.place)
+        .collect();
     let mut work = vec![(entry, State::default())];
     let mut seen = BTreeSet::new();
     let mut maximum = 0;
@@ -873,7 +880,13 @@ pub(crate) fn validate_flow(
                     value,
                     ..
                 } => {
-                    if !state.sites(&Place::argument(value)).is_empty() {
+                    // A local this activation established is activation-local
+                    // storage; a store through a referent may reach survivor
+                    // or provider storage (activation_storage.md, "Custody").
+                    if !state.sites(&Place::argument(value)).is_empty()
+                        && (!locals.contains(destination)
+                            || path.iter().any(|segment| matches!(segment, P::Referent)))
+                    {
                         return Err(
                             "activation-bearing store needs proof of activation-local destination storage",
                         );

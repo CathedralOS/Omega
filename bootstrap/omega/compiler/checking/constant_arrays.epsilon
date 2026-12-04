@@ -1,0 +1,202 @@
+// A fixed-array constant owns checked scalar bytes. Each reference uses the
+// same immutable image address. An owned destination copies its normal layout.
+data OmegaConstantImage {
+    length: i32;
+    address: i32;
+    offsets: [i32; 4096];
+    bytes: [u8; 16777212];
+}
+
+machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8], index: i32,
+    row: OmegaConstSyntax) -> i32 {
+    let array: OmegaTypeReferenceSyntax = self.parser.type_references[row.type_reference];
+    let scalar: i32 = self.primitive_type(source, array.payload0);
+    transition omega_plain_zero_scalar(scalar) {
+        1 -> count(array, scalar)
+        _ -> unsupported()
+    }
+    machine count(array: OmegaTypeReferenceSyntax, scalar: i32) {
+        transition (array.payload1 < array.payload2) && (source[array.payload1] >= '0') && (source[array.payload1] <= '9') {
+            true -> initializer(scalar, self.array_count(source, row.type_reference))
+            _ -> named(scalar, self.resolve_declaration(source, array.payload1, array.payload2, OmegaDeclarationKind::Const))
+        }
+    }
+    machine named(scalar: i32, extent: i32) {
+        transition extent >= 0 {
+            true -> evaluate_extent(scalar, extent)
+            _ -> unsupported()
+        }
+    }
+    machine evaluate_extent(scalar: i32, extent: i32) {
+        transition self.eval_const_decl(source, extent, self.parser.unit_index) {
+            1 -> initializer(scalar, self.array_count(source, row.type_reference))
+            _ -> return 0
+        }
+    }
+    machine initializer(scalar: i32, count: i32) {
+        transition count > 0 { true -> layout(scalar, count) _ -> unsupported() }
+    }
+    machine layout(scalar: i32, count: i32) {
+        self.construction.arrays[49152 + index].element = scalar;
+        self.construction.arrays[49152 + index].count = count;
+        let value: OmegaExpressionSyntax = self.parser.expressions[row.value_expression];
+        transition value.kind {
+            OmegaExpressionKind::ArrayLiteral -> shape(scalar, count, value)
+            OmegaExpressionKind::Path -> alias(self.resolve_const_path(source, row.value_expression), value)
+            _ -> unsupported()
+        }
+    }
+    machine alias(target: i32, value: OmegaExpressionSyntax) {
+        transition target >= 0 {
+            true -> evaluate_alias(target)
+            _ -> attached(self.resolve_attached_const(source, value))
+        }
+    }
+    machine attached(target: i32) {
+        transition target >= 0 { true -> evaluate_alias(target) _ -> unsupported() }
+    }
+    machine evaluate_alias(target: i32) {
+        transition self.eval_const_decl(source, target, self.parser.unit_index) {
+            1 -> compare_alias(target)
+            _ -> return 0
+        }
+    }
+    machine compare_alias(target: i32) {
+        transition self.matches_array_or_value(source, omega_fixed_array_type(65536 + index, 0), self.const_types[target]) {
+            1 -> share(target)
+            _ -> rejected(row.name.start)
+        }
+    }
+    machine share(target: i32) {
+        self.constant_image.offsets[index] = self.constant_image.offsets[target];
+        return 1;
+    }
+    machine shape(scalar: i32, count: i32, literal: OmegaExpressionSyntax) {
+        transition count == literal.payload1 {
+            true -> size_of(scalar, literal, self.type_size(source, omega_fixed_array_type(65536 + index, 0)))
+            _ -> rejected(literal.payload2)
+        }
+    }
+    machine size_of(scalar: i32, literal: OmegaExpressionSyntax, size: i32) {
+        transition size > 0 { true -> fit(scalar, literal, size) _ -> unsupported() }
+    }
+    machine fit(scalar: i32, literal: OmegaExpressionSyntax, size: i32) {
+        transition size <= 16777212 - self.constant_image.length {
+            true -> allocate(scalar, literal, size, self.constant_image.length)
+            _ -> capacity(size)
+        }
+    }
+    machine allocate(scalar: i32, literal: OmegaExpressionSyntax, size: i32, start: i32) {
+        self.constant_image.length = start + size;
+        self.constant_image.offsets[index] = start;
+        transition true { true -> elements(scalar, literal, start, start + size, 0) }
+    }
+    machine elements(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
+        transition item < literal.payload1 {
+            true -> evaluate(scalar, literal, at, end, item)
+            _ -> padding(at, end)
+        }
+    }
+    machine evaluate(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
+        transition self.eval_const_expr(source, self.parser.call_arguments[literal.payload0 + item], scalar) {
+            1 -> store(scalar, literal, at, end, item, omega_scalar_stride(scalar))
+            _ -> return 0
+        }
+    }
+    machine store(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32, stride: i32) {
+        self.constant_image.bytes[at] = self.const_eval_low & 255;
+        transition stride == 8 {
+            true -> word(scalar, literal, at, end, item)
+            _ -> elements(scalar, literal, at + 1, end, item + 1)
+        }
+    }
+    machine word(scalar: i32, literal: OmegaExpressionSyntax, at: i32, end: i32, item: i32) {
+        let low: i32 = self.const_eval_low;
+        let high: i32 = self.const_eval_high;
+        self.constant_image.bytes[at + 1] = (low >> 8) & 255;
+        self.constant_image.bytes[at + 2] = (low >> 16) & 255;
+        self.constant_image.bytes[at + 3] = (low >> 24) & 255;
+        self.constant_image.bytes[at + 4] = high & 255;
+        self.constant_image.bytes[at + 5] = (high >> 8) & 255;
+        self.constant_image.bytes[at + 6] = (high >> 16) & 255;
+        self.constant_image.bytes[at + 7] = (high >> 24) & 255;
+        transition true { true -> elements(scalar, literal, at + 8, end, item + 1) }
+    }
+    machine padding(at: i32, end: i32) {
+        transition at < end { true -> zero(at, end) _ -> return 1 }
+    }
+    machine zero(at: i32, end: i32) {
+        self.constant_image.bytes[at] = 0;
+        transition true { true -> padding(at + 1, end) }
+    }
+    machine rejected(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported() { self.record_incomplete(4, row.start); return 0; }
+    machine capacity(size: i32) {
+        self.status = OmegaScalarCompilationStatus::ResourceFailure;
+        self.outcome_tag = 2;
+        self.outcome_space = 2;
+        self.outcome_code = 12;
+        self.outcome_coordinate = self.constant_image.length;
+        self.outcome_limit = 16777212;
+        self.outcome_requested = omega_saturating_i32_sum(self.constant_image.length, size);
+        return 0;
+    }
+}
+
+// Only named constants own image storage. A pattern or local value shadows
+// the declaration, and takes the normal place/loan path even for a read.
+machine OmegaScalarCompiler::visible_array_constant(@mutable self, source: @[u8],
+    state: i32, before: i32, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Path -> path(row)
+        _ -> return -1
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.payload3 > 1 {
+            true -> array(self.resolve_attached_const(source, row))
+            _ -> single(row)
+        }
+    }
+    machine single(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> visible(self.parser.members[row.payload0])
+            _ -> return -1
+        }
+    }
+    machine visible(name: OmegaRelativeSpan) {
+        transition (self.pattern_binding(source, name) < 0) && (self.value_cell(source, state, before, name.start, name.end) < 0) {
+            true -> array(self.resolve_const_path(source, expression))
+            _ -> return -1
+        }
+    }
+    machine array(index: i32) {
+        transition (index >= 0) && (self.fixed_array_row(self.const_types[index]) >= 0) { true -> return index _ -> return -1 }
+    }
+}
+
+machine OmegaScalarCompiler::check_constant_element(@mutable self, source: @[u8], state: i32, before: i32,
+    expression: i32, row: OmegaIndexedExpressionSyntax, image: i32, expected: i32) -> i32 {
+    let array: i32 = self.fixed_array_row(self.const_types[image]);
+    transition self.array_element_kind(source, array) == expected {
+        true -> check_bound(array)
+        _ -> rejected()
+    }
+    machine check_bound(array: i32) {
+        self.index_plans[expression].owner_state = state;
+        self.index_plans[expression].before = before;
+        self.index_plans[expression].selector = row.index;
+        self.index_plans[expression].element_type = expected;
+        self.index_plans[expression].stride = self.array_element_stride(source, expected);
+        self.index_plans[expression].extent = self.array_count(source, array);
+        self.index_plans[expression].bound_kind = OmegaIndexBoundKind::Unproved;
+        transition (self.check_integer_index(source, state, before, row.index) == 1) &&
+            (self.check_index_bound(source, expression, row.index) == 1) { true -> retain() _ -> return 0 }
+    }
+    machine retain() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::ConstantElement;
+        self.value_payloads[expression] = image;
+        return 1;
+    }
+    machine rejected() { self.record_reject(-1, 4, row.start); return 0; }
+}

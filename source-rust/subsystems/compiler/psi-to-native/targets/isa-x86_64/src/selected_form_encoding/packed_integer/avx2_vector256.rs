@@ -1,0 +1,402 @@
+use super::{
+    Error, Family, Insn, Kind, MachineAlternativeKey, MachineEncodedControlEffect,
+    MachineEncodedEffects, MachineEncodedStackEffect, MemEff, RegisterViewId, Trap,
+    ValidatedPhysicalRegisterModel, ValidatedX86_64SelectedFormEncoding,
+    X86_64SelectedFormFootprint, check_alt, resolve_gpr, resolve_xmm,
+};
+use register_model::RegisterUnitId;
+
+fn resolve_ymm(
+    physical: &ValidatedPhysicalRegisterModel,
+    view_id: RegisterViewId,
+) -> Result<u8, Error> {
+    let view = physical
+        .model()
+        .view(view_id)
+        .ok_or(Error::EncodedFormMismatch)?;
+    if view.bits != 256 || !view.allocatable {
+        return Err(Error::EncodedFormMismatch);
+    }
+    view.name
+        .strip_prefix("ymm")
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|&i| i < 16)
+        .ok_or(Error::EncodedFormMismatch)
+}
+
+pub(super) fn ymm_high_units(
+    physical: &ValidatedPhysicalRegisterModel,
+) -> Result<Vec<RegisterUnitId>, Error> {
+    let mut units = Vec::with_capacity(16);
+    for index in 0..16 {
+        let name = format!("ymm{index}");
+        let view = physical
+            .model()
+            .view_named(&name)
+            .ok_or(Error::NonCanonicalPhysicalModel)?;
+        let &high = view
+            .units
+            .get(1)
+            .ok_or(Error::NonCanonicalPhysicalModel)?;
+        units.push(high);
+    }
+    Ok(register_model::sorted_units(units))
+}
+
+pub(super) fn handles(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::VZeroUpper
+            | Kind::PackedLoad256 { .. }
+            | Kind::PackedStore256 { .. }
+            | Kind::PackedCopy256Reg
+            | Kind::PackedSplatF32x8Reg
+            | Kind::PackedAddF32x8Reg
+            | Kind::PackedSubF32x8Reg
+            | Kind::PackedMulF32x8Reg
+            | Kind::PackedFmaF32x8Reg
+            | Kind::PackedHsumF32x8ToF32Reg
+    )
+}
+
+struct Vector256Spec {
+    instructions: Vec<Insn>,
+    reads: Vec<RegisterViewId>,
+    writes: Vec<RegisterViewId>,
+    ext_reads: Vec<u16>,
+    ext_writes: Vec<u16>,
+    clobbers: Vec<RegisterUnitId>,
+    memory: MemEff,
+    trap: Trap,
+}
+
+fn pure(
+    instructions: Vec<Insn>,
+    reads: Vec<RegisterViewId>,
+    writes: Vec<RegisterViewId>,
+    ext_reads: Vec<u16>,
+    ext_writes: Vec<u16>,
+) -> Vector256Spec {
+    Vector256Spec {
+        instructions,
+        reads,
+        writes,
+        ext_reads,
+        ext_writes,
+        clobbers: Vec::new(),
+        memory: MemEff::NoneV1,
+        trap: Trap::NeverV1,
+    }
+}
+
+fn spec(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<Vector256Spec, Error> {
+    match kind {
+        Kind::VZeroUpper => {
+            check_alt(physical, alternative, Family::VZeroUpper)?;
+            if !operands.is_empty() {
+                return Err(Error::OperandCountMismatch);
+            }
+            Ok(Vector256Spec {
+                instructions: vec![Insn::Vzeroupper],
+                reads: Vec::new(),
+                writes: Vec::new(),
+                ext_reads: Vec::new(),
+                ext_writes: Vec::new(),
+                clobbers: ymm_high_units(physical)?,
+                memory: MemEff::NoneV1,
+                trap: Trap::NeverV1,
+            })
+        }
+        Kind::PackedLoad256 { byte_offset } => {
+            check_alt(physical, alternative, Family::PackedLoad256)?;
+            let &[ptr_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+            let base = resolve_gpr(physical, ptr_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            Ok(Vector256Spec {
+                instructions: vec![Insn::VmovupsYmmLoad {
+                    destination_ymm,
+                    base,
+                    disp,
+                }],
+                reads: vec![ptr_id],
+                writes: vec![dst_id],
+                ext_reads: vec![0],
+                ext_writes: vec![1],
+                clobbers: Vec::new(),
+                memory: MemEff::PackedVectorLoadBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 32,
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedStore256 { byte_offset } => {
+            check_alt(physical, alternative, Family::PackedStore256)?;
+            let &[ptr_id, src_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+            let base = resolve_gpr(physical, ptr_id)?;
+            let source_ymm = resolve_ymm(physical, src_id)?;
+            Ok(Vector256Spec {
+                instructions: vec![Insn::VmovupsYmmStore {
+                    base,
+                    disp,
+                    source_ymm,
+                }],
+                reads: vec![ptr_id, src_id],
+                writes: Vec::new(),
+                ext_reads: vec![0, 1],
+                ext_writes: Vec::new(),
+                clobbers: Vec::new(),
+                memory: MemEff::PackedVectorStoreBytesV1 {
+                    pointer_operand: 0,
+                    byte_count: 32,
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedCopy256Reg => {
+            check_alt(physical, alternative, Family::PackedCopy256Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_ymm = resolve_ymm(physical, src_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            let insns = if destination_ymm == source_ymm {
+                Vec::new()
+            } else {
+                vec![Insn::VmovapsYmmReg {
+                    destination_ymm,
+                    source_ymm,
+                }]
+            };
+            Ok(pure(insns, vec![src_id], vec![dst_id], vec![0], vec![1]))
+        }
+        Kind::PackedSplatF32x8Reg => {
+            check_alt(physical, alternative, Family::PackedSplatF32x8Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_xmm = resolve_xmm(physical, src_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            Ok(pure(
+                vec![Insn::VbroadcastssYmm {
+                    destination_ymm,
+                    source_xmm,
+                }],
+                vec![src_id],
+                vec![dst_id],
+                vec![0],
+                vec![1],
+            ))
+        }
+        Kind::PackedAddF32x8Reg | Kind::PackedSubF32x8Reg | Kind::PackedMulF32x8Reg => {
+            let family = match kind {
+                Kind::PackedAddF32x8Reg => Family::PackedAddF32x8Reg,
+                Kind::PackedSubF32x8Reg => Family::PackedSubF32x8Reg,
+                Kind::PackedMulF32x8Reg => Family::PackedMulF32x8Reg,
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[lhs_id, rhs_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let left_ymm = resolve_ymm(physical, lhs_id)?;
+            let right_ymm = resolve_ymm(physical, rhs_id)?;
+            let destination_ymm = resolve_ymm(physical, dst_id)?;
+            let insn = match kind {
+                Kind::PackedAddF32x8Reg => Insn::VaddpsYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSubF32x8Reg => Insn::VsubpsYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMulF32x8Reg => Insn::VmulpsYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                _ => unreachable!(),
+            };
+            Ok(pure(
+                vec![insn],
+                vec![lhs_id, rhs_id],
+                vec![dst_id],
+                vec![0, 1],
+                vec![2],
+            ))
+        }
+        Kind::PackedFmaF32x8Reg => {
+            check_alt(physical, alternative, Family::PackedFmaF32x8Reg)?;
+            let &[acc_id, a_id, b_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let acc = resolve_ymm(physical, acc_id)?;
+            let a = resolve_ymm(physical, a_id)?;
+            let b = resolve_ymm(physical, b_id)?;
+            let d = resolve_ymm(physical, dst_id)?;
+            let insns = if d == acc {
+                vec![Insn::Vfmadd231psYmm {
+                    destination_ymm: d,
+                    a_ymm: a,
+                    b_ymm: b,
+                }]
+            } else if d == a {
+                vec![Insn::Vfmadd132psYmm {
+                    destination_ymm: d,
+                    c_ymm: acc,
+                    b_ymm: b,
+                }]
+            } else if d == b {
+                vec![Insn::Vfmadd132psYmm {
+                    destination_ymm: d,
+                    c_ymm: acc,
+                    b_ymm: a,
+                }]
+            } else {
+                vec![
+                    Insn::VmovapsYmmReg {
+                        destination_ymm: d,
+                        source_ymm: acc,
+                    },
+                    Insn::Vfmadd231psYmm {
+                        destination_ymm: d,
+                        a_ymm: a,
+                        b_ymm: b,
+                    },
+                ]
+            };
+            Ok(pure(
+                insns,
+                vec![acc_id, a_id, b_id],
+                vec![dst_id],
+                vec![0, 1, 2],
+                vec![3],
+            ))
+        }
+        Kind::PackedHsumF32x8ToF32Reg => {
+            check_alt(physical, alternative, Family::PackedHsumF32x8ToF32Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let src = resolve_ymm(physical, src_id)?;
+            let dst = resolve_xmm(physical, dst_id)?;
+            let hi = if dst != src {
+                dst
+            } else {
+                u8::from(src == 0)
+            };
+            let insns = vec![
+                Insn::Vextractf128Hi {
+                    destination_xmm: hi,
+                    source_ymm: src,
+                },
+                Insn::Vaddps {
+                    destination_xmm: dst,
+                    left_xmm: src,
+                    right_xmm: hi,
+                },
+                Insn::Vhaddps {
+                    destination_xmm: dst,
+                    left_xmm: dst,
+                    right_xmm: dst,
+                },
+                Insn::Vhaddps {
+                    destination_xmm: dst,
+                    left_xmm: dst,
+                    right_xmm: dst,
+                },
+            ];
+            let mut clobbers = Vec::with_capacity(2);
+            for name in ["xmm0", "xmm1"] {
+                let view = physical
+                    .model()
+                    .view_named(name)
+                    .ok_or(Error::NonCanonicalPhysicalModel)?;
+                clobbers.extend(view.units.iter().copied());
+            }
+            Ok(Vector256Spec {
+                instructions: insns,
+                reads: vec![src_id],
+                writes: vec![dst_id],
+                ext_reads: vec![0],
+                ext_writes: vec![1],
+                clobbers: register_model::sorted_units(clobbers),
+                memory: MemEff::NoneV1,
+                trap: Trap::NeverV1,
+            })
+        }
+        _ => Err(Error::EncodedFormMismatch),
+    }
+}
+
+fn encode_spec(spec: &Vector256Spec) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::with_capacity(spec.instructions.len() * 6);
+    for instruction in &spec.instructions {
+        instruction
+            .encode(&mut bytes)
+            .ok_or(Error::EncodedFormMismatch)?;
+    }
+    Ok(bytes)
+}
+
+fn build_validated(spec: Vector256Spec, bytes: Vec<u8>) -> ValidatedX86_64SelectedFormEncoding {
+    ValidatedX86_64SelectedFormEncoding {
+        bytes,
+        footprint: X86_64SelectedFormFootprint {
+            register_reads: spec.reads,
+            register_writes: spec.writes,
+            writes_rflags: false,
+            encoded: MachineEncodedEffects {
+                external_operand_reads: spec.ext_reads,
+                external_operand_writes: spec.ext_writes,
+                implicit_unit_uses: Vec::new(),
+                implicit_unit_defs: Vec::new(),
+                implicit_unit_clobbers: spec.clobbers,
+                memory: spec.memory,
+                stack: MachineEncodedStackEffect::UnchangedV1,
+                trap: spec.trap,
+                control: MachineEncodedControlEffect::FallThroughV1,
+            },
+        },
+    }
+}
+
+pub(super) fn encode(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let spec = spec(physical, kind, alternative, operands)?;
+    let bytes = encode_spec(&spec)?;
+    Ok(build_validated(spec, bytes))
+}
+
+pub(super) fn validate(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    bytes: &[u8],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let spec = spec(physical, kind, alternative, operands)?;
+    let expected = encode_spec(&spec)?;
+    if bytes != expected {
+        return Err(Error::EncodedFormMismatch);
+    }
+    Ok(build_validated(spec, bytes.to_vec()))
+}

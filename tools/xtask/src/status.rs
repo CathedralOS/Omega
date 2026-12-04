@@ -30,27 +30,27 @@ const HOSTED_TARGETS: &[&str] = &[
 const FLAGSHIP_PROGRAMS: &[(&str, &str, &str)] = &[
     (
         "window_demo",
-        "samples/gui/window_demo",
+        "samples/programs/gui/window_demo",
         "Native GUI window blitting 60 frames",
     ),
     (
         "Hollow",
-        "samples/gui/dungeon_crawler",
+        "samples/programs/gui/dungeon_crawler",
         "Interactive dungeon-crawler engine",
     ),
     (
         "windowed_calculator",
-        "samples/gui/windowed_calculator",
+        "samples/programs/gui/windowed_calculator",
         "Desktop GUI calculator",
     ),
     (
         "image_viewer",
-        "samples/gui/image_viewer",
+        "samples/programs/gui/image_viewer",
         "Native image viewer",
     ),
     (
         "uefi_hello",
-        "samples/uefi/uefi_hello",
+        "samples/programs/uefi/uefi_hello",
         "Freestanding UEFI entry",
     ),
     (
@@ -795,22 +795,22 @@ mod tests {
             filtered: false,
             samples: vec![
                 SampleRow {
-                    sample: "samples/cli/arithmetic/wrapping_square_sum".to_owned(),
+                    sample: "samples/programs/arithmetic/wrapping_square_sum".to_owned(),
                     result: "pass".to_owned(),
                     detail: "(exit 0)".to_owned(),
                 },
                 SampleRow {
-                    sample: "samples/cli/facts/core/length/invalid_local".to_owned(),
+                    sample: "samples/spec/language/length/invalid_local".to_owned(),
                     result: "fail".to_owned(),
                     detail: "error: cannot prove operation safety for `window`".to_owned(),
                 },
                 SampleRow {
-                    sample: "samples/cli/facts/core/length/local".to_owned(),
+                    sample: "samples/spec/language/length/local".to_owned(),
                     result: "rejected".to_owned(),
                     detail: String::new(),
                 },
                 SampleRow {
-                    sample: "samples/gui/window_demo".to_owned(),
+                    sample: "samples/programs/gui/window_demo".to_owned(),
                     result: "not-host-runnable".to_owned(),
                     detail: "requires desktop display".to_owned(),
                 },

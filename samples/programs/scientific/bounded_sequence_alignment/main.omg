@@ -1,0 +1,47 @@
+use alignment/local/local.omg;
+use input/sequence/sequence.omg;
+use output/report/report.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+// With absent stdin, the sample harness checks the missing-input diagnostic.
+// Expected exit: 64.
+// Expected output contains: ERROR missing-sequence
+// Independent bounded local biological alignment. Every score and path is
+// computed from stdin at runtime; no fixture selection or reference imports.
+
+data Main { }
+
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? crashes? Trap {
+    let mutable first: |sequence|::Sequence;
+    let mutable second: |sequence|::Sequence;
+    let mutable result: |local|::Alignment;
+    let status: i32 = blocks? |sequence|::read_sequence(@mutable first);
+    transition status == 0 { true -> blocks? read_second(main, @first, @mutable second, @mutable result), false -> diagnostic(main, status) }
+    machine read_second(main: @mutable Main, first: @|sequence|::Sequence, second: @mutable |sequence|::Sequence, result: @mutable |local|::Alignment) blocks? terminates? crashes? Trap {
+        let status: i32 = blocks? |sequence|::read_sequence(second);
+        transition status == 0 { true -> compute(main, first, second, result), false -> diagnostic(main, status) }
+    }
+    machine compute(main: @mutable Main, first: @|sequence|::Sequence, second: @|sequence|::Sequence, result: @mutable |local|::Alignment) terminates? {
+        let valid: bool = |local|::align(first, second, result);
+        transition valid { true -> emit(main, result), false -> internal(main) }
+    }
+    machine emit(main: @mutable Main, result: @|local|::Alignment) terminates? {
+        |report|::report(result);
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine diagnostic(main: @mutable Main, status: i32) {
+        transition status { 1 -> empty(main), 2 -> alphabet(main), 3 -> capacity(main), 4 -> missing(main), _ -> internal(main) }
+    }
+    machine empty(main: @mutable Main) { |console|::Console::write_line("ERROR empty-sequence"); |process_exit|::ProcessExit::exit_process(64); }
+    machine alphabet(main: @mutable Main) { |console|::Console::write_line("ERROR alphabet-expected-ACGTN"); |process_exit|::ProcessExit::exit_process(64); }
+    machine capacity(main: @mutable Main) { |console|::Console::write_line("ERROR sequence-exceeds-16"); |process_exit|::ProcessExit::exit_process(64); }
+    machine missing(main: @mutable Main) { |console|::Console::write_line("ERROR missing-sequence"); |process_exit|::ProcessExit::exit_process(64); }
+    machine internal(main: @mutable Main) { |console|::Console::write_line("ERROR internal-alignment"); |process_exit|::ProcessExit::exit_process(70); }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? crashes? Trap {
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}

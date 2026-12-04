@@ -1,1 +1,0 @@
-data `BuildPlan` has no field `bogus`

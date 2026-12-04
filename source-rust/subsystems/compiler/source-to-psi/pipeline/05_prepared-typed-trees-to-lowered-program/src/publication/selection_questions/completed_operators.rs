@@ -21,6 +21,26 @@ pub(crate) struct CompletedOperators {
     vacuous: Vec<(SymbolHandle, ExpressionHandle)>,
     // A shared statement needs every operand that at least one body read.
     transition_reads: Vec<(SymbolHandle, StatementHandle, TransitionRead)>,
+    /// Calls a generic template left open because an operand had a type
+    /// parameter's type, each selected by one type alternative's read. The
+    /// template's occurrence names every machine its alternatives called.
+    calls: Vec<CompletedCall>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CompletedCall {
+    read: CompletedOperatorRead,
+    selected: SymbolHandle,
+}
+
+impl CompletedCall {
+    fn key(&self) -> ((u32, u32, u32, u32, u64), u32, u32) {
+        (
+            self.read.key(),
+            self.selected.arena_index(),
+            self.selected.generation(),
+        )
+    }
 }
 
 /// A known-false guard has a checked predicate and no target. After a
@@ -167,9 +187,49 @@ impl CompletedOperators {
             })
     }
 
+    /// Record the machine one type alternative's read selected for a call
+    /// its generic template left open.
+    pub(crate) fn record_call(
+        &mut self,
+        owner: SymbolHandle,
+        expression: ExpressionHandle,
+        occurrence: AuthoredDeclarationSelectionOccurrenceId,
+        selected: SymbolHandle,
+    ) {
+        self.calls.push(CompletedCall {
+            read: CompletedOperatorRead {
+                owner,
+                expression,
+                occurrence,
+            },
+            selected,
+        });
+    }
+
+    /// Every machine the reads selected for this exact call occurrence.
+    pub(super) fn calls(
+        &self,
+        owner: SymbolHandle,
+        expression: ExpressionHandle,
+        occurrence: AuthoredDeclarationSelectionOccurrenceId,
+    ) -> Vec<SymbolHandle> {
+        let read = CompletedOperatorRead {
+            owner,
+            expression,
+            occurrence,
+        };
+        self.calls
+            .iter()
+            .filter(|call| call.read == read)
+            .map(|call| call.selected)
+            .collect()
+    }
+
     pub(crate) fn finish(&mut self) {
         self.reads.sort_unstable_by_key(CompletedOperatorRead::key);
         self.reads.dedup();
+        self.calls.sort_unstable_by_key(CompletedCall::key);
+        self.calls.dedup();
         self.vacuous
             .sort_unstable_by_key(|&(owner, expression)| source_location(owner, expression));
         self.vacuous.dedup();

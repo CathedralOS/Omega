@@ -759,3 +759,71 @@ machine build_entry() {}"
         "expression cast with no exact conversion while reading the body of `probe`"
     );
 }
+
+#[test]
+fn bounded_product_order_discharges_valid_twins_and_rejects_unproved_sign_or_order() {
+    // Positive: shared left factor, shared right factor, cross-oriented factor,
+    // unit factor (`n <= n * n`), and two-factor monotone products.
+    assert_eq!(
+        verdict(
+            "machine scaled_left(a: i64, b: i64, c: i64) -> i64
+requires 0 <= a, a <= 100, 0 <= b, b <= c, c <= 100
+ensures a * b <= a * c
+{ a * b }
+machine scaled_right(a: i64, b: i64, c: i64) -> i64
+requires 0 <= a, a <= 100, 0 <= b, b <= c, c <= 100
+ensures b * a <= c * a
+{ b * a }
+machine cross_factor(n: u64) -> u64
+requires 1 <= n, n <= 100
+ensures 2 * n <= n * (n + 1)
+{ 2 * n }
+machine unit_factor(n: u64) -> u64
+requires 1 <= n, n <= 100
+ensures n <= n * n
+{ n }
+machine monotone_both(a: u64, b: u64, c: u64, d: u64) -> u64
+requires a <= c, c <= 100, b <= d, d <= 100
+ensures a * b <= c * d
+{ a * b }
+machine build_entry() {
+    let p: i64 = scaled_left(3, 2, 5);
+    let q: i64 = scaled_right(3, 2, 5);
+    let r: u64 = cross_factor(4);
+    let s: u64 = unit_factor(4);
+    let t: u64 = monotone_both(2, 3, 4, 5);
+}"
+        ),
+        "accepted"
+    );
+    // Negative twin: signed factor `a` without `0 <= a` must reject.
+    let unsigned_missing_nonneg = judge_build(
+        "machine scaled_left_bad(a: i64, b: i64, c: i64) -> i64
+requires -100 <= a, a <= 100, 0 <= b, b <= c, c <= 100
+ensures a * b <= a * c
+{ a * b }
+machine build_entry() { let p: i64 = scaled_left_bad(-3, 2, 5); }",
+    );
+    assert!(
+        matches!(
+            unsigned_missing_nonneg,
+            Ok(RouteVerdict::Incomplete(_)) | Ok(RouteVerdict::Rejected { .. })
+        ),
+        "signed factor without 0 <= a must not accept: {unsigned_missing_nonneg:?}"
+    );
+    // Negative twin: reversed relation `c <= b` must reject.
+    let reversed_order = judge_build(
+        "machine scaled_left_rev(a: i64, b: i64, c: i64) -> i64
+requires 0 <= a, a <= 100, 0 <= c, c <= b, b <= 100
+ensures a * b <= a * c
+{ a * b }
+machine build_entry() { let p: i64 = scaled_left_rev(3, 5, 2); }",
+    );
+    assert!(
+        matches!(
+            reversed_order,
+            Ok(RouteVerdict::Incomplete(_)) | Ok(RouteVerdict::Rejected { .. })
+        ),
+        "reversed relation c <= b must not accept: {reversed_order:?}"
+    );
+}

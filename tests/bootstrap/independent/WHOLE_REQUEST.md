@@ -28,6 +28,31 @@ package. The host-side adapter captures source bytes and records Build file
 identities; it does not execute the Builds. The hosted CLI has its own process
 interface. Use the construction packet for the stdin-based rebuild check below.
 
+To grant the construction application its authored process deployment, select an
+immutable Git commit. The adapter reads source blobs from that commit under the
+four configured package roots, encodes both the Product and Build rows, and
+embeds the approved frame and root list in the Epsilon entry. The constructor
+compares guest input against that frame before running the Builds. Dirty and
+untracked files in the checkout have no part in the deployment. Use the same
+commit when running the self-rebuild check.
+
+```sh
+revision=$(git rev-parse HEAD)
+python3 tests/bootstrap/independent/whole_request.py "$work" --deployment-revision "$revision"
+```
+
+At product revision `69741130d00d`, the 257 Product files and four Build
+files produced a 2,228,442-byte v2 frame (SHA-256
+`5212a01b2f3416c614d17a5cbb6d10830b356a90f1563fb78ecf78a692f9c7b0`).
+The seed-built Epsilon compiler and the Delta and Gamma stages produced a
+114,662,281-byte native constructor (SHA-256
+`d2fa5ac2790563cfcd66879b572e55910457f89c81aeeb59ace36691994b5ddf`).
+Removing one byte from the approved input exited the guest with status 3.
+The exact input reached Build replay and returned status 2 at byte 2,083,412,
+the construction application's Build source. That Build registers both wire
+and system. Replay currently handles at most one direct dependency. This
+run produced no first-generation Omega tape.
+
 The compiled route first turns the Epsilon-written bootstrap compiler and its
 construction entry into a Delta module. Frame a successful result with the
 runtime selected by the Epsilon compiler, then pass that program to Delta.
@@ -113,6 +138,17 @@ python3 tests/bootstrap/independent/compiler_cases.py \
   tests/fixtures/bootstrap/compiler_cases/floating_literals "$work/omega" "$work/floating"
 ```
 
+The [fixed-array result tests](fixed_array_results.py) compile the production BLAKE3
+block-word loader and check all 16 little-endian words. They also carry array
+results between files large enough to require separate parser tables. Run them
+with the same constructor and output-directory arguments.
+
+The [BLAKE3 compression tests](blake3_compression.py) run the unchanged IV,
+block loader, and all seven rounds of the production compression function.
+The two single-block cases compare all eight output words against the published
+digests for empty input and `abc`. Each produced a 22,268-byte tape that
+returned 42 on both the Linux seed and the independent Alpha interpreter.
+
 ## Construction progress
 
 The seed-built Epsilon constructor has replayed this same 256-file v1
@@ -135,14 +171,40 @@ Each row gives the first source refusal on the complete request.
 | Epsilon source closure `e0f056d1efc8` | 1,438,424 | `core/array.omg:27`, the semicolon after a bodyless requirement ending in a projected field |
 | Epsilon source closure `74cdcef99c11` | 1,439,755 | `core/assembly_model.omg:5`, the opaque instruction-event declaration |
 
-The bundled assembly model declares an opaque event with the legacy
-`public proposition` spelling. The language owners have an open decision about
-how checked instruction events should be declared. The bootstrap parser reports
-the declaration at its source location.
-[Owner question](../../../OWNER_QUESTIONS.md#4-do-formula-less-and-evidence-carrying-proposition-declarations-stay-in-the-language)
+At product revision `0b019b134e1`, the complete construction application
+contained 257 source units. The 2,087,381-byte v1 request had SHA-256
+`95344183531bc8d5dd131aa550f55ddd3e7e4006c3fe546d7905281f8a0d9c0e`.
+The Epsilon constructor from `eab706ce666` returned Incomplete at byte
+1,430,054, the `proposition` in `core/assembly_model.omg:4` declaring
+`port_written`. The run took 361 CPU seconds on Linux. The spec designates
+these instruction effects as compiler-known core declarations. Authored
+packages cannot introduce them. [Mathematical bindings](../../../wiki/spec/proofs/mathematical_bindings.md#scope)
 
-These runs produced zero tape bytes. A self-rebuild requires the successive
-compiler executions described below.
+After the parser retained all three signatures as instruction effects, the same
+257-unit request reached byte 1,448,629 in `core/blake3/blake3.omg:153`.
+The parser stopped at the comma in `clear_loop(block, 0u64)` because it read
+the parameter name `block` as a call acknowledgement. The run took 373 CPU
+seconds and produced no tape. With the current call acknowledgements, the
+same request reached byte 1,448,788, the opening parenthesis of
+`Nat::IncreasingTo(64u64)` on BLAKE3 line 157. That run took 364 CPU
+seconds and returned Incomplete. With ordered ranking-view arguments retained,
+the complete BLAKE3 unit parsed. The same request returned Incomplete at
+byte 1,461,299, on the generic conformance declaration in `core/c_layout.omg:10`,
+after 412 CPU seconds. No Alpha tape was emitted. The bootstrap parser subsequently
+consumed all 6,456 bytes of the production C layout file, including both the
+generic conformance and its public inline member. Appending a malformed
+declaration reported the syntax error in the appended source. The service
+controls also rejected selecting an unapplied generic provider. Replaying the
+same v1 frame stopped at byte 1,468,134 in `core/cauchy.omg:24`, where the
+sampler calls the function stored in `input.at`.
+
+A separate diagnostic followed the file imports from the same construction
+entry. Its 22 source units produced a 324,332-byte request with SHA-256
+`99039e53fce110db7a595b48993967d0f4247c919e691e57261b41f00542b5e9`.
+The first refusal there was byte 241,151 in `system/console.omg:83`, where
+`LinuxX86ConsoleIo` inherits the applied calling-policy trait.
+Both runs produced zero tape bytes. The complete package remains the
+input for the self-rebuild gate below.
 
 The same bootstrap chain already builds the production kernel typechecker,
 normalizer, substitution, term and universe-level modules together. Their
@@ -180,6 +242,32 @@ The Linux seed and independent Alpha interpreter both exited 42 with empty outpu
 Under the same standard Gamma allocation limit, the earlier constructor exited
 252 before producing a tape.
 
+### Complete math kernel
+
+With the Epsilon constructor and production kernel from `eab706ce666`, each
+input includes one ordinary Omega entry. The first two entries check both
+acceptance and rejection. The last calls `math_kernel_test::run_all()`, which
+covers thirteen groups including inductives, quotients, declaration checking
+and proof verification. Every entry returns 42 only when its checks succeed.
+
+| Case | Input bytes | Alpha tape bytes | Tape SHA-256 | Compiler CPU seconds |
+| --- | ---: | ---: | --- | ---: |
+| `kernel-certificate` | 637,972 | 1,685,133 | `95a57a848f5ce31010b769dc76791b55e0aaf73ec5ec63432953735bf2b67d6e` | 1,092 |
+| `kernel-source-proof` | 637,653 | 1,685,488 | `bc2916e0458e5b3b306c87756900e1c10947b6b0e4b5f8275cbc42dcfba9c4f6` | 975 |
+| `kernel-self-test` | 678,258 | 1,804,411 | `4ae74af77b8fab6718984a3252efb1c52cc074b01bba5a5430c78037a74137db` | 1,030 |
+
+The Linux seed and independent Alpha interpreter each ran all three tapes to exit 42 with empty output.
+
+The Linux constructor used the bounded live-pair Gamma backend. Its peak RSS
+ranged from 1.12 to 1.28 GiB across the three builds. To replay one with that
+constructor and run the emitted tape on the Alpha seed, use this command.
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/math_kernel "$work/omega" "$work/kernel-self-test" \
+  --case kernel-self-test
+```
+
 ## Earlier application runs
 
 On Linux x86-64 at `f1a146b07b5`, the seed-built Epsilon compiler produced
@@ -195,11 +283,21 @@ Both runs produced a refusal coordinate and zero tape bytes.
 
 ## Verify the Omega self-rebuild
 
+The full v1 request above has 2,082,125 bytes in its source buffer. The
+current [construction reader](../../../source/application/construction/input_reader.omg)
+refuses buffers above 131,072 bytes with exit 252. The [construction entry](../../../source/application/construction/main.omg)
+passes the selected entry file's interval to the Alpha compiler. Rebuilding
+the full package therefore requires both storage for its source and compilation
+across its unit boundaries. The [single-file self-rebuild](../../../source/application/construction/tests/alpha_self_rebuild.py)
+exercises three generations using `alpha_compiler.omg` and its authored Build.
+It fits the smaller input profile. The gate below uses the full frozen request.
+
 From the checkout that supplied `product.bin`, run the seed-built Epsilon
 constructor on the complete construction application. Supply a fresh output
 directory. For a version-two packet, the verifier also reconstructs and
 compares the package-owned Build rows and their exact sources from the
-checkout. Both subsequent compilations receive the same frozen bytes.
+checkout, or from the selected commit when passed `--deployment-revision "$revision"`.
+Both subsequent compilations receive the same frozen bytes.
 
 ```sh
 python3 tests/bootstrap/independent/whole_rebuild.py \

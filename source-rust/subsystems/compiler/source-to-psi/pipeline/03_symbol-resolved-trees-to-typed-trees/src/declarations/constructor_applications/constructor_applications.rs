@@ -46,6 +46,53 @@ pub(crate) fn prepare_in_cohort(
         .iter_expressions_from(frontier + 1)
         .map(|(handle, _)| handle)
         .collect();
+    // A call written as another call's operand has no statement of its own,
+    // so its overload family is selected here, from its operand types.
+    let mut operands: Vec<u32> = expressions
+        .iter()
+        .filter_map(|&expression| program.expression_table.call_node(expression))
+        .flat_map(|call| {
+            program
+                .expression_table
+                .expression_handles(call.arguments)
+                .iter()
+                .map(|operand| operand.arena_index())
+        })
+        .collect();
+    // A call written as an operator's operand is selected the same way, so
+    // `pick(get(x) | 2u32)` learns the type of `get(x)` before `pick`.
+    operands.extend(expressions.iter().flat_map(|&expression| {
+        match program.expression_table.expression(expression) {
+            ExpressionNode::Binary(binary) => {
+                vec![binary.left.arena_index(), binary.right.arena_index()]
+            }
+            _ => Vec::new(),
+        }
+    }));
+    // A constant's initializer has no statement of its own either, so
+    // `const VALUE: f32 = |float|::from_bits(..)` selects its family here.
+    // The materialized copy has no operand owner yet; the constant scopes it.
+    let mut constant_initializers: Vec<(u32, SymbolHandle)> = Vec::new();
+    for handle in program
+        .roots
+        .const_declarations
+        .handles()
+        .skip(cohort.const_declarations)
+    {
+        let constant = program.tables.const_declarations.get(handle);
+        for initializer in [
+            constant.materialized_initializer,
+            constant.authored_initializer,
+        ] {
+            if program.expression_table.expression_is_valid(initializer) {
+                operands.push(initializer.arena_index());
+                constant_initializers.push((initializer.arena_index(), constant.symbol));
+            }
+        }
+    }
+    constant_initializers.sort_unstable_by_key(|(index, _)| *index);
+    operands.sort_unstable();
+    operands.dedup();
     let mut packages = Vec::new();
     let mut mutated_expressions = Vec::new();
     for expression in expressions {
@@ -74,7 +121,12 @@ pub(crate) fn prepare_in_cohort(
             continue;
         }
         owners.ensure(program, cohort);
-        let Some(caller) = expression_owner(program, owners, expression) else {
+        let Some(caller) = expression_owner(program, owners, expression).or_else(|| {
+            constant_initializers
+                .binary_search_by_key(&expression.arena_index(), |(index, _)| *index)
+                .ok()
+                .map(|position| constant_initializers[position].1)
+        }) else {
             continue;
         };
         if let ExpressionNode::Cast(cast) = program.expression_table.expression(expression)
@@ -151,7 +203,19 @@ pub(crate) fn prepare_in_cohort(
             continue;
         };
         let previous = (input.target, input.application);
-        let application = infer_call(program, &mut input, caller, &mut mutated_expressions)?;
+        let application = if !input.target.is_valid()
+            && operands.binary_search(&expression.arena_index()).is_ok()
+        {
+            select_and_infer_call(
+                source,
+                program,
+                &mut input,
+                caller,
+                &mut mutated_expressions,
+            )?
+        } else {
+            infer_call(program, &mut input, caller, &mut mutated_expressions)?
+        };
         if application.is_some() || input.target != previous.0 {
             mutated_expressions.push(expression);
         }
@@ -207,6 +271,11 @@ pub(crate) fn prepare_in_cohort(
                                     && call.installed_interrupt_operation.is_none()
                                     && call.machine_arguments.is_empty()
                                     && call.evidence_arguments.is_empty(),
+                                explicit_nominal: call.receiver.is_empty()
+                                    && !call.static_machine_parameter.is_valid()
+                                    && call.static_requirement_dispatch.is_none()
+                                    && call.installed_interrupt_operation.is_none()
+                                    && call.evidence_arguments.is_empty(),
                                 selection: call.authored_call_selection,
                                 source_span: call.source_span,
                                 expected_result: None,
@@ -248,6 +317,7 @@ pub(crate) fn prepare_in_cohort(
                                     ordinary: !path.receiver_symbol.is_valid()
                                         && !static_machine_parameter.is_valid()
                                         && evidence_arguments.is_empty(),
+                                    explicit_nominal: false,
                                     selection: *authored_call_selection,
                                     source_span: *source_span,
                                     expected_result: state

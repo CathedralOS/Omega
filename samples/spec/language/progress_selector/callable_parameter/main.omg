@@ -1,0 +1,41 @@
+// A callable value's type publishes the progress premise of the machine it
+// selects; each call through the value covers that premise on its argument.
+// Expected exit: 0.
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public data Token [copy] { identity: u64; }
+public domain Token::Fair satisfies ProgressProfile access |layout|::IssuedBy<|reflect|::callable(Grants::grant)>;
+public boundary trait Grants {
+    machine grant(value: u64) -> Token reaches none ensures result in Token::Fair;
+}
+Provider satisfies Grants {
+    machine grant(value: u64) -> Token { Token { identity: value } }
+}
+data Step = machine(value: @Token, calls: @mutable u64) -> u64
+    requires value in Token::Fair
+    reaches none;
+machine consume(value: @Token, calls: @mutable u64) -> u64
+requires value in Token::Fair
+{
+    $calls = (($calls as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    value.identity
+}
+machine walk(step: Step, value: @Token, calls: @mutable u64) -> u64
+requires value in Token::Fair
+{
+    step(value, calls)
+}
+machine main() reaches Grants crashes? Trap {
+    let left: Token = Grants::grant(37);
+    let right: Token = Grants::grant(43);
+    let mutable calls: u64 = 0;
+    let first: u64 = walk(consume, @left, @mutable calls);
+    let second: u64 = walk(consume, @right, @mutable calls);
+    transition first == 37 && second == 43 && calls == 2 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

@@ -39,6 +39,7 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
         }
         PackedIntegerUnary { .. }
         | PackedIntegerBinary { .. }
+        | PackedFloatUnary { .. }
         | PackedFloatBinary { .. }
         | PackedFloatTernary { .. }
         | ReadScalarApplication { .. }

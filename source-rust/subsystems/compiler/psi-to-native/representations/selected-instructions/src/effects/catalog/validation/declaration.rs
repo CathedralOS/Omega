@@ -177,12 +177,14 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
         | MachineSemanticKind::PackedConcatU8x8
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
-        | MachineSemanticKind::PackedDot1F32x8 => {
+        | MachineSemanticKind::PackedDot1F32x8
+        | MachineSemanticKind::PackedStepUpF32x64 => {
             crate::MachineMemoryEffect::PackedBinary16BytesV1
         }
         MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedDot1F32x64
-        | MachineSemanticKind::PackedDot4F32x1024x2048 => {
+        | MachineSemanticKind::PackedDot4F32x1024x2048
+        | MachineSemanticKind::PackedSincDot2F32x8 => {
             crate::MachineMemoryEffect::PackedTernary16BytesV1
         }
         MachineSemanticKind::PackedShiftRightArithmeticI16x8
@@ -218,6 +220,7 @@ pub(super) fn validate_declaration_header(
             crate::MachineMemoryEffect::PackedUnary16To4BytesV1
         }
         MachineSemanticKind::PackedLoad128
+        | MachineSemanticKind::PackedLoad256
         | MachineSemanticKind::PackedLoad64ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
@@ -225,6 +228,7 @@ pub(super) fn validate_declaration_header(
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1
         }
         MachineSemanticKind::PackedStore128
+        | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedStore32
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
@@ -324,6 +328,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedDot1F32x8
         | MachineSemanticKind::PackedDot1F32x64
         | MachineSemanticKind::PackedDot4F32x1024x2048
+        | MachineSemanticKind::PackedStepUpF32x64
+        | MachineSemanticKind::PackedSincDot2F32x8
         | MachineSemanticKind::PackedAbsDiffI16x8
         | MachineSemanticKind::PackedMulI16x8
         | MachineSemanticKind::PackedTblU8x16
@@ -357,6 +363,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedAbsI16x8
         | MachineSemanticKind::PackedLoad128
         | MachineSemanticKind::PackedStore128
+        | MachineSemanticKind::PackedLoad256
+        | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedLoad64ZeroExtend
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedLoad32ZeroExtend
@@ -467,7 +475,9 @@ pub(super) fn validate_size_knowledge(
             maximum_bytes: Some(_),
         } if matches!(
             semantic,
-            MachineSemanticKind::CopyI64 | MachineSemanticKind::PackedCopy128Reg
+            MachineSemanticKind::CopyI64
+                | MachineSemanticKind::PackedCopy128Reg
+                | MachineSemanticKind::PackedCopy256Reg
         ) => {}
         MachineSizeKnowledge::ExactBytes(0)
         | MachineSizeKnowledge::EncoderResolved {

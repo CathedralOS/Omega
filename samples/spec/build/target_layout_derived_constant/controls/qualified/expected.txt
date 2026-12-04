@@ -1,0 +1,2 @@
+constant `BAD` evaluation
+cannot prove requires contract for call bounded_layout

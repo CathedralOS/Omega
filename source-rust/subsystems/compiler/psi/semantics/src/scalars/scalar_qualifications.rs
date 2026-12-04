@@ -24,6 +24,12 @@ pub enum ScalarQualificationError {
         machine: Option<MachineId>,
         detail: &'static str,
     },
+    /// A normal completion of `machine` does not establish the routed
+    /// membership its contract promises.
+    UnmetResultMembership {
+        machine: MachineId,
+        detail: &'static str,
+    },
     MalformedStructuralFoundation(&'static str),
     /// A malformed declaration found in the body of `machine`.
     MalformedMachine {
@@ -541,6 +547,7 @@ fn validate_machine_transfers(
                 }
                 OperationKind::PackedIntegerUnary { .. }
                 | OperationKind::PackedIntegerBinary { .. }
+                | OperationKind::PackedFloatUnary { .. }
                 | OperationKind::PackedFloatBinary { .. }
                 | OperationKind::PackedFloatTernary { .. } => {
                     let result = operation.result.structural().ok_or(
@@ -1760,6 +1767,12 @@ fn validate_bodies_into(
                 }
                 MembershipFailure::Unavailable(machine) => {
                     ScalarQualificationError::NormalResultMembership {
+                        machine,
+                        detail: error.detail,
+                    }
+                }
+                MembershipFailure::UnmetResult { machine } => {
+                    ScalarQualificationError::UnmetResultMembership {
                         machine,
                         detail: error.detail,
                     }

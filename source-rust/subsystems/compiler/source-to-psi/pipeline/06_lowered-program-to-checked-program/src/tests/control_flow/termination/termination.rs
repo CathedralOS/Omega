@@ -223,6 +223,7 @@ fn lower_ranked(
     signatures.push(Signature {
         membership_requires: Vec::new(),
         membership_ensures: Vec::new(),
+        termination_premises: Vec::new(),
         content_ensures: Vec::new(),
         operational: Default::default(),
         parameters,
@@ -1180,5 +1181,41 @@ terminates by n
         matches!(runtime, Ok(RouteVerdict::FallBack(ref refusal))
             if refusal.detail.contains("recursion outside a terminal position")),
         "runtime lowering must refuse non-tail recursion: {runtime:?}"
+    );
+}
+
+#[test]
+fn a_final_unit_call_statement_is_a_runtime_tail_call() {
+    // `step` ends with the Unit call `countdown(value - 1);`: nothing runs
+    // after it, so the cycle is tail recursion and lowers to a loop at
+    // runtime (`wiki/spec/language/termination.md`, "Calls and productive
+    // loops").
+    let unit_cycle = r#"
+machine countdown(value: u64) terminates by value -> |nat|::Nat::Descending {
+    transition value > 0u64 { true -> step(value), false -> done() }
+}
+machine step(value: u64) requires value > 0u64 terminates by value -> |nat|::Nat::Descending {
+    countdown(value - 1u64);
+}
+machine done() {}
+"#;
+    let runtime =
+        judged_with_publication(unit_cycle, terminal_codec::TerminalPublication::Portable);
+    assert!(
+        matches!(runtime, Ok(RouteVerdict::Accepted(_))),
+        "a final Unit call must lower as a tail call: {runtime:?}"
+    );
+
+    // A statement after the call makes it non-tail recursion, which runtime
+    // lowering still refuses.
+    let followed = unit_cycle.replace(
+        "countdown(value - 1u64);",
+        "countdown(value - 1u64);\n    done();",
+    );
+    let refused = judged_with_publication(&followed, terminal_codec::TerminalPublication::Portable);
+    assert!(
+        matches!(refused, Ok(RouteVerdict::FallBack(ref refusal))
+            if refusal.detail.contains("recursion outside a terminal position")),
+        "a call followed by another statement is not a tail call: {refused:?}"
     );
 }

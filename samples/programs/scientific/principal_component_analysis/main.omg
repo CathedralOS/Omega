@@ -1,0 +1,63 @@
+use domain/input/input.omg;
+use domain/model/model.omg;
+use domain/quality/quality.omg;
+use domain/report/report.omg;
+use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Expected exit: 0.
+// Expected output contains: principal_component_analysis
+data Main { input: |input|::Input; analysis: |model|::Analysis; }
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+ blocks? |input|::read(@mutable main.input);
+ transition main.input.valid && main.input.count >= 3 { true -> header(main), false -> invalid(main) }
+ machine header(main: @mutable Main) terminates? {
+  transition (main.input.values[0] == 0.0 || main.input.values[0] == 1.0) && main.input.values[1] >= 3.0 && main.input.values[1] <= 16.0 && main.input.values[2] >= 2.0 && main.input.values[2] <= 4.0 { true -> dimensions(main), false -> invalid(main) }
+ }
+ machine dimensions(main: @mutable Main) terminates? {
+  let rows: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(main.input.values[1]);
+  let features: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(main.input.values[2]);
+  main.analysis.rows = rows as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping; main.analysis.features = features as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
+  transition |float_operations|::F64::from_u64(rows as - |numeric_policy|::Saturating) == main.input.values[1] && |float_operations|::F64::from_u64(features as - |numeric_policy|::Saturating) == main.input.values[2] && main.input.count == 3 + (rows as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping) * (features as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping) { true -> mode(main), false -> invalid(main) }
+ }
+ machine mode(main: @mutable Main) terminates? {
+  transition main.input.values[0] == 1.0 { true -> correlation(main), false -> covariance(main) }
+ }
+ machine correlation(main: @mutable Main) terminates? { main.analysis.mode = 1 as + |numeric_policy|::Wrapping; transition { _ -> copy(main, 0 as + |numeric_policy|::Wrapping) } }
+ machine covariance(main: @mutable Main) terminates? { main.analysis.mode = 0 as + |numeric_policy|::Wrapping; transition { _ -> copy(main, 0 as + |numeric_policy|::Wrapping) } }
+ machine copy(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping) terminates? {
+  transition index < 64 { true -> slot(main, index), false -> solve(main) }
+ }
+ machine slot(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping) terminates? {
+  transition index / 4 < main.analysis.rows && index % 4 < main.analysis.features { true -> measurement(main, index), false -> padding(main, index) }
+ }
+ machine measurement(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping) terminates? {
+  let offset: u64 in |numeric_policy|::Wrapping = 3 + (index / 4) * main.analysis.features + index % 4;
+  transition offset < 67 { true -> store(main, index, offset), false -> invalid(main) }
+ }
+ machine store(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping, offset: u64 in |numeric_policy|::Wrapping) terminates? {
+  main.analysis.values[(index % 64) as - |numeric_policy|::Wrapping] = main.input.values[offset as - |numeric_policy|::Wrapping];
+  transition { _ -> copy(main, index + 1) }
+ }
+ machine padding(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping) terminates? { main.analysis.values[(index % 64) as - |numeric_policy|::Wrapping] = 0.0; transition { _ -> copy(main, index + 1) } }
+ machine solve(main: @mutable Main) terminates? {
+  |model|::analyze(@mutable main.analysis);
+  transition main.analysis.status { 0 -> quality(main), 65 -> constant(main), _ -> numerical(main) }
+ }
+ machine quality(main: @mutable Main) terminates? {
+  |quality|::qualify(@mutable main.analysis);
+  transition main.analysis.status == 0 { true -> output(main), false -> numerical(main) }
+ }
+ machine output(main: @mutable Main) terminates? { |report|::report(@main.analysis); |process_exit|::ProcessExit::exit_process(0); }
+ machine invalid(main: @mutable Main) { |console|::Console::write_line("error invalid input"); |process_exit|::ProcessExit::exit_process(64); }
+ machine constant(main: @mutable Main) { |console|::Console::write_line("error constant feature in correlation mode"); |process_exit|::ProcessExit::exit_process(65); }
+ machine numerical(main: @mutable Main) { |console|::Console::write_line("error numerical range or convergence"); |process_exit|::ProcessExit::exit_process(66); }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}

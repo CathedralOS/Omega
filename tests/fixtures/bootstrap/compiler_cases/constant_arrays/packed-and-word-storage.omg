@@ -1,0 +1,15 @@
+const FLAGS: [bool; 2] = [true, false];
+const ONE: [u8; 1] = [42u8];
+const WIDE: [u64; 2] = [0xffffffffffffffffu64, 0x8000000000000042u64];
+const SIGNED: [i32; 2] = [-7i32, 17i32];
+
+machine main() -> u8 {
+    let flags: [bool; 2] = FLAGS;
+    let one: [u8; 1] = ONE;
+    let wide: [u64; 2] = WIDE;
+    let signed: [i32; 2] = SIGNED;
+    match flags[0] && !flags[1] && signed[0] == -7i32 &&
+        wide[0] == 0xffffffffffffffffu64 && wide[1] == 0x8000000000000042u64 {
+        true -> one[0], _ -> 0
+    }
+}

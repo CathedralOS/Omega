@@ -89,6 +89,7 @@ pub(in crate::tests) fn lower_lending(
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: machine.parameters,
@@ -140,6 +141,7 @@ pub(in crate::tests) fn lend(access: ReferenceAccess, place: Expression, home: b
             access,
             place: Box::new(place),
             home: home.then(|| String::from("u32")),
+            window: None,
         },
         result,
     )
@@ -876,7 +878,7 @@ machine entry() {
 fn an_original_returned_reference_keeps_its_backing_and_excludes_its_parent() {
     use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../../../samples/cli/facts/core/reference_arrival_handoff");
+        .join("../../../../../../samples/spec/resources/reference_arrival_handoff");
     let prepared = |path: &std::path::Path| {
         let text = std::fs::read_to_string(path)
             .unwrap_or_else(|error| panic!("reading reference source {}: {error}", path.display()));

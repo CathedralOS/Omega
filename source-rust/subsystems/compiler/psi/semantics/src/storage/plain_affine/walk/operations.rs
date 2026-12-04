@@ -44,7 +44,16 @@ impl<'a> Analysis<'a> {
                     subject,
                     self.claim_flow.as_ref().is_some_and(|flow| flow.verifies()),
                 )
-                .map_err(Error::unsupported)?;
+                .map_err(|detail| {
+                    if std::ptr::eq(
+                        detail,
+                        crate::content_transformations::partition::UNCONSERVED_OPENING,
+                    ) {
+                        Error::Violation { detail, site: None }
+                    } else {
+                        Error::unsupported(detail)
+                    }
+                })?;
                 if entry
                     && self.claim_flow.is_some()
                     && !state.claims.original_content_at(machine, subject)
@@ -92,20 +101,59 @@ impl<'a> Analysis<'a> {
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
             self.resident_call_argument(state, argument, site)?;
         }
+        // Claims moved or stored through a reference live at its exact
+        // backing, which the availability checks below resolve the same way.
+        let window = match &operation.kind {
+            Op::MoveStructuralField { source, path, .. }
+                if self.claim_flow.is_some() && path.contains(&StructuralPathSegment::Referent) =>
+            {
+                self.backings(state, *source, path, site, None)?.exact()
+            }
+            Op::StoreStructuralField {
+                destination, path, ..
+            } if self.claim_flow.is_some() && path.contains(&StructuralPathSegment::Referent) => {
+                if self.references.is_some() {
+                    self.backings(state, *destination, path, site, None)?
+                        .exact()
+                } else {
+                    Some((*destination, path.clone()))
+                }
+            }
+            _ => None,
+        };
         if let Some(flow) = &mut self.claim_flow {
-            flow.operation(
+            let body = self.body;
+            let module = self.module;
+            let block = self.position.map(|(block, _)| block);
+            let index_relations = &mut self.index_relations;
+            flow.operation_with_indices(
                 &mut state.claims,
                 operation,
                 self.types,
                 &self.roots,
+                window.as_ref(),
                 settled,
+                |selector| {
+                    let (Some(body), Some(block)) = (body, block) else {
+                        return None;
+                    };
+                    let relations = index_relations
+                        .get_or_insert_with(|| IndexRelations::with_module(body, module));
+                    relations.fixed_value(block, selector)
+                },
             )?;
         }
         if matches!(operation.kind, Op::DecomposeStructuralValue { .. }) {
             return Ok(());
         }
         for argument in terminal_psi::call_structural_arguments(&operation.kind) {
-            self.restore_reference_leaves(state, argument.place, &argument.path, site)?;
+            self.restore_reference_leaves(
+                state,
+                argument.place,
+                &argument.path,
+                site,
+                ReferenceExit::Handed,
+            )?;
         }
         // A direct constructor-to-place store moves the partial initialization
         // into that destination. Every other transfer consumes an established value.
@@ -283,13 +331,18 @@ impl<'a> Analysis<'a> {
                     // needs that element's home live.
                     let (path, observation) =
                         self.observed_field(*destination, path, Some(*field))?;
+                    let path = self.resolve_affine_indices(&path);
                     let exact = observation == super::analysis_access::Observation::Exact;
                     if state.regions[index(destination.get())?].is_none() {
                         self.read(state, *destination, &path, site)?;
                     } else {
                         let block = self.position.map(|(block, _)| block);
-                        let mut rel =
-                            Self::relation_fn(&mut self.index_relations, self.body, block);
+                        let mut rel = Self::relation_fn(
+                            &mut self.index_relations,
+                            self.body,
+                            self.module,
+                            block,
+                        );
                         let region = state.regions[index(destination.get())?]
                             .as_mut()
                             .ok_or(Error::malformed("scalar store has no destination home"))?;
@@ -347,6 +400,15 @@ impl<'a> Analysis<'a> {
                 }
                 self.argument(state, source, site, true)?;
             }
+            // An activation release consumes the claim's owned descriptor.
+            Op::ReleaseActivationClaim { source, .. } => {
+                if self.root(source.place)?.is_some_and(|root| !root.owned) {
+                    return Err(Error::unsupported(
+                        "activation release from borrowed storage",
+                    ));
+                }
+                self.argument(state, source, site, true)?;
+            }
             Op::ReleaseReference { source, path } => {
                 if !self.root(*source)?.is_some_and(|root| root.owned) {
                     return Err(Error::unsupported("owned extraction from borrowed storage"));
@@ -358,7 +420,7 @@ impl<'a> Analysis<'a> {
                         "reference release crosses an intact nominal wrapper",
                     ));
                 }
-                self.restore_reference_leaves(state, *source, path, site)?;
+                self.restore_reference_leaves(state, *source, path, site, ReferenceExit::Ended)?;
                 self.vacate(state, *source, &region)?;
             }
             kind if kind.constructor_arguments().next().is_some() => {
@@ -477,9 +539,15 @@ impl<'a> Analysis<'a> {
                         self.read(state, *destination, path, site)?;
                     } else {
                         let root_type = root.structural_type;
+                        let resolved = self.resolve_affine_indices(path);
+                        let path = resolved.as_slice();
                         let block = self.position.map(|(block, _)| block);
-                        let mut rel =
-                            Self::relation_fn(&mut self.index_relations, self.body, block);
+                        let mut rel = Self::relation_fn(
+                            &mut self.index_relations,
+                            self.body,
+                            self.module,
+                            block,
+                        );
                         if let Some(region) = &mut state.regions[index(destination.get())?] {
                             if region.contains_partition_with(path, &mut rel) {
                                 return Err(Error::unsupported(
@@ -1296,12 +1364,35 @@ impl<'a> Analysis<'a> {
             }
             return Ok(actions);
         }
-        let residuals = crate::partial_affine_residuals_in_regions(
-            self.types,
+        let moved_missing = missing(held)?;
+        let joined_missing = missing(joined)?;
+        let machine_id = self.body.map(|body| body.id);
+        let at = self.position;
+        let successor = self.successor;
+        let types = self.types;
+        let residuals = crate::partial_affine_residuals_in_regions_with_cases(
+            types,
             info.structural_type,
-            &missing(held)?,
-            &missing(joined)?,
+            &moved_missing,
+            &joined_missing,
             max_residuals,
+            &mut |path, case| {
+                let (Some(references), Some(machine), Some(at)) =
+                    (self.references.as_mut(), machine_id, at)
+                else {
+                    return false;
+                };
+                let Some(subject) = crate::descriptor_lifetimes::descriptor_location(
+                    types,
+                    place,
+                    info.structural_type,
+                    path,
+                    None,
+                ) else {
+                    return false;
+                };
+                references.established_case(machine, at, successor, &subject) == Some(case)
+            },
         )
         .ok_or(Error::malformed(
             "affine reconvergence partition exceeds its output or has no typed complement",

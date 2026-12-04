@@ -1,2 +1,0 @@
-workspace member `dependency`
-checking a workspace member requires its complete directory

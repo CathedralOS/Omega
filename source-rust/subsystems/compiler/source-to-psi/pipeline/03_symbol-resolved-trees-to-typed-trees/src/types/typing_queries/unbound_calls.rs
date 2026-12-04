@@ -623,6 +623,17 @@ pub(crate) fn defer_unbound_calls_in_cohort(
             }
             match selection.target() {
                 Target::Resolved(actual) if actual.selected_symbol() == target => continue,
+                // Resolution names a trait binder's evidence child, while
+                // typing names the requirement that child stands for.
+                Target::Resolved(actual)
+                    if program
+                        .evidence_requirement_declaration(actual.selected_symbol())
+                        .ok()
+                        .flatten()
+                        .is_some_and(|requirement| requirement.symbol == target) =>
+                {
+                    continue;
+                }
                 Target::LateBound(Binding::CheckedCall) => {}
                 _ => {
                     return Err(Diagnostic::error(

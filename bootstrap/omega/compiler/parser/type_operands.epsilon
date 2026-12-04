@@ -107,6 +107,44 @@ machine OmegaParser::commit_type_operand_syntax(@mutable self, trial: OmegaParse
     self.first_scoped_data_type = trial.first_scoped_data_type;
     self.type_domains = trial.type_domains;
     self.type_domain_count = trial.type_domain_count;
+    transition (trial.call_expression_count != self.call_expression_count) ||
+        (trial.call_argument_count != self.call_argument_count) ||
+        (trial.binary_expression_count != self.binary_expression_count) ||
+        (trial.unary_expression_count != self.unary_expression_count) ||
+        (trial.cast_expression_count != self.cast_expression_count) ||
+        (trial.indexed_expression_count != self.indexed_expression_count) ||
+        (trial.range_expression_count != self.range_expression_count) ||
+        (trial.struct_literal_count != self.struct_literal_count) ||
+        (trial.match_arm_count != self.match_arm_count) {
+        true -> compound_values()
+        _ -> return
+    }
+    machine compound_values() {
+        self.call_expressions = trial.call_expressions;
+        self.call_expression_count = trial.call_expression_count;
+        self.call_arguments = trial.call_arguments;
+        self.call_argument_count = trial.call_argument_count;
+        self.static_machine_arguments = trial.static_machine_arguments;
+        self.static_machine_argument_count = trial.static_machine_argument_count;
+        self.cast_expressions = trial.cast_expressions;
+        self.cast_expression_count = trial.cast_expression_count;
+        self.unary_expressions = trial.unary_expressions;
+        self.unary_expression_count = trial.unary_expression_count;
+        self.binary_expressions = trial.binary_expressions;
+        self.binary_expression_count = trial.binary_expression_count;
+        self.indexed_expressions = trial.indexed_expressions;
+        self.indexed_expression_count = trial.indexed_expression_count;
+        self.range_expressions = trial.range_expressions;
+        self.range_expression_count = trial.range_expression_count;
+        self.struct_literals = trial.struct_literals;
+        self.struct_literal_count = trial.struct_literal_count;
+        self.struct_literal_fields = trial.struct_literal_fields;
+        self.struct_literal_field_count = trial.struct_literal_field_count;
+        self.match_arms = trial.match_arms;
+        self.match_arm_count = trial.match_arm_count;
+        self.transition_pattern_fields = trial.transition_pattern_fields;
+        self.transition_pattern_field_count = trial.transition_pattern_field_count;
+    }
 }
 
 // Fold the already parsed static arguments into the ordinary type arena.
@@ -153,5 +191,111 @@ machine OmegaParser::append_call_owner_node(@mutable self, kind: OmegaTypeRefere
         self.type_references[slot] = node;
         self.type_reference_count = slot + 1;
         return slot;
+    }
+}
+
+// Static values use the expression grammar in a private parser snapshot.
+// Its root delimiter belongs to the surrounding application; a comparison or
+// shift inside a parenthesized expression still belongs to the expression.
+machine OmegaParser::begin_static_value(@mutable self, start: i32) {
+    self.cursor = start;
+    self.static_value_ready = 0;
+    self.expression_consumer = OmegaExpressionConsumer::Requirement;
+    self.expression_frame_value_count = 0;
+    self.expression_frame_operator_count = 0;
+    self.expression_group_count = 0;
+    self.expression_prefix_count = 0;
+    self.call_parse_frame_count = 0;
+    self.suspended_expression_frame_count = 0;
+    self.suspended_expression_slot_count = 0;
+    self.pending_argument_count = 0;
+    self.struct_literal_frame_count = 0;
+    self.pending_struct_field_count = 0;
+}
+machine OmegaParser::static_value_delimiter(@mutable self) -> i32 {
+    transition self.expression_consumer { OmegaExpressionConsumer::Requirement -> root() _ -> return 0 }
+    machine root() {
+        transition (self.expression_group_count == 0) && (self.call_parse_frame_count == 0) {
+            true -> token()
+            _ -> return 0
+        }
+    }
+    machine token() {
+        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> separator() _ -> return 0 }
+    }
+    machine separator() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Comma -> return 1
+            OmegaPunctuationKind::Greater -> return 1
+            OmegaPunctuationKind::GreaterGreater -> return 1
+            _ -> return 0
+        }
+    }
+}
+
+// Prefer the ordinary type grammar for a bare path, a slice, a fixed array,
+// or an applied type. The expression reader handles calls and value lists.
+// Lookahead classifies the start; the selected grammar still checks every token.
+machine OmegaLexScan::starts_static_value(@mutable self, source: @[u8], start: i32) -> i32 {
+    transition true { true -> head(start, 0) }
+    machine head(cursor: i32, in_array: i32) {
+        transition self.scan_significant(source, cursor) { OmegaParserScanResult::Token -> token(in_array) _ -> return 0 }
+    }
+    machine token(in_array: i32) {
+        transition self.token_kind {
+            OmegaTokenKind::Identifier -> suffix(self.next_cursor, in_array)
+            OmegaTokenKind::Integer -> literal(in_array)
+            OmegaTokenKind::Float -> literal(in_array)
+            OmegaTokenKind::Keyword -> keyword(in_array)
+            OmegaTokenKind::Punctuation -> punctuation(in_array)
+            _ -> return 0
+        }
+    }
+    machine keyword(in_array: i32) {
+        transition self.keyword { OmegaKeywordKind::True -> literal(in_array) OmegaKeywordKind::False -> literal(in_array) _ -> return 0 }
+    }
+    machine literal(in_array: i32) {
+        transition in_array { 1 -> return 1 _ -> suffix(self.next_cursor, 0) }
+    }
+    machine punctuation(in_array: i32) {
+        transition self.punctuation {
+            OmegaPunctuationKind::Pipe -> head(self.next_cursor, in_array)
+            OmegaPunctuationKind::LeftBracket -> head(self.next_cursor, 1)
+            OmegaPunctuationKind::LeftParen -> parenthesized(self.next_cursor)
+            OmegaPunctuationKind::RightBracket -> return in_array
+            OmegaPunctuationKind::Minus -> return 1
+            OmegaPunctuationKind::Tilde -> return 1
+            OmegaPunctuationKind::Exclamation -> return 1
+            _ -> return 0
+        }
+    }
+    machine parenthesized(cursor: i32) {
+        transition self.scan_significant(source, cursor) { OmegaParserScanResult::Token -> nonunit() _ -> return 0 }
+    }
+    machine nonunit() {
+        transition self.token_kind { OmegaTokenKind::Punctuation -> nonunit_punctuation() _ -> return 1 }
+    }
+    machine nonunit_punctuation() {
+        transition self.punctuation { OmegaPunctuationKind::RightParen -> return 0 _ -> return 1 }
+    }
+    machine suffix(cursor: i32, in_array: i32) {
+        transition self.scan_significant(source, cursor) { OmegaParserScanResult::Token -> operator_token(in_array) _ -> return 0 }
+    }
+    machine operator_token(in_array: i32) {
+        transition self.token_kind { OmegaTokenKind::Punctuation -> operator(in_array) _ -> return 0 }
+    }
+    machine operator(in_array: i32) {
+        transition self.punctuation {
+            OmegaPunctuationKind::ColonColon -> head(self.next_cursor, in_array)
+            OmegaPunctuationKind::Pipe -> suffix(self.next_cursor, in_array)
+            OmegaPunctuationKind::Comma -> return in_array
+            OmegaPunctuationKind::LeftParen -> return 1
+            OmegaPunctuationKind::Plus -> return 1
+            OmegaPunctuationKind::Minus -> return 1
+            OmegaPunctuationKind::Asterisk -> return 1
+            OmegaPunctuationKind::Slash -> return 1
+            OmegaPunctuationKind::Percent -> return 1
+            _ -> return 0
+        }
     }
 }

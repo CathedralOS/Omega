@@ -73,13 +73,16 @@ impl<'a> Storage<'a> {
                     is_call = true;
                     (may_upgrade, _) = self.native_write_ceiling(operation, concerns)?;
                     // A checked upgrade can turn a shared window into a writable one.
+                    // A write-only argument cannot recover the descriptors it
+                    // holds, so the callee cannot reach their payloads.
                     for argument in
                         operation
                             .kind
                             .structural_arguments()
                             .iter()
                             .filter(|argument| {
-                                may_upgrade || argument.access != StructuralAccess::SharedBorrow
+                                (may_upgrade || argument.access != StructuralAccess::SharedBorrow)
+                                    && argument.access != StructuralAccess::WriteOnlyBorrow
                             })
                     {
                         let actual = self.argument(argument, concerns)?;

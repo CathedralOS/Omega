@@ -25,7 +25,7 @@ pub(super) fn verify_spill_constraints<'source>(
     width: SpillWidth,
 ) -> Result<SpillAccessConstraints<'source>, RuntimeSpillError> {
     use slot::bits_transport;
-    let packed = width == SpillWidth::Packed128;
+    let packed = width.is_packed();
     let keys = environment.selected_keys();
     let address = environment
         .constraint(
@@ -38,8 +38,13 @@ pub(super) fn verify_spill_constraints<'source>(
             keys.load64.ok_or(RuntimeSpillError::ConstraintMismatch)?,
             keys.store64.ok_or(RuntimeSpillError::ConstraintMismatch)?,
         ),
-        // A target without 128-bit packed moves cannot spill a packed vector.
+        // A target without 128-bit packed moves cannot spill a 128-bit packed vector.
         SpillWidth::Packed128 => match (keys.packed_load_128, keys.packed_store_128) {
+            (Some(load), Some(store)) => (load, store),
+            _ => return Err(RuntimeSpillError::UnsupportedValue),
+        },
+        // A target without 256-bit packed moves cannot spill a 256-bit packed vector.
+        SpillWidth::Packed256 => match (keys.packed_load_256, keys.packed_store_256) {
             (Some(load), Some(store)) => (load, store),
             _ => return Err(RuntimeSpillError::UnsupportedValue),
         },
@@ -60,7 +65,20 @@ pub(super) fn verify_spill_constraints<'source>(
             Ok(operand.class)
         })?;
     if packed {
-        packed_rows_fit(environment, victim, address, load, store, carrier_class)?;
+        let expected_bits = match width {
+            SpillWidth::Packed128 => 128,
+            SpillWidth::Packed256 => 256,
+            SpillWidth::Word => unreachable!(),
+        };
+        packed_rows_fit(
+            environment,
+            victim,
+            address,
+            load,
+            store,
+            carrier_class,
+            expected_bits,
+        )?;
     } else if matches!(
         victim.origin,
         selected_instructions::VirtualRegisterOrigin::InstructionScratch { .. }
@@ -172,6 +190,7 @@ fn packed_rows_fit(
     load: &RegisterInstructionConstraint,
     store: &RegisterInstructionConstraint,
     pointer_class: RegisterClassId,
+    expected_bits: u16,
 ) -> Result<(), RuntimeSpillError> {
     use register_model::RegisterOperandAccess::{Def, Use};
     let physical = environment.physical().model();
@@ -186,7 +205,7 @@ fn packed_rows_fit(
             physical
                 .views
                 .get(usize::from(view_id.0))
-                .is_some_and(|view| view.id == *view_id && view.bits == 128)
+                .is_some_and(|view| view.id == *view_id && view.bits == expected_bits)
         });
     if !whole_register {
         return Err(RuntimeSpillError::UnsupportedValue);

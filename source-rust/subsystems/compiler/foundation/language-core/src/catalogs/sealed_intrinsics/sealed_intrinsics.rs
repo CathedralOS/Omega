@@ -42,6 +42,13 @@ pub enum SealedIntrinsic {
     LayoutTargetFacts,
     /// Control transfer handled by the execution engine rather than a foreign provider.
     OwnedActivation(ActivationOperation),
+    /// Bounded activation-local storage claim operation in `activation.omg`
+    /// (resources/activation_storage.md). Each lowers to its own Terminal
+    /// operation; none is a call.
+    ActivationClaim(ActivationClaimOperation),
+    /// Opaque linear `ActivationClaim` data in `activation.omg`: the
+    /// exclusive byte descriptor of one live claim.
+    ActivationClaimData,
     /// Releases the backing of an empty core `Run`.
     EmptyRunRelease,
     /// Core identity body that also records a private-slot placement.
@@ -131,6 +138,17 @@ pub enum ActivationOperation {
     ResumeLease,
 }
 
+/// The bounded activation-storage operations of core `activation.omg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ActivationClaimOperation {
+    /// `Activation::try_claim<const Bound: u64>(committed)`.
+    TryClaim,
+    /// `ActivationClaim::bytes(@mutable claim)`.
+    Bytes,
+    /// `ActivationClaim::release(claim)`.
+    Release,
+}
+
 /// The checked packed-integer instructions. Each one is the contract of one
 /// `asm` mnemonic in core `assembly_packed_integer.omg`: shared fixed arrays in,
 /// one owned array out.
@@ -204,10 +222,18 @@ pub enum PackedIntegerPrimitive {
     Dot1F32x8,
     Dot1F32x64,
     Dot4F32x1024x2048,
+    AddF32x8,
+    SubF32x8,
+    MulF32x8,
+    FmaF32x8,
+    SplatF32x8,
+    HsumF32x8,
+    StepUpF32x64,
+    SincDot2F32x8,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 68] = [
+    pub const ALL: [Self; 76] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -276,6 +302,14 @@ impl PackedIntegerPrimitive {
         Self::Dot1F32x8,
         Self::Dot1F32x64,
         Self::Dot4F32x1024x2048,
+        Self::AddF32x8,
+        Self::SubF32x8,
+        Self::MulF32x8,
+        Self::FmaF32x8,
+        Self::SplatF32x8,
+        Self::HsumF32x8,
+        Self::StepUpF32x64,
+        Self::SincDot2F32x8,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -353,6 +387,14 @@ impl PackedIntegerPrimitive {
             Self::Dot1F32x8 => "vdot1_f32x8",
             Self::Dot1F32x64 => "vdot1_f32x64",
             Self::Dot4F32x1024x2048 => "vdot4_f32_1024_2048",
+            Self::AddF32x8 => "add_f32x8",
+            Self::SubF32x8 => "sub_f32x8",
+            Self::MulF32x8 => "mul_f32x8",
+            Self::FmaF32x8 => "fma_f32x8",
+            Self::SplatF32x8 => "splat_f32x8",
+            Self::HsumF32x8 => "hsum_f32x8",
+            Self::StepUpF32x64 => "vstepup_f32x64",
+            Self::SincDot2F32x8 => "vsincdot2_f32x8",
         }
     }
 
@@ -405,8 +447,16 @@ impl PackedIntegerPrimitive {
             | Self::UnpackHighDoublewordsU32x4
             | Self::UnpackLowQuadwordsU32x4
             | Self::UnpackHighQuadwordsU32x4
-            | Self::Dot1F32x8 => 2,
-            Self::FmaF32x4 | Self::Dot1F32x64 | Self::Dot4F32x1024x2048 => 3,
+            | Self::Dot1F32x8
+            | Self::AddF32x8
+            | Self::SubF32x8
+            | Self::MulF32x8
+            | Self::StepUpF32x64 => 2,
+            Self::FmaF32x4
+            | Self::FmaF32x8
+            | Self::Dot1F32x64
+            | Self::Dot4F32x1024x2048
+            | Self::SincDot2F32x8 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -429,7 +479,9 @@ impl PackedIntegerPrimitive {
             | Self::MovemaskU8x16
             | Self::ShiftLeftU32x4
             | Self::ShiftRightLogicalU32x4
-            | Self::LoadLeU32x4 => 1,
+            | Self::LoadLeU32x4
+            | Self::SplatF32x8
+            | Self::HsumF32x8 => 1,
         }
     }
 
@@ -1292,6 +1344,70 @@ const ROWS: &[SealedIntrinsicRow] = &[
         )),
     ),
     row(
+        "assembly_packed_integer.omg",
+        "add_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::AddF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "sub_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::SubF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "mul_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MulF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "fma_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::FmaF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "splat_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::SplatF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "hsum_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::HsumF32x8,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vstepup_f32x64",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::StepUpF32x64,
+        )),
+    ),
+    row(
+        "assembly_packed_integer.omg",
+        "vsincdot2_f32x8",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::SincDot2F32x8,
+        )),
+    ),
+    row(
         "byte_observation/byte_observation.omg",
         "valid_utf8",
         BundledFile::CoreByteObservation,
@@ -1631,6 +1747,30 @@ const ROWS: &[SealedIntrinsicRow] = &[
         source: BundledFile::CoreStaticInterrupt,
         intrinsic: SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::FinishCompletion),
     },
+    row(
+        "activation.omg",
+        "Activation::try_claim",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::ActivationClaim(ActivationClaimOperation::TryClaim),
+    ),
+    row(
+        "activation.omg",
+        "ActivationClaim::bytes",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Bytes),
+    ),
+    row(
+        "activation.omg",
+        "ActivationClaim::release",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::ActivationClaim(ActivationClaimOperation::Release),
+    ),
+    row(
+        "activation.omg",
+        "ActivationClaim",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::ActivationClaimData,
+    ),
     row(
         "activation.omg",
         "park",

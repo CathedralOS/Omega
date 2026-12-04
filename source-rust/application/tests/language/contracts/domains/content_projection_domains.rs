@@ -125,6 +125,46 @@ fn interval_projection_orders_proof_naturals_before_qualifying_the_resource() {
     );
 }
 
+const REBUILT_RESULT: &str = r#"use {omega}/language/core/content.omg as algebra;
+use {omega}/language/core/nat.omg as nat;
+use {omega}/language/core/foundation.omg as proof;
+data Bytes {}
+data Region [linear] dropped by drop_region { length: u64; }
+domain Region::Owned;
+machine Owned::measure(subject: @Region) -> |algebra|::CountedQuantity<Bytes>
+satisfies |algebra|::Content<Region, |algebra|::CountedQuantity<Bytes>>::project {
+    |algebra|::CountedQuantity { magnitude: embed(subject.length) as |nat|::Nat }
+}
+machine drop_region(region: Region) { let Region { length as _ } = move region; }
+machine retain(input: Region in Owned) -> Region in Owned
+ensures |proof|::Identity::<|algebra|::CountedQuantity<Bytes>>(Owned::measure(old(@input)), Owned::measure(@result))
+{ input }
+machine rebuild(input: Region in Owned) -> Region
+ensures result in Owned,
+    |proof|::Identity::<|algebra|::CountedQuantity<Bytes>>(Owned::measure(old(@input)), Owned::measure(@result))
+{
+    let kept: Region in Owned = retain(input);
+    let { length } = kept;
+    Region { length: length }
+}
+machine main() {}"#;
+
+#[test]
+fn a_conservation_law_keeps_the_promised_membership_of_a_rebuilt_result() {
+    let (output, report) = program::invoke(REBUILT_RESULT, &["--check"]);
+    assert!(output.status.success(), "{report}");
+    // The same promise over a rebuilt region of other content breaks the law.
+    let other = REBUILT_RESULT.replace(
+        "let { length } = kept;\n    Region { length: length }",
+        "let { length as _ } = kept;\n    Region { length: 7u64 }",
+    );
+    assert_ne!(other, REBUILT_RESULT);
+    let (output, report) = program::invoke(&other, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(!report.contains("internal compiler error"), "{report}");
+    assert!(!report.contains("not supported yet"), "{report}");
+}
+
 #[test]
 fn promising_content_membership_requires_a_qualified_returned_value() {
     let promise = FIELD_PROJECTION.replace(
@@ -531,6 +571,26 @@ fn a_split_may_bind_its_pieces_and_drop_the_consumed_input() {
 }
 
 #[test]
+fn a_split_reads_a_helper_endpoint_through_its_scalar_guarantee() {
+    let helper = AUTHORED_INTERVAL_LAWS
+        .replace(
+            "machine keep(region: Region in Owned)",
+            "machine boundary(base: u64, count: u64) -> u64\nrequires base <= 1000 && count <= 1000\nensures embed(result) == embed(base) + embed(count)\n{ base + count }\nmachine keep(region: Region in Owned)",
+        )
+        .replace(
+            "Region { base: whole.base + cut, length: whole.length - cut }",
+            "Region { base: boundary(whole.base, cut), length: whole.length - cut }",
+        );
+    let (accepted, report) = check_authored_law(&helper, "split");
+    assert!(accepted, "{report}");
+
+    // A helper that promises nothing about its result leaves the gap open.
+    let silent = helper.replace("ensures embed(result) == embed(base) + embed(count)\n", "");
+    let (accepted, report) = check_authored_law(&silent, "split");
+    assert!(!accepted, "{report}");
+}
+
+#[test]
 fn inputs_returned_whole_conserve_content_only_when_they_are_separate() {
     // Directly, in both arms of a match, and through a call with the same law.
     for machine in ["forward", "choose", "relay"] {
@@ -665,6 +725,94 @@ fn a_cast_cannot_mint_the_root_of_a_content_domain() {
             && !report.contains("internal compiler error"),
         "{report}"
     );
+}
+
+const INDEPENDENT_PARTITION: &str = r#"use {omega}/language/core/content.omg;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/nat.omg;
+data Region [linear] dropped by drop_region { base: u64; length: u64; }
+domain Region::First;
+domain Region::Second;
+machine First::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
+satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
+    |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
+        end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
+}
+machine Second::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
+satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
+    |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
+        end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
+}
+machine drop_region(region: Region) { let { base as _, length as _ } = region; }
+data Parts { left: Region in First & Second; right: Region in First & Second; }
+machine partition(whole: Region in First & Second, requested: u64) -> Parts
+requires whole.base == 10 && whole.length == 48 && requested == 16
+ensures
+    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+        First::content(old(@whole)),
+        separate(First::content(@result.left), First::content(@result.right))
+    ),
+    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+        Second::content(old(@whole)),
+        separate(Second::content(@result.left), Second::content(@result.right))
+    )
+{
+    let { base, length } = whole;
+    Parts { left: Region { base: base, length: requested } as +First +Second,
+        right: Region { base: base + requested, length: length - requested } as +First +Second }
+}
+machine main() {}
+"#;
+
+/// Independent qualifications conserve separately: a split that states the
+/// law for `First` alone opens `Second` content no law accounts for.
+#[test]
+fn opening_an_input_needs_a_law_for_each_independent_qualification() {
+    let (output, report) = program::invoke(INDEPENDENT_PARTITION, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    let second_law = "    ),\n    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(\n        Second::content(old(@whole)),\n        separate(Second::content(@result.left), Second::content(@result.right))\n    )";
+    assert!(INDEPENDENT_PARTITION.contains(second_law));
+    let first_only = INDEPENDENT_PARTITION.replace(second_law, "    )");
+    let (output, report) = program::invoke(&first_only, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("no conservation law of this machine accounts for")
+            && !report.contains("not supported yet"),
+        "{report}"
+    );
+}
+
+const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/content.omg;
+use {omega}/language/core/foundation.omg as proof;
+data Units {}
+data Payload {}
+data Region [linear] dropped by cleanup_region { amount: u64; }
+machine cleanup_region(region: Region) { let Region { amount as _ } = move region; }
+domain Region::Owned;
+machine Owned::content(region: @Region) -> |content|::CountedQuantity<Units>
+satisfies |content|::Content<Region, |content|::CountedQuantity<Units>>::project {
+    |content|::CountedQuantity { magnitude: embed(region.amount) as Nat }
+}
+trait Transfer<T> {
+    machine transfer(region: Region in Owned) -> Region in Owned
+    ensures |proof|::Identity::<|content|::CountedQuantity<Units>>(
+        Owned::content(old(@region)),
+        Owned::content(@result)
+    );
+}
+ConservingTransfer satisfies Transfer<Payload> {
+    machine transfer(region: Region in Owned) -> Region in Owned
+    { region }
+}
+machine main() {}"#;
+
+/// A generic trait's content guarantee is read through each applied
+/// implementation, which must prove it even when it does not restate it.
+#[test]
+fn a_generic_trait_carries_its_content_guarantee_to_each_implementation() {
+    let (output, report) = program::invoke(GENERIC_TRANSFER, &["--check"]);
+    assert!(output.status.success(), "{report}");
 }
 
 fn with_transfer_contract() -> String {

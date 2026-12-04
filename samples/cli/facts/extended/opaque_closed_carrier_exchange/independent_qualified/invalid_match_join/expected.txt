@@ -1,2 +1,0 @@
-this value's type carries no domain and the match's common result type declares `InternetAddress::Classified`
-while reading the body of `select`

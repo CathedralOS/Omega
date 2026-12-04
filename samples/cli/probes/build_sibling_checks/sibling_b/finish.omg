@@ -1,3 +1,0 @@
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Package { name: "sibling_b" };
-}

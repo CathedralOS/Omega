@@ -102,6 +102,29 @@ impl FlowAdapter<'_> {
                         .push((slot, DescriptorCallOrigin::Empty));
                 }
             }
+            // A claim's bytes are activation storage the attempt's result
+            // owns: the claim descriptor reaches that owner, as an owned
+            // result reaches its own storage (resources/activation_storage.md).
+            OperationKind::EstablishActivationClaim { .. } => {
+                let result = result?;
+                for slot in self
+                    .slot_kind
+                    .inventory_indexed(
+                        self.zeroed_cases.types(),
+                        result.place,
+                        result.structural_type,
+                    )?
+                    .slots
+                {
+                    self.graph.originations.entry(position).or_default().push((
+                        slot,
+                        DescriptorCallOrigin::Argument {
+                            source: result.place,
+                            projection: Projection::new(&[]),
+                        },
+                    ));
+                }
+            }
             OperationKind::EstablishByteSequenceLiteral { destination, .. } => {
                 self.graph.payload_producers.insert(position, *destination);
                 let destination = DescriptorLocation::whole(*destination);

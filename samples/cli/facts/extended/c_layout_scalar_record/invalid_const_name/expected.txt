@@ -1,4 +1,0 @@
-constant `SAVED` evaluation
-LayoutStorage<Record, OtherPolicy>
-LayoutStorage<Record, CAbiPolicy<Record>>
-these types select different implementations

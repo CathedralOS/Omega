@@ -815,6 +815,26 @@ pub(super) fn lower(
                 right: right.clone(),
             })
         }
+        OperationKind::PackedFloatUnary {
+            operation: unary,
+            source,
+        } => {
+            let result =
+                operation
+                    .result
+                    .structural()
+                    .ok_or(LoweringError::InvalidOwnedValueTransfer {
+                        machine: machine.id,
+                        operation: operation.id,
+                        reason: "packed float unary operation requires a structural result",
+                    })?;
+            Ok(AbstractOperation::PackedFloatUnary {
+                psi_operation: operation.id,
+                result: result.clone(),
+                operation: *unary,
+                source: source.clone(),
+            })
+        }
         OperationKind::PackedFloatBinary {
             operation: binary,
             left,

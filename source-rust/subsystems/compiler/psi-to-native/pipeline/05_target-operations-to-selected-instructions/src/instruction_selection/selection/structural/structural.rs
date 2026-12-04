@@ -329,6 +329,7 @@ pub(crate) fn operation(
         Kind::StoreStructuralField { .. } => leaf_copy::reseat(source, row, builder)?,
         Kind::PackedIntegerUnary { .. }
         | Kind::PackedIntegerBinary { .. }
+        | Kind::PackedFloatUnary { .. }
         | Kind::PackedFloatBinary { .. }
         | Kind::PackedFloatTernary { .. } => packed_integer::emit(source, row, builder)?,
         Kind::EstablishStructuralArray { .. } => structural_array::establish(source, row, builder)?,

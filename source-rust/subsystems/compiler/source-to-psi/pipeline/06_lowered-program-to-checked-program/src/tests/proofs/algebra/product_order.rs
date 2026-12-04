@@ -1,0 +1,87 @@
+//! Products ordered by their factors (`IntegerMultiplyOrder`): from
+//! `0 <= a` and `b <= c`, `a * b <= a * c`. A requirement `n <= n * n`
+//! needs `0 <= n` and `1 <= n`, read as `n * 1 <= n * n`.
+
+use crate::tests::entryless::judged;
+use crate::tests::*;
+
+const SQUARE: &str = r#"
+machine need(low: u64, high: u64) requires low <= high {}
+machine square(n: u64) requires 1 <= n, n <= 100 {
+    need(n, n * n);
+}
+"#;
+
+const FACTORS: &str = r#"
+machine need(low: i64, high: i64) requires low <= high {}
+machine scaled(a: i64, b: i64, c: i64)
+requires 0 <= a, a <= 100, -100 <= b, b <= c, c <= 100 {
+    need(a * b, a * c);
+}
+"#;
+
+const INVARIANT: &str = r#"
+machine need(low: u64, high: u64) requires low <= high {}
+machine step(n: u64, acc: u64)
+requires 1 <= n, n <= 100, acc <= 10100, acc + (n + 1) * n <= 10100 {
+    need(acc + 2 * n, 10100);
+}
+"#;
+
+fn accepted(text: &str) -> bool {
+    matches!(judged(text, false), RouteVerdict::Accepted(_))
+}
+
+/// `n <= n * n` from `1 <= n`: the unsigned factor is nonnegative by its
+/// carrier, and `1 <= n` orders the other factor.
+#[test]
+fn a_square_is_at_least_its_positive_root() {
+    assert!(accepted(SQUARE));
+}
+
+/// Without `1 <= n` the other factor is not ordered, so nothing orders
+/// `n` against `n * n`.
+#[test]
+fn a_square_needs_its_root_at_least_one() {
+    assert!(!accepted(
+        &SQUARE.replace("requires 1 <= n, n <= 100", "requires n <= 100")
+    ));
+}
+
+/// `a * b <= a * c` from `0 <= a` and `b <= c`.
+#[test]
+fn a_nonnegative_factor_keeps_the_order_of_the_other() {
+    assert!(accepted(FACTORS));
+}
+
+/// A factor that may be negative reverses the order, and a reversed
+/// premise orders nothing.
+#[test]
+fn a_possibly_negative_factor_or_a_reversed_order_proves_nothing() {
+    assert!(!accepted(
+        &FACTORS.replace("requires 0 <= a,", "requires -1 <= a,")
+    ));
+    assert!(!accepted(
+        &FACTORS.replace("b <= c, c <= 100", "c <= b, c <= 100")
+    ));
+}
+
+/// A requirement bounded through a product premise: `acc + 2 * n <= acc +
+/// (n + 1) * n` by the product step on one summand, then the premise
+/// `acc + (n + 1) * n <= 10100`.
+#[test]
+fn a_product_premise_bounds_a_sum_below_it() {
+    assert!(accepted(INVARIANT));
+}
+
+/// `3 <= n + 1` does not follow from `1 <= n` (at `n == 1` and `acc ==
+/// 10098` the sum is 10101), and a linear premise has no product to reach.
+#[test]
+fn a_product_premise_bounds_only_what_its_factors_order() {
+    assert!(!accepted(
+        &INVARIANT.replace("acc + 2 * n,", "acc + 3 * n,")
+    ));
+    assert!(!accepted(
+        &INVARIANT.replace("acc + (n + 1) * n <= 10100", "acc + n <= 10100")
+    ));
+}

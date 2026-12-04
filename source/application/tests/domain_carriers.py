@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[3]
-CORE = REPO / "samples/cli/facts/core"
+CORE = REPO / "samples/spec/language"
 DOMAINS = REPO / "tests/fixtures/domains"
 
 
@@ -32,21 +32,18 @@ def main():
     args = parser.parse_args()
     rust, omega = args.rust.resolve(strict=True), args.omega.resolve(strict=True)
 
-    for name, mismatch in (("other_state", False), ("invalid_other_state", True)):
-        original = CORE / "domain_carrier_identity" / name
-        check(rust, omega, original, mismatch)
+    for tier, mismatch in (("pass", False), ("fail", True)):
+        qualified = DOMAINS / tier / "qualified_scalar_contract"
+        check(rust, omega, qualified, mismatch)
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            tier = "fail" if mismatch else "pass"
-            qualified = (DOMAINS / tier / "qualified_scalar_contract/main.omg").read_bytes()
+            source = (qualified / "main.omg").read_bytes()
             spelling = b"requires value in u16::Small"
-            assert qualified.count(spelling) == 1
-            assert qualified.replace(spelling, b"requires value in Small") == (original / "main.omg").read_bytes()
-            (directory / "main.omg").write_bytes(qualified)
+            assert source.count(spelling) == 1
+            (directory / "main.omg").write_bytes(source.replace(spelling, b"requires value in Small"))
             check(rust, omega, directory, mismatch)
 
-    for name in ("const_name", "field", "local", "match_join", "other_state", "parameter"):
-        check(rust, omega, CORE / "additional_input_domain_mutation" / name)
+    check(rust, omega, CORE / "additional_input_domain_mutation" / "local")
 
     for group in (("projected_record_contract",), ("array_extent_contract", "slice_contract")):
         with tempfile.TemporaryDirectory() as tmp:

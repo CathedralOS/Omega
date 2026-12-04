@@ -220,6 +220,35 @@ fn write_identity(
                     "source mathematical application",
                 ));
             }
+            // Only the checking identity of a lowered program carries a
+            // construction; the reader never admits one.
+            ClauseOperand::Construction { case, arguments } => {
+                if !writer.is_checking_identity() {
+                    return Err(CodecError::NonCanonicalTermTable(
+                        "source construction of data with storage",
+                    ));
+                }
+                writer.u8(7);
+                writer.boolean(case.is_some());
+                if let Some(case) = case {
+                    writer.id(*case);
+                }
+                writer.len("clause arguments", arguments.len())?;
+                for &argument in arguments {
+                    writer.u32(argument);
+                }
+            }
+            // Likewise for a case test of a value that is no place.
+            ClauseOperand::CaseTest { case, subject } => {
+                if !writer.is_checking_identity() {
+                    return Err(CodecError::NonCanonicalTermTable(
+                        "source case test of a computed value",
+                    ));
+                }
+                writer.u8(8);
+                writer.id(*case);
+                writer.u32(*subject);
+            }
         }
     }
     writer.u32(clause.left);

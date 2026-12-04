@@ -231,16 +231,63 @@ impl<'a> super::super::Storage<'a> {
         at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
         prove_distinct: &mut IndexProof<'_>,
     ) -> Checked<Option<LoanConflict>> {
+        // A provider view stored in local storage is reached by reading the
+        // reference slot that holds it. The provider permission has no
+        // address, so the slot read is the use the caller's own loans see:
+        // a retained exclusive loan of the holder still excludes it.
+        if matches!(touch, Touch::Read | Touch::Change)
+            && matches!(backing, LoanRegion::Provider(_))
+            && let Some(referent) = place
+                .segments
+                .iter()
+                .position(|segment| *segment == DescriptorPathSegment::Referent)
+        {
+            let carrier = super::super::Lineage {
+                root: place.root,
+                segments: place.segments[..referent].to_vec(),
+            };
+            let slot = LoanRegion::Storage(Backing::direct(carrier.clone()));
+            if let Some(conflict) = self.prepared_conflict(
+                references,
+                loan,
+                formed,
+                post_loans,
+                &carrier,
+                &slot,
+                Touch::Read,
+                at,
+                prove_distinct,
+            )? {
+                return Ok(Some(conflict));
+            }
+        }
         let access = match touch {
             Touch::Read | Touch::AtomicChange => ReferenceAccess::Shared,
-            Touch::Change | Touch::CallUpgrade | Touch::NativeWrite => ReferenceAccess::Mutable,
+            Touch::Change | Touch::Replace | Touch::CallUpgrade | Touch::NativeWrite => {
+                ReferenceAccess::Mutable
+            }
         };
         if competing_borrows(self, loan.access, &loan.lineage, access, backing).is_none()
             || self.proved_distinct_elements(&loan.lineage, backing, at, prove_distinct)?
+            || (touch == Touch::Read && self.reserved_before_use(loan, at)?)
         {
             return Ok(None);
         }
+        if touch == Touch::Replace && self.replacing_spares_stored_payload(loan, place) {
+            return Ok(None);
+        }
+        // Releasing a view descriptor reads and vacates only its own slot,
+        // ending that descriptor's permission. A loan already taken from the
+        // lender behind it, rather than from the descriptor, is not its child
+        // and covers none of the slot's bytes.
         if matches!(touch, Touch::Read | Touch::Change)
+            && loan.lender == Lender::Incoming
+            && self.releases_view_slot(at, place)
+            && self.replacing_spares_stored_payload(loan, place)
+        {
+            return Ok(None);
+        }
+        if matches!(touch, Touch::Read | Touch::Change | Touch::Replace)
             && let Some((DescriptorPathSegment::Referent, before)) = place.segments.split_last()
             && let LoanRegion::Storage(touched) = backing
             && post_loans.formed_at(at).iter().any(|&idx| {
@@ -259,7 +306,7 @@ impl<'a> super::super::Storage<'a> {
         }
         // A use through the holder of a stored view's payload loan touches
         // that payload, not the captured element whose field holds the view.
-        if matches!(touch, Touch::Read | Touch::Change)
+        if matches!(touch, Touch::Read | Touch::Change | Touch::Replace)
             && !place.segments.contains(&DescriptorPathSegment::Referent)
             && post_loans.holding_at(at).iter().any(|&idx| {
                 let payload = &formed[idx];
@@ -283,13 +330,14 @@ impl<'a> super::super::Storage<'a> {
             // overlapping live loan conflicts with this write through it.
             Touch::NativeWrite => return Ok(Some(LoanConflict::ChangeWhileBorrowed)),
             Touch::Read => LoanConflict::ObserveWhileExclusive,
-            Touch::Change | Touch::CallUpgrade | Touch::AtomicChange => {
+            Touch::Change | Touch::Replace | Touch::CallUpgrade | Touch::AtomicChange => {
                 LoanConflict::ChangeWhileBorrowed
             }
         };
         // A shared parent may be suspended by an explicitly upgraded child.
         // Only the child's live exclusive descriptor can perform that write.
-        let exclusive_descendant = touch == Touch::Change && !loan.access.is_exclusive();
+        let exclusive_descendant =
+            matches!(touch, Touch::Change | Touch::Replace) && !loan.access.is_exclusive();
         Ok((!self.authorized_reference(
             references,
             loan,
@@ -494,7 +542,37 @@ impl<'a> super::super::Storage<'a> {
                 return Ok(true);
             }
         }
-        Ok(false)
+        // When a cleanup subject holds a joined reference (e.g. a match result
+        // carrying a mutable reference from one of several arms), no single
+        // arm's loan is MUST-authorized on every incoming edge. Mirror
+        // `authorized_reference`: if every surviving loan carrying `descriptor`
+        // that can govern `loan`'s use is `loan` or descends from it (with at
+        // least one), then on every path where `loan` is live this cleanup
+        // accesses through it.
+        let mut relevant = false;
+        let mut all_governed = true;
+        for entry in entries {
+            if !entry.cohort.surviving.contains(&descriptor) {
+                continue;
+            }
+            let candidate = self.loan_parent(
+                entry.obligation,
+                formed,
+                by_obligation,
+                Construct::Edge(edge),
+            )?;
+            if !candidate.can_govern_same_use(self, loan) {
+                continue;
+            }
+            relevant = true;
+            if candidate.obligation != loan.obligation
+                && !self.descends(candidate, loan, formed, by_obligation)?
+            {
+                all_governed = false;
+                break;
+            }
+        }
+        Ok(relevant && all_governed)
     }
 
     pub(super) fn cleanup_reference_accesses(
@@ -677,6 +755,15 @@ impl<'a> super::super::Storage<'a> {
                     "reference authorization has no exact descriptor path",
                 )
             })?;
+            let resolved = descriptor
+                .path
+                .contains(&DescriptorPathSegment::Referent)
+                .then(|| references.location(self.machine, at, &descriptor))
+                .flatten()
+                .filter(|resolved| resolved != &descriptor);
+            let matches_descriptor = |names: &std::collections::BTreeSet<DescriptorLocation>| {
+                names.contains(&descriptor) || resolved.as_ref().is_some_and(|r| names.contains(r))
+            };
             for &candidate_idx in holding {
                 let candidate = &formed[candidate_idx];
                 if exclusive_descendant && !candidate.access.is_exclusive() {
@@ -686,10 +773,7 @@ impl<'a> super::super::Storage<'a> {
                     life.surviving
                         .get(&at)
                         .is_some_and(|names| !names.is_empty())
-                        && life
-                            .authorized
-                            .get(&at)
-                            .is_some_and(|names| names.contains(&descriptor))
+                        && life.authorized.get(&at).is_some_and(&matches_descriptor)
                 }) && (candidate.obligation == loan.obligation
                     || self.descends(candidate, loan, formed, post_loans.by_obligation)?)
                 {
@@ -702,20 +786,20 @@ impl<'a> super::super::Storage<'a> {
             });
             // Most accesses have one loan authorized on every incoming edge.
             // Ask which borrow the value carries only when those edges differ.
-            if !candidates.clone().any(|(_, life)| {
-                life.surviving
-                    .get(&at)
-                    .is_some_and(|names| names.contains(&descriptor))
-            }) {
+            if !candidates
+                .clone()
+                .any(|(_, life)| life.surviving.get(&at).is_some_and(&matches_descriptor))
+            {
                 continue;
             }
+            let query_descriptor = resolved.as_ref().unwrap_or(&descriptor);
             let Ok(terminal_semantics::BorrowedLoanSources::Selected(choice)) =
                 terminal_semantics::borrowed_loan_sources(
                     self.module,
                     self.lowered,
                     references,
                     at,
-                    &descriptor,
+                    query_descriptor,
                     candidates,
                 )
             else {
@@ -777,6 +861,7 @@ impl<'a> super::super::Storage<'a> {
         references: &mut super::super::DescriptorAnalysis<'a>,
         formed: &[Formed],
         active_loans: &ActiveLoanIndex,
+        prove_index: &mut IndexProof<'_>,
     ) -> Checked<()> {
         for block in &self.lowered.blocks {
             let successors = block.terminator.successor_edges();
@@ -857,6 +942,7 @@ impl<'a> super::super::Storage<'a> {
                         if !separate_inputs
                             && let Some(conflict) =
                                 competing_borrows(self, access, &backing, *other_access, other)
+                            && !self.proved_distinct_elements(&backing, other, at, prove_index)?
                         {
                             return Err(self.successor_conflict(concerns, conflict));
                         }
@@ -874,6 +960,12 @@ impl<'a> super::super::Storage<'a> {
                                 access,
                                 &backing,
                             )
+                            && !self.proved_distinct_elements(
+                                &loan.lineage,
+                                &backing,
+                                at,
+                                prove_index,
+                            )?
                         {
                             let index = pre_loans.get_or_insert_with(|| {
                                 PostRetentionLoanIndex::build(formed, active_loans.by_obligation())
@@ -946,5 +1038,52 @@ impl<'a> super::super::Storage<'a> {
             }
         }
         Ok(())
+    }
+
+    /// An assignment captures its destination before it evaluates the value
+    /// ("capturing identifies storage without reading or moving the old
+    /// value", expressions.md). The capture is an edge loan into the
+    /// successor's parameter. Until the successor first names that parameter,
+    /// nothing has been observed or written through it, so a read of the lent
+    /// storage in between sees exactly what the store will later replace and
+    /// cannot invalidate the captured backing. A change in between still
+    /// conflicts.
+    fn reserved_before_use(
+        &self,
+        loan: &Formed,
+        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+    ) -> Checked<bool> {
+        let Some(holder) = loan.holder else {
+            return Ok(false);
+        };
+        if at.0 != loan.formed_in || self.graph.incoming_edges(loan.formed_in)?.len() != 1 {
+            return Ok(false);
+        }
+        let Some(block) = self
+            .lowered
+            .blocks
+            .iter()
+            .find(|block| block.id == loan.formed_in)
+        else {
+            return Ok(false);
+        };
+        let Some(before) = block.operations.get(..at.1 as usize) else {
+            return Ok(false);
+        };
+        for operation in before {
+            let used = self.operation_uses(operation)?;
+            let changed = self.operation_changes(operation)?;
+            let names_holder = used.iter().any(|place| place.root == holder)
+                || changed.iter().any(|effect| match effect {
+                    super::super::StorageEffect::CallWrite { place, .. }
+                    | super::super::StorageEffect::NativeWrite(place, _)
+                    | super::super::StorageEffect::Storage(place)
+                    | super::super::StorageEffect::Payload(place) => place.root == holder,
+                });
+            if names_holder {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }

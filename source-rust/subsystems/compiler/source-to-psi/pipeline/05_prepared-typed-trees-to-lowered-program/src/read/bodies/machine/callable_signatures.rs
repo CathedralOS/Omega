@@ -271,7 +271,7 @@ impl<'t> Program<'t> {
             must_block: source.block_modality.is_guaranteed(),
             must_crash: signature.operational.must_crash,
         };
-        signature.termination = self.requirement_termination(id, source)?;
+        signature.termination = self.requirement_termination(source);
         self.retain_signature_view(source);
         Ok(())
     }
@@ -463,7 +463,15 @@ impl<'t> Program<'t> {
                 // default `forward<const Count>` copied into an
                 // implementation) is that binder, not another input: the
                 // requirement already reads it by name.
+                // A const record binder's requirement takes only the
+                // enclosing values its trait application names.
+                let named_by_binder = parent != view_owner
+                    || self.clause_supplier.is_none_or(|receiver| {
+                        self.record_parameter(receiver).is_none()
+                            || self.binder_application_names(view_owner, receiver, binding.symbol)
+                    });
                 if (parent == view_owner || enclosing_conformance == Some(parent))
+                    && named_by_binder
                     && !rigid.iter().any(|b| b.symbol == binding.symbol)
                     && !(parent == view_owner
                         && rigid.iter().any(|b| {
@@ -484,6 +492,45 @@ impl<'t> Program<'t> {
                         value_type: ValueType::plain(binding.scalar_type),
                     });
                 }
+            }
+        }
+        // An enclosing `const` binder read as this form's input (a callback
+        // binder `CountedCallback<Count>` in `apply<const Count: u64, ..>`)
+        // sizes the form's formals (`value: @[u8; Count]`), so it needs the
+        // input identity the contract allocates for it after the form's own.
+        if inputs.is_empty() && !rigid.is_empty() {
+            let binders =
+                rigid
+                    .iter()
+                    .map(|binder| {
+                        let parameter = binder
+                            .symbol
+                            .is_valid()
+                            .then(|| self.typed.data_type_parameter_by_symbol(binder.symbol))
+                            .flatten();
+                        match parameter.map(|parameter| &parameter.kind) {
+                            Some(
+                                crate::source_state::data::TypeParameterKind::Const {
+                                    type_reference,
+                                }
+                                | crate::source_state::data::TypeParameterKind::Value {
+                                    type_reference,
+                                },
+                            ) => Some((binder.symbol, *type_reference)),
+                            _ => None,
+                        }
+                    })
+                    .collect::<Option<Vec<_>>>();
+            if let Some(binders) = binders {
+                let formals = span(
+                    |span| self.typed.state_parameters.span(span),
+                    requirement.parameters,
+                    id,
+                    "parameter span",
+                )?;
+                inputs = self
+                    .const_inputs(id, formals, requirement.return_type, &binders, 0)?
+                    .1;
             }
         }
         // A requirement read rigidly at a supplied type with an open computed

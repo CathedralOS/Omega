@@ -82,9 +82,10 @@ pub(super) fn infer(
                 .cloned()
             {
                 let parameters = program.data_type_parameters(&data).to_vec();
-                // Lifetime-bearing data needs its regions from the use; a
-                // bare name would drop the declaration's lifetime tuple.
-                if parameters.is_empty() && data.lifetime_parameters.is_empty() {
+                // Lifetime-bearing data names its declaration here but not
+                // its regions; `infer_operand_bindings_recording` keeps such
+                // a bare name from becoming a generic argument.
+                if parameters.is_empty() {
                     Some(
                         program
                             .type_reference_table
@@ -450,9 +451,35 @@ pub(super) fn infer_operand_bindings_recording(
         _ => infer(program, value, active, mutated)?,
     };
     if let Some(actual) = actual {
+        bind_inferred_operand(program, formal, actual, parameters, inferred)?;
+    }
+    Ok(())
+}
+
+pub(super) fn bind_inferred_operand(
+    program: &mut TypedTrees,
+    formal: TypeReferenceHandle,
+    actual: TypeReferenceHandle,
+    parameters: &[crate::source_state::data::TypeParameter],
+    inferred: &mut [Option<TypeReferenceHandle>],
+) -> Result<(), Diagnostic> {
+    // A bare name of lifetime-bearing data lacks its lifetime tuple, so it
+    // cannot be a generic argument; the destination supplies that type.
+    if !names_bare_lifetime_bearing_data(program, actual) {
         unify(program, formal, actual, parameters, inferred)?;
     }
     Ok(())
+}
+
+fn names_bare_lifetime_bearing_data(program: &TypedTrees, reference: TypeReferenceHandle) -> bool {
+    let TypeReferenceNode::Named { symbol, .. } =
+        program.type_reference_table.type_reference(reference)
+    else {
+        return false;
+    };
+    program
+        .unique_data_definition_by_symbol(*symbol)
+        .is_some_and(|data| !data.lifetime_parameters.is_empty())
 }
 
 /// A call's result carries the same application as its declaration. Reading

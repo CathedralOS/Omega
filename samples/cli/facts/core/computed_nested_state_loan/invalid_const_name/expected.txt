@@ -1,1 +1,0 @@
-the caller lends only immutable access to this argument and its parameter writes through it

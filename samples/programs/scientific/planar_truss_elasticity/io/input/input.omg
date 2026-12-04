@@ -1,0 +1,100 @@
+// EOF-terminated signed integers, |token| <= 1000000; at most 4095 bytes.
+use {omega}/language/core/process_authority.omg;
+use {system}/console.omg;
+
+
+public data Input { tokens: [i32; 98]; count: u64; valid: bool; negative: bool; }
+public machine read_input(input: @mutable Input) reaches |process_authority|::StandardInput
+invokes |console|::Console
+blocks?
+crashes? Trap
+terminates?
+{
+    input.valid = false;
+    transition { _ -> blocks? scan(input, 0, 0, 0, false, 0) }
+    machine scan(input: @mutable Input, count: u64, value: i32, digits: u64, pending: bool, bytes: u64)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires digits <= 7 requires bytes <= 4096 blocks? terminates? {
+        transition bytes < 4096 { true -> blocks? read(input, count, value, digits, pending, bytes), false -> bad() }
+    }
+    machine read(input: @mutable Input, count: u64, value: i32, digits: u64, pending: bool, bytes: u64)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires digits <= 7 requires bytes < 4096 blocks? terminates? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition observed {
+            |console|::ByteRead::Error -> bad(),
+            |console|::ByteRead::Eof -> eof(input, count, value, pending),
+            |console|::ByteRead::Byte { value as byte } -> blocks? classify(input, count, value, digits, pending, bytes + 1, byte)
+        }
+    }
+    machine classify(input: @mutable Input, count: u64, value: i32, digits: u64, pending: bool, bytes: u64, byte: i32)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires digits <= 7 requires bytes <= 4096 requires byte >= 0 requires byte <= 255 blocks? terminates? {
+        transition byte >= 48 && byte <= 57 { true -> blocks? digit(input, count, value, digits, bytes, byte), false -> blocks? sign_test(input, count, value, digits, pending, bytes, byte) }
+    }
+    machine sign_test(input: @mutable Input, count: u64, value: i32, digits: u64, pending: bool, bytes: u64, byte: i32)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires digits <= 7 requires bytes <= 4096 blocks? terminates? {
+        transition byte == 45 && !pending && !input.negative {
+            true -> blocks? sign(input, count, bytes),
+            false -> blocks? separator(input, count, value, digits, pending, bytes, byte)
+        }
+    }
+    machine sign(input: @mutable Input, count: u64, bytes: u64)
+    requires count <= 98 requires bytes <= 4096 blocks? terminates? {
+        input.negative = true;
+        transition { _ -> blocks? scan(input, count, 0, 0, false, bytes) }
+    }
+    machine digit(input: @mutable Input, count: u64, value: i32, digits: u64, bytes: u64, byte: i32)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires digits <= 7 requires bytes <= 4096 requires byte >= 48 requires byte <= 57 blocks? terminates? {
+        transition digits < 7 { true -> blocks? append(input, count, value, digits, bytes, byte), false -> bad() }
+    }
+    machine append(input: @mutable Input, count: u64, value: i32, digits: u64, bytes: u64, byte: i32)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires digits < 7 requires bytes <= 4096 requires byte >= 48 requires byte <= 57 blocks? terminates? {
+        let next: i32 = value * 10 + byte - 48;
+        transition next <= 1000000 { true -> blocks? scan(input, count, next, digits + 1, true, bytes), false -> bad() }
+    }
+    machine separator(input: @mutable Input, count: u64, value: i32, digits: u64, pending: bool, bytes: u64, byte: i32)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires digits <= 7 requires bytes <= 4096 blocks? terminates? {
+        transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
+            true -> blocks? sign_complete(input, count, value, pending, bytes),
+            false -> bad()
+        }
+    }
+    machine sign_complete(input: @mutable Input, count: u64, value: i32, pending: bool, bytes: u64)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires bytes <= 4096 blocks? terminates? {
+        transition !input.negative || pending { true -> blocks? flush(input, count, value, pending, bytes), false -> bad() }
+    }
+    machine flush(input: @mutable Input, count: u64, value: i32, pending: bool, bytes: u64)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires bytes <= 4096 blocks? terminates? {
+        transition pending { true -> blocks? capacity(input, count, value, bytes), false -> blocks? scan(input, count, 0, 0, false, bytes) }
+    }
+    machine capacity(input: @mutable Input, count: u64, value: i32, bytes: u64)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 requires bytes <= 4096 blocks? terminates? {
+        transition count < 98 { true -> blocks? store(input, count, value, bytes), false -> bad() }
+    }
+    machine store(input: @mutable Input, count: u64, value: i32, bytes: u64)
+    requires count < 98 requires value >= 0 requires value <= 1000000 requires bytes <= 4096 blocks? terminates? {
+        input.tokens[count] = match input.negative { true -> (0 - value), false -> value };
+        input.negative = false;
+        transition { _ -> blocks? scan(input, count + 1, 0, 0, false, bytes) }
+    }
+    machine eof(input: @mutable Input, count: u64, value: i32, pending: bool)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 {
+        transition pending { true -> last_capacity(input, count, value), false -> eof_empty(input, count) }
+    }
+    machine last_capacity(input: @mutable Input, count: u64, value: i32)
+    requires count <= 98 requires value >= 0 requires value <= 1000000 {
+        transition count < 98 { true -> last(input, count, value), false -> bad() }
+    }
+    machine last(input: @mutable Input, count: u64, value: i32)
+    requires count < 98 requires value >= 0 requires value <= 1000000 {
+        input.tokens[count] = match input.negative { true -> (0 - value), false -> value };
+        input.negative = false;
+        transition { _ -> finish(input, count + 1) }
+    }
+    machine eof_empty(input: @mutable Input, count: u64) {
+        transition input.negative { true -> bad(), false -> finish(input, count) }
+    }
+    machine finish(input: @mutable Input, count: u64) {
+        input.count = count;
+        input.valid = true;
+    }
+    machine bad() {}
+}

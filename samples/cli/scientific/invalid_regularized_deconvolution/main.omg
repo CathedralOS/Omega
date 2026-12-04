@@ -1,9 +1,0 @@
-// Intended-invalid: a convolution coefficient reads outside its proven span.
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
-machine convolution_sample(input: @[f64; 32], source: i32 in |numeric_policy|::Wrapping) -> f64
-requires source >= 0 && source < 32
-{ input[source] }
-machine main() {
-    let input: [f64; 32];
-    let value: f64 = convolution_sample(@input, 32 as + |numeric_policy|::Wrapping);
-}

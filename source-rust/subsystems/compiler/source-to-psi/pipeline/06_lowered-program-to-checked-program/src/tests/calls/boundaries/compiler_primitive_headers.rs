@@ -1552,7 +1552,11 @@ machine forward(shared: @[u32]) {
         let verdicts = judge_observed(&native_borrow_trees(&format!("{common}{application}")));
         assert!(verdicts.iter().any(|verdict| matches!(verdict,
             Ok(crate::RouteVerdict::Rejected { conflicts, .. })
-                if conflicts.iter().any(|row| row.conflict == crate::LoanConflict::ObserveWhileExclusive)
+                // The upgraded view is exclusive and the other view shared:
+                // the checker refuses either when it lends both at once or
+                // when the shared view is read while the exclusive is live.
+                if conflicts.iter().any(|row| matches!(row.conflict,
+                    crate::LoanConflict::ExclusiveAndShared | crate::LoanConflict::ObserveWhileExclusive))
                     && conflicts.iter().all(|row| row.conflict != crate::LoanConflict::ReleaseBeforeChildren)
         )), "{verdicts:?}");
     }
@@ -1617,6 +1621,58 @@ machine main(location: address) {{ let view: {access}[u8] = |native|::{operation
             "{refusal:?}"
         );
     }
+}
+
+#[test]
+fn native_borrow_rejects_address_that_may_refer_to_expired_storage() {
+    let positive = native_borrow_trees(
+        r#"use {omega}/language/core/unsafe.omg as native;
+machine main(flag: bool) -> u8 {
+    let first: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let second: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
+    let location: address = match flag {
+        true -> address_of(@first),
+        false -> address_of(@second),
+    };
+    let view: @[u8; 4] = |native|::borrow_at::<[u8; 4]>(location);
+    view[0]
+}"#,
+    );
+    let positive_verdicts = judge_observed(&positive);
+    assert!(
+        positive_verdicts
+            .iter()
+            .all(|v| matches!(v, Ok(crate::RouteVerdict::Accepted(_)))),
+        "live joined addresses must be accepted: {positive_verdicts:?}"
+    );
+
+    let negative = native_borrow_trees(
+        r#"use {omega}/language/core/unsafe.omg as native;
+machine expired() -> address {
+    let dead: [u8; 4] = [5u8, 6u8, 7u8, 8u8];
+    address_of(@dead)
+}
+machine main(flag: bool) -> u8 {
+    let live: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let location: address = match flag {
+        true -> address_of(@live),
+        false -> expired(),
+    };
+    let view: @[u8; 4] = |native|::borrow_at::<[u8; 4]>(location);
+    view[0]
+}"#,
+    );
+    let negative_verdicts = judge_observed(&negative);
+    assert!(
+        negative_verdicts.iter().any(|v| matches!(
+            v,
+            Ok(crate::RouteVerdict::Rejected { violations, .. })
+                if violations.iter().any(|row| row.statement.contains(
+                    "a native address may refer to storage owned by a machine that already returned"
+                ))
+        )),
+        "joined live/expired address must reject as a rule violation, not fallback: {negative_verdicts:?}"
+    );
 }
 
 #[test]
@@ -2344,7 +2400,7 @@ fn bounded_concat_keeps_its_original_room_a1_execution_oracle() {
     // both copies, every bound, and the Room A1/length-seven check stay intact.
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../samples/cli/probes/bounded_concat/main.omg"
+        "/../../../../../../samples/spec/language/bounded_concat/main.omg"
     ))
     .replace("machine entry_start()", "machine main()");
     let typed = observed_typed(&source);

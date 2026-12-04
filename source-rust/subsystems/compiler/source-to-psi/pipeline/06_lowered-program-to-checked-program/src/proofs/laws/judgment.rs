@@ -235,6 +235,7 @@ pub(super) fn script(law: &Law, case: usize) -> Option<&LawCase> {
         | LawProof::Fuel { .. }
         | LawProof::Family { .. }
         | LawProof::Integers
+        | LawProof::Assumed
         | LawProof::Pointwise { .. } => None,
         LawProof::Cases { cases, .. } => cases.get(case),
         LawProof::AppliedCases { cases, .. } => cases.get(case).map(|branch| &branch.script),

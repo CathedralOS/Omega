@@ -57,6 +57,7 @@ pub enum AcceptedProofRule {
     IntegerStrictOrderTransitivity,
     IntegerOrderSubstitution,
     IntegerMathOrderTranslation,
+    IntegerMultiplyOrder,
     IntegerOrderAntisymmetry,
     IntegerAffineBound,
     /// The `IntegerAffineBound` form that bounds a remainder by its dividend.
@@ -540,6 +541,9 @@ fn check_node_locally(
         }
         ProofRule::IntegerMathOrderTranslation { .. } => {
             integer_order_rules::check_integer_math_order_translation(proof, acceptance)
+        }
+        ProofRule::IntegerMultiplyOrder { .. } => {
+            integer_order_rules::check_integer_multiply_order(proof, acceptance)
         }
         ProofRule::IntegerAffineBound { .. } | ProofRule::IntegerCastBound { .. } => {
             integer_bound_rules::check_integer_cited_bound(&scope, proof, acceptance)

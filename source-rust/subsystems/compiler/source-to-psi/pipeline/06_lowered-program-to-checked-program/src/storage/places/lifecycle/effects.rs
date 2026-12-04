@@ -83,7 +83,8 @@ impl<'a> Storage<'a> {
                 self.observed_argument(b, concerns)?,
                 self.observed_argument(c, concerns)?,
             ]),
-            OperationKind::PackedIntegerUnary { source, .. } => {
+            OperationKind::PackedIntegerUnary { source, .. }
+            | OperationKind::PackedFloatUnary { source, .. } => {
                 Ok(vec![self.observed_argument(source, concerns)?])
             }
             // Predicate and equality reads keep each operand's exact field
@@ -199,6 +200,24 @@ impl<'a> Storage<'a> {
             && self.native_write_ceiling(operation, concerns)?.0;
         let is_call = operation.kind.declared_invocation().is_some()
             || operation.kind.callable_invocation().is_some();
+        let lenders = if is_call {
+            operation
+                .kind
+                .structural_arguments()
+                .iter()
+                .map(|argument| Ok((argument.access, self.argument(argument, concerns)?)))
+                .collect::<Checked<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        // Only the write-only arguments of this call lend the destination.
+        let write_only = |destination: &Lineage| {
+            let mut covering = lenders.iter().filter(|(_, place)| {
+                place.root == destination.root && destination.segments.starts_with(&place.segments)
+            });
+            covering.clone().next().is_some()
+                && covering.all(|(access, _)| *access == StructuralAccess::WriteOnlyBorrow)
+        };
         let mut changes: Vec<_> = self
             .log
             .iter()
@@ -241,6 +260,8 @@ impl<'a> Storage<'a> {
                                     && place == &row.destination
                             }) {
                             CallWriteAccess::BorrowUpgrade
+                        } else if write_only(&row.destination) {
+                            CallWriteAccess::WriteOnly
                         } else {
                             CallWriteAccess::Ordinary
                         },
@@ -268,6 +289,12 @@ impl<'a> Storage<'a> {
             changes.push(StorageEffect::Payload(
                 self.argument(destination, concerns)?,
             ));
+        }
+        if let OperationKind::ReleaseActivationClaim { source, .. } = &operation.kind {
+            // Releasing a claim returns its bytes to activation storage.
+            // Retained loans of those bytes must end first
+            // (resources/activation_storage.md, "Custody").
+            changes.push(StorageEffect::Payload(self.argument(source, concerns)?));
         }
         for argument in operation
             .kind
@@ -407,6 +434,20 @@ impl<'a> Storage<'a> {
         operation: &Operation,
     ) -> Checked<Vec<StorageEffect>> {
         let payloads = self.call_payload_arguments(operation)?;
+        // A write-only argument lends storage the callee cannot observe.
+        let mut unread = if operation.kind.declared_invocation().is_some()
+            || operation.kind.callable_invocation().is_some()
+        {
+            operation
+                .kind
+                .structural_arguments()
+                .iter()
+                .filter(|argument| argument.access == StructuralAccess::WriteOnlyBorrow)
+                .map(|argument| self.argument(argument, Construct::Operation(operation.id)))
+                .collect::<Checked<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
         let indexed = matches!(
             operation.kind,
             OperationKind::ByteSequenceRead { .. }
@@ -417,6 +458,13 @@ impl<'a> Storage<'a> {
         Ok(self
             .operation_uses(operation)?
             .into_iter()
+            .filter(|place| {
+                let Some(at) = unread.iter().position(|unread| unread == place) else {
+                    return true;
+                };
+                unread.swap_remove(at);
+                false
+            })
             .map(|place| {
                 if indexed || payloads.iter().any(|(_, payload)| payload == &place) {
                     StorageEffect::Payload(place)

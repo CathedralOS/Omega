@@ -350,6 +350,46 @@ impl Held<'_, '_> {
             }
         })();
         (self.up_to, self.point) = saved;
-        result
+        match result {
+            Err(crate::Unbound::Unproved(_)) => match self.literal_view_byte(leaf, scalar_type)? {
+                Some(byte) => Ok(vec![byte]),
+                None => result,
+            },
+            result => result,
+        }
+    }
+
+    /// The byte at a literal index of a view that every arrival fills from
+    /// the same byte-sequence literal: whole moves and casts of a literal
+    /// keep no per-cell store, but the literal fixes each byte.
+    fn literal_view_byte(
+        &self,
+        leaf: &Lineage,
+        scalar_type: ScalarType,
+    ) -> Result<Option<ScalarTerm>, crate::Unbound> {
+        let ([Segment::FixedIndex(index)], ScalarType::Integer(integer)) =
+            (leaf.segments.as_slice(), scalar_type)
+        else {
+            return Ok(None);
+        };
+        if integer.is_address()
+            || integer.sign() != semantic_vocabulary::IntegerSign::Unsigned
+            || integer.bits() != Some(8)
+        {
+            return Ok(None);
+        }
+        let Some(byte) = self
+            .storage
+            .literal_byte_at(leaf.root, *index, self.concerns)
+            .map_err(crate::Unbound::Refused)?
+        else {
+            return Ok(None);
+        };
+        ScalarTerm::integer(
+            integer,
+            semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
+        )
+        .map(Some)
+        .map_err(|_| crate::Unbound::Unsupported("a literal byte has no u8 scalar"))
     }
 }

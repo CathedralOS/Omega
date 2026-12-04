@@ -890,3 +890,30 @@ machine build() -> u8 in Above<0> { 1u8 as +Above<0> }";
     assert_eq!(rejection.unproved.len(), 1, "{rejection:?}");
     assert!(rejection.violations.is_empty(), "{rejection:?}");
 }
+
+/// generics.md, "Structural type equations and inference": a carrier-qualified
+/// `u64::AtMost<N>` head in a generic machine's signature or `requires` type
+/// equation spells the same application as `u64 in AtMost<N>`, and an explicit
+/// literal type argument binds the equation's const parameter.
+#[test]
+fn a_generic_machine_reads_a_carrier_qualified_domain_head() {
+    let domain = "domain<const N: u64> u64::AtMost<N> requires self <= N;";
+    let signature = format!(
+        "{domain}
+        machine upper_bound<const N: u64>(value: u64::AtMost<N>) -> u64 {{ N }}
+        machine call() -> u64 ensures result == 256 {{
+            let value: u64 in AtMost<256> = 3 as +AtMost<256>;
+            upper_bound::<256>(value)
+        }}"
+    );
+    Program::of(&signature).judged(|_| {}).accepted();
+
+    let equation = format!(
+        "{domain}
+        machine capacity<Length, const Capacity: u64>() -> u64
+        requires Length == u64::AtMost<Capacity>
+        {{ Capacity }}
+        machine call() -> u64 ensures result == 257 {{ capacity::<u64 in AtMost<257> >() }}"
+    );
+    Program::of(&equation).judged(|_| {}).accepted();
+}

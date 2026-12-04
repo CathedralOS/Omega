@@ -364,9 +364,33 @@ fn declaration_floats_do_not_become_structural_indices() {
             Some(DecodedCanonicalConstValue::Float { format, bits }),
         );
     }
+    // A NaN written with explicit bits keeps its sign, kind and payload.
+    for (encoding, format, bits) in [
+        (
+            "float:f32:ff800123",
+            numeric_literals::FloatFormat::F32,
+            0xff80_0123,
+        ),
+        (
+            "float:f64:7ff8000000000001",
+            numeric_literals::FloatFormat::F64,
+            0x7ff8_0000_0000_0001,
+        ),
+    ] {
+        let value = DecodedCanonicalConstValue::Float { format, bits };
+        assert_eq!(
+            CanonicalConstValue::new("", encoding, "")
+                .identity()
+                .decode_declaration_encoding(),
+            Some(value.clone()),
+        );
+        assert_eq!(
+            CanonicalConstIdentity::from_declaration_value(&value)
+                .map(|identity| identity.encoding),
+            Some(encoding.to_owned()),
+        );
+    }
     for encoding in [
-        "float:f32:7fc00000",
-        "float:f64:7ff8000000000000",
         "float:f32:0",
         "float:f32:000000000",
         "float:f32:0000000A",

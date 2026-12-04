@@ -26,8 +26,9 @@ pub(crate) fn consumer_shape(
     let scale = match kind {
         Load8 { .. } | AddressOffset { .. } => 1,
         Load16 { .. } => 2,
-        Load32 { .. } => 4,
-        Load64 { .. } => 8,
+        Load32 { .. } | PackedLoad32ZeroExtend { .. } | PackedStore32 { .. } => 4,
+        Load64 { .. } | PackedLoad64ZeroExtend { .. } | PackedStore64 { .. } => 8,
+        PackedLoad128 { .. } | PackedStore128 { .. } => 16,
         Store { byte_size, .. } => match byte_size {
             1 | 2 | 4 | 8 => u32::from(byte_size),
             _ => return None,
@@ -35,10 +36,18 @@ pub(crate) fn consumer_shape(
         _ => return None,
     };
     let second = match kind {
-        Load8 { .. } | Load16 { .. } | Load32 { .. } | Load64 { .. } | AddressOffset { .. } => {
-            RegisterOperandAccess::Def
-        }
-        Store { .. } => RegisterOperandAccess::Use,
+        Load8 { .. }
+        | Load16 { .. }
+        | Load32 { .. }
+        | Load64 { .. }
+        | PackedLoad32ZeroExtend { .. }
+        | PackedLoad64ZeroExtend { .. }
+        | PackedLoad128 { .. }
+        | AddressOffset { .. } => RegisterOperandAccess::Def,
+        Store { .. }
+        | PackedStore32 { .. }
+        | PackedStore64 { .. }
+        | PackedStore128 { .. } => RegisterOperandAccess::Use,
         _ => return None,
     };
     Some((scale, second))
@@ -157,6 +166,12 @@ pub(crate) fn admit<'source>(
         selected_instructions::load_width_triple_pattern!(byte_offset, ..)
         | SelectedInstructionKind::Load64 { byte_offset }
         | SelectedInstructionKind::Store { byte_offset, .. }
+        | SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset }
+        | SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
+        | SelectedInstructionKind::PackedLoad128 { byte_offset }
+        | SelectedInstructionKind::PackedStore32 { byte_offset }
+        | SelectedInstructionKind::PackedStore64 { byte_offset }
+        | SelectedInstructionKind::PackedStore128 { byte_offset }
         | SelectedInstructionKind::AddressOffset { byte_offset } => byte_offset,
         _ => return Err(AddressFoldError::UnsupportedInstruction),
     };
@@ -182,6 +197,28 @@ pub(crate) fn admit<'source>(
         SelectedInstructionKind::Store { byte_size, .. } => SelectedInstructionKind::Store {
             byte_offset: combined,
             byte_size,
+        },
+        SelectedInstructionKind::PackedLoad32ZeroExtend { .. } => {
+            SelectedInstructionKind::PackedLoad32ZeroExtend {
+                byte_offset: combined,
+            }
+        }
+        SelectedInstructionKind::PackedLoad64ZeroExtend { .. } => {
+            SelectedInstructionKind::PackedLoad64ZeroExtend {
+                byte_offset: combined,
+            }
+        }
+        SelectedInstructionKind::PackedLoad128 { .. } => SelectedInstructionKind::PackedLoad128 {
+            byte_offset: combined,
+        },
+        SelectedInstructionKind::PackedStore32 { .. } => SelectedInstructionKind::PackedStore32 {
+            byte_offset: combined,
+        },
+        SelectedInstructionKind::PackedStore64 { .. } => SelectedInstructionKind::PackedStore64 {
+            byte_offset: combined,
+        },
+        SelectedInstructionKind::PackedStore128 { .. } => SelectedInstructionKind::PackedStore128 {
+            byte_offset: combined,
         },
         SelectedInstructionKind::AddressOffset { .. } => SelectedInstructionKind::AddressOffset {
             byte_offset: combined,
