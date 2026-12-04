@@ -1046,6 +1046,18 @@ impl Program<'_> {
     }
 }
 
+impl Program<'_> {
+    /// Whether a call's callee publishes progress premises its termination
+    /// depends on (termination.md, "Opaque progress profiles").
+    fn has_progress_premises(&self, invocation: &Use<'_>) -> bool {
+        invocation.required_contract.is_none()
+            && matches!(invocation.target, CallTarget::Machine(callee)
+                if self.signatures.get(*callee).is_some_and(|signature| {
+                    !signature.termination_premises.is_empty()
+                }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1095,17 +1107,5 @@ mod tests {
         assert_eq!(reaches.get(m5), Some(&false));
         assert_eq!(reaches.get(m6), Some(&false));
         assert_eq!(reaches.get(m7), Some(&false));
-    }
-}
-
-impl Program<'_> {
-    /// Whether a call's callee publishes progress premises its termination
-    /// depends on (termination.md, "Opaque progress profiles").
-    fn has_progress_premises(&self, invocation: &Use<'_>) -> bool {
-        invocation.required_contract.is_none()
-            && matches!(invocation.target, CallTarget::Machine(callee)
-                if self.signatures.get(*callee).is_some_and(|signature| {
-                    !signature.termination_premises.is_empty()
-                }))
     }
 }

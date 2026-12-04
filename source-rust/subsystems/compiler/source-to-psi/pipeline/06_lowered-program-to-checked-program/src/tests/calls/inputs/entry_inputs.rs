@@ -534,6 +534,7 @@ fn a_private_call_without_normal_return_still_owes_its_inferred_input() {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: vec![u32_type().into()],
@@ -596,6 +597,7 @@ fn a_private_helper_that_returns_nothing_receives_its_inferred_input() {
             signatures.push(Signature {
                 membership_requires: Vec::new(),
                 membership_ensures: Vec::new(),
+                termination_premises: Vec::new(),
                 content_ensures: Vec::new(),
                 operational: Default::default(),
                 parameters: vec![u32_type().into()],

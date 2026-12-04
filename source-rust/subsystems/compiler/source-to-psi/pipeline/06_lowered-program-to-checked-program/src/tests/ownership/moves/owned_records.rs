@@ -117,6 +117,7 @@ fn a_no_normal_borrow_keeps_the_callers_affine_owner_suspended() {
         signatures.push(Signature {
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             content_ensures: Vec::new(),
             operational: Default::default(),
             parameters: if borrowed { vec![point()] } else { Vec::new() },
