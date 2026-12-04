@@ -13,6 +13,28 @@ use crate::read::{Program, places::RecordSource};
 use crate::{SourceOrigin, Unserved};
 
 impl Program<'_> {
+    /// A placed access view (`LayoutStorage<T, L> in AccessDomain`) has its own
+    /// `AccessView` referent carrier distinct from bare `LayoutStorage`. Include
+    /// that carrier's identity so `@LayoutStorage<T, L>` and
+    /// `@LayoutStorage<T, L> in AccessDomain` never collide on one reference
+    /// identity in the same compilation unit.
+    pub(in crate::read) fn reference_identity_for_referent(
+        &self,
+        identity: String,
+        referent: semantic_vocabulary::StructuralTypeId,
+    ) -> String {
+        if self
+            .access_views
+            .iter()
+            .any(|view| view.carrier == referent)
+            && let Some(view_row) = self.records.get(referent)
+        {
+            format!("{identity} (access view {})", view_row.identity)
+        } else {
+            identity
+        }
+    }
+
     pub(in crate::read) fn reference_type(
         &mut self,
         machine: MachineId,
@@ -102,6 +124,7 @@ impl Program<'_> {
             self.storage_type(machine, table.unconstrained_type_reference(referee), bare)?;
         let shape = StorageShape::Reference { referent, access };
         let constant_input_owner = self.storage_constant_input_owner(machine, &shape)?;
+        let identity = self.reference_identity_for_referent(identity, referent);
         let identity =
             crate::read::places::storage_identity_for_inputs(identity, constant_input_owner);
         if let Some((id, row)) = self
