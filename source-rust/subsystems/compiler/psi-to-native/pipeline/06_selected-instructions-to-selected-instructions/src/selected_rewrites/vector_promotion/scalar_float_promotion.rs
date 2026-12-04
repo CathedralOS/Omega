@@ -335,8 +335,9 @@ pub(super) fn promote_scalar_floats(
                 .collect();
             candidates.sort_by_key(|&(idx, _, _)| idx);
 
-            let mut param_idx = base_len;
-            for (orig_param_idx, param_gpr, double) in candidates {
+            for (param_idx, (orig_param_idx, param_gpr, double)) in
+                (base_len..).zip(candidates)
+            {
                 if block_float_params[b].len() >= MAX_FLOAT_PARAMS_PER_BLOCK {
                     break;
                 }
@@ -368,7 +369,6 @@ pub(super) fn promote_scalar_floats(
                     param_xmm,
                     param_source_value,
                 });
-                param_idx += 1;
             }
         }
     }
@@ -417,11 +417,13 @@ pub(super) fn promote_scalar_floats(
             }
         }
         rpo.reverse();
-        for i in 0..function.blocks.len() {
-            if !visited[i] {
-                rpo.push(i);
-            }
-        }
+        rpo.extend(
+            visited
+                .iter()
+                .enumerate()
+                .filter(|&(_, &seen)| !seen)
+                .map(|(index, _)| index),
+        );
     }
 
     let mut rebound_defs: HashMap<(VirtualRegisterId, SelectedInstructionId), SelectedInstructionId> =
@@ -1054,10 +1056,11 @@ pub(super) fn promote_scalar_floats(
                             parameter,
                         } = binding.transport
                         {
-                            // If `parameter` is still alive, `argument` is used.
-                            if !promoted_gpr_params.contains_key(&parameter) {
-                                used_outside_self.insert(argument);
-                            } else if argument != parameter {
+                            // `argument` is used unless it only carries a promoted
+                            // parameter into itself.
+                            if !promoted_gpr_params.contains_key(&parameter)
+                                || argument != parameter
+                            {
                                 used_outside_self.insert(argument);
                             }
                         }
