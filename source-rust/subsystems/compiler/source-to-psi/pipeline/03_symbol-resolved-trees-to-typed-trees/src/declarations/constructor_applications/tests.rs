@@ -280,6 +280,53 @@ fn a_bodyless_call_infers_its_header_without_inventing_an_unused_argument() {
 }
 
 #[test]
+fn ordinary_call_infers_the_type_of_an_indexed_operand() {
+    let source = r#"
+            data Pair { words: [u16; 2]; }
+            data Lookup { answer: bool; }
+            machine [] at(table: @Lookup, index: u64) -> bool { table.answer }
+            machine take<T>(value: T) {}
+            machine use_indices(pair: Pair, table: Lookup, index: u64) {
+                take(pair.words[0]);
+                take(pair.words[index]);
+                take(table[index]);
+            }
+        "#;
+    let program = checked(&[("main.omg", source)]).unwrap();
+    let machine = program
+        .machines()
+        .iter()
+        .find(|m| m.name.as_str() == "use_indices")
+        .unwrap();
+    let state = &program.machine_states(machine)[0];
+    let mut types = Vec::new();
+    for statement in program.statement_table.statements(state.statement_nodes) {
+        if let StatementNode::Call(call) = statement {
+            let arguments = program
+                .expression_table
+                .static_machine_application_arguments(call.authored_machine_application);
+            let [element] = arguments else {
+                panic!("expected one inferred argument, got {arguments:?}")
+            };
+            types.push(program.display_type_reference(element.type_reference));
+        }
+    }
+    assert_eq!(types, ["u16", "u16", "bool"]);
+
+    let conflicting = source
+        .replace(
+            "machine take<T>",
+            "machine both<T>(left: T, right: T) {} machine take<T>",
+        )
+        .replace("take(table[index]);", "both(pair.words[0], table[index]);");
+    assert!(
+        checked(&[("main.omg", &conflicting)])
+            .unwrap_err()
+            .contains("conflicting generic arguments")
+    );
+}
+
+#[test]
 fn ordinary_call_inference_completes_the_existing_application() {
     let source = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

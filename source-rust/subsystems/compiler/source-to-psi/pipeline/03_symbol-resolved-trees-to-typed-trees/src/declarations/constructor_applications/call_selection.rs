@@ -524,15 +524,33 @@ pub(super) fn infer_call(
     let mut arguments = supplied.to_vec();
     let mut inferred = vec![None; omitted.len()];
     for (formal, argument) in formals.iter().zip(call.arguments.iter().copied()) {
-        infer_operand_bindings_recording(
-            program,
-            formal.type_reference,
-            argument,
-            omitted,
-            &mut inferred,
-            &mut Vec::new(),
-            Some(mutated),
-        )
+        // A declared bracket operator can return a different type from the
+        // collection element. Read the result in this caller's scope.
+        let indexed_type = program
+            .expression_table
+            .indexed_node(argument)
+            .and_then(|_| {
+                crate::types::typing_queries::declared_expression_type(program, caller, argument)
+            });
+        if let Some(actual) = indexed_type {
+            super::inference::bind_inferred_operand(
+                program,
+                formal.type_reference,
+                actual,
+                omitted,
+                &mut inferred,
+            )
+        } else {
+            infer_operand_bindings_recording(
+                program,
+                formal.type_reference,
+                argument,
+                omitted,
+                &mut inferred,
+                &mut Vec::new(),
+                Some(mutated),
+            )
+        }
         .map_err(|error| error.with_source_span(call.source_span))?;
     }
     // A borrowed view can name its type only in the result. Its destination

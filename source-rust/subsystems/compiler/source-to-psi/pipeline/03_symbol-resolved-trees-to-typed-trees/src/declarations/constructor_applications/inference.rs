@@ -450,11 +450,22 @@ pub(super) fn infer_operand_bindings_recording(
         }
         _ => infer(program, value, active, mutated)?,
     };
+    if let Some(actual) = actual {
+        bind_inferred_operand(program, formal, actual, parameters, inferred)?;
+    }
+    Ok(())
+}
+
+pub(super) fn bind_inferred_operand(
+    program: &mut TypedTrees,
+    formal: TypeReferenceHandle,
+    actual: TypeReferenceHandle,
+    parameters: &[crate::source_state::data::TypeParameter],
+    inferred: &mut [Option<TypeReferenceHandle>],
+) -> Result<(), Diagnostic> {
     // A bare name of lifetime-bearing data lacks its lifetime tuple, so it
     // cannot be a generic argument; the destination supplies that type.
-    if let Some(actual) = actual
-        && !names_bare_lifetime_bearing_data(program, actual)
-    {
+    if !names_bare_lifetime_bearing_data(program, actual) {
         unify(program, formal, actual, parameters, inferred)?;
     }
     Ok(())
