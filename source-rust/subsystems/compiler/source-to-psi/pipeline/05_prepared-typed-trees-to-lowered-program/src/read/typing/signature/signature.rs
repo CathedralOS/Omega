@@ -96,25 +96,22 @@ use crate::read::families::{
 use crate::read::proof_stratum::TemplateField;
 use crate::read::quotients::{LiftArgument, LiftedOperation};
 
-/// The trait requirement a mathematical machine satisfies, read at the
-/// trait's actual type arguments.
+/// Trait requirement a mathematical machine satisfies, instantiated at the trait's type arguments.
 pub(crate) struct Satisfaction {
     machine: MachineId,
     declaring_trait: SymbolHandle,
     requirement: SymbolHandle,
     scope: Vec<ValueType>,
-    /// The name after `as`, when the clause has one. Machines that satisfy
-    /// one trait at the same type arguments under different names are
-    /// different conformances: `combine as Nand` and `combine as And` are
-    /// two operations, and a law proved for one says nothing of the other.
+    /// Optional `as` name. Different names for the same trait and type arguments
+    /// form distinct conformances (`combine as Nand` vs `combine as And`), so
+    /// laws proved for one do not apply to the other.
     group: Option<String>,
     ensures: Vec<Proposition>,
 }
 
 impl Program<'_> {
-    /// Reads the requirement named by the machine's `satisfies` clause under
-    /// that clause's type arguments. The requirement's equalities apply the
-    /// trait's operations; the signature resolves each to its satisfier.
+    /// Reads the requirement named by the machine's `satisfies` clause at its
+    /// type arguments; the signature resolves trait operations to their satisfiers.
     pub(crate) fn satisfaction(&mut self, id: MachineId) -> Checked<Option<Satisfaction>> {
         let typed = self.typed;
         let unserved = |what| refuse_at(id, Unserved::Machine(what));
@@ -149,8 +146,7 @@ impl Program<'_> {
                 typed, machine, edge,
             )
             .ok_or_else(|| unserved("`satisfies` clause lost its trait application"))?;
-        // The requirement is read as the trait wrote it, with each type
-        // parameter standing for this application's argument.
+        // Read the requirement with each type parameter bound to this application's argument.
         let scope = self.applied_scope(id, &application)?;
         let required = self
             .static_requirement_signature(id, requirement, scope.clone(), false, false)
@@ -194,7 +190,7 @@ impl Program<'_> {
             .map_or(requirement, |row| row.template)
     }
 
-    /// The signature of every mathematical machine read so far.
+    /// Builds the mathematical signature for every mathematical machine read so far.
     pub(crate) fn mathematical_signature(
         &self,
         bodies: &IdTable<MachineId, Body>,
@@ -238,8 +234,7 @@ impl Program<'_> {
         };
         let mut refused = Vec::new();
         let diagnostic = MachineId::new(1).expect("1 is nonzero");
-        // The kernel numbers its quotient declarations from zero, so they
-        // come before everything else.
+        // Quotient declarations come first because the kernel numbers them from zero.
         if !self.quotients.is_empty() {
             for declaration in mathematical_kernel::quotient_scheme(&mut converter.signature.arena)
             {
@@ -250,7 +245,7 @@ impl Program<'_> {
                 );
             }
         }
-        // Data indexed by values needs an integer vocabulary for the indices.
+        // Value-indexed data needs the integer theory for its indices.
         if !self.families.is_empty() {
             if let Err(refusal) = converter.declare_integers(diagnostic) {
                 return Err(vec![refusal]);
@@ -266,7 +261,7 @@ impl Program<'_> {
             }
         }
         for &record in &self.self_containing {
-            // Data indexed by values was declared above.
+            // Value-indexed data was already declared above.
             if self.families.iter().any(|family| family.record == record) {
                 continue;
             }
@@ -287,18 +282,13 @@ impl Program<'_> {
                 refused.push(self.read_failure_at(refusal, symbol, "the mathematical definition"));
             }
         }
-        // A law whose requirement states associativity or commutativity of
-        // an operation is read before the other machines, and then one whose
-        // requirement states distributivity of one operation over another. A
-        // proof may only rest on statements that come before its own, so this
-        // is what lets any other law regroup, reorder and expand under these
-        // wherever the source declares them, and lets a distributivity law
-        // regroup and reorder under the first ones.
+        // Declare associativity and commutativity laws first, then distributivity
+        // laws, before other machines. Because proofs can only cite earlier entries,
+        // this lets other laws regroup, reorder, and expand using them, and lets
+        // distributivity laws use associativity and commutativity.
         //
-        // One type's laws may lean on another's: a pair of numbers adds by
-        // adding its fields, so its laws need the numbers' laws first. The
-        // conformances are taken in the order of the data they are about,
-        // and data is declared after the data its fields hold.
+        // Order conformances by the data types they apply to so a composite type's
+        // laws follow the laws of its field types.
         let mut ordered: Vec<(u32, &Satisfaction)> = satisfactions
             .iter()
             .map(|satisfaction| {
@@ -312,8 +302,7 @@ impl Program<'_> {
                         _ => None,
                     })
                     .max();
-                // A conformance about no readable data is refused where its
-                // machines are declared; it sorts last here.
+                // Sort conformances without readable data last; their machine declarations fail.
                 (about.unwrap_or(u32::MAX), satisfaction)
             })
             .collect();
@@ -322,7 +311,7 @@ impl Program<'_> {
         let mut distributive: Vec<(u32, MachineId)> = Vec::new();
         let mut before = None;
         for (about, satisfaction) in ordered {
-            // The distributivity laws of the conformances before this one.
+            // Emit queued distributivity laws for the previous data type.
             if before.is_some_and(|before| before != about) {
                 for (_, id) in distributive.drain(..) {
                     let read = converter.declare(id);
@@ -381,8 +370,8 @@ impl Program<'_> {
                 refused.push(self.read_failure_at(refusal, symbol, "the mathematical declaration"));
             }
         }
-        // An equivalence proof may use the carrier's arithmetic laws. Put
-        // those statements before the quotient and its consumers.
+        // Declare quotients after their base type's arithmetic laws so equivalence
+        // proofs can use them.
         for quotient in &self.quotients {
             if let Err(refusal) = converter.data(diagnostic, quotient.record) {
                 refused.push(self.read_failure_at(
@@ -403,14 +392,13 @@ impl Program<'_> {
                 refused.push(refusal);
             }
         }
-        // What the machines that run build of indexed data.
+        // Emit laws for indexed-data evidence built by executable machines.
         for used in &self.evidence_uses {
             if let Err(refusal) = converter.evidence_laws(diagnostic, used) {
                 refused.push(self.read_failure_at(refusal, used.machine, "the evidence"));
             }
         }
-        // A machine that states no law means something only where a law
-        // calls it. One that nothing calls would be left unread.
+        // Refuse helper machines that state no law and are never called by any law.
         for (id, symbol) in self.symbols.iter() {
             if matches!(
                 converter.machines.get(id),
@@ -429,9 +417,7 @@ impl Program<'_> {
         if !refused.is_empty() {
             return Err(refused);
         }
-        // The license is the declared conformance: the law and the
-        // operations it speaks of satisfy requirements of one trait at the
-        // same type arguments.
+        // Record rewrite licenses where a law and its operations share a trait conformance.
         let mut licenses = Vec::new();
         for satisfaction in satisfactions {
             let Some(Read::Laws(laws)) = converter.machines.get(satisfaction.machine) else {
@@ -477,79 +463,63 @@ impl Program<'_> {
 #[derive(Clone)]
 enum Read {
     Unread,
-    /// On the path being read: reaching it again is a cycle.
+    /// Currently being read; encountering it again is a cycle.
     Reading,
     Function(u32),
-    /// The laws the machine states, by their index.
+    /// Indices of the laws this machine states.
     Laws(Vec<u32>),
-    /// A machine that states no law. Its body is read where a law calls it,
-    /// with its formals standing for that call's arguments.
+    /// Machine with no law; its body is inlined at each call site with arguments substituted.
     Cites {
         called: bool,
     },
-    /// An operation on a quotient, judged (`lifted`). A term that applies
-    /// it reads its definition into `functions` (`lifted_function`).
+    /// Checked quotient op; applying it adds its definition to `functions` (`lifted_function`).
     Lifted,
     Refused,
 }
 
-/// What a name of the body stands for, and whether it is a field of the
-/// dispatched case: only such a term may carry a recursive call.
+/// Binding for a local name, plus whether it came from a dispatched case field (for recursion).
 #[derive(Clone, Copy)]
 struct Bound {
     term: TermHandle,
     field: Option<u32>,
-    /// With `field`, a field that holds a function to the data applied to
-    /// this argument: the child there, whose recursion is the field's
-    /// hypothesis at the argument.
+    /// With `field`, a function-valued field applied to this argument, giving its induction child.
     applied: Option<TermHandle>,
 }
 
 struct Scope<'s> {
-    /// What each formal stands for, by position.
+    /// Substitution for each formal parameter, by position.
     slots: &'s [Option<Bound>],
-    /// The formal each slot of the body names: a dispatch reads its subject
-    /// through a local bound to it.
+    /// Maps each body slot to the formal it aliases (dispatches read subjects through locals).
     aliases: &'s [usize],
-    /// The dispatched formal, the case being read and its fields.
+    /// Active dispatch: formal index, case index, and bound case fields.
     case: Option<(usize, usize, &'s [TermHandle])>,
-    /// The machine whose body this is and, for each field of the case, the
-    /// recursion's result for it.
+    /// Enclosing machine and recursive result for each case field.
     recursion: Option<Recursion<'s>>,
-    /// How many fields the enclosing cases of a law bind: its terms are
-    /// stated under the law's formals and then those fields.
+    /// Number of fields bound by enclosing cases in a law (bound inside the law's formals).
     depth: u32,
-    /// Whether `case` is the case of the recursion or induction. A case
-    /// split inside one is not: the law at one of its fields is no
-    /// hypothesis.
+    /// True when `case` is the recursion/induction dispatch; nested splits yield no hypotheses.
     induction: bool,
-    /// Set where a body is read for its value.
+    /// Present when reading a body as a value term.
     value: Option<&'s Valuing<'s>>,
 }
 
-/// A definition by cases read as the kernel's recursion: a call of the
-/// machine, or of another machine of its group, at a field of the case is the
-/// recursion's result at that field.
+/// Structural recursion info: calls to this machine (or its mutual group) on a case field yield
+/// the recursive result.
 #[derive(Clone, Copy)]
 struct Recursion<'s> {
     machine: MachineId,
-    /// The dispatched formal.
+    /// Index of the dispatched formal.
     subject: usize,
-    /// For each field of the case, the recursion's result there, if the
-    /// field holds the data or another member of its block.
+    /// Recursive result for each case field holding this data or another mutual block member.
     results: &'s [Option<TermHandle>],
-    /// For a definition by mutual recursion over a block of data: each
-    /// machine defined with it, with the member it dispatches on and the
-    /// formal that takes it. Empty otherwise.
+    /// Mutual-recursion group: `(machine, block_member, dispatched_formal)`. Empty if non-mutual.
     group: &'s [(MachineId, u32, usize)],
-    /// For each field of the case, the member of the block it holds.
+    /// Block member index held by each case field.
     members: &'s [Option<u32>],
 }
 
 impl Recursion<'_> {
-    /// Whether a call of `callee` is the recursion, and if so, for a mutual
-    /// group, the member it recurses on, and the formal of `callee` that
-    /// takes the field it recurses at.
+    /// Checks if `callee` is recursive here; returns its mutual member (if any) and formal index.
     fn calls(&self, callee: MachineId) -> Option<(Option<u32>, usize)> {
         if self.group.is_empty() {
             return (callee == self.machine).then_some((None, self.subject));
@@ -561,10 +531,8 @@ impl Recursion<'_> {
     }
 }
 
-/// How many variables `scope` binds inside the formals of the machine
-/// being read, which a machine parameter, bound outside them, is past: the
-/// fields of the enclosing cases of a law. A body read for its value has
-/// its machine parameters in place (`by_cases` binds them in each branch).
+/// Variable shift for machine parameters in `scope`: enclosing case-field depth in laws,
+/// and 0 in value bodies (where `by_cases` binds them per branch).
 fn callable_shift(scope: &Scope<'_>) -> u32 {
     if scope.value.is_some() {
         0
@@ -573,53 +541,42 @@ fn callable_shift(scope: &Scope<'_>) -> u32 {
     }
 }
 
-/// What reading a body for its value needs beyond its names.
+/// Extra context for reading a body as a value term.
 #[derive(Clone, Copy)]
 struct Valuing<'s> {
-    /// The machine being defined.
+    /// Machine being defined.
     owner: MachineId,
-    /// The type of each variable in scope, outermost first. Each is closed.
-    /// A dispatch is a definition of its own over its subject and all of
-    /// these, so it needs them.
+    /// Closed types of in-scope variables, outermost first (needed when lifting a dispatch).
     context: &'s [TermHandle],
-    /// The closed type of the value.
+    /// Closed return type.
     result: TermHandle,
-    /// How the machine being defined calls itself, when it recurses on fuel.
+    /// Self-call info for fuel-based recursion.
     fuel: Option<Fuel>,
-    /// The machine's own premises, as terms of this scope.
+    /// Machine premises in this scope.
     premises: &'s [TermHandle],
-    /// For each enclosing dispatch, the equation between its subject and
-    /// the case being read, as terms of this scope. A dispatch on a computed
-    /// value such as `saturating_sub(b, a)` replaces the value by the case,
-    /// so this is the only place the branch keeps what it knows. A call
-    /// here owes its premises and descent under these as well.
+    /// Enclosing dispatch equations (`subject = case`) in this scope. Computed-value
+    /// dispatches (e.g. `saturating_sub(b, a)`) replace the value with the case, so
+    /// branches track those facts here for callee premises and descent checks.
     facts: &'s [TermHandle],
-    /// What the bodies read so far have cited.
+    /// Laws cited by bodies read so far.
     cited: &'s [Citation],
 }
 
-/// A machine defined by recursion on fuel calls itself as the definition
-/// with one unit less: `step` applied to the call's arguments. With no fuel
-/// left there is no such definition and the call is `default`.
+/// Fuel-based recursive self-call: invokes `step` (one unit less fuel) or returns `default`.
 #[derive(Clone, Copy)]
 struct Fuel {
     machine: MachineId,
     step: Option<TermHandle>,
     default: TermHandle,
-    /// Set in the one reading of the body that owes each recursive call's
-    /// descent: the body is read once per case of the fuel, and the
-    /// obligation is the same in each.
+    /// Set on the pass that checks each recursive call's descent (same across fuel cases).
     descent: Option<Descent>,
-    /// Set where the body is read for the machine's recursive equation: a
-    /// call is the definition over fuel `head` at the call's own ranked
-    /// argument, the actual at `position`, which is the machine itself at
-    /// the call's arguments.
+    /// Set when building the recursive equation: applies fuel definition `head` at the call's
+    /// ranked argument (`position`).
     ranked: Option<(TermHandle, usize)>,
 }
 
 impl Fuel {
-    /// The value of a recursive call at `actuals`, the machine parameters
-    /// passed and then the arguments.
+    /// Builds a recursive call term from `actuals` (machine parameters followed by value args).
     fn call(
         &self,
         arena: &mut mathematical_kernel::TermArena,
@@ -637,55 +594,44 @@ impl Fuel {
     }
 }
 
-/// What the guard of a unit of fuel reads, as terms of the body's scope.
+/// Terms for one fuel step's guard in the body's scope.
 #[derive(Clone, Copy)]
 struct Guard {
-    /// The entries of the ranked formal's data and of its truncated
-    /// subtraction.
+    /// Signature entries for the ranked formal's data type and truncated subtraction.
     data: u32,
     order: u32,
-    /// The closed result type.
+    /// Closed result type.
     result: TermHandle,
-    /// The caller's ranked formal and the rest of the fuel.
+    /// Caller's ranked formal and remaining fuel.
     ranked: TermHandle,
     rest: TermHandle,
-    /// The definition at the rest of the fuel, over every argument.
+    /// Definition at the remaining fuel, applied to all arguments.
     step: TermHandle,
-    /// How many arguments it takes: machine parameters, then formals.
+    /// Total argument count: machine parameters plus formals.
     all: u32,
 }
 
-/// What a recursive call cites in a script the compiler reads from a body
-/// for a law of its own: the recursive equation of a machine on fuel
-/// (`Converter::equation`), in one case of its ranked formal, or the
-/// induction on fuel of a law that cites itself at a computed natural
-/// (`Converter::within`), in one case of the fuel.
+/// Citation context for a recursive call in a fuel equation (`Converter::equation`)
+/// or a fuel-induction law (`Converter::within`).
 #[derive(Clone, Copy)]
 struct Unfolding {
     machine: MachineId,
-    /// The position of the ranked formal among the machine's formals, and
-    /// how many formals it has.
+    /// Position of the ranked formal and total formal count.
     measure: usize,
     formals: usize,
-    /// For the equation, the statement entry of the machine's fuel bound.
-    /// The statement entries of the order's lemmas: for the equation,
-    /// `not_succ_le_zero` and `le_of_succ_le_succ`; for the induction,
-    /// `not_lt_of_le_zero` and `le_of_lt_of_sub_between`.
+    /// Statement entries for the fuel bound (equations only) and order lemmas:
+    /// `not_succ_le_zero`/`le_of_succ_le_succ` for equations,
+    /// `not_lt_of_le_zero`/`le_of_lt_of_sub_between` for induction.
     bound: Option<u32>,
     exhausted: u32,
     step: u32,
-    /// Whether this is the case of a successor: for the equation, of the
-    /// ranked formal, `S p` with `p` the outermost variable the case binds;
-    /// for the induction, of the fuel `S k`, with `k` that variable and the
-    /// guard's `w` the next. Otherwise the case of zero.
+    /// True in the successor case (`S p` for equations, `S k` with guard `w` for induction);
+    /// false for zero.
     successor: bool,
 }
 
-/// The induction on fuel of a law that cites itself at a computed natural
-/// (`Converter::within`): the entries of the ranked formal's data and its
-/// truncated subtraction, the ranked formal's position, the scripts of the
-/// fuel's zero and of a unit of fuel whose guard runs the body, and the
-/// statement entry of `sub_self`.
+/// Fuel-induction data for a law citing itself at a computed natural (`Converter::within`):
+/// ranked data/subtraction entries, formal index, zero/successor scripts, and `sub_self`.
 struct Within {
     data: u32,
     order: u32,
@@ -695,67 +641,57 @@ struct Within {
     sub_self: u32,
 }
 
-/// A law of the natural order that the laws stated for a machine on fuel
-/// cite: the name core gives it and its exact statement, under `formals`
-/// natural formals.
+/// Order lemma cited by fuel-based laws: its core name and statement under `formals` naturals.
 struct NaturalLemma<'l> {
     name: &'static str,
     formals: usize,
     premises: &'l [TermHandle],
     goal: TermHandle,
-    /// The refusal of data whose order lacks it.
+    /// Error message when the data type's order lacks this lemma.
     refused: &'static str,
 }
 
-/// What a recursive call at a computed natural owes: its ranked argument
-/// `next` strictly below the caller's ranked formal `ranked` in natural
-/// order, spelled as core spells it, `saturating_sub(Succ(next), ranked) =
-/// Zero` (`wiki/spec/language/termination.md`, "Computed recursive arguments
-/// in proofs").
+/// Descent check for a computed-natural recursive call:
+/// `saturating_sub(Succ(next), ranked) = Zero`
+/// (`wiki/spec/language/termination.md`, "Computed recursive arguments in proofs").
 #[derive(Clone, Copy)]
 struct Descent {
-    /// The position of the ranked formal among the machine's formals.
+    /// Index of the ranked formal.
     measure: usize,
-    /// The caller's ranked formal, as a term of the body's scope.
+    /// Caller's ranked formal in the body's scope.
     ranked: TermHandle,
-    /// The entry of the ranked formal's data.
+    /// Signature entry of the ranked formal's data type.
     nat: u32,
 }
 
-/// How an operation on a quotient passes its formals to the operation on
-/// representatives (`Converter::lift_shape`).
+/// Maps a quotient operation's formals to its representative operation (`Converter::lift_shape`).
 struct LiftShape {
-    /// The operation on representatives.
+    /// Underlying operation on representatives.
     operation: MachineId,
-    /// The type and entry of each formal of the operation on classes.
+    /// Type and signature entry for each quotient-class formal.
     formals: Vec<(TermHandle, u32)>,
-    /// The type and entry of each parameter of the operation on
-    /// representatives.
+    /// Type and signature entry for each representative parameter.
     parameters: Vec<(TermHandle, u32)>,
-    /// For each formal, the parameter it is passed to, when the operation
-    /// passes each formal to exactly one parameter as it is.
+    /// Target parameter index for each formal when passed 1-to-1 unchanged.
     receives: Option<Vec<usize>>,
-    /// For each parameter, the carrier and relation of the quotient its
-    /// formal is a class of, when it is one. Only a formal passed as it is
-    /// may be a class.
+    /// Quotient `(base_type, relation)` for each parameter whose formal is a class.
     classes: Vec<Option<(u32, u32)>>,
-    /// The result type of the operation on classes, and its entry.
+    /// Result type and signature entry of the quotient operation.
     result: TermHandle,
     result_entry: u32,
-    /// The quotient the result is a class of, when it is one.
+    /// Quotient `(base_type, relation)` of the result, if it is a class.
     result_class: Option<(u32, u32)>,
-    /// The entry of the operation on representatives' definition.
+    /// Signature entry of the representative operation's definition.
     defined: u32,
 }
 
-/// The machine a definition is being read for.
+/// Context for the machine currently being defined.
 struct Defining<'d> {
     id: MachineId,
     symbol: SymbolHandle,
     name: &'d str,
     formals: &'d [(TermHandle, u32)],
-    /// The type of each machine parameter of a generic machine, bound
-    /// before its formals.
+    /// Types of generic machine parameters, bound before formals.
     callables: &'d [TermHandle],
     result: TermHandle,
     premises: &'d [TermHandle],
@@ -764,7 +700,7 @@ struct Defining<'d> {
 #[derive(Clone, Copy)]
 struct HeldPremise {
     ty: TermHandle,
-    /// Present in a definition or theorem that can use the proof as a value.
+    /// Present in definitions or theorems that can use the proof as a value.
     proof: Option<TermHandle>,
 }
 
@@ -775,74 +711,54 @@ struct Converter<'p, 't> {
     satisfactions: &'p [Satisfaction],
     signature: MathematicalSignature,
     named_definitions: Vec<Read>,
-    /// Each data record with its entry, in the order they were declared.
+    /// Declared data records and their signature entries, in declaration order.
     data: Vec<(StructuralTypeId, u32)>,
-    /// The entry of `bool`, once a machine has a Boolean formal or result.
+    /// Signature entry of `bool`, added when a machine uses a Boolean formal or result.
     boolean: Option<u32>,
-    /// The mathematical function fields actually declared in this signature.
+    /// Mathematical function fields declared in this signature.
     function_types: Vec<(semantic_vocabulary::CallableContractId, u32)>,
-    /// Each machine as a law, or as a machine that only cites.
+    /// Read state of each machine as a law or citation-only helper.
     machines: IdTable<MachineId, Read>,
-    /// Each machine with a result as a definition. A machine that returns a
-    /// value and states a law has a row in both tables.
+    /// Read state of each value-returning machine (machines with value and law appear in both).
     functions: IdTable<MachineId, Read>,
-    /// Each machine defined by recursion on fuel: the entry of the
-    /// definition over the fuel, the entry of the fuel's data and the
-    /// formal the machine takes its fuel from.
+    /// Fuel-recursive machines: `(machine, fuel_def_entry, fuel_data_entry, ranked_formal)`.
     fueled: Vec<(MachineId, u32, u32, u32)>,
-    /// Each machine defined on fuel with the statement entry of its
-    /// recursive equation, which a law citing the machine cites too.
+    /// Fuel-recursive machines and their recursive-equation entries (auto-cited by callers).
     equations: Vec<(MachineId, u32)>,
-    /// While the script of a machine's recursive equation is read: what a
-    /// recursive call in it cites.
+    /// Active unfolding context while reading a machine's recursive-equation script.
     unfolding: Option<Unfolding>,
-    /// Set by `script` when the law it reads cites itself at a computed
-    /// natural: what `read_laws` states the law's induction on fuel with.
+    /// Fuel-induction data set by `script` when a law cites itself at a computed natural.
     within: Option<Within>,
-    /// While a law is read for its induction on fuel: the machine and the
-    /// term its clauses' `result` stands for.
+    /// Active machine and `result` substitution while reading a law's fuel induction.
     result_as: Option<(MachineId, TermHandle)>,
-    /// The machine parameters of the generic machine being read, each as
-    /// the variable it is under that machine's formals.
+    /// Generic machine parameters in scope as bound variables under the machine's formals.
     callable_scope: Vec<(SymbolHandle, TermHandle)>,
-    /// The values the for-every propositions being read bind, each with the
-    /// place its clause names it by and the variable it is under the
-    /// formals (`Proposition::Universal`).
+    /// Variables bound by universal propositions (`Proposition::Universal`), keyed by place.
     bound_values: Vec<(semantic_vocabulary::PlaceId, TermHandle)>,
-    /// The premises of each generic machine read so far, as terms under
-    /// its machine parameters and formals: what a call of it owes.
+    /// Premises of each generic machine under its parameters and formals (checked at calls).
     generic_premises: Vec<(MachineId, Vec<TermHandle>)>,
-    /// The premises of the machine being read that are read so far, as
-    /// terms under its formals: what a clause of it may rest a call on.
+    /// Premises read so far for the current machine, available to justify calls in later clauses.
     held: Vec<HeldPremise>,
     witness_functions: Vec<MachineId>,
-    /// Each theorem law sealed as pointwise, with the entry of the statement
-    /// it was sealed to (`pointwise`): the statement its users cite.
+    /// Theorem laws sealed as pointwise: `(original_entry, pointwise_entry)` for callers to cite.
     pointwise_laws: Vec<(u32, u32)>,
-    /// Set while a called machine's premises are stated at a call's
-    /// arguments: what those premises themselves call was owed where that
-    /// machine was declared.
+    /// True while building a callee's premises at call args (their own calls checked at decl).
     stating_premises: bool,
-    /// The integer vocabulary, declared when the program has data indexed
-    /// by values.
+    /// Integer theory, declared when the program uses value-indexed data.
     integers: Option<proof_admission::SourceIntegerTheory>,
-    /// Each data declaration indexed by values, as it was declared.
+    /// Value-indexed data declarations, in declaration order.
     families: Vec<FamilyDeclared>,
-    /// Each generic data declaration declared so far: its symbol, the entry
-    /// of its inductive former and its fields.
+    /// Generic data declarations: `(symbol, inductive_entry, fields)`.
     generic: Vec<(SymbolHandle, u32, GenericPlainData)>,
-    /// The data records being declared, outermost first, while their
-    /// payload types are read.
+    /// Data records currently being declared, outermost first.
     declaring: Vec<StructuralTypeId>,
 }
 
-/// Data indexed by values in the signature: where its family is, and what
-/// each case requires and holds, under one binder per index and then one
-/// per payload value.
+/// Value-indexed data entry: its family index and each case's constraints and child indices.
 #[derive(Clone)]
 struct FamilyDeclared {
     record: StructuralTypeId,
-    /// Its position in `MathematicalSignature::families`.
+    /// Index into `MathematicalSignature::families`.
     family: u32,
     cases: Vec<FamilyCaseTerms>,
 }
@@ -851,18 +767,15 @@ struct FamilyDeclared {
 struct FamilyCaseTerms {
     payload: u32,
     constraints: Vec<TermHandle>,
-    /// For each child, the index it sits at, one term per index.
+    /// Index terms for each child.
     children: Vec<Vec<TermHandle>>,
 }
 
-/// What the scalars of a clause over indexed data stand for: index `i` is
-/// the value numbered `i + 1`, and a payload value is a field of the one
-/// case in scope.
+/// Scalar bindings in an indexed-data clause: index `i` is value `i + 1`, payloads are fields.
 struct Integers<'e> {
     indices: &'e [TermHandle],
     payload: Option<(StructuralCaseId, &'e [(StructuralFieldId, TermHandle)])>,
-    /// Each index or payload value that is data, as the input a clause
-    /// names it by and the term it is.
+    /// Data-typed index or payload values mapped from clause subject to term.
     inputs: &'e [(StructuralCaseSubject, TermHandle)],
 }
 
@@ -870,8 +783,7 @@ fn unserved(id: MachineId, what: &'static str) -> Refusal {
     refuse_at(id, Unserved::Machine(what))
 }
 
-/// The slot each slot of a body stands for, following every local bound to
-/// another slot, and the statements that remain.
+/// Resolves slot-to-slot aliases in `body` and returns the remaining statements.
 fn spine(body: &Body) -> (Vec<usize>, Vec<&Statement>) {
     let mut aliases: Vec<usize> = (0..body.slots.len()).collect();
     let mut statements = Vec::with_capacity(body.statements.len());
@@ -897,8 +809,7 @@ fn index(id: MachineId, length: usize) -> Checked<u32> {
 }
 
 impl<'p> Converter<'p, '_> {
-    /// The body `read_bodies` read for `machine`. A row whose signature was
-    /// refused has none, so the reader refuses it here, once.
+    /// Returns the body `read_bodies` read for `machine`, or refuses if its signature failed.
     fn body(&self, machine: MachineId) -> Checked<&'p Body> {
         self.bodies
             .get(machine)
@@ -919,9 +830,8 @@ impl<'p> Converter<'p, '_> {
             .collect()
     }
 
-    /// While reading a term, keep its ordinary formals at their source
-    /// positions. Proof variables are outside them until the complete term
-    /// tells us which functions actually take proof arguments.
+    /// Places proof variables outside ordinary formals while reading a term, until
+    /// the full term shows which functions take proof arguments.
     fn witness_variables(&mut self, values: usize, proofs: usize) -> Vec<TermHandle> {
         (0..proofs)
             .rev()
@@ -937,8 +847,7 @@ impl<'p> Converter<'p, '_> {
         })
     }
 
-    /// Put the proofs after the values, where their dependent types can
-    /// name all the operands. The resulting body is under both telescopes.
+    /// Moves proofs after value formals so their dependent types can reference all operands.
     fn under_premises(
         &mut self,
         term: TermHandle,
@@ -950,8 +859,7 @@ impl<'p> Converter<'p, '_> {
             return shift(&mut self.signature.arena, term, 0, available as u32);
         }
         let mut actuals = self.variables(available);
-        // Only earlier requires clauses have witnesses at this point.
-        // A reference to any later witness must fail kernel checking.
+        // Only earlier requires clauses have proofs here; referencing a later one must fail.
         actuals.resize(proofs, self.signature.arena.insert(Term::Dummy));
         actuals.extend(self.witness_variables(available, values));
         instantiate(&mut self.signature.arena, term, &actuals)
