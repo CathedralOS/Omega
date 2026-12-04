@@ -1,3 +1,4 @@
+// Expected exit: 0
 public machine may_diverge(x: u32) -> u32 requires x <= 42 terminates? {
     x + 1
 }

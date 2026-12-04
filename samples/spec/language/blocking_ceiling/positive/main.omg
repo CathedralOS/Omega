@@ -1,3 +1,4 @@
+// Expected exit: 0
 machine may_block(x: u32) -> u32 requires x < 100 blocks? { x + 1 }
 machine caller(x: u32) -> u32 requires x < 100 blocks? {
     let v: u32 = blocks? may_block(x);
