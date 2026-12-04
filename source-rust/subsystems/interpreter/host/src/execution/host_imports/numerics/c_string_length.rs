@@ -19,8 +19,7 @@ use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
     TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
     TerminalImportSignature, TerminalInvocationScalar, TerminalOriginalScalarBackings,
-    TerminalOriginalStorageRequest, TerminalProgram, TerminalScalarBacking,
-    TerminalScalarValue,
+    TerminalOriginalStorageRequest, TerminalProgram, TerminalScalarBacking, TerminalScalarValue,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
