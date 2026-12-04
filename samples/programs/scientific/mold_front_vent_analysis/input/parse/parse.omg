@@ -33,10 +33,11 @@ machine parse_hex(text: @[u8], start: i32 in |numeric_policy|::Wrapping) -> i32 
     }
     machine read(text: @[u8], position: i32 in |numeric_policy|::Wrapping,
                count: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
-        let number: i32 in |numeric_policy|::Wrapping = hexadecimal(text[position as - |numeric_policy|::Wrapping]);
+        let index: i32 = position as - |numeric_policy|::Wrapping;
+        let number: i32 in |numeric_policy|::Wrapping = hexadecimal(text[index]);
         transition number >= 0 {
             true -> digit(text, position + 1, count + 1, value * 16 + number),
-            _ -> (0 - 1)
+            _ -> (0 - 1) as + |numeric_policy|::Wrapping
         }
     }
 }

@@ -26,9 +26,14 @@ public machine air_closure(air: i32 in |numeric_policy|::Wrapping, seeds: i32 in
     machine expand(air: i32 in |numeric_policy|::Wrapping, reached: i32 in |numeric_policy|::Wrapping,
                  round: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition round < 16 {
-            true -> expand(air, reached | (neighbours(reached) & air), round + 1),
+            true -> expand_step(air, reached, round),
             _ -> (reached)
         }
+    }
+    machine expand_step(air: i32 in |numeric_policy|::Wrapping, reached: i32 in |numeric_policy|::Wrapping,
+                        round: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+        let nb: i32 in |numeric_policy|::Wrapping = neighbours(reached);
+        transition { _ -> expand(air, reached | (nb & air), round + 1) }
     }
 }
 
@@ -43,8 +48,9 @@ public machine cell_count(mask: i32 in |numeric_policy|::Wrapping) -> i32 in |nu
 }
 
 public machine valid(cavity: @Cavity) -> bool {
+    let gate_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.gates);
     cavity.gates != 0 && (cavity.walls & (cavity.gates | cavity.vents)) == 0
-        && (cavity.gates & cavity.vents) == 0 && cavity.budget >= cell_count(cavity.gates)
+        && (cavity.gates & cavity.vents) == 0 && cavity.budget >= gate_count
         && cavity.budget >= 0 && cavity.budget <= 16
         && cavity.walls >= 0 && cavity.walls <= 65535
         && cavity.gates >= 0 && cavity.gates <= 65535
@@ -83,7 +89,8 @@ public machine cavity_simulate(cavity: @mutable Cavity) terminates? {
     }
     machine round(cavity: @mutable Cavity) terminates? {
         classify(cavity);
-        let candidates: i32 in |numeric_policy|::Wrapping = neighbours(cavity.filled) & cavity.vented;
+        let filled_nb: i32 in |numeric_policy|::Wrapping = neighbours(cavity.filled);
+        let candidates: i32 in |numeric_policy|::Wrapping = filled_nb & cavity.vented;
         transition cavity.used < cavity.budget && candidates != 0 {
             true -> begin_batch(cavity, candidates),
             _ -> done()
@@ -124,9 +131,12 @@ public machine cavity_simulate(cavity: @mutable Cavity) terminates? {
 // an expected checksum of one fixture. Whole-map byte oracles are external.
 public machine balanced(cavity: @Cavity) -> bool {
     let partition: i32 in |numeric_policy|::Wrapping = cavity.walls | cavity.filled | cavity.trapped | cavity.vented;
-    let total: i32 in |numeric_policy|::Wrapping = cell_count(cavity.walls) + cell_count(cavity.filled)
-        + cell_count(cavity.trapped) + cell_count(cavity.vented);
-    partition == 65535 && total == 16 && cell_count(cavity.filled) == cavity.used
+    let walls_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.walls);
+    let filled_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.filled);
+    let trapped_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.trapped);
+    let vented_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.vented);
+    let total: i32 in |numeric_policy|::Wrapping = walls_count + filled_count + trapped_count + vented_count;
+    partition == 65535 && total == 16 && filled_count == cavity.used
         && cavity.used <= cavity.budget && cavity.tick >= 0 && cavity.tick <= 15
 }
 
@@ -151,7 +161,7 @@ ensures result.values.length == 3
 // on the record field, the same fact a single returned window publishes.
 machine half_window<'row>(
     items: @'row mutable [i32 in |numeric_policy|::Wrapping; 4],
-    which: i32 in |numeric_policy|::Wrapping
+    which: i32
 ) -> HeldTicks<'row>
 ensures result.values.length == 2
 {
