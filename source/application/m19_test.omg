@@ -61,20 +61,20 @@ machine push_m19_op(ir: @mutable |fir|::FlatIR, op: u8, arg0: u64, arg1: u64, im
     }, 0) > 0
 }
 
-// --- Group 1: `PackageKeyIdentity` SHA-256 vectors (`compiler_request.md`) & 6 lineage families ---
+// --- Group 1: `PackageKeyIdentity` BLAKE3 vectors (`compiler_request.md`) & 6 lineage families ---
 
 machine g1_package_key() -> bool terminates? {
     let name: [u8; 7] = "program";
     let gh_owner: [u8; 7] = "example";
     let gh_repo: [u8; 3] = "pkg";
-    let want_gh: [u8; 64] = "b920e334cbd47dbd1b5f883a6a80e552c59a182564933336e8b1ffb401fdd14d";
+    let want_gh: [u8; 64] = "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2";
     let k_gh: |pkey|::PackageKeyIdentity = |pkey|::compute_key_github(@name[..], @gh_owner[..], @gh_repo[..]);
     let ok_gh: bool = k_gh.ok && |pkey|::digest_matches_hex(k_gh.digest, @want_gh[..]);
 
     let git_user: [u8; 3] = "git";
     let git_host: [u8; 11] = "git.example";
     let git_path: [u8; 7] = "org/pkg";
-    let want_git: [u8; 64] = "1611dce5bd070c631c3f213ed3ee32d6b539291c8c3299c05a3f0ec1260dc21e";
+    let want_git: [u8; 64] = "f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa";
     let k_git: |pkey|::PackageKeyIdentity = |pkey|::compute_key_git(
         @name[..], |pkey|::GIT_TRANS_SSH_URL, true, @git_user[..], @git_host[..], true, 2222, @git_path[..]
     );
