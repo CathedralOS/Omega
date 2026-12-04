@@ -1477,6 +1477,11 @@ impl Program<'_> {
                 .identity_clause(id, scope, expression, call)
                 .map(ClauseTerm::Proposition);
         }
+        if let ExpressionNode::Call(call) = table.expression(expression)
+            && let Some(identity) = self.wrapped_identity(id, scope, expression, call)?
+        {
+            return Ok(ClauseTerm::Proposition(identity));
+        }
         if matches!(usage, ClauseUse::ProofRelevantType | ClauseUse::Proposition)
             && let ExpressionNode::Call(call) = table.expression(expression)
             && let Some(sort) = self.mathematical_definition_sort(call.target_symbol)

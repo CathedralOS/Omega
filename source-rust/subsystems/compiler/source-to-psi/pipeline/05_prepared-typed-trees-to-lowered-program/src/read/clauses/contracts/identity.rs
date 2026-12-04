@@ -424,6 +424,175 @@ impl Program<'_> {
     ) -> Checked<Proposition> {
         let (subject_type, [left, right], origin) =
             self.identity_inputs(id, scope, expression, call)?;
+        let written = call.machine_arguments[0].type_reference;
+        self.identity_over(id, scope, subject_type, written, [left, right], origin)
+    }
+
+    /// A transparent mathematical wrapper whose body is exactly
+    /// `|proof|::Identity::<A>(left, right)` over its type binder `A` and two
+    /// of its formals, such as `same_result::<T>(a, b)`: the Identity at the
+    /// type the call writes for `A`, over the call's arguments for those
+    /// formals. Any other definition is not a wrapper.
+    pub(in crate::read) fn wrapped_identity(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        expression: ExpressionHandle,
+        call: &TableCallExpression,
+    ) -> Checked<Option<Proposition>> {
+        use crate::source_state::mathematical::MathematicalBody;
+        let unavailable = |what| refuse_at(id, Unserved::Contract(what));
+        let typed = self.typed;
+        let Some((_, definition)) = self.mathematical_definition(call.target_symbol) else {
+            return Ok(None);
+        };
+        let MathematicalBody::Definition(body) = definition.body else {
+            return Ok(None);
+        };
+        let Some(inner) = typed.expression_table.call_node(body) else {
+            return Ok(None);
+        };
+        if typed
+            .symbols
+            .fixed_core_declaration_for_symbol(inner.target_symbol)
+            != Some(symbols::FixedCoreDeclaration::Identity)
+        {
+            return Ok(None);
+        }
+        let [written] = inner.machine_arguments.as_ref() else {
+            return Ok(None);
+        };
+        // The body names its binder by symbol; a written type names it
+        // through a named reference.
+        let binder = if typed.contains_type_reference(written.type_reference) {
+            match typed
+                .type_reference_table
+                .type_reference(written.type_reference)
+            {
+                TypeReferenceNode::Named { symbol, .. } => *symbol,
+                _ => return Ok(None),
+            }
+        } else {
+            written.symbol
+        };
+        let declared = typed.data_type_parameters.span_or_empty(definition.binders);
+        let Some(position) = declared.iter().position(|known| known.symbol == binder) else {
+            return Ok(None);
+        };
+        let formals = typed.mathematical_parameters(definition.parameters);
+        let formal = |side: ExpressionHandle| match typed.expression_table.expression(side) {
+            ExpressionNode::Name(path) => formals
+                .iter()
+                .position(|formal| formal.symbol == path.symbol),
+            _ => None,
+        };
+        let inner_arguments = typed.expression_table.expression_handles(inner.arguments);
+        let [inner_left, inner_right] = inner_arguments else {
+            return Ok(None);
+        };
+        let (Some(left_formal), Some(right_formal)) = (formal(*inner_left), formal(*inner_right))
+        else {
+            return Ok(None);
+        };
+        // From here the call is a wrapper application, and every part of it
+        // must be exact.
+        self.served(id, definition.symbol)?;
+        if call.receiver.is_valid()
+            || call.runtime_call.is_some()
+            || !call.evidence_arguments.is_empty()
+            || call.requirement_application.is_valid()
+            || call.exact_coercion_target.is_valid()
+            || call.build_selection.is_valid()
+            || call.static_machine_parameter.is_valid()
+            || call.static_requirement_dispatch.is_some()
+            || call.quotient_operation.is_some()
+            || call.private_layout_operation.is_some()
+            || call.installed_interrupt_operation.is_some()
+            || call.layout_query.is_some()
+            || call.native_code_layout.is_some()
+            || call.operational_acknowledgement.acknowledges_suspend
+            || call.operational_acknowledgement.acknowledges_block
+        {
+            return Err(unavailable(
+                "Identity wrapper has a special invocation form",
+            ));
+        }
+        let binders = self.definition_binders(id, definition)?;
+        if !matches!(
+            binders.get(position),
+            Some(crate::read::clauses::mathematics::DefinitionBinder::Type(_))
+        ) {
+            return Err(unavailable(
+                "Identity wrapper over a binder that is not a type",
+            ));
+        }
+        // Leading level binders may be elided; every other binder is written.
+        let elided = binders
+            .len()
+            .checked_sub(call.machine_arguments.len())
+            .filter(|&missing| {
+                binders.iter().take(missing).all(|binder| {
+                    matches!(
+                        binder,
+                        crate::read::clauses::mathematics::DefinitionBinder::Level(_)
+                    )
+                })
+            })
+            .ok_or_else(|| unavailable("Identity wrapper without an argument for each binder"))?;
+        let argument = position
+            .checked_sub(elided)
+            .and_then(|at| call.machine_arguments.get(at))
+            .ok_or_else(|| unavailable("Identity wrapper without its type argument"))?;
+        if !typed.contains_type_reference(argument.type_reference)
+            || argument.const_literal.is_some()
+            || argument.evidence_projection.is_some()
+        {
+            return Err(unavailable("Identity wrapper lost its written type"));
+        }
+        let subject = match typed
+            .type_reference_table
+            .type_reference(argument.type_reference)
+        {
+            TypeReferenceNode::Named { symbol, .. } => *symbol,
+            TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
+            _ => return Err(unavailable("Identity wrapper lost its written type")),
+        };
+        if !typed.symbols.symbols().nodes().is_valid(subject) {
+            return Err(unavailable("Identity wrapper lost its written type"));
+        }
+        self.direct_selection(
+            id,
+            call.target_symbol,
+            call.authored_call_selection,
+            call.authored_call_binding,
+        )?;
+        let arguments = typed.expression_table.expression_handles(call.arguments);
+        if arguments.len() != formals.len() {
+            return Err(unavailable("Identity wrapper argument correspondence"));
+        }
+        let origin = SourceOrigin::Authored(typed.expression_table.source_span(expression));
+        self.identity_over(
+            id,
+            scope,
+            subject,
+            argument.type_reference,
+            [arguments[left_formal], arguments[right_formal]],
+            origin,
+        )
+        .map(Some)
+    }
+
+    /// The Identity of `left` and `right` at the written type `written`,
+    /// whose declaration is `subject_type`.
+    fn identity_over(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        subject_type: SymbolHandle,
+        written: crate::source_state::types::TypeReferenceHandle,
+        [left, right]: [ExpressionHandle; 2],
+        origin: SourceOrigin,
+    ) -> Checked<Proposition> {
         if self.typed.core_vocabulary(subject_type)
             == Some(language_core::core_vocabulary::CoreVocabulary::FloatMeaning)
         {
@@ -443,7 +612,7 @@ impl Program<'_> {
             )
             .with_source_span(origin.span()));
         }
-        let carrier = self.value_type(id, call.machine_arguments[0].type_reference)?;
+        let carrier = self.value_type(id, written)?;
         if !self.mathematical {
             let left_arms = self.unfolded_operand_arms(id, scope, left, Some(carrier))?;
             let right_arms = self.unfolded_operand_arms(id, scope, right, Some(carrier))?;
