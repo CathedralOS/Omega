@@ -81,7 +81,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - [borrowed_partition_support](samples/cli/support/fact_dependencies/borrowed_partition_support): "transferring conserved content cannot also introduce it" (**SAMPLE-SECTOR-CONTENT-CUSTODY**).
   - [Hollow](samples/gui/dungeon_crawler): the gate's report cut its diagnostic off after the unreachable-branch warnings; rerun it with `mbx xtask sample-gate --source-only --filter samples/gui/dungeon_crawler` and read the error.
 
-- **LOWERED-CHECKER-SECTOR-WRONG-OBLIGATION.** The original audit lists 213 twins in families with failing positives. Of the 71 twins it flagged in families with passing positives, 32 still need review against their pinned obligation (see **NEGATIVE-TWIN-REASONS**): `rule_violation` 11 (`generic_requirement_statement_call` 9 and two other programs), `unproved_call_requirement` 12 (`nested_result_extent` 6, six single bound-check programs), `unestablished_storage` 9 (`match_projected_product_custody` 9).
+- **LOWERED-CHECKER-SECTOR-WRONG-OBLIGATION.** The original audit lists 213 twins in families with failing positives. Of the 71 twins it flagged in families with passing positives, 17 still need review against their pinned obligation (see **NEGATIVE-TWIN-REASONS**): `rule_violation` 11 (`generic_requirement_statement_call` 9 and two other programs), `unproved_call_requirement` 6 (six single bound-check programs).
 
 - **LOWERED-CHECKER-SECTOR-INCOMPLETE-EXIT.** Intended-invalid programs that end with an exit code other than the refusal code because the checker reports the obligation as incomplete ("not supported yet: cannot prove …") instead of refusing it: `checked_asm_add_carry/invalid_match_join` (stack overflow) and `runtime_count_index`. Make the prover decide each goal so that the false one is refused.
 
@@ -207,7 +207,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 10 samples: "not supported yet: boundary call needs its structural qualification proof". Families: `opaque_closed_carrier_exchange` 9, `linear_routed_label` 1.
   - 10 samples: "not supported yet: machine generic machine read without arguments: …". Families: `indexed_recoverable_replacement_window` 9, `probes/selector_once` 1.
   - 10 samples: "runtime value … cannot be bound to … in a static-only application". Families: `selected_value_application` 8, `runtime_count_index` 2.
-  - 10 samples: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `match_projected_product_custody` 9, `nested_machine_invocation` 1.
+  - 1 sample: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `nested_machine_invocation` 1.
   - 9 samples: "not supported yet: declaration a selected static callback exceeds its authored reach bound". Families: `static_callback_reach` 9.
   - 9 samples: "not supported yet: declaration holding a call whose static arguments no pass specializes yet: closed requirement operand omits a nominal telescope". Families: `foreign_nested_record_backing` 9.
   - 9 samples: "this value has scalar carrier … but the machine's result requires …: there is no implicit scalar conversion at a receiving type". Families: `nested_machine_invocation` 9.
@@ -220,7 +220,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 8 samples: "source declaration-selection admission: selected local binding is outside its actual lexical context; lexical owner (\"read_at$specialized$runtime_nam…". Families: `runtime_count_index` 8.
   - 7 samples: "native syscall binding for … requires a calling policy with target SupervisorCall entry control". Families: `nominal_loan_backing_cleanup` 6, `probes/progress_provider` 1.
   - 7 samples: "not supported yet: expression storage view differs from its retained reference type". Families: `non_owning_reference_erasure` 7.
-  - 6 samples: "cannot prove subslice range". Families: `nested_result_extent` 6.
   - 6 samples: "internal compiler error: checker could not verify this program (component cleanup exceeds its supplied action bound". Families: `match_effectful_subject_custody` 6.
   - 6 samples: "not supported yet: a borrowed window has no exact live backing correspondence". Families: `match_effectful_subject_custody` 6.
   - 6 samples: "not supported yet: call reference descriptor has no authenticated formation or incoming loan". Families: `case_match_payload_loan` 6.
@@ -277,7 +276,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 14 samples: "not supported yet: termination promise invokes a callable without a termination guarantee: machine … guarantees termination but calls a boundary servi". Families: `alarm_probe` 1, `alarm_probe2` 1, `array_index_from_call` 1, `direction_command` 1, `dual_accumulator_recursion` 1, `multi_value_calls` 1, and 8 more.
   - 13 samples: "no … declaration accepts collection … and index …; a qualified index requires an exactly matching parameter or an explicit domain cast". Families: `div_result_loop` 1, `bounded_sequence_alignment` 1, `crossover_experiment_design` 1, `ecological_rarefaction` 1, `invalid_regularized_deconvolution` 1, `layered_toolpath_coverage` 1, and 7 more.
   - 13 samples: "this value…s result declares …: a type gains or loses a domain only through a cast that names the domain (…, …), never by where the value is supplied". Families: `non_owning_reference_erasure` 10, `error_correcting_telemetry` 1, `research_record_linkage` 1, `trophic_energy_reconciliation` 1.
-  - 10 samples: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `match_projected_product_custody` 9, `nested_machine_invocation` 1.
+  - 1 sample: "unestablished storage: owned storage is used after its value was transferred or consumed". Families: `nested_machine_invocation` 1.
   - 12 samples: "not supported yet: call a writable provider borrow needs its exact payload region". Families: `foreign_reference_result` 9, `computed_record_window` 2, `matched_field_windows` 1.
   - 11 samples: "the evaluated call operand is not a runtime callable". Families: `phase_change_calorimetry` 2, `conservative_advection` 1, `d_optimal_calibration_design` 1, `laboratory_protocol` 1, `metabolic_flux_analysis` 1, `microphone_delay_beamforming` 1, and 4 more.
   - 10 samples: "… has no field … for this pattern to name". Families: `foreign_nested_record_backing` 9, `foreign_retained_shared_borrow` 1.
@@ -306,7 +305,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 7 samples: "not supported yet: expression storage view differs from its retained reference type". Families: `non_owning_reference_erasure` 7.
   - 7 samples: "this value's type carries no domain and the field it initializes declares …: a type gains or loses a domain only through a cast that names the domain ". Families: `foreign_nested_record_backing` 2, `foreign_retained_shared_borrow` 2, `foreign_retained_mutable_borrow` 1, `indexed_account_post` 1, `transmission_line_reflections` 1.
   - 6 samples: "cannot prove ensures contract for exit ...". Families: `target_layout_derived_constant` 2, `operand_schedule` 1, `profile_slot_index` 1, `quantizer_reconstruction_bound` 1, `sibling_dep_queries` 1.
-  - 6 samples: "cannot prove subslice range". Families: `nested_result_extent` 6.
   - 6 samples: "not supported yet: a borrowed window has no exact live backing correspondence". Families: `match_effectful_subject_custody` 6.
   - 6 samples: "not supported yet: call reference descriptor has no authenticated formation or incoming loan". Families: `case_match_payload_loan` 6.
   - 6 samples: "not supported yet: cleanup reference write has no actual owner-prestate backing". Families: `match_effectful_subject_custody` 6.
