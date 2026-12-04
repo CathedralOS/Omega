@@ -11377,13 +11377,13 @@ machine pratt_after_atom(
     requires top_i < 64 terminates? {
         let top: ExprFrame = stk.frames[top_i];
         let is_sc_top: bool = top.kind == FRM_SC || top.kind == FRM_SC_CHAIN;
-        let same_sc: bool = is_sc_top && top.bp == bp && st.type_id == |fir|::TY_BOOL && st.tok < 4095 && stk.sp < 64
+        let same_sc: bool = is_sc_top && top.bp == bp && st.type_id == |fir|::TY_BOOL && stk.sp < 64
             && ((top.op == 1 && k == |lex|::TOK_AMP2) || (top.op == 0 && k == |lex|::TOK_PIPE2));
         transition {
             // Non-associative comparisons: reject `a < b < c` (wiki/spec/language/expressions.md).
             top.kind == FRM_CMP && bp == 3 -> fail_st(ir, tok_abs_start(ts, st.tok, base)),
             // Chain same-polarity short-circuit &&/|| onto the shared res_p & join_blk (1 block per op).
-            same_sc -> shift_sc_chain(st, top.op == 1, bp, top.val_id, tok_abs_start(ts, st.tok, base), stk, ir),
+            same_sc && st.tok < 4095 -> shift_sc_chain(st, top.op == 1, bp, top.val_id, tok_abs_start(ts, st.tok, base), stk, ir),
             // Reduce top frame if its bp >= incoming bp (left-assoc & unary `!`).
             top.kind != FRM_PAREN && top.bp >= bp -> pop_and_reduce(prog, top, top_i, st, stk, ir),
             // Close grouping `)` when top is FRM_PAREN and no infix op follows inside.
