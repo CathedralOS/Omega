@@ -2,7 +2,7 @@ use super::*;
 use crate::source_state::callable_values::RuntimeCallableContract;
 use crate::source_state::expression::{ExpressionHandle, NamePath};
 use crate::source_state::name::Identifier;
-use crate::source_state::proposition::{PropositionDefinition, PropositionEvidenceClassification};
+use crate::source_state::proposition::PropositionDefinition;
 use crate::source_state::signature::StateParameter;
 use crate::source_state::trait_definition::{TraitDefinition, TraitRequirement};
 use crate::source_state::types::TypeReferenceNode;
@@ -108,17 +108,6 @@ fn alias_fixture() -> AliasFixture {
         ..Default::default()
     };
     let unit = program.type_reference_table.insert(TypeReferenceNode::Unit);
-    let witness_arguments = program
-        .type_reference_table
-        .insert_type_reference_handles([unit]);
-    let witness_type = program
-        .type_reference_table
-        .insert(TypeReferenceNode::Generic {
-            base_symbol: declarations[2],
-            base_name: Identifier::generated("Witness"),
-            arguments: witness_arguments,
-            lifetime_arguments: Vec::new(),
-        });
     let witness_parameters =
         program
             .data_type_parameters
@@ -152,9 +141,7 @@ fn alias_fixture() -> AliasFixture {
         symbol: declarations[0],
         name: Identifier::generated("Base"),
         parameters: spans[0],
-        body: PropositionBody::Witness {
-            evidence: witness_type,
-        },
+        body: PropositionBody::Primitive,
         ..Default::default()
     };
     let expansion = application(
@@ -226,14 +213,6 @@ fn callable_alias_projection_preserves_reordered_operands_under_alpha_renaming()
     assert_eq!(a, b);
     assert_eq!(a, direct);
     assert_ne!(a.arguments[0], a.arguments[1]);
-    let PropositionEvidenceClassification::Witness {
-        interface: Some(interface),
-        ..
-    } = a.classification
-    else {
-        panic!("the alias must retain its witness interface");
-    };
-    assert_eq!(interface.arguments.len(), 1);
     let missing = application(
         &mut fixture.program,
         fixture.alias,
@@ -361,10 +340,8 @@ fn callable_alias_projection_preserves_reordered_operands_under_alpha_renaming()
 }
 
 #[test]
-fn callable_alias_projection_refuses_unresolved_inherited_witness_contracts() {
+fn evidence_requirements_refuse_unresolved_inherited_traits() {
     let mut fixture = alias_fixture();
-    let call = application(&mut fixture.program, fixture.alias, &fixture.subjects[0]);
-
     let requires = fixture
         .program
         .trait_requirements
@@ -374,12 +351,11 @@ fn callable_alias_projection_refuses_unresolved_inherited_witness_contracts() {
             ..Default::default()
         }]);
     fixture.program.traits.get_mut(fixture.witness).requires = requires;
-    assert_eq!(
-        fixture
-            .program
-            .runtime_callable_proposition_application(fixture.contracts[0], &call, &[]),
-        Err(RuntimeCallableIdentityError::UnresolvedContractFact)
-    );
+    assert!(crate::source_state::proposition::normalized_evidence_requirements(
+        &fixture.program,
+        fixture.program.traits.get(fixture.witness).symbol,
+        &["unit".to_owned()],
+    ).is_err());
 }
 #[test]
 fn callable_alias_projection_refuses_wrong_static_roles_and_cycles() {

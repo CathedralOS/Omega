@@ -72,11 +72,6 @@ pub(crate) fn lower_proposition_definition(
         resolved::proposition::PropositionBody::Primitive => {
             typed::proposition::PropositionBody::Primitive
         }
-        resolved::proposition::PropositionBody::Witness { evidence } => {
-            typed::proposition::PropositionBody::Witness {
-                evidence: lower_type_reference_into_table(lowerer, evidence)?,
-            }
-        }
         resolved::proposition::PropositionBody::Transparent { proposition } => {
             let formula = if let resolved::expression::ExpressionNode::Call(call) =
                 resolved_expressions(lowerer.source_trees).expression(*proposition)
