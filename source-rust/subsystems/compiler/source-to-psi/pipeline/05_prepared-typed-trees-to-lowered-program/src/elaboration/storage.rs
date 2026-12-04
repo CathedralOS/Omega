@@ -29,9 +29,10 @@ pub(super) fn finish_storage(
         sources,
         None,
         Vec::new(),
+        None,
         parallel,
     )?;
-    let (carried, dirty) = references::ends::install(
+    let (carried, ends_dirty) = references::ends::install(
         module,
         &elaboration.nominal_calls,
         tables,
@@ -41,32 +42,51 @@ pub(super) fn finish_storage(
         &dirty,
         parallel,
     )?;
+    // `default_obligations::install` flushes `ends_dirty` into `carried`
+    // without editing `module`, so downstream passes receive a warm bundle.
     let carried = references::default_obligations::install(
         module,
         &elaboration.nominal_calls,
         tables,
         sources,
         carried,
-        &dirty,
+        &ends_dirty,
         parallel,
     )?;
-    let (carried, dirty) = expand_displaced_stores(
+    let (carried, displaced_dirty) = expand_displaced_stores(
         module,
         &elaboration.nominal_calls,
         tables,
         sources,
         carried,
-        &dirty,
-    )?;
-    let (carried, dirty) = sum_disposal::expand_unmatched_sums(
-        module,
-        &elaboration.nominal_calls,
-        tables,
-        sources,
-        carried,
-        dirty,
+        &[],
         parallel,
     )?;
+    let (carried, dirty) = if !displaced_dirty.is_empty() {
+        sum_disposal::expand_unmatched_sums(
+            module,
+            &elaboration.nominal_calls,
+            tables,
+            sources,
+            carried,
+            displaced_dirty,
+            None,
+            parallel,
+        )?
+    } else if !ends_dirty.is_empty() {
+        sum_disposal::expand_unmatched_sums(
+            module,
+            &elaboration.nominal_calls,
+            tables,
+            sources,
+            carried,
+            Vec::new(),
+            Some(&ends_dirty),
+            parallel,
+        )?
+    } else {
+        (carried, Vec::new())
+    };
     let sources = &*sources;
     // Each machine's storage plan comes from its own ownership walk over the
     // module; the walks run on the invocation's workers (`plan_then_apply`).
@@ -387,6 +407,7 @@ fn install_storage_plan_detail(
 /// on the following edge (where `sum_disposal::expand_unmatched_sums` expands
 /// runtime-selected sum cleanup). Un-droppable linear values are not expanded
 /// so `validate_structural_store_values` still rejects them.
+#[allow(clippy::too_many_arguments)]
 fn expand_displaced_stores(
     module: &mut terminal_psi::TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
@@ -394,6 +415,7 @@ fn expand_displaced_stores(
     sources: &mut IdTable<MachineId, MachineSources>,
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty_in: &[usize],
+    parallel: bool,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     Vec<usize>,
@@ -425,82 +447,27 @@ fn expand_displaced_stores(
         StructuralMultiplicity,
     );
 
-    let mut per_machine: Vec<(usize, Vec<Displacement>)> = Vec::new();
-    let carried = {
-        let walks = lower::machine_order::ModuleWalks::from_reusable(
-            module,
-            nominal_calls,
-            carried,
-            dirty_in,
-        );
-        for (machine_index, machine) in module.machines.iter().enumerate() {
-            let has_store = machine
-                .operations()
-                .any(|op| matches!(op.kind, OperationKind::StoreStructuralField { .. }));
-            if !has_store {
-                continue;
-            }
-            let Ok(plan) = walks.affine(machine.id).and_then(|walks| walks.plan()) else {
+    // Every condition except whether the store actually overwrites an occupied
+    // slot (`ReplaceDiscardable`) is static. Filter each machine's stores up
+    // front so machines whose stores are all discardable or local never run an
+    // ownership walk here.
+    let mut candidate_machines: Vec<(usize, Vec<Displacement>)> = Vec::new();
+    for (machine_index, machine) in module.machines.iter().enumerate() {
+        let mut candidates = Vec::new();
+        for op in machine.operations() {
+            let OperationKind::StoreStructuralField {
+                destination,
+                path,
+                field,
+                value,
+                ..
+            } = &op.kind
+            else {
                 continue;
             };
-            let mut displacements = Vec::new();
-            for &(op_id, disposition) in &plan.stores {
-                if disposition != StructuralStoreDisposition::ReplaceDiscardable {
-                    continue;
-                }
-                let Some(op) = machine.operations().find(|op| op.id == op_id) else {
-                    continue;
-                };
-                let OperationKind::StoreStructuralField {
-                    destination,
-                    path,
-                    field,
-                    value,
-                    ..
-                } = &op.kind
-                else {
-                    continue;
-                };
-                if terminal_semantics::structural_store_value_admitted(
-                    machine,
-                    module.types.structural_types.iter(),
-                    StructuralStoreDisposition::ReplaceDiscardable,
-                    value.place,
-                ) {
-                    continue;
-                }
-                let Some((structural_type, multiplicity)) = machine
-                    .structural_parameters
-                    .iter()
-                    .chain(machine.block_structural_parameters())
-                    .find(|parameter| parameter.place == value.place)
-                    .map(|parameter| (parameter.structural_type, parameter.multiplicity))
-                    .or_else(|| {
-                        machine.operations().find_map(|operation| {
-                            operation
-                                .result
-                                .structural()
-                                .filter(|result| result.place == value.place)
-                                .map(|result| (result.structural_type, result.multiplicity))
-                        })
-                    })
-                else {
-                    continue;
-                };
-                let Some(declaration) = module
-                    .types
-                    .structural_types
-                    .get(structural_type.get().saturating_sub(1) as usize)
-                    .filter(|decl| decl.id == structural_type)
-                else {
-                    continue;
-                };
-                if multiplicity == StructuralMultiplicity::Linear
-                    && declaration.nominal_cleanup.is_none()
-                {
-                    continue;
-                }
-                let is_mutable_borrow_param = machine
+            let crosses_referent = path.contains(&StructuralPathSegment::Referent);
+            let is_mutable_borrow_param = !crosses_referent
+                && machine
                     .structural_parameters
                     .iter()
                     .chain(machine.block_structural_parameters())
@@ -508,24 +475,110 @@ fn expand_displaced_stores(
                         parameter.place == *destination
                             && parameter.access == StructuralAccess::MutableBorrow
                     });
-                let crosses_referent = path.contains(&StructuralPathSegment::Referent);
-                if !is_mutable_borrow_param && !crosses_referent {
-                    continue;
-                }
-                displacements.push((
-                    op_id,
-                    *destination,
-                    path.clone(),
-                    *field,
-                    structural_type,
-                    multiplicity,
-                ));
+            if !is_mutable_borrow_param && !crosses_referent {
+                continue;
             }
-            if !displacements.is_empty() {
-                per_machine.push((machine_index, displacements));
+            if terminal_semantics::structural_store_value_admitted(
+                machine,
+                module.types.structural_types.iter(),
+                StructuralStoreDisposition::ReplaceDiscardable,
+                value.place,
+            ) {
+                continue;
             }
+            let Some((structural_type, multiplicity)) = machine
+                .structural_parameters
+                .iter()
+                .chain(machine.block_structural_parameters())
+                .find(|parameter| parameter.place == value.place)
+                .map(|parameter| (parameter.structural_type, parameter.multiplicity))
+                .or_else(|| {
+                    machine.operations().find_map(|operation| {
+                        operation
+                            .result
+                            .structural()
+                            .filter(|result| result.place == value.place)
+                            .map(|result| (result.structural_type, result.multiplicity))
+                    })
+                })
+            else {
+                continue;
+            };
+            let Some(declaration) = module
+                .types
+                .structural_types
+                .get(structural_type.get().saturating_sub(1) as usize)
+                .filter(|decl| decl.id == structural_type)
+            else {
+                continue;
+            };
+            if multiplicity == StructuralMultiplicity::Linear
+                && declaration.nominal_cleanup.is_none()
+            {
+                continue;
+            }
+            candidates.push((
+                op.id,
+                *destination,
+                path.clone(),
+                *field,
+                structural_type,
+                multiplicity,
+            ));
         }
-        walks.into_reusable()
+        if !candidates.is_empty() {
+            candidate_machines.push((machine_index, candidates));
+        }
+    }
+    if candidate_machines.is_empty() {
+        return Ok((carried, Vec::new()));
+    }
+
+    let (per_machine, carried) = {
+        let walks = lower::machine_order::ModuleWalks::from_reusable(
+            module,
+            nominal_calls,
+            carried,
+            dirty_in,
+        );
+        let filter_machine =
+            |(machine_index, candidates): (usize, Vec<Displacement>)| -> Option<(usize, Vec<Displacement>)> {
+                let machine = &module.machines[machine_index];
+                let Ok(plan) = walks.affine(machine.id).and_then(|walks| walks.plan()) else {
+                    return None;
+                };
+                let displacements: Vec<Displacement> = candidates
+                    .into_iter()
+                    .filter(|(op_id, ..)| {
+                        plan.stores
+                            .binary_search_by_key(op_id, |(id, _)| *id)
+                            .ok()
+                            .is_some_and(|pos| {
+                                plan.stores[pos].1
+                                    == StructuralStoreDisposition::ReplaceDiscardable
+                            })
+                    })
+                    .collect();
+                (!displacements.is_empty()).then_some((machine_index, displacements))
+            };
+        let mut per_machine: Vec<(usize, Vec<Displacement>)> =
+            if parallel && candidate_machines.len() >= 2 && worker_budget::current_workers() > 1 {
+                use rayon::prelude::*;
+                let mut found: Vec<_> = candidate_machines
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .filter_map(filter_machine)
+                    .collect();
+                found.sort_unstable_by_key(|(machine_index, _)| *machine_index);
+                found
+            } else {
+                candidate_machines
+                    .into_iter()
+                    .filter_map(filter_machine)
+                    .collect()
+            };
+        per_machine.sort_unstable_by_key(|(machine_index, _)| *machine_index);
+        (per_machine, walks.into_reusable())
     };
 
     let mut dirty = Vec::new();

@@ -37,11 +37,17 @@ pub(super) fn serve(
     program: &mut TypedTrees,
     site: Site,
     generated: &mut GeneratedMachines,
+    index: &mut super::SpecializationIndex,
 ) -> Served<()> {
-    if let Site::MachineValue(expr) = site
-        && super::finite_families::specialize_machine_value(program, expr, generated)?
-    {
-        return Ok(());
+    if let Site::MachineValue(expr) = site {
+        let before = program.machines().len();
+        let handled = super::finite_families::specialize_machine_value(program, expr, generated)?;
+        if program.machines().len() != before {
+            index.mark_closed_requirements_dirty();
+        }
+        if handled {
+            return Ok(());
+        }
     }
     let Some(applied) = site.applied(program) else {
         return Ok(());
@@ -50,7 +56,9 @@ pub(super) fn serve(
         return Ok(());
     }
     if !applied.application.is_valid() {
-        if let Some(contract) = program.retained_static_machine_contract(applied.target) {
+        if index.is_static_machine_contract(program, applied.target)
+            && let Some(contract) = program.retained_static_machine_contract(applied.target)
+        {
             let parameters = program.state_signature_type_parameters(contract.signature());
             if !parameters.is_empty() {
                 return Err(Stop::Rejected(format!(
@@ -62,9 +70,10 @@ pub(super) fn serve(
         }
         return Ok(());
     }
-    if program
-        .closed_requirement_application(applied.target)
-        .is_some()
+    if index.is_closed_requirement(program, applied.target)
+        && program
+            .closed_requirement_application(applied.target)
+            .is_some()
     {
         program
             .require_closed_requirement_call_application(applied.target, applied.application)
@@ -88,11 +97,9 @@ pub(super) fn serve(
         }
         return Ok(());
     }
-    let mut arguments = program
-        .expression_table
-        .static_machine_application_arguments(applied.application)
-        .to_vec();
-    if let Some((declaration, _)) = entered_machine(program, applied.target)
+    let entered = entered_machine(program, applied.target);
+    if let Some((declaration, _)) = entered
+        && index.is_bodyless_machine(program, declaration)
         && program
             .preparable_bodyless_declaration(applied.target)
             .map_err(unserved)?
@@ -106,13 +113,27 @@ pub(super) fn serve(
             return Ok(());
         }
     }
-    if program.trait_machine_signature(applied.target).is_some() {
-        return apply_requirement(program, site, &applied, &mut arguments, generated);
+    if index.is_trait_or_closed_requirement(program, applied.target)
+        && program.trait_machine_signature(applied.target).is_some()
+    {
+        let mut arguments = program
+            .expression_table
+            .static_machine_application_arguments(applied.application)
+            .to_vec();
+        let result = apply_requirement(program, site, &applied, &mut arguments, generated);
+        index.mark_closed_requirements_dirty();
+        return result;
     }
-    if let Some(contract) = program.retained_static_machine_contract(applied.target) {
+    if index.is_static_machine_contract(program, applied.target)
+        && let Some(contract) = program.retained_static_machine_contract(applied.target)
+    {
         let declaration = contract.signature().symbol;
         let parameters = program
             .state_signature_type_parameters(contract.signature())
+            .to_vec();
+        let arguments = program
+            .expression_table
+            .static_machine_application_arguments(applied.application)
             .to_vec();
         if !parameters.is_empty() || !arguments.is_empty() {
             return bind_callable_parameter(
@@ -124,8 +145,13 @@ pub(super) fn serve(
             );
         }
     }
-    if arguments.is_empty() {
-        if let Some((callee, _)) = entered_machine(program, applied.target)
+    if program
+        .expression_table
+        .static_machine_application_arguments(applied.application)
+        .is_empty()
+    {
+        if let Some((callee, _)) = entered
+            && index.has_proof_parameter(program, callee)
             && let Some(machine) = program.machine_by_symbol(callee)
             && let Some(proof) =
                 program
@@ -145,11 +171,15 @@ pub(super) fn serve(
         }
         return Ok(());
     }
+    let mut arguments = program
+        .expression_table
+        .static_machine_application_arguments(applied.application)
+        .to_vec();
     // Only an application of a declared machine with parameters is a
     // request to specialize. Static arguments given to anything else (a
     // type query, a requirement of a trait) belong to whoever reads that
     // call, and a call already entering a generated machine was served.
-    let Some((callee, names_state)) = entered_machine(program, applied.target) else {
+    let Some((callee, names_state)) = entered else {
         return Ok(());
     };
     if program
@@ -169,7 +199,9 @@ pub(super) fn serve(
         {
             return bind_requirement(program, &applied, &arguments);
         }
-        return apply_requirement(program, site, &applied, &mut arguments, generated);
+        let result = apply_requirement(program, site, &applied, &mut arguments, generated);
+        index.mark_closed_requirements_dirty();
+        return result;
     };
     // Its type and value parameters, then each implementation parameter
     // its bounds declare: the order a call's static arguments are given in.
@@ -227,6 +259,7 @@ pub(super) fn serve(
         supplying_owner,
         generated,
     )? {
+        index.mark_closed_requirements_dirty();
         program
             .expression_table
             .set_static_machine_application_arguments(applied.application, &arguments);
@@ -235,6 +268,7 @@ pub(super) fn serve(
         }
     }
     let allow_runtime_values = !matches!(site, Site::MachineValue(_));
+    let before_machines = program.machines().len();
     match specialize_application_with_mode(
         program,
         callee,
@@ -245,6 +279,9 @@ pub(super) fn serve(
         allow_runtime_values,
     )? {
         Some((machine, state)) => {
+            if program.machines().len() != before_machines {
+                index.mark_closed_requirements_dirty();
+            }
             let runtime_subjects = program
                 .expression_table
                 .static_machine_application_bindings(applied.application)
@@ -261,6 +298,9 @@ pub(super) fn serve(
             );
         }
         None => {
+            if program.machines().len() != before_machines {
+                index.mark_closed_requirements_dirty();
+            }
             if let Some(call) = site.static_fields_mut(program) {
                 *call.arguments = arguments.into_boxed_slice();
             }
@@ -501,14 +541,14 @@ pub(super) fn prepare_native_code_layout(
                 }
                 return Ok(());
             }
-            if program
-                .symbols
-                .builtin_function_for_symbol(call.target_symbol)
-                == Some(symbols::BuiltinFunction::AddressOf)
+            if call.machine_arguments.len() == 1
+                && call.machine_arguments[0].application.is_some()
                 && !call.receiver.is_valid()
                 && call.arguments.is_empty()
-                && call.machine_arguments.len() == 1
-                && call.machine_arguments[0].application.is_some()
+                && program
+                    .symbols
+                    .builtin_function_for_symbol(call.target_symbol)
+                    == Some(symbols::BuiltinFunction::AddressOf)
             {
                 let mut operand = call.machine_arguments[0].clone();
                 close_machine_argument_with_owner(program, holder, &mut operand, generated)?;
@@ -526,14 +566,14 @@ pub(super) fn prepare_native_code_layout(
             else {
                 return Ok(());
             };
-            if program
-                .symbols
-                .builtin_function_for_symbol(call.target_symbol)
-                == Some(symbols::BuiltinFunction::AddressOf)
+            if call.machine_arguments.len() == 1
+                && call.machine_arguments[0].application.is_some()
                 && call.receiver.is_empty()
                 && call.arguments.is_empty()
-                && call.machine_arguments.len() == 1
-                && call.machine_arguments[0].application.is_some()
+                && program
+                    .symbols
+                    .builtin_function_for_symbol(call.target_symbol)
+                    == Some(symbols::BuiltinFunction::AddressOf)
             {
                 let mut operand = call.machine_arguments[0].clone();
                 close_machine_argument_with_owner(program, holder, &mut operand, generated)?;

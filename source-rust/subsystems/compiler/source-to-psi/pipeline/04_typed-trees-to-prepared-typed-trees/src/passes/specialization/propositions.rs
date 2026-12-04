@@ -57,9 +57,18 @@ impl GeneratedPropositions {
 pub(super) fn close(
     program: &mut TypedTrees,
     position: usize,
+    has_generic_propositions: bool,
     generated: &mut GeneratedPropositions,
 ) -> Result<Vec<ExpressionHandle>, (Stop, SourceSpan)> {
     let machine = &program.machines()[position];
+    let has_contracts = !machine.contracts.is_empty()
+        || program
+            .machine_states(machine)
+            .iter()
+            .any(|state| !state.contracts.is_empty());
+    if !has_contracts {
+        return Ok(Vec::new());
+    }
     let mut facts = Vec::new();
     for state in program.machine_states(machine) {
         for contract in program
@@ -73,23 +82,25 @@ pub(super) fn close(
     let mut formulas = Vec::new();
     // A generic proposition applied as an argument, or inside a formula,
     // is a call naming it (`|relation|::IsMere(same_count::<T>(a, b))`).
-    let mut roots = Vec::new();
-    for &handle in &facts {
-        match program.proof_facts.get(handle) {
-            ProofFact::Expression(root) => roots.push(*root),
-            ProofFact::Proposition(application) => roots.extend(
-                program
-                    .expression_table
-                    .expression_handles(application.arguments)
-                    .iter()
-                    .copied(),
-            ),
-            _ => {}
+    if has_generic_propositions {
+        let mut roots = Vec::new();
+        for &handle in &facts {
+            match program.proof_facts.get(handle) {
+                ProofFact::Expression(root) => roots.push(*root),
+                ProofFact::Proposition(application) => roots.extend(
+                    program
+                        .expression_table
+                        .expression_handles(application.arguments)
+                        .iter()
+                        .copied(),
+                ),
+                _ => {}
+            }
         }
-    }
-    for root in roots {
-        let span = program.expression_table.source_span(root);
-        formulas.extend(close_calls(program, root, generated).map_err(|stop| (stop, span))?);
+        for root in roots {
+            let span = program.expression_table.source_span(root);
+            formulas.extend(close_calls(program, root, generated).map_err(|stop| (stop, span))?);
+        }
     }
     for handle in facts {
         let ProofFact::Proposition(application) = program.proof_facts.get(handle) else {
