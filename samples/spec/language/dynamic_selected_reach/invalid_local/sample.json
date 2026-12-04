@@ -2,8 +2,8 @@
   "role": "intended-invalid",
   "entry": "build.omg",
   "rejection_contains": [
-    "reaches `none`",
-    "main.omg::Journal",
+    "machine `observe` reaches `none`",
+    "contributes `Journal`",
     "(service reach)"
   ]
 }
