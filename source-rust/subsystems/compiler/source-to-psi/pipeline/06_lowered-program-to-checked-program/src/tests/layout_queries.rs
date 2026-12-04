@@ -933,3 +933,88 @@ fn private_borrowed_alignment_summaries_carry_through_calls_and_parameters() {
         );
     }
 }
+
+#[test]
+fn target_layout_return_bounds_follow_the_returned_value() {
+    use bignum::BigInt;
+    use semantic_vocabulary::ScalarConditionRole;
+    use terminal_psi::{ScalarRangeCondition, ScalarRangeObservation, ScalarRangeRequirement};
+
+    let source = "data Payload { byte: u8; }
+        machine observed() -> u64 ensures result >= 5u64, result <= 9u64 {
+            size_of::<Payload>() + 1u64
+        }";
+    let typed = super::boundary_calls::typed(source);
+    let typed = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let result = super::entryless::judged_typed_result(typed.trees(), false).unwrap();
+    let RouteVerdict::Accepted(accepted) = result else {
+        panic!("a concrete layout can decide the actual return bounds: {result:?}");
+    };
+    let module = &accepted.elaboration.module;
+    let conditions = &module.scalars.scalar_applications.conditions;
+    let returns: Vec<_> = conditions
+        .ranges()
+        .iter()
+        .filter(|range| {
+            matches!(
+                range,
+                ScalarRangeCondition::Range {
+                    role: ScalarConditionRole::Result,
+                    ..
+                }
+            )
+        })
+        .collect();
+    assert_eq!(returns.len(), 2);
+    for (size, rejected) in [(3, 1), (4, 0), (8, 0), (9, 1)] {
+        let failures = returns
+            .iter()
+            .filter(|range| {
+                let ScalarRangeCondition::Range {
+                    requirement: ScalarRangeRequirement::Fixed { minimum, maximum },
+                    ..
+                } = range
+                else {
+                    panic!("a comparison of two layout values has fixed integer truth bounds")
+                };
+                let (lower, upper) = numerics::integer_bounds::evaluate(
+                    conditions.steps(range).unwrap(),
+                    &mut |observation| match observation {
+                        ScalarRangeObservation::Literal(value) => Ok(value.clone()),
+                        ScalarRangeObservation::Application(_) => Ok(BigInt::from_u64(size)),
+                        _ => Err("unexpected observation in a return bound".to_owned()),
+                    },
+                )
+                .unwrap();
+                lower < *minimum || upper > *maximum
+            })
+            .count();
+        assert_eq!(failures, rejected, "returned size is {size} + 1");
+    }
+}
+
+#[test]
+fn a_runtime_or_constant_result_cannot_defer_a_false_layout_return_guarantee() {
+    for body in ["4u64", "input"] {
+        let source = format!(
+            "data Payload {{ byte: u8; }}
+            machine observed(input: u64) -> u64 ensures result >= 5u64 {{
+                let unrelated: u64 = size_of::<Payload>();
+                {body}
+            }}"
+        );
+        let typed = super::boundary_calls::typed(&source);
+        let typed = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        let result = super::entryless::judged_typed_result(typed.trees(), false).unwrap();
+        let RouteVerdict::Rejected { unproved, .. } = result else {
+            panic!("an unrelated target observation proved the return of {body}: {result:?}");
+        };
+        assert!(
+            unproved.iter().any(|obligation| matches!(
+                obligation.kind,
+                ObligationKind::NormalGuarantee { .. }
+            )),
+            "{unproved:?}"
+        );
+    }
+}

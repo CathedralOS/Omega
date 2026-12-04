@@ -203,7 +203,11 @@ pub(crate) fn validate(
                         .iter()
                         .any(|condition| expected.matches(conditions, condition))
                 {
-                    return malformed("arithmetic operation lost its exact pending target range");
+                    return malformed(if expected.return_edge.is_some() {
+                        "normal return lost its exact pending target range"
+                    } else {
+                        "arithmetic operation lost its exact pending target range"
+                    });
                 }
             }
         }
@@ -440,8 +444,11 @@ mod tests {
         refusal(&module);
     }
 
-    #[test]
-    fn ground_target_arithmetic_replays_its_exact_range() {
+    fn target_arithmetic_module() -> (
+        TerminalModule,
+        terminal_semantics::SortedValueTypes,
+        ProofDeclarationId,
+    ) {
         use semantic_vocabulary::{IntegerType, IntegerValue, ObligationId, OperationId, ValueId};
         use terminal_psi::{Operation, OperationKind, OperationResult, ValueDeclaration};
 
@@ -504,6 +511,19 @@ mod tests {
             ),
         ];
         module.machines.extend([body, evaluation]);
+        let types = terminal_semantics::SortedValueTypes::new(
+            (2..=4).map(|raw| (value(raw).id, scalar_type)).collect(),
+        )
+        .unwrap();
+        (module, types, owner)
+    }
+
+    #[test]
+    fn ground_target_arithmetic_replays_its_exact_range() {
+        use semantic_vocabulary::IntegerValue;
+        use terminal_psi::OperationKind;
+
+        let (mut module, types, owner) = target_arithmetic_module();
         let refusal = |module: &TerminalModule| {
             assert!(matches!(
                 validate(module),
@@ -513,10 +533,6 @@ mod tests {
             ))
         };
         refusal(&module);
-        let types = terminal_semantics::SortedValueTypes::new(
-            (2..=4).map(|raw| (value(raw).id, scalar_type)).collect(),
-        )
-        .unwrap();
         let [range]: [terminal_semantics::TargetScalarRange; 1] =
             terminal_semantics::target_scalar_ranges(&module, &module.machines[0], &types)
                 .unwrap()
@@ -537,6 +553,92 @@ mod tests {
             value: IntegerValue::Unsigned(6),
         };
         refusal(&module);
+    }
+
+    #[test]
+    fn a_return_requires_its_own_target_result_condition() {
+        use semantic_vocabulary::{
+            EdgeId, IntegerValue, ObligationId, Proposition, ScalarConditionRole, ScalarTerm,
+            ValueId,
+        };
+        use terminal_psi::{ContractClause, ScalarConditions, TerminalMachineResult, Terminator};
+
+        let (mut module, types, owner) = target_arithmetic_module();
+        let result = *module.machines[1].result.scalar().unwrap();
+        let bound = |minimum| {
+            Proposition::LessOrEqual(
+                ScalarTerm::integer(
+                    result.scalar_type.as_integer().unwrap(),
+                    IntegerValue::Unsigned(minimum),
+                )
+                .unwrap(),
+                ScalarTerm::value(result.id, result.scalar_type),
+            )
+        };
+        let body = &mut module.machines[0];
+        body.contract.result = TerminalMachineResult::Scalar(result);
+        body.contract.ensures.push(ContractClause {
+            obligation: ObligationId::new(2).unwrap(),
+            proposition: bound(5),
+        });
+        body.blocks[0].terminator = Terminator::Return {
+            edge: EdgeId::new(1).unwrap(),
+            value: ValueId::new(2).unwrap(),
+            cleanup_actions: Vec::new(),
+        };
+        let [arithmetic, returned]: [_; 2] =
+            terminal_semantics::target_scalar_ranges(&module, &module.machines[0], &types)
+                .unwrap()
+                .try_into()
+                .unwrap();
+        assert!(arithmetic.return_edge.is_none());
+        assert_eq!(returned.return_edge, Some(EdgeId::new(1).unwrap()));
+        let application = &mut module.scalars.scalar_applications;
+        application
+            .proof_scope
+            .pending_evaluation_conditions
+            .insert(owner);
+        arithmetic.retain(&mut application.conditions).unwrap();
+        let refused = |module: &TerminalModule| {
+            assert!(matches!(
+                validate(module),
+                Err(CodecError::MalformedStructuralFoundation(
+                    "normal return lost its exact pending target range"
+                ))
+            ));
+        };
+        refused(&module);
+
+        let mut captured = ScalarConditions::default();
+        returned.retain(&mut captured).unwrap();
+        let condition = &captured.ranges()[0];
+        let ScalarRangeCondition::Range {
+            subject,
+            requirement,
+            ..
+        } = condition
+        else {
+            unreachable!()
+        };
+        module
+            .scalars
+            .scalar_applications
+            .conditions
+            .retain_range(
+                *subject,
+                ScalarConditionRole::Prerequisite,
+                requirement.clone(),
+                captured.steps(condition).unwrap().to_vec(),
+            )
+            .unwrap();
+        refused(&module);
+
+        returned
+            .retain(&mut module.scalars.scalar_applications.conditions)
+            .unwrap();
+        validate(&module).unwrap();
+        module.machines[0].contract.ensures[0].proposition = bound(6);
+        refused(&module);
     }
 
     #[test]
