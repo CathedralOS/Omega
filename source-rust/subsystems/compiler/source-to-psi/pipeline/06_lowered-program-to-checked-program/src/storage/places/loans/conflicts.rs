@@ -237,6 +237,7 @@ impl<'a> super::super::Storage<'a> {
         };
         if competing_borrows(self, loan.access, &loan.lineage, access, backing).is_none()
             || self.proved_distinct_elements(&loan.lineage, backing, at, prove_distinct)?
+            || (touch == Touch::Read && self.reserved_before_use(loan, at)?)
         {
             return Ok(None);
         }
@@ -946,5 +947,52 @@ impl<'a> super::super::Storage<'a> {
             }
         }
         Ok(())
+    }
+
+    /// An assignment captures its destination before it evaluates the value
+    /// ("capturing identifies storage without reading or moving the old
+    /// value", expressions.md). The capture is an edge loan into the
+    /// successor's parameter. Until the successor first names that parameter,
+    /// nothing has been observed or written through it, so a read of the lent
+    /// storage in between sees exactly what the store will later replace and
+    /// cannot invalidate the captured backing. A change in between still
+    /// conflicts.
+    fn reserved_before_use(
+        &self,
+        loan: &Formed,
+        at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+    ) -> Checked<bool> {
+        let Some(holder) = loan.holder else {
+            return Ok(false);
+        };
+        if at.0 != loan.formed_in || self.graph.incoming_edges(loan.formed_in)?.len() != 1 {
+            return Ok(false);
+        }
+        let Some(block) = self
+            .lowered
+            .blocks
+            .iter()
+            .find(|block| block.id == loan.formed_in)
+        else {
+            return Ok(false);
+        };
+        let Some(before) = block.operations.get(..at.1 as usize) else {
+            return Ok(false);
+        };
+        for operation in before {
+            let used = self.operation_uses(operation)?;
+            let changed = self.operation_changes(operation)?;
+            let names_holder = used.iter().any(|place| place.root == holder)
+                || changed.iter().any(|effect| match effect {
+                    super::super::StorageEffect::CallWrite { place, .. }
+                    | super::super::StorageEffect::NativeWrite(place, _)
+                    | super::super::StorageEffect::Storage(place)
+                    | super::super::StorageEffect::Payload(place) => place.root == holder,
+                });
+            if names_holder {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }

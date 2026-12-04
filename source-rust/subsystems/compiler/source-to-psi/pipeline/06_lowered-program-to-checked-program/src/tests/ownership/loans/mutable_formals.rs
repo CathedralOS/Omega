@@ -531,3 +531,50 @@ machine build_entry(index: u64) -> i64 requires index < 2 {
         "the rejection must retain the conflicting loan"
     );
 }
+
+/// An assignment captures its destination before it evaluates the value
+/// (expressions.md, "Evaluation schedule"), and capturing reads nothing. A
+/// record element of a mutable slice may therefore be replaced by another
+/// element of the same slice, possibly itself, as a scalar element already
+/// may. A value that changes the slice while the destination is captured is
+/// still refused.
+#[test]
+fn an_element_assignment_may_read_its_own_slice_before_the_store() {
+    let source = r#"
+data Event [copy] { identifier: u32; stamp: u64; }
+machine take(events: @mutable [Event], from: u64) -> Event
+requires from < events.length
+{
+    events[from].stamp = 0;
+    events[from]
+}
+machine shift(events: @mutable [Event], to: u64, from: u64)
+requires to < events.length && from < events.length
+{
+    events[to] = events[from];
+}
+machine build_entry() -> u32 {
+    let mutable events: [Event; 2] = [Event { identifier: 1, stamp: 2 }, Event { identifier: 3, stamp: 4 }];
+    shift(@mutable events[..], 0, 1);
+    shift(@mutable events[..], 1, 1);
+    events[0].identifier
+}
+"#;
+    let verdict = crate::tests::build_purpose::judge_build(source).unwrap();
+    let RouteVerdict::Accepted(_) = verdict else {
+        panic!("reading the slice before the captured store is allowed: {verdict:?}");
+    };
+    let conflict = source.replace(
+        "events[to] = events[from];",
+        "events[to] = take(events, from);",
+    );
+    assert_ne!(conflict, source);
+    let verdict = crate::tests::build_purpose::judge_build(&conflict).unwrap();
+    let RouteVerdict::Rejected { conflicts, .. } = verdict else {
+        panic!("changing the slice under a captured destination is refused: {verdict:?}");
+    };
+    assert!(
+        !conflicts.is_empty(),
+        "the rejection must retain the conflicting loan"
+    );
+}
