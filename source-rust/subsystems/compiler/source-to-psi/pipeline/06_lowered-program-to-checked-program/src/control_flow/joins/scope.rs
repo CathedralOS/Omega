@@ -143,7 +143,7 @@ fn available_place(
         .is_some_and(|formal| formal.place == place && formal.position == position)
 }
 
-/// An arrival may name a dominating integer, the case at an established
+/// An arrival may name a dominating integer or float, the case at an established
 /// storage boundary, or a dominating Boolean whose identity is not defined by
 /// a pure scalar comparison (an external call, a byte-view comparison or
 /// predicate, or a read of a Boolean field). Pure scalar comparisons expand
@@ -212,13 +212,16 @@ pub(super) fn available_value(
             },
             ScalarType::Boolean,
         ))
-        | Some((ValueOrigin::Operation(operation), ScalarType::Integer(_)))
+        | Some((
+            ValueOrigin::Operation(operation),
+            ScalarType::Integer(_) | ScalarType::IeeeFloat(_),
+        ))
         | Some((
             ValueOrigin::StorageContent {
                 after: Some(operation),
                 ..
             },
-            ScalarType::Integer(_),
+            ScalarType::Integer(_) | ScalarType::IeeeFloat(_),
         )) => dominates(ProgramPoint::AfterOperation(operation)),
         _ => false,
     }
