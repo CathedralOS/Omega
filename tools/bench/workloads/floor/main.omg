@@ -1,0 +1,2 @@
+// Minimal 1-machine executable floor.
+machine main() terminates? {}

@@ -197,12 +197,17 @@ pub(crate) fn request(
     .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
     .with_source_span(span));
     }
-    let requirement = if matches!(
-        operation,
-        BuildOperation::ProviderReadiness
-            | BuildOperation::ServiceDescription
-            | BuildOperation::EnableUnsafe
-    ) {
+    // A Build that is not supplied the service's file names it as a Product
+    // declaration, resolved once the product's dependencies are admitted.
+    let deferred_service =
+        operation == BuildOperation::ServiceDescription && !operands[0].symbol.is_valid();
+    let requirement = if !deferred_service
+        && matches!(
+            operation,
+            BuildOperation::ProviderReadiness
+                | BuildOperation::ServiceDescription
+                | BuildOperation::EnableUnsafe
+        ) {
         let operand = lower_static_machine_argument(Some(source), typed, exposure, &operands[0])?;
         let reference = typed
             .static_operand_type_reference(&operand)

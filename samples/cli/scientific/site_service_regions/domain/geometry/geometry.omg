@@ -7,9 +7,9 @@ public machine distance(x: f64, y: f64, site_x: f64, site_y: f64) -> f64 {
     let vertical: f64 = y - site_y;
     horizontal * horizontal + vertical * vertical
 }
-public machine area(polygon: @|model|::Polygon) -> f64 {
+public machine area(polygon: @|model|::Polygon) -> f64 terminates? {
     transition { _ -> edge(polygon, 0, 0.0) }
-    machine edge(polygon: @|model|::Polygon, index: u64, sum: f64) -> f64 {
+    machine edge(polygon: @|model|::Polygon, index: u64, sum: f64) -> f64 terminates? {
         let count: u64 = polygon.count;
         transition count > 0 && count <= 32 && index < count && index < 32 {
             true -> add(polygon, index, sum, count),
@@ -18,6 +18,7 @@ public machine area(polygon: @|model|::Polygon) -> f64 {
     }
     machine add(polygon: @|model|::Polygon, index: u64, sum: f64, count: u64) -> f64
     requires index < 32 && count > 0 && count <= 32
+    terminates?
     {
         let next: u64 = (index + 1) % count;
         let cross: f64 = polygon.x[index] * polygon.y[next] - polygon.y[index] * polygon.x[next];
@@ -26,9 +27,9 @@ public machine area(polygon: @|model|::Polygon) -> f64 {
 }
 // Each boundary edge must put every non-endpoint vertex strictly to its left.
 // This rejects repeated vertices, collinearity, self-intersections and CW order.
-public machine boundary_valid(polygon: @|model|::Polygon) -> bool {
+public machine boundary_valid(polygon: @|model|::Polygon) -> bool terminates? {
     transition { _ -> edge(polygon, 0) }
-    machine edge(polygon: @|model|::Polygon, index: u64) -> bool {
+    machine edge(polygon: @|model|::Polygon, index: u64) -> bool terminates? {
         let count: u64 = polygon.count;
         transition count > 0 && count <= 32 && index < count && index < 32 {
             true -> vertex(polygon, index, (index + 1) % count, 0),
@@ -37,6 +38,7 @@ public machine boundary_valid(polygon: @|model|::Polygon) -> bool {
     }
     machine vertex(polygon: @|model|::Polygon, index: u64, next: u64, other: u64) -> bool
     requires index < 32 && next < 32
+    terminates?
     {
         transition other < polygon.count && other < 32 {
             true -> test(polygon, index, next, other),
@@ -44,7 +46,8 @@ public machine boundary_valid(polygon: @|model|::Polygon) -> bool {
         }
     }
     machine test(polygon: @|model|::Polygon, index: u64, next: u64, other: u64) -> bool
-    requires index < 32 && next < 32
+    requires index < 32 && next < 32 && other < 32
+    terminates?
     {
         let cross: f64 = (polygon.x[next] - polygon.x[index]) * (polygon.y[other] - polygon.y[index])
             - (polygon.y[next] - polygon.y[index]) * (polygon.x[other] - polygon.x[index]);
@@ -55,13 +58,14 @@ public machine boundary_valid(polygon: @|model|::Polygon) -> bool {
     }
     machine advance(polygon: @|model|::Polygon, index: u64) -> bool
     requires index < 32
+    terminates?
     {
         transition { _ -> edge(polygon, index + 1) }
     }
 }
-public machine sites_valid(partition: @|model|::Partition) -> bool {
+public machine sites_valid(partition: @|model|::Partition) -> bool terminates? {
     transition { _ -> site(partition, 0, 0) }
-    machine site(partition: @|model|::Partition, index: u64, edge: u64) -> bool {
+    machine site(partition: @|model|::Partition, index: u64, edge: u64) -> bool terminates? {
         transition index < partition.site_count && index < 8 {
             true -> boundary(partition, index, edge),
             false -> (true)
@@ -69,6 +73,7 @@ public machine sites_valid(partition: @|model|::Partition) -> bool {
     }
     machine boundary(partition: @|model|::Partition, index: u64, edge: u64) -> bool
     requires index < 8
+    terminates?
     {
         let count: u64 = partition.boundary.count;
         transition count > 0 && count <= 32 && edge < count && edge < 32 {
@@ -78,6 +83,7 @@ public machine sites_valid(partition: @|model|::Partition) -> bool {
     }
     machine inside(partition: @|model|::Partition, index: u64, edge: u64, next: u64) -> bool
     requires index < 8 && edge < 32 && next < 32
+    terminates?
     {
         let cross: f64 = (partition.boundary.x[next] - partition.boundary.x[edge]) * (partition.site_y[index] - partition.boundary.y[edge])
             - (partition.boundary.y[next] - partition.boundary.y[edge]) * (partition.site_x[index] - partition.boundary.x[edge]);
@@ -88,6 +94,7 @@ public machine sites_valid(partition: @|model|::Partition) -> bool {
     }
     machine duplicate(partition: @|model|::Partition, index: u64, other: u64) -> bool
     requires index < 8
+    terminates?
     {
         transition other < index && other < 8 {
             true -> distinct(partition, index, other),
@@ -95,7 +102,8 @@ public machine sites_valid(partition: @|model|::Partition) -> bool {
         }
     }
     machine distinct(partition: @|model|::Partition, index: u64, other: u64) -> bool
-    requires index < 8
+    requires index < 8 && other < 8
+    terminates?
     {
         transition partition.site_x[index] != partition.site_x[other] || partition.site_y[index] != partition.site_y[other] {
             true -> duplicate(partition, index, other + 1),

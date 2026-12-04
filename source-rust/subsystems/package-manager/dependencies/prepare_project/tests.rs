@@ -33,7 +33,7 @@ fn source_graph(preparation: &LocalProjectPreparation) -> ResolvedPackageSourceC
     };
     let snapshot = source_acquisition::local::operations::resolve_local_source_snapshot_in_lane(
         &preparation.canonical_root,
-        preparation.storage.external_local_sources(),
+        preparation.storage.get().unwrap().external_local_sources(),
         LocalSourceLimits::default(),
     )
     .unwrap();

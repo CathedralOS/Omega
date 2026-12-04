@@ -107,6 +107,16 @@ impl PolicySource<'_> {
             {
                 continue;
             }
+            // A domain's content projection is read into the laws over that
+            // domain and never lowered as a body of its own; the domain's
+            // review carries it.
+            if self
+                .typed()
+                .domain_definition(declaration.attached_domain_symbol)
+                .is_some_and(|domain| domain.content_projections.contains(&declaration.symbol))
+            {
+                continue;
+            }
             if self
                 .typed()
                 .machine_instantiation(declaration.symbol)

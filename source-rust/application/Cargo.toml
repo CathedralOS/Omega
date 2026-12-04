@@ -523,3 +523,7 @@ path = "tests/runtime/system/runtime_platform_providers.rs"
 [[test]]
 name = "runtime_program_launch"
 path = "tests/runtime/system/runtime_program_launch.rs"
+
+[[test]]
+name = "bench_psi_runner"
+path = "tests/runtime/system/bench_psi_runner.rs"

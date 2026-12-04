@@ -1,6 +1,6 @@
 ; Tail continuations receive assignable locals by home and read-only view
 ; parameters by value. The view retains its checked backing across transfers.
-(def epsilon_delta_parameter_captures ((writes EpsilonDeltaWrittenParameters) (parameters EpsilonParameterList)
+(def epsilon_delta_parameter_captures ((writes EpsilonDeltaBindingWrites) (parameters EpsilonParameterList)
   (rest EpsilonDeltaCaptures)) EpsilonDeltaCaptures
   (match parameters
     (NoEpsilonParameters rest)
@@ -43,10 +43,11 @@
       (epsilon_emit_spaced (epsilon_delta_stored_capture_values (epsilon_delta_context_source context) names)
         (epsilon_emit_spaced store output)))))
 
-(def epsilon_delta_stored_following_names ((names EpsilonDeltaCaptures)
+(def epsilon_delta_stored_following_names ((context EpsilonDeltaContext) (names EpsilonDeltaCaptures)
   (statement EpsilonStatement)) EpsilonDeltaCaptures
   (match statement
-    ((EpsilonLetStatement start end name typeValue initializer) (MoreEpsilonDeltaCaptures (EpsilonDeltaHomeCapture name) names))
+    ((EpsilonLetStatement start end name typeValue initializer) (MoreEpsilonDeltaCaptures
+      (epsilon_delta_let_capture (epsilon_delta_context_writes context) name typeValue) names))
     ((EpsilonAssignmentStatement start end target value) names)
     ((EpsilonPostfixStatement start end expression) names)
     ((EpsilonAssertStatement start end expression) names)))
@@ -76,7 +77,7 @@
           ((EpsilonDeltaInternal offset) (EpsilonDeltaBlockInternal offset)))
         (let coordinate Int (epsilon_delta_stored_statement_coordinate statement)
           (match (epsilon_delta_stored_chunk context
-            (epsilon_delta_stored_following_names names statement) rest terminal terminalIdentity
+            (epsilon_delta_stored_following_names context names statement) rest terminal terminalIdentity
             (epsilon_emit_generated "stmt_store" coordinate)
             (epsilon_emit_generated "stmt_output" coordinate)
             (- budget 1))

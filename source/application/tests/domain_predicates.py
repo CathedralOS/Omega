@@ -1,0 +1,117 @@
+"""Check integer-domain propositions with the Rust and Omega-written public CLIs."""
+import argparse
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+SMALL = "domain u16::Small requires self <= 10; "
+INSPECT = "machine inspect(v: u16) requires v in Small {} "
+
+
+def programs():
+    for value, accepted in ((7, True), (10, True), (11, False)):
+        yield f"literal {value}", SMALL + INSPECT + f"machine main() {{ inspect({value}u16); }}", accepted
+    for guard, accepted in (("requires v <= 10", True), ("", False)):
+        yield "forward " + guard, SMALL + INSPECT + f"machine forward(v: u16) {guard} {{ inspect(v); }} machine main() {{}}", accepted
+    for value, accepted in ((7, True), (11, False)):
+        yield f"result {value}", SMALL + f"machine f() -> u16 ensures result in Small {{ {value}u16 }} machine main() {{}}", accepted
+    yield "carried evidence", SMALL + "machine f(v: u16 in Small) ensures v in Small {} machine main() {}", True
+    yield "disjoined obligation", SMALL + "machine f(v: u16) requires v in Small || v == 11 {} machine main() { f(11u16); }", True
+    for condition, value, accepted in (
+        ("v in Small || other == 1", 7, True),
+        ("v in Small || other == 1", 11, False),
+        ("!(v in Small && other == 1)", 11, True),
+        ("!(v in Small && other == 1)", 7, False),
+    ):
+        yield f"{condition}, unknown other, {value}", SMALL + (
+            f"machine f(v: u16, other: u16) requires {condition} {{}} "
+            f"machine forward(other: u16) {{ f({value}u16, other); }} machine main() {{}}"
+        ), accepted
+    for value, accepted in ((1, True), (3, False)):
+        yield f"signed interval {value}", (
+            "domain i16::Small requires self >= -2 && self <= 2; "
+            f"machine f(v: i16) requires v in Small {{}} machine main() {{ f({value}i16); }}"
+        ), accepted
+    yield "connective precedence", (
+        "domain u16::A requires self == 1 || self == 2 && self == 3; "
+        "machine f(v: u16) requires v in A {} machine main() { f(1u16); }"
+    ), True
+    for predicate in (
+        "(self <= 10 || self >= 15) && self <= 20",
+        "!((self > 10) || self < 4)",
+        "((self + 0) <= 10)",
+    ):
+        for value, accepted in ((7, True), (11, False)):
+            yield f"{predicate}, {value}", (
+                f"domain u16::Small requires {predicate}; " + INSPECT
+                + f"machine main() {{ inspect({value}u16); }}"
+            ), accepted
+    for value, accepted in ((4, True), (14, False)):
+        yield f"nested domain {value}", SMALL + (
+            "domain u16::Little requires self in Small; machine f(v: u16) requires v in Little {} "
+            f"machine main() {{ f({value}u16); }}"
+        ), accepted
+    for value, accepted in ((7, True), (15, False)):
+        yield f"declaration scope {value}", (
+            "const MAX: u16 = 10; domain u16::Small requires self <= MAX; " + INSPECT
+            + f"machine main() {{ let MAX: u16 = 20; inspect({value}u16); }}"
+        ), accepted
+
+
+def check(compilers, directory, entry, name, accepted):
+    for compiler in compilers:
+        result = subprocess.run(
+            [compiler, "--check", "--target", "windows_x86_64", entry],
+            cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
+        )
+        if result.returncode != int(not accepted) or (
+            not accepted and not any(message in result.stderr for message in
+                                     ("cannot prove", "precondition not proved", "postcondition not proved"))
+        ):
+            raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{result.stdout}{result.stderr}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("rust", type=Path)
+    parser.add_argument("omega", type=Path)
+    args = parser.parse_args()
+    compilers = [args.rust.resolve(strict=True), args.omega.resolve(strict=True)]
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        for name, source, accepted in programs():
+            (directory / "main.omg").write_text(source + "\n")
+            check(compilers, directory, "main.omg", name, accepted)
+
+        (directory / "lib").mkdir()
+        (directory / "lib" / "limits.omg").write_text(
+            "const MAX: u16 = 10;\ndomain u16::Small requires self <= MAX;\npublic " + INSPECT + "\n"
+        )
+        (directory / "build.omg").write_text(
+            "use main.omg as app;\n"
+            'machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: "domain" }; '
+            "Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main); }\n"
+        )
+        for value, accepted in ((7, True), (15, False)):
+            (directory / "main.omg").write_text(
+                "use lib/limits.omg;\nconst MAX: u16 = 20;\n"
+                f"machine main() {{ |limits|::inspect({value}u16); }}\n"
+            )
+            check(compilers, directory, "build.omg", f"imported declaration scope {value}", accepted)
+
+        for module, limit in (("strict", 10), ("loose", 20)):
+            (directory / module).mkdir()
+            (directory / module / f"{module}.omg").write_text(
+                f"domain u16::Small requires self <= {limit};\npublic " + INSPECT + "\n"
+            )
+        for module, other, accepted in (("loose", "strict", True), ("strict", "loose", False)):
+            (directory / "main.omg").write_text(
+                "use strict/strict.omg;\nuse loose/loose.omg;\n"
+                f"machine main() {{ |{other}|::inspect(3u16); |{module}|::inspect(15u16); }}\n"
+            )
+            check(compilers, directory, "build.omg", f"{module}::Small", accepted)
+
+
+if __name__ == "__main__":
+    main()

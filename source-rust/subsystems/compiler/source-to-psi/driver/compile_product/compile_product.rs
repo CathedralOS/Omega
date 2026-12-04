@@ -644,8 +644,12 @@ pub(crate) fn prepare_lower_and_check(
                 .map_err(|error| vec![error])?;
         }
     }
+    let reach_policy = resolve_deferred_services(
+        pass.inputs.reach_policy,
+        &pass.declarations.deferred_services,
+    )?;
     Ok(CompletedProductSource {
-        reach_policy: pass.inputs.reach_policy,
+        reach_policy,
         review_package: matches!(pass.entry, ProductEntry::PackageReview),
         program: judged.program,
         terminal_publication: judged.publication,
@@ -762,4 +766,47 @@ struct JudgedSource {
     program: Arc<crate::source_state::FrozenTypedTrees>,
     publication: Arc<judge_lowered_source::SourcePublication>,
     provider_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
+}
+
+/// The root Build may name a dependency's own service in that dependency's
+/// ceiling before the dependency is admitted. Replace each such reference on
+/// the root's edges with the service the Product resolved it to.
+fn resolve_deferred_services(
+    policy: Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>,
+    resolved: &[(String, Vec<String>)],
+) -> Result<Arc<semantic_vocabulary::dependency_reach::ExecutionReachPolicy>, Vec<Diagnostic>> {
+    if !policy.edges.iter().any(|edge| {
+        edge.requester == policy.root && edge.max_reach.deferred_service_paths().next().is_some()
+    }) {
+        return Ok(policy);
+    }
+    let mut policy = Arc::unwrap_or_clone(policy);
+    let root = policy.root;
+    for edge in policy
+        .edges
+        .iter_mut()
+        .filter(|edge| edge.requester == root)
+    {
+        edge.max_reach = edge
+            .max_reach
+            .resolve_deferred(|path| {
+                resolved
+                    .iter()
+                    .find(|(authored, _)| authored == path)
+                    .map(|(_, identities)| identities.clone())
+                    .ok_or_else(|| {
+                        format!(
+                            "dependency `{}` ceiling names Build service `{path}`, which the Product did not resolve",
+                            edge.alias
+                        )
+                    })
+            })
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+                ]
+            })?;
+    }
+    Ok(Arc::new(policy))
 }

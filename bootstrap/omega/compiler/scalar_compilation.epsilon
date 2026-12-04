@@ -1752,9 +1752,10 @@ machine OmegaScalarCompiler::check_value_arguments(
         }
     }
     machine storage(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
-        transition self.require_cell(source, state_index, 32768 + first_argument + offset,
-            self.parameter_types[self.state_first_parameter(target) + offset]) {
-            1 -> value(offset, first_loan, keep_start, keep_end, self.loan_count)
+        let kind: i32 = self.parameter_types[self.state_first_parameter(target) + offset];
+        transition ((offset + 1 == count) && (omega_value_is_indirect(kind) == 0)) ||
+            (self.require_cell(source, state_index, 32768 + first_argument + offset, kind) == 1) {
+            true -> value(offset, first_loan, keep_start, keep_end, self.loan_count)
             _ -> failed(first_loan)
         }
     }
@@ -3331,6 +3332,12 @@ machine OmegaScalarCompiler::check_transition_target(
 machine omega_storage_base() -> i32 { return 536870912; }
 machine omega_storage_capacity() -> i32 { return 1073741824; }
 
+// During emission a record, fixed array or slice is represented by an
+// address. A scalar or thin reference travels in the register itself.
+machine omega_value_is_indirect(kind: i32) -> i32 {
+    return ((kind >= 100000) && (kind < 400000)) || (omega_slice_element(kind) > 0);
+}
+
 // Checked cells occupy [omega_storage_base(), base + capacity).
 // Every checked binding owns a bounded private arena region. Scalar cells
 // load their word; aggregate values are represented during emission by the
@@ -3341,8 +3348,7 @@ machine OmegaScalarCompiler::emit_value_load(@mutable self, cell: i32) -> i32 {
         _ -> return 0
     }
     machine value() {
-        transition ((self.cell_types[cell] >= 100000) && (self.cell_types[cell] < 400000)) ||
-            (omega_slice_element(self.cell_types[cell]) > 0) {
+        transition omega_value_is_indirect(self.cell_types[cell]) {
             true -> return 1
             _ -> return self.tape.emit_rr(10, 0, 0)
         }
@@ -7566,7 +7572,7 @@ machine OmegaScalarCompiler::check_record_literal(
 // Copy one checked value: r0 is its scalar word or aggregate source address;
 // r1 is the already captured destination. No source expression is reevaluated.
 machine OmegaScalarCompiler::emit_store_at(@mutable self, kind: i32, size: i32) -> i32 {
-    transition ((kind >= 100000) && (kind < 400000)) || (omega_slice_element(kind) > 0) {
+    transition omega_value_is_indirect(kind) {
         true -> return self.emit_copy_words(size)
         _ -> scalar()
     }
