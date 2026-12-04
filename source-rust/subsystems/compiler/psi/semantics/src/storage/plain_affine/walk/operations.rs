@@ -347,6 +347,15 @@ impl<'a> Analysis<'a> {
                 }
                 self.argument(state, source, site, true)?;
             }
+            // An activation release consumes the claim's owned descriptor.
+            Op::ReleaseActivationClaim { source, .. } => {
+                if self.root(source.place)?.is_some_and(|root| !root.owned) {
+                    return Err(Error::unsupported(
+                        "activation release from borrowed storage",
+                    ));
+                }
+                self.argument(state, source, site, true)?;
+            }
             Op::ReleaseReference { source, path } => {
                 if !self.root(*source)?.is_some_and(|root| root.owned) {
                     return Err(Error::unsupported("owned extraction from borrowed storage"));

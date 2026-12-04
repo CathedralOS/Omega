@@ -435,6 +435,19 @@ impl<'a> Storage<'a> {
                     rows.push((leaf, Stored::Established));
                 }
             }
+            // A claim attempt is a fresh owned outcome; its committed bytes
+            // are zeroed before any loan reads them
+            // (resources/activation_storage.md, "The bounded claim").
+            OperationKind::EstablishActivationClaim { .. } => {
+                rows.push((fresh()?, Stored::Established));
+            }
+            // Releasing a claim consumes its owned descriptor.
+            OperationKind::ReleaseActivationClaim { source, .. } => {
+                if source.access != StructuralAccess::Owned {
+                    return Err(self.foreign(concerns, "an activation release must own its claim"));
+                }
+                rows.push((self.argument(source, concerns)?, Stored::Vacated));
+            }
             OperationKind::EstablishStructuralLocal {} => {
                 rows.push((fresh()?, Stored::Vacated));
             }

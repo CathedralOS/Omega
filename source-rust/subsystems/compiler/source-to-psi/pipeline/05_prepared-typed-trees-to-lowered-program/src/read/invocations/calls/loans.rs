@@ -918,6 +918,10 @@ impl Touches<'_> {
             ExpressionKind::OwnedTemporary { value: operand, .. }
             | ExpressionKind::Not(operand)
             | ExpressionKind::NativeBorrow { operand, .. }
+            | ExpressionKind::EstablishActivationClaim {
+                committed: operand, ..
+            }
+            | ExpressionKind::ReleaseActivationClaim { claim: operand }
             | ExpressionKind::BitwiseNot(operand)
             | ExpressionKind::Cast(operand)
             | ExpressionKind::Requalify(operand)

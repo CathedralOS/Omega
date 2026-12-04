@@ -227,6 +227,8 @@ pub struct ClaimsPlan {
     pub completion_receipts: BTreeMap<InvocationSite, Vec<CompletionReceipt>>,
     returned_claims: Vec<ReturnClaims>,
     loan_completions: Vec<terminal_psi::LoanCompletion>,
+    /// Sorted by operation: the claim each activation release consumes.
+    released_claims: Vec<(semantic_vocabulary::OperationId, ClaimId)>,
     frontiers: BTreeMap<InvocationSite, Vec<ClaimLocation>>,
     unreachable: BTreeSet<InvocationSite>,
 }
@@ -272,6 +274,14 @@ impl ClaimsPlan {
                     } => {
                         *claim_transfers =
                             self.call_transfers.get(&site).cloned().unwrap_or_default()
+                    }
+                    Op::ReleaseActivationClaim { claim, .. } => {
+                        if let Ok(position) = self
+                            .released_claims
+                            .binary_search_by_key(&operation.id, |row| row.0)
+                        {
+                            *claim = self.released_claims[position].1;
+                        }
                     }
                     Op::BoundaryCall {
                         completion_receipts,
@@ -1083,6 +1093,48 @@ impl<'types> Flow<'types> {
                 .ok_or_else(|| Error::malformed("claim field has no exact owned carrier"))
         };
         let site = InvocationSite::Operation(operation.id);
+        // Releasing an activation claim consumes exactly the one claim its
+        // owned descriptor holds (resources/activation_storage.md, "Custody").
+        if let Op::ReleaseActivationClaim { source, claim } = &operation.kind {
+            let taken = state.take(source)?;
+            let [released] = taken.as_slice() else {
+                return Err(Error::malformed(
+                    "activation release must consume exactly one claim",
+                ));
+            };
+            if !released.path.is_empty() {
+                return Err(Error::malformed(
+                    "activation release must consume its descriptor's own claim",
+                ));
+            }
+            if self.mode == Mode::Verify && *claim != released.identity {
+                return Err(Error::malformed(
+                    "activation release names another claim than the one it consumes",
+                ));
+            }
+            if settled {
+                let rows = &mut self.plan.released_claims;
+                match rows.binary_search_by_key(&operation.id, |row| row.0) {
+                    Ok(position) => rows[position].1 = released.identity,
+                    Err(position) => rows.insert(position, (operation.id, released.identity)),
+                }
+            }
+            return self.record_result(operation, state);
+        }
+        // An admitted claim is a fresh debt of the established outcome only
+        // (resources/activation_storage.md, "The bounded claim").
+        if let Op::EstablishActivationClaim { .. } = &operation.kind {
+            if let Some(result) = operation.result.as_structural() {
+                for binding in self.fresh_result(operation.id).into_iter().flatten() {
+                    state.put(ClaimLocation {
+                        identity: binding.claim,
+                        place: result.place,
+                        path: binding.path.clone(),
+                    })?;
+                }
+            }
+            return self.record_result(operation, state);
+        }
         let is_call = matches!(
             operation.kind,
             Op::Call { .. }
