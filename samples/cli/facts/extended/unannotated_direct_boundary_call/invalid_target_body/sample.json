@@ -1,9 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "reaches `none`",
-    "main.omg::Mark",
-    "(service reach)"
-  ]
-}

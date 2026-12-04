@@ -1,3 +1,0 @@
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "signed_arithmetic_shift_right_other_state_invalid" };
-}

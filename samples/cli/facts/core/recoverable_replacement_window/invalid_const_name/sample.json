@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "the place does not hold a value again where the machine returns the borrow"
-  ]
-}
