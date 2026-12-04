@@ -30,6 +30,7 @@ impl PolicySource<'_> {
         requirement_owner: PackageReviewNominalIdentity,
         expected_service: Option<&review_evidence::record::PackageReviewServiceIdentity>,
         declarations: &AcceptedDeclarations<'_>,
+        shared_by_instances: bool,
     ) -> Result<(PackagePolicyServiceMethod, PackagePolicyCallable), Vec<Diagnostic>> {
         let owner = boundary
             .owning_service
@@ -166,11 +167,28 @@ impl PolicySource<'_> {
                 signature.return_type.is_valid().then_some(result.as_str()),
                 private_owner,
             )?;
+            // Several checked instances of one generic method publish one
+            // method. Each instance is checked above on its own closed types;
+            // the method they share is the declared signature in the same
+            // applied trait scope, with the method's own parameters left open.
+            let (published, types, result) = if shared_by_instances {
+                let (types, result, _) = self
+                    .typed()
+                    .exact_requirement_definition_types(
+                        &scope,
+                        declared_signature,
+                        self.sources().exact_toolchain_sources(),
+                    )
+                    .ok_or_else(|| unavailable("the selected requirement's exact signature"))?;
+                (declared_signature, types, result)
+            } else {
+                (signature, types, result)
+            };
             let parameters = self.scoped_requirement_parameters(
-                signature, &types,
+                published, &types,
                 review_evidence::record::PackageReviewSemanticDependencyExposure::PrivateImplementation,
             )?;
-            let result = signature.return_type.is_valid().then_some(
+            let result = published.return_type.is_valid().then_some(
                 review_evidence::record::PackageReviewTypeIdentity { canonical: result },
             );
             (parameters, result, count)

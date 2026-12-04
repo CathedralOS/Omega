@@ -2466,6 +2466,48 @@ fn selected_provider_review_keeps_one_method_for_two_generic_instances() {
     );
 }
 
+// `Provider satisfies Identity<Word>` and the root program calls its generic
+// method `paired<Element>` at `Other` and at `Word`. The trait argument `Word`
+// is fixed by the provider, so the one reviewed method keeps it; the method's
+// own `Element` stays open instead of taking either instance's argument.
+#[test]
+fn applied_provider_review_keeps_one_method_for_two_generic_instances() {
+    let source =
+        fixture_repository::root().join("samples/cli/facts/core/applied_requirement_indices");
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-applied-generic-instances",
+        false,
+    )
+    .unwrap();
+    for file in ["build.omg", "main.omg"] {
+        std::fs::copy(source.join(file), temporary.path().join(file)).unwrap();
+    }
+    let reviewed = reviewed_policy(&temporary.path().join("build.omg"), TargetProfile::LinuxX64);
+    let plan = reviewed
+        .policy
+        .selected_providers
+        .plans
+        .iter()
+        .find(|plan| plan.provider_type.ends_with("Provider"))
+        .unwrap();
+    let paired = plan
+        .methods
+        .iter()
+        .find(|method| method.name == "paired")
+        .unwrap();
+    let [parameter] = paired.signature.parameters.as_slice() else {
+        panic!("one parameter: {:?}", paired.signature.parameters);
+    };
+    let canonical = &parameter.type_identity.canonical;
+    assert!(canonical.contains("main.omg::Word"), "{canonical}");
+    assert!(!canonical.contains("main.omg::Other"), "{canonical}");
+    assert_eq!(
+        canonical.matches("main.omg::Word").count(),
+        1,
+        "{canonical}"
+    );
+}
+
 #[test]
 fn selected_applied_provider_review_preserves_provider_static_arguments() {
     use review_evidence::record::PackagePolicyBaseline;

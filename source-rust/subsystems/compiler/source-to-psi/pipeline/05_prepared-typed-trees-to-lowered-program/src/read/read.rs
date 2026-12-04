@@ -611,6 +611,10 @@ pub(crate) struct Program<'t> {
     )>,
     /// Lexically active subjects of structural matches inside contract clauses.
     clause_match_subjects: Vec<contracts::ClauseMatchSubject>,
+    /// Requirements a generic trait's own check form reads because every
+    /// other form defers them to it. Package review takes their declaration
+    /// record from this form.
+    owned_schema_requirements: Vec<SymbolHandle>,
     /// The subject's generic machines, set aside by `subject_declarations`.
     pub generic_templates: Vec<SymbolHandle>,
     /// The operations the subject's implementations select, set aside by
@@ -867,6 +871,7 @@ impl<'t> Program<'t> {
             cases_minted: 0,
             captures: Vec::new(),
             clause_match_subjects: Vec::new(),
+            owned_schema_requirements: Vec::new(),
             generic_templates: Vec::new(),
             conformance_witnesses: Vec::new(),
             callback_witnesses: Vec::new(),
