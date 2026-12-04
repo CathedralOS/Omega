@@ -130,23 +130,10 @@ machine OmegaScalarCompiler::emit_quoted_image(@mutable self, source: @[u8]) -> 
         }
     }
     machine space(size: i32) {
-        transition self.tape.literal_span_count < 512 {
-            true -> skip(size)
-            _ -> return self.tape.fail_internal(self.tape.literal_span_count)
-        }
-    }
-    machine skip(size: i32) {
-        let end: i32 = self.tape.length + 9 + size;
-        transition (self.tape.reserve(9 + size) == 1) && (self.tape.emit_jump(12, end) == 1) {
-            true -> begin_image(end)
+        transition self.tape.begin_literal_span(size) {
+            1 -> field(0, self.tape.length + size)
             _ -> return 0
         }
-    }
-    machine begin_image(end: i32) {
-        self.tape.literal_starts[self.tape.literal_span_count] = self.tape.length;
-        self.tape.literal_ends[self.tape.literal_span_count] = end;
-        self.tape.literal_span_count = self.tape.literal_span_count + 1;
-        transition true { true -> field(0, end) }
     }
     machine field(index: i32, end: i32) {
         transition index < self.parser.expression_count {
