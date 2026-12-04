@@ -1,7 +1,7 @@
 # Bounded activation establishment
 
 Owning requirement: bounded activation (`wiki/spec/resources/activation_storage.md`).
-Contract: [activation storage](../../../../../wiki/spec/resources/activation_storage.md).
+Contract: [activation storage](../../../../wiki/spec/resources/activation_storage.md).
 
 `main.omg` commits three bytes under bound eight, borrows them through
 `ActivationClaim::bytes(@mutable live)`, writes and reads byte two as 37,
