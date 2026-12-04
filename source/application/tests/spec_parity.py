@@ -141,7 +141,7 @@ CLI_FLAG_SPECS: dict[str, tuple[int, bool, bool, bool]] = {
     "--compare-tests": (0, False, True, False),
     "--bootstrap-assumptions": (1, False, True, False),
     "--interrupt-delivery-assumptions": (1, False, True, False),
-    "--offline": (0, True, True, True),
+    "--offline": (0, True, True, False),
     "--timings": (0, True, True, False),
     "--timings-tsv": (0, True, True, False),
     "--validator": (1, True, True, False),
@@ -619,6 +619,8 @@ def run_cmd(
         if isinstance(err, str):
             err = err.encode("utf-8", errors="replace")
         return None, out, err, True
+    except OSError as exc:
+        return None, b"", str(exc).encode("utf-8", errors="replace"), False
 
 
 def link_dir(src: Path, dst: Path) -> None:
@@ -685,11 +687,17 @@ def check_oracle(
 def unjudged_refusal(diagnostics: str) -> str | None:
     for line in diagnostics.splitlines():
         stripped = line.lstrip()
+        candidates = [stripped]
         if stripped.startswith("error:"):
-            msg = stripped[len("error:") :].lstrip()
-        else:
-            msg = stripped
-        if any(msg.startswith(p) for p in UNJUDGED_PREFIXES) or any(
+            candidates.append(stripped[len("error:") :].lstrip())
+            m_comp = SOURCE_COMPILER_ERR_RE.match(stripped)
+            if m_comp:
+                candidates.append(m_comp.group("msg").lstrip())
+            else:
+                m_simp = SOURCE_SIMPLE_ERR_RE.match(stripped)
+                if m_simp:
+                    candidates.append(m_simp.group("msg").lstrip())
+        if any(cand.startswith(p) for cand in candidates for p in UNJUDGED_PREFIXES) or any(
             s in line for s in UNJUDGED_SUBSTRINGS
         ):
             return line.strip()
@@ -737,9 +745,50 @@ def parse_rust_psi_stderr(stderr_bytes: bytes) -> tuple[bytes, str, int | None, 
     return stderr_bytes, "unknown", None, False
 
 
-def parse_source_diagnostic(stderr_text: str, exit_code: int | None, timed_out: bool) -> tuple[str, int | None, str]:
+RECOGNIZED_COMPILER_STAGES = {
+    "lex",
+    "parse",
+    "index",
+    "mono",
+    "lower",
+    "check",
+    "psi_opt",
+    "emit",
+}
+
+
+def has_recognized_source_diagnostic(stderr_text: str) -> bool:
+    if "Traceback (most recent call last):" in stderr_text:
+        return False
+    lines = [
+        line.strip()
+        for line in stderr_text.splitlines()
+        if line.strip() and not line.lstrip().startswith("note:")
+    ]
+    for line in lines:
+        m = SOURCE_COMPILER_ERR_RE.match(line)
+        if m:
+            code = int(m.group("code"))
+            stage = map_source_stage(m.group("stage").strip(), code, m.group("msg").strip())
+            return stage in RECOGNIZED_COMPILER_STAGES
+    for line in lines:
+        m = SOURCE_SIMPLE_ERR_RE.match(line)
+        if m:
+            cmd = m.group("cmd").strip()
+            msg = m.group("msg").strip()
+            stage = map_simple_source_stage(cmd, msg)
+            return stage in RECOGNIZED_COMPILER_STAGES
+    return False
+
+
+def parse_source_diagnostic(
+    stderr_text: str,
+    exit_code: int | None,
+    timed_out: bool,
+    default_stage: str = "check",
+) -> tuple[str, int | None, str]:
     if timed_out:
-        return "native_run", None, "process timed out"
+        return default_stage, None, "process timed out"
     if exit_code == 64:
         first = next((l.strip() for l in stderr_text.splitlines() if l.strip()), "usage or unsupported CLI flag")
         return "cli", None, first
@@ -764,7 +813,7 @@ def parse_source_diagnostic(stderr_text: str, exit_code: int | None, timed_out: 
             stage = map_simple_source_stage(cmd, msg)
             return stage, None, msg
     first = lines[0] if lines else f"exit {exit_code}"
-    return "check", None, first
+    return default_stage, None, first
 
 
 def map_source_stage(raw_stage: str, code: int, msg: str) -> str:
@@ -786,20 +835,25 @@ def map_source_stage(raw_stage: str, code: int, msg: str) -> str:
 
 def map_simple_source_stage(cmd: str, msg: str) -> str:
     low = msg.lower()
+    if "emission failed" in low or "validator" in low or cmd == "emit" or "streaming" in low:
+        return "emit"
     if cmd in {"io", "build", "dep", "pool", "path", "load"}:
         if "cannot parse" in low and cmd != "build":
             return "parse"
         return "loader"
     if cmd == "run" or "psi " in low:
         return "psi_run"
-    if "emission failed" in low or "validator" in low or cmd == "emit":
-        return "emit"
     return "check"
 
 
-def parse_rust_diagnostic(stderr_text: str, exit_code: int | None, timed_out: bool) -> tuple[str, int | None, str]:
+def parse_rust_diagnostic(
+    stderr_text: str,
+    exit_code: int | None,
+    timed_out: bool,
+    default_stage: str = "check",
+) -> tuple[str, int | None, str]:
     if timed_out:
-        return "native_run", None, "process timed out"
+        return default_stage, None, "process timed out"
     if exit_code == 64:
         return "cli", None, next((l.strip() for l in stderr_text.splitlines() if l.strip()), "exit 64")
     lines = [l.strip() for l in stderr_text.splitlines() if l.strip()]
@@ -818,7 +872,7 @@ def parse_rust_diagnostic(stderr_text: str, exit_code: int | None, timed_out: bo
     elif "psi " in low:
         stage = "psi_run"
     else:
-        stage = "check"
+        stage = default_stage
     return stage, None, first or f"exit {exit_code}"
 
 
@@ -976,11 +1030,16 @@ def evaluate_sample(
         rust_res["check_exit"] = r_code
 
         r_diag = decode_text(r_err)
-        r_rej_err = "timed out" if r_to else match_rejection_fragments(project, r_diag)
+        if r_to:
+            r_rej_err = "timed out"
+        elif r_code != 1:
+            r_rej_err = f"expected rejection exit 1, got {r_code}"
+        else:
+            r_rej_err = match_rejection_fragments(project, r_diag)
         if r_rej_err is None:
             rust_res["status"] = "rejected"
         else:
-            stage, code, msg = parse_rust_diagnostic(r_diag, r_code, r_to)
+            stage, code, msg = parse_rust_diagnostic(r_diag, r_code, r_to, default_stage="check")
             rust_res.update(status="fail", stage=stage, err_code=code, detail=r_rej_err)
 
         r_ok = rust_res["status"] == "rejected"
@@ -1005,17 +1064,31 @@ def evaluate_sample(
         elif o_code == 0:
             omega_res.update(status="false_accept", stage="parity", detail="source/ accepted intended-invalid sample (exit 0)")
         elif o_code == 64:
-            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False)
+            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, default_stage="cli")
             omega_res.update(status="usage_or_cli_gap", stage=stage, err_code=code, detail=msg)
         elif o_code != 1:
-            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False)
+            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, default_stage="check")
             omega_res.update(status="crash", stage=stage, err_code=code, detail=f"exit {o_code}: {msg}")
         else:
-            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False)
-            if stage == "loader":
+            stage, code, msg = parse_source_diagnostic(o_diag, o_code, False, default_stage="check")
+            unjudged = unjudged_refusal(o_diag)
+            low_diag = o_diag.lower()
+            if stage == "loader" or "arena slab capacity" in low_diag or "pool capacity" in low_diag:
                 omega_res.update(status="capacity_or_loader_fail", stage=stage, err_code=code, detail=msg)
-            elif "arena slab capacity" in msg.lower():
-                omega_res.update(status="capacity_or_loader_fail", stage=stage, err_code=code, detail=msg)
+            elif unjudged:
+                omega_res.update(
+                    status="fail",
+                    stage=stage,
+                    err_code=code,
+                    detail=f"refused without a verdict: {unjudged}",
+                )
+            elif not has_recognized_source_diagnostic(o_diag):
+                omega_res.update(
+                    status="crash",
+                    stage=stage,
+                    err_code=code,
+                    detail=f"unrecognized exit 1 failure: {msg}",
+                )
             else:
                 o_rej_err = match_rejection_fragments(project, o_diag)
                 if o_rej_err is None:
@@ -1084,7 +1157,7 @@ def evaluate_sample(
         if not r_to and r_code == 0:
             rust_res["status"] = "checked"
         else:
-            st, cd, msg = parse_rust_diagnostic(decode_text(r_err), r_code, r_to)
+            st, cd, msg = parse_rust_diagnostic(decode_text(r_err), r_code, r_to, default_stage="check")
             rust_res.update(status="fail", stage=st, err_code=cd, detail=msg)
 
         if rust_only or omega_cli is None:
@@ -1099,7 +1172,7 @@ def evaluate_sample(
         if not o_to and o_code == 0:
             omega_res["status"] = "checked"
         else:
-            st, cd, msg = parse_source_diagnostic(decode_text(o_err), o_code, o_to)
+            st, cd, msg = parse_source_diagnostic(decode_text(o_err), o_code, o_to, default_stage="check")
             omega_res.update(status="fail", stage=st, err_code=cd, detail=msg)
         return finalize_positive_verdict(base_res)
 
@@ -1114,7 +1187,7 @@ def evaluate_sample(
     )
     rust_res["check_exit"] = r_code
     if r_to or r_code != 0:
-        st, cd, msg = parse_rust_diagnostic(decode_text(r_err), r_code, r_to)
+        st, cd, msg = parse_rust_diagnostic(decode_text(r_err), r_code, r_to, default_stage="check")
         rust_res.update(status="fail", stage=st, err_code=cd, detail=msg)
 
     if rust_only or omega_cli is None:
@@ -1126,7 +1199,7 @@ def evaluate_sample(
         )
         omega_res["check_exit"] = o_code
         if o_to or o_code != 0:
-            st, cd, msg = parse_source_diagnostic(decode_text(o_err), o_code, o_to)
+            st, cd, msg = parse_source_diagnostic(decode_text(o_err), o_code, o_to, default_stage="check")
             omega_res.update(status="fail", stage=st, err_code=cd, detail=msg)
 
     # Run Psi (skip when mode == "full" and sample has no oracle, matching samples.rs).
@@ -1310,7 +1383,7 @@ def evaluate_native_rejection(
     if not fragments:
         rust_res.update(status="fail", stage="oracle", detail="expected_native_error.txt pins no fragment")
         omega_res.update(status="fail", stage="oracle", detail="expected_native_error.txt pins no fragment")
-        return finalize_positive_verdict(base_res)
+        return finalize_positive_verdict(base_res, rust_only=rust_only)
 
     chk_args = filter_cli_args(project.cli_args, "check")
     bld_args = filter_cli_args(project.cli_args, "build")
@@ -1332,7 +1405,7 @@ def evaluate_native_rejection(
     with tempfile.TemporaryDirectory(prefix="sp_nrej_") as tmp_str:
         tmp = Path(tmp_str)
         if r_chk_to or r_chk != 0:
-            st, cd, msg = parse_rust_diagnostic(decode_text(r_chk_err), r_chk, r_chk_to)
+            st, cd, msg = parse_rust_diagnostic(decode_text(r_chk_err), r_chk, r_chk_to, default_stage="check")
             rust_res.update(status="fail", stage=st, err_code=cd, detail=f"check-fail before native admission: {msg}")
         else:
             rb_dir = tmp / "rust_build"
@@ -1355,7 +1428,7 @@ def evaluate_native_rejection(
 
         if not rust_only and omega_cli is not None:
             if o_chk_to or o_chk != 0:
-                st, cd, msg = parse_source_diagnostic(decode_text(o_chk_err), o_chk, o_chk_to)
+                st, cd, msg = parse_source_diagnostic(decode_text(o_chk_err), o_chk, o_chk_to, default_stage="check")
                 omega_res.update(status="fail", stage=st, err_code=cd, detail=f"check-fail before native admission: {msg}")
             else:
                 ob_dir = tmp / "omega_build"
@@ -1365,14 +1438,43 @@ def evaluate_native_rejection(
                     REPO, timeout, env,
                 )
                 omega_res["native_exit"] = ob_code
-                combined = decode_text(ob_out) + decode_text(ob_err)
+                ob_err_text = decode_text(ob_err)
+                combined = decode_text(ob_out) + ob_err_text
+                diag_text = ob_err_text if ob_err_text.strip() else combined
                 if ob_to:
                     omega_res.update(status="fail", stage="emit", detail="native build timed out")
                 elif ob_code == 0:
                     omega_res.update(status="fail", stage="emit", detail="native build succeeded; expected refusal")
+                elif ob_code == 64:
+                    st, cd, msg = parse_source_diagnostic(diag_text, ob_code, False, default_stage="cli")
+                    omega_res.update(status="usage_or_cli_gap", stage="cli", err_code=cd, detail=msg)
+                elif is_native_trap_exit(ob_code) or ob_code != 1:
+                    st, cd, msg = parse_source_diagnostic(diag_text, ob_code, False, default_stage="emit")
+                    omega_res.update(status="crash", stage="emit", err_code=cd, detail=f"exit {ob_code}: {msg}")
                 else:
-                    st, cd, msg = parse_source_diagnostic(decode_text(ob_err), ob_code, False)
-                    omega_res.update(status="native-rejected", stage=st, err_code=cd, detail=msg)
+                    st, cd, msg = parse_source_diagnostic(diag_text, ob_code, False, default_stage="emit")
+                    low_combined = combined.lower()
+                    unjudged = unjudged_refusal(combined)
+                    if st == "loader" or "arena slab capacity" in low_combined or "pool capacity" in low_combined:
+                        omega_res.update(status="capacity_or_loader_fail", stage=st, err_code=cd, detail=msg)
+                    elif unjudged:
+                        omega_res.update(
+                            status="unjudged_refusal",
+                            stage=st,
+                            err_code=cd,
+                            detail=f"refused without a verdict: {unjudged}",
+                        )
+                    elif not has_recognized_source_diagnostic(diag_text):
+                        omega_res.update(
+                            status="crash",
+                            stage="emit",
+                            err_code=cd,
+                            detail=f"unrecognized exit 1 failure: {msg}",
+                        )
+                    elif all(f in combined for f in fragments):
+                        omega_res.update(status="native_reject_exact", stage=st, err_code=cd, detail=msg)
+                    else:
+                        omega_res.update(status="native_reject_semantic", stage=st, err_code=cd, detail=msg)
     return finalize_positive_verdict(base_res, rust_only=rust_only)
 
 
@@ -1437,7 +1539,7 @@ def run_rust_psi(
     if to:
         return {"error": "psi run timed out", "stage": "psi_run", "exit_code": None}
     if not (obs_dir / "termination.tsv").is_file():
-        st, _, msg = parse_rust_diagnostic(decode_text(err), code, False)
+        st, _, msg = parse_rust_diagnostic(decode_text(err), code, False, default_stage="psi_run")
         return {"error": msg, "stage": st, "exit_code": code}
     term, parsed_exit, is_trap, term_err = parse_rust_termination_tsv(obs_dir)
     if term_err is not None:
@@ -1476,9 +1578,13 @@ def run_omega_psi(
         cwd=cwd,
         timeout=timeout,
         env=env,
+        stdin_bytes=project.input_bytes,
     )
     if to:
         return {"error": "psi run timed out", "stage": "psi_run", "exit_code": None}
+    if code is None:
+        msg = decode_text(err).strip() or "failed to execute psi runner"
+        return {"error": msg, "stage": "psi_run", "exit_code": None}
     err_text = decode_text(err)
     # source/ CLI emits `error: <cmd> <rel_product> ...` when run fails/faults.
     is_cli_err = code == 64
@@ -1498,8 +1604,15 @@ def run_omega_psi(
                 is_cli_err = True
                 break
     if is_cli_err:
-        st, cd, msg = parse_source_diagnostic(err_text, code, False)
+        st, cd, msg = parse_source_diagnostic(err_text, code, False, default_stage="psi_run")
         return {"error": msg, "stage": st, "err_code": cd, "exit_code": code}
+    if is_native_trap_exit(code) or code < 0:
+        return {
+            "error": f"psi runner crashed (exit {code})",
+            "stage": "psi_run",
+            "trap": True,
+            "exit_code": code,
+        }
     files = collect_output_files(cwd, project.output_files_decl) if has_files else None
     return {
         "error": None,
@@ -1540,7 +1653,7 @@ def run_rust_native(
     if to:
         return {"error": "native build timed out", "stage": "emit", "exit_code": None}
     if code != 0:
-        st, _, msg = parse_rust_diagnostic(decode_text(err), code, False)
+        st, _, msg = parse_rust_diagnostic(decode_text(err), code, False, default_stage="emit")
         if st == "check":
             st = "emit"
         return {"error": msg, "stage": st, "exit_code": code}
@@ -1556,6 +1669,9 @@ def run_rust_native(
     )
     if rto:
         return {"error": "native binary timed out", "stage": "native_run", "exit_code": None}
+    if rcode is None:
+        msg = decode_text(rerr).strip() or "failed to execute native binary"
+        return {"error": msg, "stage": "native_run", "exit_code": None}
     norm_exit = normalize_win_exit(rcode)
     files = collect_output_files(rdir, project.output_files_decl) if project.output_files_decl else None
     return {
@@ -1590,7 +1706,7 @@ def run_omega_native(
     if to:
         return {"error": "native build timed out", "stage": "emit", "exit_code": None}
     if code != 0:
-        st, cd, msg = parse_source_diagnostic(decode_text(err), code, False)
+        st, cd, msg = parse_source_diagnostic(decode_text(err), code, False, default_stage="emit")
         if st == "check":
             st = "emit"
         return {"error": msg, "stage": st, "err_code": cd, "exit_code": code}
@@ -1606,6 +1722,9 @@ def run_omega_native(
     )
     if rto:
         return {"error": "native binary timed out", "stage": "native_run", "exit_code": None}
+    if rcode is None:
+        msg = decode_text(rerr).strip() or "failed to execute native binary"
+        return {"error": msg, "stage": "native_run", "exit_code": None}
     norm_exit = normalize_win_exit(rcode)
     files = collect_output_files(rdir, project.output_files_decl) if project.output_files_decl else None
     return {
@@ -1685,7 +1804,14 @@ def finalize_positive_verdict(base_res: dict, rust_only: bool = False) -> dict:
             base_res.update(cluster_id=cid, cluster_stage=st, cluster_err_code=cd, cluster_norm_msg=norm)
         return base_res
 
-    o_ok = base_res["omega"]["status"] in {"pass", "checked", "no-oracle", "native-rejected"}
+    o_ok = base_res["omega"]["status"] in {
+        "pass",
+        "checked",
+        "no-oracle",
+        "native-rejected",
+        "native_reject_exact",
+        "native_reject_semantic",
+    }
     if r_ok and o_ok:
         base_res["parity_status"] = "agree"
     elif r_ok and not o_ok:
@@ -1746,7 +1872,16 @@ def build_report(
         1
         for r in results
         if r["omega"]["status"]
-        in {"pass", "checked", "no-oracle", "reject_exact", "reject_semantic", "native-rejected"}
+        in {
+            "pass",
+            "checked",
+            "no-oracle",
+            "reject_exact",
+            "reject_semantic",
+            "native-rejected",
+            "native_reject_exact",
+            "native_reject_semantic",
+        }
     )
     parity_agree = sum(
         1 for r in results if r["parity_status"] in {"agree", "reject_exact", "reject_semantic"}
@@ -1795,6 +1930,11 @@ def build_report(
             total_failures += 1
             entry = cluster_buckets.get(cid)
             if entry is None:
+                example_detail = (
+                    r["rust"]["detail"] or r["omega"]["detail"]
+                    if r["parity_status"] == "rust_fail"
+                    else r["omega"]["detail"] or r["rust"]["detail"]
+                )
                 entry = {
                     "cluster_id": cid,
                     "stage": r["cluster_stage"],
@@ -1804,7 +1944,7 @@ def build_report(
                     "categories": Counter(),
                     "roles": Counter(),
                     "example_sample": r["sample"],
-                    "example_detail": r["omega"]["detail"] or r["rust"]["detail"],
+                    "example_detail": example_detail,
                     "samples": [],
                 }
                 cluster_buckets[cid] = entry
@@ -1866,6 +2006,7 @@ def build_report(
                 "capacity_or_loader_fail": inv_breakdown["capacity_or_loader_fail"],
                 "usage_or_cli_gap": inv_breakdown["usage_or_cli_gap"],
                 "crash": inv_breakdown["crash"],
+                "fail": inv_breakdown["fail"],
             },
             "rust_intended_invalid_breakdown": dict(sorted(rust_inv_breakdown.items())),
             "plumbing_notes": dict(sorted(plumbing_counts.items())),
@@ -2095,7 +2236,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    rust_cli = args.rust.resolve(strict=True)
+    try:
+        rust_cli = args.rust.resolve(strict=True)
+    except OSError as exc:
+        parser.error(f"invalid rust CLI path {args.rust}: {exc}")
     if args.omega is None and not args.build_omega and not args.rust_only:
         parser.error("positional `omega` path is required unless --build-omega or --rust-only is set")
 
@@ -2106,26 +2250,36 @@ def main() -> int:
     roles = split_csv_args(args.role)
     include_library = args.include_library or ("library" in roles)
 
-    projects, skipped_library = discover_spec_samples(
-        SPEC_ROOT,
-        REPO,
-        filters=filters,
-        exact=args.exact,
-        regexes=args.regex,
-        categories=categories,
-        roles=roles,
-        include_library=include_library,
-    )
+    try:
+        projects, skipped_library = discover_spec_samples(
+            SPEC_ROOT,
+            REPO,
+            filters=filters,
+            exact=args.exact,
+            regexes=args.regex,
+            categories=categories,
+            roles=roles,
+            include_library=include_library,
+        )
+    except (ValueError, re.error) as exc:
+        parser.error(str(exc))
 
     temp_omega_ctx = None
     try:
         if args.rust_only:
             omega_cli = None
         elif args.omega is not None:
-            omega_cli = args.omega.resolve(strict=True)
+            try:
+                omega_cli = args.omega.resolve(strict=True)
+            except OSError as exc:
+                parser.error(f"invalid omega CLI path {args.omega}: {exc}")
         else:
             temp_omega_ctx = tempfile.TemporaryDirectory(prefix="omega_cli_build_")
-            omega_cli = build_omega_cli(rust_cli, Path(temp_omega_ctx.name), args.timeout)
+            try:
+                omega_cli = build_omega_cli(rust_cli, Path(temp_omega_ctx.name), args.timeout)
+            except RuntimeError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
 
         t0 = time.monotonic()
         results_by_idx: list[dict | None] = [None] * len(projects)
@@ -2208,7 +2362,9 @@ def main() -> int:
         if args.fail_on_diff:
             if args.rust_only and s["rust_only_fail"] > 0:
                 return 1
-            if not args.rust_only and (s["omega_only_fail"] > 0 or s["both_fail"] > 0):
+            if not args.rust_only and (
+                s["omega_only_fail"] > 0 or s["rust_only_fail"] > 0 or s["both_fail"] > 0
+            ):
                 return 1
         return 0
     finally:
