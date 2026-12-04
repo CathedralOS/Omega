@@ -1,3 +1,0 @@
-cannot prove requires clause 1 of a data type
-inside an open default-domain invariant window
-cannot prove that this write preserves invariant requires clause 1 of a data type
