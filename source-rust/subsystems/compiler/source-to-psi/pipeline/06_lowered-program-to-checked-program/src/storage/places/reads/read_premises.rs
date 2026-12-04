@@ -316,6 +316,14 @@ impl<'a> Storage<'a> {
                 term,
             )));
         }
+        if let Some(term) =
+            self.unwritten_entry_observation(tables, leaf, result_type, point, concerns)?
+        {
+            return Ok(Some(Proposition::Equal(
+                ScalarTerm::value(result_id, result_type),
+                term,
+            )));
+        }
         let Reached::Input(source) = reached else {
             return Ok(None);
         };
