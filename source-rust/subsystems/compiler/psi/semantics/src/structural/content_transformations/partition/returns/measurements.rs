@@ -135,7 +135,7 @@ mod tests {
         let module = TerminalModule::declarations();
         let record = Record {
             ty: StructuralTypeId::new(1).unwrap(),
-            fields: Fields::Entry(PlaceId::new(1).unwrap(), Vec::new()),
+            fields: Fields::Stored(PlaceId::new(1).unwrap(), Vec::new()),
         };
         let mut flow = Flow::default();
         let mut remaining = 5;

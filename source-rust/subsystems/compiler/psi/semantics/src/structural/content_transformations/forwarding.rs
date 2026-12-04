@@ -43,7 +43,22 @@ fn checked_returns_with(
                     .map_err(|failure| failure.at(clause.obligation))?
                     .inputs
             } else {
-                vec![forwarded_projection(module, machine, law, &mut origins)?]
+                // One input and one result: the claim is forwarded unchanged,
+                // or the body opens it and rebuilds the same content.
+                match forwarded_projection(module, machine, law, &mut origins) {
+                    Ok(claim) => vec![claim],
+                    Err(forwarding) => {
+                        match super::partition::checked_return(module, machine, law) {
+                            Ok(proof) => proof.inputs,
+                            Err(failure @ super::partition::Failure::Unproved(_)) => {
+                                return Err(failure.at(clause.obligation));
+                            }
+                            Err(super::partition::Failure::Invalid(_)) => {
+                                return Err(forwarding.into());
+                            }
+                        }
+                    }
+                }
             };
             proved.push((ordinal, input));
         }
