@@ -4,8 +4,8 @@ pub(super) mod process_exit;
 
 use super::file_outputs;
 use super::{
-    SampleCompiler, SampleProject, host_target, optional_text, parse_header_oracle,
-    with_source_inputs,
+    CliCommand, SampleCompiler, SampleProject, host_target, optional_text, parse_header_oracle,
+    with_cli_args, with_source_inputs,
 };
 use crate::execution;
 use std::{fs, path::Path, process::Stdio};
@@ -308,6 +308,7 @@ fn run_artifact(
         .arg(&build)
         .arg("--report-file")
         .arg(&report);
+    with_cli_args(&mut compiler, &project.cli_args, CliCommand::Build);
     with_source_inputs(&mut compiler, &project.source_inputs);
     compiler
         .arg(entry)
@@ -418,6 +419,7 @@ pub(super) fn compare(
             if let Some(budget) = project.psi_work_budget {
                 cmd.arg("--psi-work-budget").arg(budget.to_string());
             }
+            with_cli_args(&mut cmd, &project.cli_args, CliCommand::Run);
             with_source_inputs(&mut cmd, &project.source_inputs);
             cmd.arg(entry).current_dir(&scratch).stdin(stdin);
             let output = execution::output(&mut cmd, evidence, "run-psi")?;

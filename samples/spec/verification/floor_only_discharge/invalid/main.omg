@@ -1,0 +1,12 @@
+// Expected rejection under --floor-only: `(a + b) - b == a` passes default
+// checking, but requires linear cancellation beyond the automatic discharge floor.
+machine cancel_addend(a: u64, b: u64) -> u64
+requires a <= 1000u64 && b <= 1000u64
+ensures result == a
+{
+    (a + b) - b
+}
+
+public machine main() {
+    let _r: u64 = cancel_addend(3u64, 4u64);
+}
