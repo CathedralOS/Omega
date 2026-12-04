@@ -67,7 +67,7 @@ enum BoundRoute {
     DirectAdd,
     DirectSubtract,
     DirectMultiply,
-    DirectDivide,
+    DirectDivision,
     DirectShift,
     Chain,
 }
@@ -101,7 +101,9 @@ fn bound_route(form: &CheckedIntegerAffineForm) -> BoundRoute {
             ScalarTerm::ExactIntegerMultiply { .. }
             | ScalarTerm::WrappingIntegerMultiply { .. }
             | ScalarTerm::SaturatingIntegerMultiply { .. } => BoundRoute::DirectMultiply,
-            ScalarTerm::ExactIntegerDivide { .. } => BoundRoute::DirectDivide,
+            ScalarTerm::ExactIntegerDivide { .. } | ScalarTerm::ExactIntegerRemainder { .. } => {
+                BoundRoute::DirectDivision
+            }
             ScalarTerm::ExactIntegerShiftLeft { .. }
             | ScalarTerm::ExactIntegerShiftRight { .. } => BoundRoute::DirectShift,
             _ => BoundRoute::Chain,
@@ -271,7 +273,7 @@ fn map_integer_affine_bound_with_remainder_policy(
         BoundRoute::DirectAdd => return map_direct_add_bound(form, root_bound),
         BoundRoute::DirectSubtract => return map_direct_subtract_bound(form, root_bound),
         BoundRoute::DirectMultiply => return map_direct_multiply_bound(form, root_bound),
-        BoundRoute::DirectDivide => return map_direct_divide_bound(form, root_bound),
+        BoundRoute::DirectDivision => return map_direct_division_bound(form, root_bound),
         BoundRoute::DirectShift => return map_direct_shift_bound(form, root_bound),
         BoundRoute::Chain => {}
     }
@@ -905,17 +907,22 @@ fn map_direct_multiply_bound(
     ))
 }
 
-fn map_direct_divide_bound(
+fn map_direct_division_bound(
     form: &CheckedIntegerAffineForm,
     evidence: &Proposition,
 ) -> Result<Proposition, IntegerAffineBoundConversionError> {
-    let ScalarTerm::ExactIntegerDivide {
-        scalar_type,
-        left,
-        right,
-    } = form.target()
-    else {
-        return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
+    let (scalar_type, left, right, remainder) = match form.target() {
+        ScalarTerm::ExactIntegerDivide {
+            scalar_type,
+            left,
+            right,
+        } => (scalar_type, left, right, false),
+        ScalarTerm::ExactIntegerRemainder {
+            scalar_type,
+            left,
+            right,
+        } => (scalar_type, left, right, true),
+        _ => return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch),
     };
     if *scalar_type != form.integer_type() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
@@ -928,29 +935,50 @@ fn map_direct_divide_bound(
         IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch,
         DirectAddEndpoint::big,
     )?;
-    // With a constant-sign divisor the four corners bound every truncating
-    // quotient. A divisor interval crossing zero cannot justify this rule.
-    if right_lower <= BigInt::zero() && !right_upper.is_negative() {
+    let zero = BigInt::zero();
+    if right_lower <= zero && !right_upper.is_negative() {
         return Err(IntegerAffineBoundConversionError::DirectMultiplyEvidenceMismatch);
     }
-    let divide = |dividend, divisor| {
-        scalar_type
-            .exact_div_big(dividend, divisor)
-            .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
-    };
-    let quotients = [
-        divide(&left_lower, &right_lower)?,
-        divide(&left_lower, &right_upper)?,
-        divide(&left_upper, &right_lower)?,
-        divide(&left_upper, &right_upper)?,
-    ]
-    .into_iter();
-    let endpoint = if lower {
-        quotients.min()
+    let endpoint = if remainder {
+        // The dividend supplies the sign and one magnitude limit. The
+        // remainder's magnitude is also strictly below the divisor's.
+        let one = BigInt::from_i64(1);
+        if scalar_type.sign() == IntegerSign::Signed
+            && right_upper == one.negate()
+            && scalar_type
+                .minimum_big()
+                .is_none_or(|minimum| left_lower <= minimum)
+        {
+            return Err(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow);
+        }
+        let magnitude = right_lower.abs().max(right_upper.abs()).sub(&one);
+        if lower {
+            left_lower.min(zero).max(magnitude.negate())
+        } else {
+            left_upper.max(zero).min(magnitude)
+        }
     } else {
-        quotients.max()
-    }
-    .expect("four quotient corners");
+        // A constant-sign divisor makes the four corners bound every
+        // truncating quotient.
+        let divide = |dividend, divisor| {
+            scalar_type
+                .exact_div_big(dividend, divisor)
+                .ok_or(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)
+        };
+        let quotients = [
+            divide(&left_lower, &right_lower)?,
+            divide(&left_lower, &right_upper)?,
+            divide(&left_upper, &right_lower)?,
+            divide(&left_upper, &right_upper)?,
+        ]
+        .into_iter();
+        if lower {
+            quotients.min()
+        } else {
+            quotients.max()
+        }
+        .expect("four quotient corners")
+    };
     let literal = ScalarTerm::integer_literal(*scalar_type, endpoint)
         .map_err(|_| IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow)?;
     Ok(if lower {

@@ -267,7 +267,8 @@ impl<'a> Prover<'a> {
             }
             ScalarTerm::WrappingIntegerAdd { .. }
             | ScalarTerm::WrappingIntegerSubtract { .. }
-            | ScalarTerm::ExactIntegerDivide { .. } => {
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. } => {
                 return self
                     .four_corner_definition(axiom, subject, integer, expression, direction)
                     .or_else(|| self.chain_step(axiom, subject, integer, expression, direction));
@@ -365,7 +366,8 @@ impl<'a> Prover<'a> {
 
     /// Bounds an operation whose kernel route takes both lower and upper
     /// bounds of both operands (`Exact`/`Wrapping`/`Saturating` multiply,
-    /// `Wrapping` add/subtract, and constant-sign `Exact` divide).
+    /// `Wrapping` add/subtract, and exact divide/remainder with a divisor
+    /// of known sign).
     fn four_corner_definition(
         &mut self,
         axiom: usize,
@@ -382,7 +384,8 @@ impl<'a> Prover<'a> {
         | ScalarTerm::SaturatingIntegerMultiply { left, right, .. }
         | ScalarTerm::WrappingIntegerAdd { left, right, .. }
         | ScalarTerm::WrappingIntegerSubtract { left, right, .. }
-        | ScalarTerm::ExactIntegerDivide { left, right, .. }) = expression
+        | ScalarTerm::ExactIntegerDivide { left, right, .. }
+        | ScalarTerm::ExactIntegerRemainder { left, right, .. }) = expression
         else {
             return None;
         };
@@ -431,6 +434,11 @@ impl<'a> Prover<'a> {
                 right,
             }
             | ScalarTerm::ExactIntegerDivide {
+                scalar_type,
+                left,
+                right,
+            }
+            | ScalarTerm::ExactIntegerRemainder {
                 scalar_type,
                 left,
                 right,

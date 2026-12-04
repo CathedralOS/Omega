@@ -519,6 +519,38 @@ machine main() { _ = remainder(2u257, 2u257); }";
 }
 
 #[test]
+fn signed_remainder_uses_both_ends_of_the_divisor_interval() {
+    for negative in [false, true] {
+        let program = |magnitude: i32| {
+            let (lower, upper, divisor) = if negative {
+                (-magnitude, -2, -3)
+            } else {
+                (2, magnitude, 3)
+            };
+            format!(
+                "machine bounded(value: i257, divisor: i257) -> i257
+requires {lower}i257 <= divisor
+requires divisor <= {upper}i257
+ensures -4i257 <= result
+ensures result <= 4i257
+{{ value % divisor }}
+machine main() {{ _ = bounded(-10i257, {divisor}i257); }}"
+            )
+        };
+        Program::of(&program(5)).judged_floor_only().accepted();
+        let refusal = Program::of(&program(6)).judged_floor_only().rejected();
+        assert_eq!(refusal.unproved.len(), 2, "{refusal:?}");
+        assert!(
+            refusal
+                .unproved
+                .iter()
+                .all(|error| error.starts_with("NormalGuarantee")),
+            "{refusal:?}"
+        );
+    }
+}
+
+#[test]
 fn wide_right_shift_maps_the_operands_upper_bound() {
     let source = "machine half(x: u257, limit: u257) -> u257
 requires x <= limit
