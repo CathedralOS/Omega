@@ -1,0 +1,2 @@
+machine difference(high:u64,low:u64)->u64 requires low <= high {high - low}
+        machine main()->u8 { match difference(255,213) == 42 {true->42,_->7} }

@@ -9,10 +9,10 @@ use targets/windows_x86_64/filesystem/paths.omg as filesystem_paths;
 use targets/windows_x86_64/filesystem/sequences.omg as sequences;
 use {omega}/language/core/filesystem_authority.omg as authority;
 
-// One complete Windows implementation of the portable service. The operation
-// owners below perform real OS work; this map preserves each public capability
-// row and calls only the Windows raw family. Unsupported portable contracts
-// are explicit here, never filled by sentinel rows in that raw family.
+// Windows implementation of the portable `Filesystem` service, built on
+// `WindowsFilesystemHost`. Operations with no portable Windows equivalent
+// return `ErrorKind::Unsupported` here instead of adding stubs to
+// `WindowsFilesystemHost`.
 
 FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
     machine create(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult

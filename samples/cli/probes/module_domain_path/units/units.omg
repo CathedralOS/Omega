@@ -3,4 +3,8 @@
 
 public domain u64::Distance requires self > 0;
 
-public operator + u64::Distance::add(left: u64 in u64::Distance, right: u64 in u64::Distance) -> u64 in u64::Distance;
+public machine + u64::Distance::add(left: u64 in u64::Distance, right: u64 in u64::Distance) -> u64 in u64::Distance
+requires (left as -u64::Distance) <= 4294967296 && (right as -u64::Distance) <= 4294967296
+{
+    ((left as -u64::Distance) + (right as -u64::Distance)) as +u64::Distance
+}

@@ -1,2 +1,2 @@
-cannot prove requires contract
+cannot prove requires clause
 value <= 60

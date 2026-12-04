@@ -280,7 +280,24 @@ pub(crate) fn discharge(
     let mut proofs = Vec::new();
     let mut citations = Vec::new();
     let mut premises = Vec::new();
+    fn push_conjuncts<'a>(proposition: &'a Proposition, out: &mut Vec<&'a Proposition>) {
+        if let Proposition::Conjunction(parts) = proposition {
+            for part in parts {
+                push_conjuncts(part, out);
+            }
+        } else {
+            out.push(proposition);
+        }
+    }
+    let mut flattened_assumptions = Vec::with_capacity(known.assumptions.len());
     for (&row, premise) in known.assumption_rows.iter().zip(&known.assumptions) {
+        let mut parts = Vec::new();
+        push_conjuncts(premise, &mut parts);
+        for part in parts {
+            flattened_assumptions.push((row, part));
+        }
+    }
+    for &(row, premise) in &flattened_assumptions {
         let justification = tables.knowledge.get(row).map(|row| &row.justification);
         // A FloatMeaning Identity belongs to the float meaning prover.
         if matches!(premise, Proposition::DeclarationIdentity(actual) if actual.is_float_meaning())
@@ -295,6 +312,24 @@ pub(crate) fn discharge(
             // A clause over an input's field, such as a raw float Identity
             // of `a.x`, is known over the value that field held, as these
             // bindings state it.
+            let mut current = true;
+            for value in &actual.values {
+                current = match &value.operand {
+                    ClauseOperand::Input(subject) => {
+                        storage.entry_borrow_is_current(&subject.clone().into(), point)?
+                    }
+                    ClauseOperand::ProjectedInput(subject) => {
+                        storage.entry_borrow_is_current(subject, point)?
+                    }
+                    _ => true,
+                };
+                if !current {
+                    break;
+                }
+            }
+            if !current {
+                continue;
+            }
             let declared = machine.requires.get(*clause as usize);
             let mut stated = || {
                 let declared = declared?;
@@ -360,16 +395,18 @@ pub(crate) fn discharge(
         // A repeated comparison relates the values the call read, which are
         // the entry values only if nothing in the machine writes them, a
         // structural parameter declared `mutable` included.
-        let fresh = actual.values.iter().all(|value| match &value.operand {
-            ClauseOperand::Input(subject) => {
-                (!congruence && machine.structural_parameter(subject.root()).is_some())
-                    || matches!(
-                        call.site,
-                        terminal_check_tables::InvocationSite::Operation(operation)
-                            if storage.unmodified_since(subject.root(), operation)
-                    )
-            }
-            _ => true,
+        let fresh = actual.values.iter().all(|value| {
+            let root = match &value.operand {
+                ClauseOperand::Input(subject) => subject.root(),
+                ClauseOperand::ProjectedInput(subject) => subject.root,
+                _ => return true,
+            };
+            (!congruence && machine.structural_parameter(root).is_some())
+                || matches!(
+                    call.site,
+                    terminal_check_tables::InvocationSite::Operation(operation)
+                        if storage.unmodified_since(root, operation)
+                )
         });
         if !fresh {
             continue;
@@ -404,7 +441,9 @@ pub(crate) fn discharge(
                     && value_or_literal(right)
             )
     };
-    for (&row, premise) in known.assumption_rows.iter().zip(&known.assumptions) {
+    let mut connected_contents = declarations.contents.clone();
+    let mut remaining_equalities = Vec::new();
+    for &(row, premise) in &flattened_assumptions {
         let Proposition::Equal(left, right) = premise else {
             continue;
         };
@@ -426,22 +465,52 @@ pub(crate) fn discharge(
             if let Ok(premise) = declarations.scalar_identity(left, right) {
                 premises.push(premise);
                 citations.push(row);
+                if connected_contents
+                    .iter()
+                    .any(|held| held == left || held == right)
+                {
+                    if !connected_contents.contains(left) {
+                        connected_contents.push(left.clone());
+                    }
+                    if !connected_contents.contains(right) {
+                        connected_contents.push(right.clone());
+                    }
+                }
             }
             continue;
         }
-        if !declarations
-            .contents
-            .iter()
-            .any(|held| held == left || held == right)
-        {
-            continue;
+        remaining_equalities.push((row, left, right, false));
+    }
+    loop {
+        let mut progressed = false;
+        for (row, left, right, used) in &mut remaining_equalities {
+            if *used || left.scalar_type() != right.scalar_type() {
+                continue;
+            }
+            if !connected_contents
+                .iter()
+                .any(|held| held == *left || held == *right)
+            {
+                continue;
+            }
+            premises.push(
+                declarations
+                    .scalar_identity(left, right)
+                    .map_err(unavailable)?,
+            );
+            citations.push(*row);
+            if !connected_contents.contains(left) {
+                connected_contents.push((*left).clone());
+            }
+            if !connected_contents.contains(right) {
+                connected_contents.push((*right).clone());
+            }
+            *used = true;
+            progressed = true;
         }
-        premises.push(
-            declarations
-                .scalar_identity(left, right)
-                .map_err(unavailable)?,
-        );
-        citations.push(row);
+        if !progressed {
+            break;
+        }
     }
     // An operation that copies a scalar or loads a literal preserves its
     // exact identity, including the bits of a floating-point value.

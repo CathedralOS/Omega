@@ -108,7 +108,7 @@ pub fn substitute_proposition_values_with<'input>(
         Proposition::DeclarationIdentity(clause) => {
             let mut mapped = clause.clone();
             for value in &mut mapped.values {
-                if let semantic_vocabulary::ClauseOperand::Scalar(term) = &mut value.operand {
+                for term in value.operand.scalar_inputs_mut() {
                     *term = substitute_scalar_term_values_with(term, substitutions);
                 }
             }
@@ -346,6 +346,19 @@ fn substitute_structural_places<'input>(
                 match &mut value.operand {
                     semantic_vocabulary::ClauseOperand::Scalar(term) => {
                         *term = substitute_scalar_term_places(term, substitutions)
+                    }
+                    semantic_vocabulary::ClauseOperand::ProjectedInput(subject) => {
+                        for step in &mut subject.path {
+                            if let semantic_vocabulary::ScalarReadProjection::Index(index) = step {
+                                **index = substitute_scalar_term_places(index, substitutions);
+                            }
+                        }
+                        if let Some((root, prefix)) = substitutions(subject.root) {
+                            let mut path: Vec<_> = prefix.iter().copied().map(Into::into).collect();
+                            path.append(&mut subject.path);
+                            subject.root = *root;
+                            subject.path = path;
+                        }
                     }
                     semantic_vocabulary::ClauseOperand::Input(subject) => {
                         if let Some((next, prefix)) = substitutions(subject.root()) {
@@ -613,7 +626,9 @@ fn substitute_content_term_places<'input>(
 pub(crate) const SCALAR_EXPRESSION_DEPTH: usize = 64;
 pub(crate) const SCALAR_EXPRESSION_NODES: usize = 4096;
 
-pub(crate) fn substitute_bound_scalar_term(
+/// Substitutes arguments sorted by value ID. Each referenced value needs a
+/// matching type, and the expanded expression must fit the scalar term limits.
+pub fn substitute_bound_scalar_term(
     term: &ScalarTerm,
     arguments: &[(ValueId, ScalarTerm)],
 ) -> Option<ScalarTerm> {

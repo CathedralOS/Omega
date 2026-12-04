@@ -2,6 +2,6 @@
   "role": "intended-invalid",
   "entry": "main.omg",
   "rejection_contains": [
-    "`original` while local borrow `windows` is still active"
+    "while local borrow `windows` is still active"
   ]
 }

@@ -12,32 +12,38 @@ machine OmegaScalarCompiler::check_ordinary_call(
     machine arity_error() { self.record_reject(-1, 4, coordinate); return 0; }
     machine arguments() {
         transition self.check_value_arguments(source, self.state_owners[caller], caller, before,
-            first, count, self.state_first_parameter(target)) {
+            first, count, target, 1) {
             1 -> contract()
             _ -> return 0
         }
     }
     machine contract() {
-        transition self.check_call_bounds(source, caller, before, first, count, target, -1, 0) {
-            1 -> edge()
+        transition self.stable_predicate(caller, self.value_guard.condition) {
+            1 -> obligation(self.value_guard.condition, self.value_guard.truth)
+            _ -> obligation(-1, 0)
+        }
+    }
+    machine obligation(condition: i32, truth: i32) {
+        transition self.check_call_bounds(source, caller, before, first, count, target, condition, truth, coordinate) {
+            1 -> edge(condition, truth)
             _ -> return 0
         }
     }
-    machine edge() {
+    machine edge(condition: i32, truth: i32) {
         transition self.retain_state_invocation(caller, target, coordinate, acknowledgements) {
-            1 -> recorded()
+            1 -> recorded(condition, truth)
             _ -> return 0
         }
     }
-    machine recorded() {
+    machine recorded(condition: i32, truth: i32) {
         self.state_invocations[self.state_invocation_count - 1].ordinary_call = 1;
         transition target == self.parser.machine_items[self.state_owners[target]].first_state {
             true -> effects()
-            _ -> arrival()
+            _ -> arrival(condition, truth)
         }
     }
-    machine arrival() {
-        self.retain_arrival_context(before, first, count, -1, 0);
+    machine arrival(condition: i32, truth: i32) {
+        self.retain_arrival_context(before, first, count, condition, truth);
         transition true { true -> effects() }
     }
     machine effects() {

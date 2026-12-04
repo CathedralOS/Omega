@@ -1,0 +1,18 @@
+data Cell { index: u64; }
+data Action [copy] { case Change; case Read; }
+machine write(cell: @mutable Cell) -> u8 { cell.index = 8; 7 }
+machine use_bound(cell: @mutable Cell, action: Action) -> u8
+requires cell.index < 2 {
+    transition action {
+        Action::Change -> write(cell),
+        Action::Read -> read(cell.index)
+    }
+    machine read(index: u64) -> u8 requires index < 2 { 42 }
+}
+machine main() -> u8 {
+    let mutable cell: Cell;
+    transition cell.index < 2 {
+        true -> use_bound(@mutable cell, Action::Read),
+        _ -> 7
+    }
+}

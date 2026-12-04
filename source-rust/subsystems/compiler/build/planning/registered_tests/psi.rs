@@ -60,6 +60,8 @@ pub(super) fn execute(
                 Box::new(std::io::Cursor::new(bytes)) as Box<dyn std::io::Read + Send>
             }),
             clock: None,
+            program_launch: Default::default(),
+            guest_arguments: Vec::new(),
             containment: None,
         },
         report.retained_native_artifact(),

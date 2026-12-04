@@ -1,0 +1,3 @@
+machine pick(ok:bool)->u8 ensures result<=42 {
+        match ok {true->{let left:u8=7;left},_->{let right:u8=42;right}}
+    } machine main()->u8 {pick(false)}

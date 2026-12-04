@@ -1,120 +1,118 @@
 # Compiler-derived package review
 
 The [source-based update workflow](staged_inputs.md#installing-and-updating)
-can report current reach without a stored baseline. The comparisons with
-accepted lock rows below describe version 4. A missing old result leaves the
-change unknown. Candidate admission still checks the actual constraints.
+can report current reach without a stored baseline; comparisons against
+accepted lock rows below apply to lock-based acceptance. A missing prior result
+leaves the change unknown; candidate admission still checks the actual
+constraints.
 
-[Acceptance](acceptance.md) owns the project's decisions and transaction.
-This contract defines the facts presented for that decision, not a second
-acceptance authority or an executable package format.
+[Acceptance](acceptance.md) owns project decisions and the publication
+transaction. This contract defines the facts shown for that decision, not a
+second acceptance authority or an executable package format.
 
 ## When review runs
 
-Under the owner ruling of 2026-10-03, full-package review and its
-discovery/bound passes belong to explicit review, acceptance, and update
-workflows. Ordinary compilation does not re-review an accepted package: it
-compares each occurrence's source and compiler input identities with the lock
-and consumes the exact accepted bindings on a match. This includes the root
-and dependency Product/Build occurrences. A mismatch rejects with the package
-name and `omega packages update`, rather than running an inline audit.
+Full-package review and its discovery and bound passes run only in explicit
+review, acceptance, and update workflows.
+Ordinary compilation never re-reviews an accepted package: it checks every
+occurrence's source identity and compiler input identity against the lock
+(including root and dependency Product/Build occurrences) and consumes the
+accepted bindings on a match. On a mismatch, it rejects with the package name
+and `omega packages update` instead of auditing inline.
 
-Ordinary dependency product checking follows the consumer's imported modules
-and their transitive imports, not each dependency's package root. The compiled
-program still undergoes normal language, proof, representation, and native
-checks. Without a lock, development checking, native production and
-`omega run` still compile through the same package route, but they create no
-acceptance and supply no accepted bindings, restricted-build grants or
-receiver permissions; see [locks](locks.md). A malformed, obsolete or stale lock
-is rejected, never treated as missing.
-See [ordinary compilation](acceptance.md#ordinary-compilation).
+Ordinary dependency product checking walks only the consumer's imported modules
+and their transitive imports, not each dependency's package root, while still
+running full language, proof, representation, and native checks on the compiled
+program. Without a lock, development checking, native builds, and `omega run`
+still use the same package route, but create no acceptance and supply no
+accepted bindings, restricted-build grants, or receiver permissions; see
+[locks](locks.md). A malformed, obsolete, or stale lock rejects rather than
+falling back to unlocked mode. See
+[ordinary compilation](acceptance.md#ordinary-compilation).
 
 <a id="package-review-empty-policy-sections"></a>
 
 ## Complete checked findings
 
-In an explicit review workflow, after successful checking derive a complete
-report for the exact source graph and target. It includes public API contracts,
-declared and inferred reach,
-reachable implementation authority, selected providers, opaque executable
-supplies, accepted assumptions, and relevant build/generated-source facts.
-An unused dangerous public API remains reviewable independently of actual
-selected-program reach.
+In an explicit review workflow, successful checking produces a complete report
+for the exact source graph and target: public API contracts, declared and
+inferred reach, reachable implementation authority, selected providers, opaque
+executable supplies, accepted assumptions, and relevant build or
+generated-source facts. Unused dangerous public APIs stay reviewable even when
+not reached by the selected program.
 
-By default `omega packages audit` shows the boundary trait that declares an
-API's promise, the promise itself, and the selected provider or external
-implementation on which the consumer relies. Report external supplies and
-which opaque representations are available, selected and required from the
-checked findings.
+By default, `omega packages audit` shows the boundary trait declaring an API's
+promise, the promise itself, and the selected provider or external
+implementation the consumer relies on. It reports external supplies and which
+opaque representations are available, selected, and required from checked
+findings.
 
-The report lists each reviewed domain's effective issuance, with aliases and
-inherited restrictions expanded, and where the domain is used: parameter
-types, results, fields and predicates. It highlights unrestricted issuance on
-a domain used at a boundary or service interface, and any change from
-restricted to unrestricted. Unrestricted issuance is a finding to read, not an
-error: a classification such as a unit or a proved range is meant to be open,
-and the report cannot tell that from a credential whose restriction was left
-off.
+The report lists each reviewed domain's effective issuance (with aliases and
+inherited restrictions expanded) and where the domain appears: parameter types,
+results, fields, and predicates. It flags unrestricted issuance on any domain
+used at a boundary or service interface, plus any change from restricted to
+unrestricted. Unrestricted issuance is a finding to read, not an error: a
+classification such as a unit or proved range is intentionally open, and the
+report cannot distinguish that from a credential missing its restriction.
 
-Report `Unsafe` and the specific originating operation transitively, including
-the dependency path and direct or per-edge admission. Treat any use of
-`Unsafe` in a library as malicious.
+Report `Unsafe` and the originating operation transitively, including the
+dependency path and direct or per-edge admission. Treat any use of `Unsafe` in
+a library as malicious.
 [Required diagnostic](../resources/native_borrows.md#build-admission-and-diagnostics)
 
-This full fresh report is distinct from retained project acceptance. The lock
-keeps exact admission-claim/external-realization callable rows, external
-supplies, dangerous capabilities, terminal permissions, and accepted restricted
-build requests, plus the compiler identity and exact occurrence-scoped accepted
-semantic binding inputs needed by ordinary compilation. These bindings retain
-schema/selected-plan digests and explicit permission rows, not a full provider
-review snapshot. Complete-row meaning
-is retained for those risks; other API, provider, representation, dependency,
-and symbolic-demand findings remain fresh audit material. Comparing acceptance
-does not reconstruct an old compiler report or compile historical source.
+This fresh full report is separate from retained lock acceptance. The lock
+keeps admission-claim and external-realization callable rows, external
+supplies, dangerous capabilities, terminal permissions, accepted restricted
+build requests, compiler identity, and occurrence-scoped semantic binding
+inputs (schema/selected-plan digests and explicit permission rows, not a full
+provider review snapshot). Full-row meaning stays in the lock for those risks,
+while other API, provider, representation, dependency, and symbolic-demand
+findings remain fresh audit output. Comparing acceptance neither reconstructs
+an old compiler report nor compiles old source.
 
-Install/update audits distinguish product/runtime findings from actions requested
-on the build host. Before any restricted build action, derive its request from
-the checked build closure, including transitive helpers and dependency build
-activations. Show the originating package, dependency path, operation, logical
-scope, bounds, applicable profile/target, and accepted-versus-candidate change.
-Keep suspicious changes and unchanged-authority source changes visible for code
-audit; only explicit project decisions accept blocking requests.
+Install and update audits separate product/runtime findings from build-host
+actions. Before any restricted build action, derive its request from the
+checked build closure—including transitive helpers and dependency build
+activations—showing originating package, dependency path, operation, logical
+scope, bounds, profile/target, and accepted-versus-candidate delta. Keep
+suspicious changes and unchanged-authority source edits visible for code audit;
+only explicit project decisions accept blocking requests.
 
-This pre-execution request report does not claim a complete final product review.
-If further findings depend on unaccepted execution, mark them unavailable/pending
+That pre-execution report does not claim a complete final product review. When
+further findings depend on unaccepted execution, mark them unavailable/pending
 and follow [restricted-build acceptance](acceptance.md#restricted-build-acceptance).
-An audit must not perform the very action it is asking the owner to approve.
-An inspection command never grants new authority; existing acceptance still needs
-actual executor grants before any restricted evaluation. Final generated-source
-and product findings remain independently checked.
+An audit must never run the action it is asking the owner to approve, and an
+inspection command grants no new authority. Even with existing acceptance,
+restricted evaluation still needs actual executor grants. Final
+generated-source and product findings are checked independently.
 
 Unknown authority, unresolved boundary ownership, omitted transitive effects,
-and unsupported proof forms reject rather than becoming empty rows. Generic
-obligations remain explicit until their substitutions can be checked. Only
-the consuming project's acceptance resolves its blocking changes; dependency
-acceptance does not supply that decision.
+and unsupported proof forms reject instead of becoming empty rows. Generic
+obligations stay explicit until substitutions can be checked. Only the
+consuming project's acceptance resolves blocking changes; dependency acceptance
+never supplies that decision.
 
-Read each fact from the earliest coherent compiler-owned representation that
-establishes its meaning, then join the facts after successful checking. Typed or
-resolved state may own structural identity; checked facts own acceptance,
-effects, proof validity, exact witnesses, and assumptions. A preliminary pass
-may discover consumer bindings needed for final checking; only final findings
-enter comparison. This is input resolution, not a trust distinction between
-two results of the same process.
+Derive each fact from the earliest coherent compiler-owned representation that
+establishes it, then join them after checking succeeds. Typed or resolved state
+may own structural identity; checked facts own acceptance, effects, proof
+validity, witnesses, and assumptions. A preliminary pass may discover consumer
+bindings needed for final checking, but only final findings enter comparison—
+this is input resolution, not a trust distinction between two results of the
+same process.
 
-Projection is collection, not another public program stage. Compiler-private
-joins may evolve with the compiler. Neither format stability nor an additional
-consumer alone justifies another IR. Later validation may repeat a useful
-invariant without making the later representation the only permissible source.
+Projection is collection, not a new public IR stage; compiler-private joins may
+evolve with the compiler. Neither format stability nor another consumer
+justifies adding an IR. Later validation may re-check a useful invariant without
+making that later representation the sole legal source.
 
 ## Critical service audit policy
 
-Every explicit service reach is propagated and available in the full report.
-Criticality selects mandatory highlighting and acceptance obligations, not
-which effects exist. A provider interface is not critical merely because it
-is a boundary trait or requires Build selection.
+The full report propagates and lists every explicit service reach. Criticality
+governs mandatory highlighting and acceptance obligations, not which effects
+exist. A provider interface is not critical just because it is a boundary trait
+or needs Build selection.
 
-The standard critical set contains the following exact core service identities.
+The standard critical set comprises these exact core service identities:
 
 | Area | Critical services |
 | --- | --- |
@@ -125,238 +123,234 @@ The standard critical set contains the following exact core service identities.
 | [Networking](../build/platform_services.md#network-reach) | `Network`, including reach through its boundary children |
 | [Hardware](../build/permissions.md#privileged-services) | `InterruptControl`, `InterruptEntry`, `PortIo`, `RootMemoryAccess`, `MachineControl` |
 
-Capability-only declarations may be empty boundary traits;
-they need no provider simply to be named in `reaches`. Match canonical declaration
-identities, including ownership, never their spelling. A same-named package
-declaration cannot acquire core classification. The corresponding physical
-authority classes remain independently reported even when no abstract core
-service was declared. `StandardInput` and `StandardOutput` name the designated
-streams in the source contract. `ProcessInput` and `ProcessOutput` classify
-physical mechanisms in the target. `ProcessExit` corresponds to process termination.
+Capability-only declarations may be empty boundary traits and need no provider
+just to appear in `reaches`. Match canonical declaration identities (including
+ownership), never spelling; a same-named package declaration never gets core
+classification. Physical authority classes are still reported independently even
+when no abstract core service is declared. `StandardInput` and `StandardOutput`
+name designated streams in the source contract, `ProcessInput` and
+`ProcessOutput` classify physical target mechanisms, and `ProcessExit`
+corresponds to process termination.
 
-Review distinguishes an operation that can load a native image from one that
-can enter foreign code. Report both when the operation can do both, retaining
-the package, call path and selected provider. Reading a file, trusting an
-artifact's producer and authorizing an update are separate findings.
+Review separates operations that can load a native image from those that can
+enter foreign code, reporting both when an operation can do both along with
+package, call path, and selected provider. Reading a file, trusting an
+artifact's producer, and authorizing an update are distinct findings.
 [Native images and foreign calls](../language/effects.md#native-images-and-foreign-calls)
 
-The consuming root can add an exact custom boundary-trait identity:
+The consuming root can register an exact custom boundary-trait identity:
 
 ```omega
 Build::audit_service::<MotorControl>(builder);
 ```
 
-This compiler-owned Build operation takes the activation's original mutable
-Build value explicitly and adds the selected identity to the root's critical
-audit set. It is policy configuration, not acceptance or provider selection.
-Only executed root configuration or helpers acting with its delegated Build
-value can add entries; a dependency's own build cannot select the consumer's
-policy. Duplicate registrations are idempotent. Additions combine by union;
-no call removes a core or previously registered identity. Matching uses
-normalized reach including boundary parents. Ordinary traits, strings and
-unresolved identities reject. Registered services remain restrictable through
-ordinary service exclusions; registration is not required to use those exclusions.
+This compiler-owned Build call takes the activation's original mutable Build
+value explicitly and adds the identity to the root's critical audit set. It
+configures audit policy rather than accepting findings or selecting providers.
+Only executed root configuration (or helpers using its delegated Build value)
+can add entries; a dependency's build cannot alter the consumer's policy.
+Duplicate calls are idempotent, additions take their union, and no call removes
+a core or previously added identity. Matching uses normalized reach including
+boundary parents. Ordinary traits, strings, and unresolved identities reject.
+Registered services remain restrictable via normal service exclusions, and
+registration is not needed to exclude them.
 
-Install, update and explicit review prominently surface core-critical and
-root-registered reach with exact callable/package ownership, transitive call
-context, target/purpose and accepted-versus-candidate state. For example,
-if the root marks `MotorControl` critical, the default audit highlights each
-API exposing it. If `read_status()` gains that reach within its dependency's
-`max_reach`, highlight the change when previous findings are available.
-With no baseline, report current reach and mark the change unknown.
-In the version 4 lock workflow, new or widened critical findings require
-project acceptance under the existing comparison rules. Unchanged accepted
-findings remain visible without recurring approval.
-Unregistered custom reach stays in the full report. Checked-body reach and a
-conservative public ceiling remain distinguishable, including overdeclaration.
+Install, update, and explicit review prominently highlight core-critical and
+root-registered reach with callable/package ownership, transitive call context,
+target/purpose, and accepted-versus-candidate state. For instance, if the root
+marks `MotorControl` critical, the default audit highlights every API exposing
+it; if `read_status()` gains that reach inside its dependency's `max_reach`,
+the audit highlights the change when prior findings exist, or reports current
+reach with an unknown delta when no baseline exists. In lock-based acceptance,
+new or widened critical findings require project acceptance under normal
+comparison rules, while unchanged accepted findings stay visible without
+recurring approval. Unregistered custom reach remains in the full report.
+Checked-body reach and conservative public ceilings stay distinguishable,
+including overdeclaration.
 
-Root audit selections enter the exact review/acceptance inputs. Registration
-itself accepts no finding, grants no runtime or build-host authority, and cannot
-relax inherited restrictions. Removing a root registration by editing source
-is a review-visible policy change, not a way to reuse an earlier acceptance.
-Policy evaluation obeys existing pre-effect Build admission: auditing never
-executes an unaccepted action to discover whether it should be accepted.
+Root audit selections enter exact review and acceptance inputs. Registration
+accepts no finding, grants no runtime or build-host authority, and cannot relax
+inherited restrictions. Removing a root registration in source is a
+review-visible policy change that invalidates reusing prior acceptance. Policy
+evaluation obeys pre-effect Build admission: auditing never runs an unaccepted
+action to see whether it should be accepted.
 
-Selected mechanisms retain their independent physical-authority classifications
-and foreign-supply trust findings. A wrapper cannot hide filesystem writes,
-device access or native borrows. Unknown
-authority remains unknown/rejected as required above, not benign. A checked
-pure numeric provider has no service effect merely due to selection; an opaque
-numeric provider may still carry a trust finding.
+Selected mechanisms keep their independent physical-authority classifications
+and foreign-supply trust findings: a wrapper cannot hide filesystem writes,
+device access, or native borrows. Unknown authority rejects as required above
+rather than passing as benign. A checked pure numeric provider gains no service
+effect from selection alone, while an opaque numeric provider may still carry a
+trust finding.
 
 ## Semantic identity
 
 - Package-owned declarations carry exact package ownership, not import aliases
-  or unqualified names. Authored toolchain declarations bind their canonical
+  or unqualified names. Toolchain declarations bind their canonical
   toolchain-relative path and source-byte commitment.
-- Generic binders normalize by their declared semantic positions. Compiler
-  builtins, value domains, and layout forms use closed typed
-  atoms, not nominal owners invented from their diagnostic labels.
-- Public types, applications, and contracts retain complete structural meaning.
+- Generic binders normalize by declared semantic position. Compiler builtins,
+  value domains, and layout forms use closed typed atoms rather than nominal
+  owners invented from diagnostic labels.
+- Public types, applications, and contracts keep full structural meaning.
   Unresolved nominals, malformed canonical values, missing selections, and
-  unsupported structural forms cannot be encoded as exact review identity.
-- Constants retain checked carrier and canonical value, not display strings.
-  Closed conformance arguments retain implementation declaration, ordered arguments,
-  target-trait application, and exact checked call substitution.
-  They have no data subject. Remove the legacy subject metadata with the
-  [named-implementation migration](../language/conformances.md#data-and-code-are-independent);
-  retaining an empty subject slot does not establish the new identity model.
-- Contracts and mathematical bundles retain exact subjects, laws, witnesses,
-  and dependencies. Their source/encoding migration follows the
-  [proof contract](../proofs/contracts.md); unsupported forms remain explicit
-  failures, not partial canonical rows.
+  unsupported structural forms cannot encode as exact review identity.
+- Constants keep their checked carrier and canonical value, not display
+  strings. Closed conformance arguments record implementation declaration,
+  ordered arguments, target-trait application, and checked call substitution,
+  with no data subject (see
+  [data and code independence](../language/conformances.md#data-and-code-are-independent));
+  the identity model has no subject slot.
+- Contracts and mathematical bundles keep exact subjects, laws, witnesses, and
+  dependencies as defined in the [proof contract](../proofs/contracts.md);
+  unsupported forms fail explicitly rather than producing partial canonical rows.
 
-Public data includes generic shape, properties, fields/cases/payloads, relevance,
-and stable numbered/retired identities. Quotient identity binds the carrier
-family and normalized public relation; choosing another equivalence proof does
-not redefine the mathematical object. That proof's assumptions and selected
-conformance remain admission evidence. Domain identity includes carrier,
-binders, index arguments, checked facts, and closed establishment roles/routes.
-Transparent aliases normalize to their exact qualified meaning.
+Public data includes generic shape, properties, fields/cases/payloads,
+relevance, and stable numbered/retired identities. Quotient identity binds the
+carrier family and normalized public relation; swapping equivalence proofs does
+not redefine the mathematical object, though the proof's assumptions and
+selected conformance remain admission evidence. Domain identity covers carrier,
+binders, index arguments, checked facts, and closed establishment roles and
+routes. Transparent aliases normalize to their exact qualified meaning.
 
-Trait and callable contracts retain complete lifetime/type/const/static-machine
+Trait and callable contracts retain lifetime/type/const/static-machine
 telescopes, parameter modes/types, result, parents, requirement signatures,
 contracts, reach, direct invocations, suspension, blocking, termination, and
 progress subjects. Published may-ceilings are not observations of the current
 body. Default-realization availability is public contract data; private body IR
-does not become the evidence format. A body/source change remains visible even
-when these normalized policy values are unchanged.
+is not the evidence format. Source and body edits remain visible even when
+these normalized policy values do not change.
 
 ## Source explanations
 
-Source locations explain a row but are not its semantic identity. Retain exact
-compiler-consumed byte spans under canonical package/toolchain-relative UTF-8
-paths. Changed-row conflicts bind the old and new locations actually displayed.
-Capture a location with its exact declaration or authored occurrence before
-lowering erases that relationship; do not reconstruct it from reduced names,
-diagnostic text, fingerprints, or a later source scan.
+Source locations explain a row without becoming its semantic identity. Record
+exact compiler-consumed byte spans under canonical package- or
+toolchain-relative UTF-8 paths. Changed-row conflicts bind the exact old and
+new locations displayed. Capture each location with its declaration or authored
+occurrence before lowering erases that link—never reconstruct it from reduced
+names, diagnostic text, fingerprints, or a later scan.
 
-Generated declarations use their real authored derivation origin. Compiler-
-derived facts carry a closed reason and no invented source location. Canonical
-sorting keeps semantic rows and explanatory custody paired. Missing, duplicate,
-or contradictory required custody rejects.
+Generated declarations keep their real derivation origin, and compiler-derived
+facts carry a closed reason with no invented source location. Canonical sorting
+keeps semantic rows and explanatory custody paired. Missing, duplicate, or
+contradictory custody rejects.
 
 ## Distinct evidence roles
 
-For each public callable and the build machine, keep the published reach ceiling
-separate from checked-body transitive reach and its preselection concrete base.
-That base excludes unresolved installation-selected upper bounds; it is not
-final-provider evidence. Bodyless supply has an explicit no-checked-body case,
-not a realized copy of its ceiling. Checked supply requires a body; accepted,
-requirement, and external supply forbid one; boundary supply may have an adapter.
-Underdeclaration rejects. Dangerous overdeclaration is visible audit-recommended
-slack with exact callable/service ownership, not an invented body observation.
+For each public callable and build machine, separate the published reach
+ceiling from checked-body transitive reach and its preselection concrete base.
+That base omits unresolved installation-selected upper bounds and is not
+final-provider evidence. Bodyless supply uses an explicit no-checked-body case
+rather than copying its ceiling. Checked supply requires a body; accepted,
+requirement, and external supply forbid one; boundary supply may have an
+adapter. Underdeclaration rejects, while dangerous overdeclaration shows up as
+audit-recommended slack with exact callable/service ownership rather than an
+invented body observation.
 
-Under [optional reach ceilings](../language/effects.md#declarations), omission
-on a checked body requests inference, whereas a present empty clause is a
-zero-service bound. Preserve that distinction in public signatures, comparison
-rows and diagnostics. An unannotated public API still publishes its complete
-checked summary; an explicit ceiling remains visible alongside its derived
-reach. Boundary requirements must retain explicit ceilings, including empty,
-and an opaque provider does not acquire inferred-body evidence. Changing an
-annotation never hides actual transitive demand or grants manifest permission.
+Under [optional reach ceilings](../language/effects.md#declarations), omitting
+the clause on a checked body requests inference, while an explicit empty clause
+is a zero-service bound. Preserve that distinction in public signatures,
+comparison rows, and diagnostics. An unannotated public API still publishes its
+complete checked summary, and an explicit ceiling stays visible beside its
+derived reach. Boundary requirements must state explicit ceilings (including
+empty), and an opaque provider never gains inferred-body evidence. Editing an
+annotation neither hides transitive demand nor grants manifest permission.
 
 For [static callback reach](../language/effects.md#static-callback-reach-dependencies),
-retain whether the originating non-boundary requirement defers to selection or
-declares a finite ceiling, including empty. Review generic APIs with their fixed
-service contributions and exact machine/member projections; review closed uses
-after substitution. A policy change from empty to open is an interface change
-even when every currently selected implementation reaches no services.
+record whether the originating non-boundary requirement defers to selection or
+declares a finite ceiling (including empty). Review generic APIs with their
+fixed service contributions and exact machine/member projections, and review
+closed uses after substitution. Switching a policy from empty to open is an
+interface change even when every currently selected implementation reaches no
+services.
 
-A bodyless guarantee is an explicit accepted claim; a claim-free boundary symbol
-is not. Retain the complete published envelope as a distinct trust finding.
-Authority establishment, provider guarantees, executable mechanisms, assumptions,
-and ABI compatibility are independent axes. Core and physical classifications
-come from admitted compiler-owned metadata on exact identities, never
+A bodyless guarantee is an explicit accepted claim; a claim-free boundary
+symbol is not. Keep the complete published envelope as a distinct trust
+finding. Authority establishment, provider guarantees, executable mechanisms,
+assumptions, and ABI compatibility are independent axes. Core and physical
+classifications come from compiler-owned metadata on exact identities, never
 package-controlled names. Custom critical-service additions come only from the
-root audit selections above and do not reclassify physical mechanisms.
+root audit selections above and never reclassify physical mechanisms.
 
 <a id="review-unused-generic-native-binding"></a>
 
-Each evaluated package-owned native binding intent, including a private or
-runtime-unselected row, has a separate executable-supply trust row. Its
-self-contained key records the target, immutable supplying package, pinned
-calling policy, normalized locator and authored selection/evaluation provenance.
-For a concrete binding, the key also includes its exact requirement application
-and signature, including when it is unused.
-The row retains the mechanism and admitted foreign promise. When Build binds
-a generic native import with no concrete application on the audited target,
-report its generic declaration, signature and unbound parameters as unused.
-An otherwise valid package completes the audit. For example, an unused
-`WideCharToMultiByte` binding can retain its generic buffer capacities. Each
-distinct tuple that a caller uses requires a checked calling plan and review
-of its concrete supply before execution. It needs no synthetic forwarding
-machine identity or `via` token. Untaken Build calls create no evaluated binding
+Every evaluated package-owned native binding intent—including private or
+runtime-unselected rows—gets its own executable-supply trust row. Its
+self-contained key records target, immutable supplying package, pinned calling
+policy, normalized locator, and authored selection/evaluation provenance; for a
+concrete binding, it also includes the exact requirement application and
+signature, even if unused. The row records the mechanism and admitted foreign
+promise. When Build binds a generic native import with no concrete use on the
+audited target, report its generic declaration, signature, and unbound
+parameters as unused and let an otherwise valid package finish auditing (for
+example, an unused `WideCharToMultiByte` binding keeps its generic buffer
+capacities). Each distinct tuple a caller instantiates needs a checked calling
+plan and review of its concrete supply before execution, with no synthetic
+forwarding machine identity. Untaken Build calls emit no binding
 row, and unresolved product references must close before product admission.
-Ordinary trait implementation, boundary-trait
-implementation and operator overload are different requirement roles. Disclosure neither
-selects that provider nor proves its implementation satisfies the contract.
-
-Old external-declaration records cannot be relabeled as direct
-Build bindings without their exact intent and source custody.
+Ordinary trait implementations, boundary-trait implementations, and operator
+overloads are distinct requirement roles; disclosing a provider neither selects
+it nor proves it satisfies the contract.
 
 Provider selection, representation availability/selection/demand, and supplied
-terminal permissions remain distinct facts. A grant does not prove a mechanism
-was exercised or admitted by the receiving target. Compiler-derived application
-demand does not prove complete physical coverage. See
+terminal permissions are distinct facts. A grant does not prove a mechanism ran
+or was admitted by the target, and compiler-derived demand does not prove
+complete physical coverage. See
 [provider selection](../build/provider_selection.md),
 [opaque representations](../build/opaque_representations.md), and
 [boundary realization](../terminal-psi/boundary_calls.md).
 
 Terminal/native evidence is required for claims about emitted execution,
 externally supplied code properties, lowering/ABI guarantees, native resources,
-or a profile explicitly requiring final-code replay. Ordinary source installation
-does not require native emission when its review facts are already established.
-A row without Terminal evidence makes no Terminal claim; a generic completeness
-bit cannot substitute for this distinction. A project may accept a disclosed
-assumption, never an invalid proof.
+or profiles demanding final-code replay. Ordinary source installation does not
+need native emission once review facts are established. A row lacking Terminal
+evidence makes no Terminal claim, and a generic completeness bit cannot replace
+that distinction. A project may accept a disclosed assumption, never an invalid
+proof.
 
 Recheck acquired content and candidate/project identity before publication.
-Build-generated source belongs to the checked candidate and remains in custody
-through its use. Compiler transcripts, replay records, and certificate caches
-are not ordinary lock acceptance.
+Build-generated source belongs to the checked candidate and stays in custody
+through use. Compiler transcripts, replay records, and certificate caches are
+not lock acceptance.
 
-Source contracts whose proof goals are supported but cannot be established
-from the program's stated premises reject in Psi checking, before any package
-review or policy decision. A required goal whose form the prover has no rule
-for reports `Incomplete`, identifying the obligation under
+Source contracts whose proof goals are supported but unprovable from stated
+premises reject in Psi checking before package review or policy decisions. A
+required goal form the prover has no rule for reports `Incomplete` under
 [unproved goal form publication](../build/compiler_request.md#unproved-goal-form-publication);
-exhausting a named proof-search provision also reports `Incomplete` under
-that provision's code. Neither outcome permits a checked artifact to publish.
-Every normal return, including a tail call to another
-machine, owes the caller's guarantee. Accepted axioms remain disclosed
-assumptions; project policy cannot make an invalid proof valid.
+exhausting a named proof-search provision also reports `Incomplete` under that
+provision's code. Neither outcome allows publishing a checked artifact. Every
+normal return—including a tail call to another machine—must satisfy the
+caller's guarantee. Accepted axioms remain disclosed assumptions; project
+policy cannot make an invalid proof valid.
 
-An arithmetic entailment engine's stand-down is not a final checking verdict:
-the ordinary checker can prove the guarantee through another route, including
-transparent propositions and explicitly assigned proof evidence. Package review
-does not re-ask those engine-local questions; source contract checking owns
-them.
+An arithmetic entailment engine's stand-down is not a final verdict: the
+checker can still prove the guarantee via another route, such as transparent
+mathematical definitions or ordinary proof evidence. Source contract checking
+owns those engine-local questions; package review does not re-ask them.
 
 Reports separate mechanical checking from admissions and from
-producer/signature/audit metadata. A signature records custody, not review quality;
-a kernel establishes only its exact checked logical claim. Observing pathname
-bytes at `current_exe()` does not identify the loaded compiler image and enters
-neither package review, lock, conflict, cache, nor admission identity.
-The accepted compiler input identity instead combines a build-produced digest
-embedded in the compiler with the exact selected toolchain library content.
-Review retains that identity across checking and verifies it again before lock
-proposal. Review results are not kept for later invocations under
-[compiler storage](../build/compiler_storage.md); what persists is lock
-acceptance and any pending review transaction. This identity
-invalidates stale inputs and makes no compiler or audit attestation.
+producer/signature/audit metadata. A signature records custody, not review
+quality; a kernel proves only its exact checked logical claim. Reading pathname
+bytes from the compiler executable path does not identify the loaded compiler image and
+enters none of package review, lock, conflict, cache, or admission identity.
+Compiler input identity instead combines the build-produced digest embedded in
+the compiler with the selected toolchain library content. Review preserves that
+identity across checking and rechecks it before proposing a lock. Under
+[compiler storage](../build/compiler_storage.md), review results are not cached
+across invocations—only lock acceptance and any pending review transaction
+persist. This identity invalidates stale inputs without attesting compiler
+trust or audit quality.
 
 ## Target-dependent public identity
 
 A public constant or type application depending on sealed target semantics or a
-selected realization retains that exact dependency, not only its folded value.
-Independent artifacts compose only with compatible applications. Adding/removing
-or changing a public dependency changes API compatibility even when all current
-targets happen to compute the same scalar. Private dependencies instead change
-content/target identity and require rebuilding or relinking.
+selected realization keeps that exact dependency, not just its folded value.
+Independent artifacts compose only with compatible applications. Adding,
+removing, or changing a public dependency breaks API compatibility even when
+all current targets happen to fold to the same scalar. Private dependencies
+instead change content/target identity and require rebuilding or relinking.
 
-Diagnostics retain producer/consumer closures and the origin chain through
-aliases, constants, generic applications, and plans. Target selection chooses
-declarations; it cannot splice fields/cases into an existing nominal type.
-Different field sets use distinct ABI schemas behind a portable requirement.
-Different sizes, offsets, padding, and alignment of one schema remain layout facts.
+Diagnostics preserve producer/consumer closures and the origin chain across
+aliases, constants, generic applications, and plans. Target selection picks
+declarations; it cannot splice fields or cases into an existing nominal type.
+Different field sets need distinct ABI schemas behind a portable requirement,
+whereas different sizes, offsets, padding, and alignment of one schema stay
+layout facts.

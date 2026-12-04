@@ -109,24 +109,78 @@ machine OmegaScalarCompiler::file_declaration(
 machine OmegaScalarCompiler::unit_declaration(
     @mutable self, source: @[u8], owner: i32, unit: i32, start: i32, end: i32, kind: OmegaDeclarationKind
 ) -> i32 {
-    transition true { true -> declarations(0, -1) }
+    return self.matching_declaration(source, owner, unit, start, end, kind, -1, -1);
+}
+
+// A checked prefix only contains unique signatures. Stop at the first earlier
+// name so duplicate-signature diagnostics retain their source order.
+machine OmegaScalarCompiler::matching_declaration(
+    @mutable self, source: @[u8], owner: i32, unit: i32, start: i32, end: i32,
+    kind: OmegaDeclarationKind, before: i32, carrier: i32
+) -> i32 {
+    transition (owner >= 0) && (owner < self.parser.sources.unit_count) &&
+        (unit >= 0) && (unit < self.parser.sources.unit_count) &&
+        (start >= 0) && (end > start) && (end <= source.len) {
+        true -> lookup()
+        _ -> return -1
+    }
+    machine lookup() {
+        let group: i32 = omega_indexed_declaration_group(kind);
+        transition (self.names.active == 1) && (group >= 0) {
+            true -> bucket(omega_declaration_bucket(source, unit, start, end, group))
+            _ -> declarations(0, -1)
+        }
+    }
+    machine bucket(id: i32) {
+        transition true { true -> linked(self.names.heads[id], -1) }
+    }
+    machine linked(node: i32, selected: i32) {
+        transition (node > 0) && ((before < 0) || (node <= before)) {
+            true -> named(node - 1, selected, self.declaration_name(kind, node - 1))
+            _ -> return selected
+        }
+    }
     machine declarations(index: i32, selected: i32) {
-        transition index < self.declaration_count(kind) {
+        transition (index < self.declaration_count(kind)) && ((before < 0) || (index < before)) {
             true -> named(index, selected, self.declaration_name(kind, index))
             _ -> return selected
         }
     }
     machine named(index: i32, selected: i32, name: OmegaRelativeSpan) {
-        transition (self.parser.sources.unit_at(name.start) == unit) && (self.span_equals(source, start, end, source[name.start..name.end]) == 1) &&
+        transition (self.parser.sources.units[unit].start <= name.start) &&
+            (name.start < self.parser.sources.units[unit].end) && (self.span_equals(source, start, end, source[name.start..name.end]) == 1) &&
             ((self.parser.sources.units[unit].package == self.parser.sources.units[owner].package) || (self.declaration_public(kind, index) == 1)) {
+            true -> scope(index, selected)
+            _ -> advance(index, selected)
+        }
+    }
+    machine scope(index: i32, selected: i32) {
+        transition kind {
+            OmegaDeclarationKind::Const -> owner(index, selected, self.const_owner(index))
+            _ -> found(index, selected)
+        }
+    }
+    machine owner(index: i32, selected: i32, scope: OmegaRelativeSpan) {
+        transition ((scope.start == scope.end) && (carrier < 0)) ||
+            ((scope.start != scope.end) && (carrier >= 0) && (self.const_carriers[index] == carrier)) {
             true -> found(index, selected)
-            _ -> declarations(index + 1, selected)
+            _ -> advance(index, selected)
         }
     }
     machine found(index: i32, selected: i32) {
+        transition before >= 0 { true -> return index _ -> unique(index, selected) }
+    }
+    machine unique(index: i32, selected: i32) {
         transition selected < 0 {
-            true -> declarations(index + 1, index)
+            true -> advance(index, index)
             _ -> return -2
+        }
+    }
+    machine advance(index: i32, selected: i32) {
+        let group: i32 = omega_indexed_declaration_group(kind);
+        transition (self.names.active == 1) && (group >= 0) {
+            true -> linked(self.names.links[group * 4096 + index], selected)
+            _ -> declarations(index + 1, selected)
         }
     }
 }

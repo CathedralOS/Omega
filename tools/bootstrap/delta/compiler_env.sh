@@ -155,7 +155,7 @@ require_delta_compiler_development_entry_identity() {
     "$OMEGA_PATH_DELTA_COMPILER_DEVELOPMENT_ENTRY" \
     "$DELTA_COMPILER_DEVELOPMENT_ENTRY_SIZE" \
     "$DELTA_COMPILER_DEVELOPMENT_ENTRY_SHA256" \
-    "_recycling/tests/delta/staged-compiler/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/staged-compiler/README.md"
 }
 
 # require_delta_lowering_plan_driver_identity : the lowering-plan gate's
@@ -165,7 +165,7 @@ require_delta_lowering_plan_driver_identity() {
   require_bound_identity "height_driver.gamma" \
     "$OMEGA_PATH_DELTA_LOWERING_PLAN_DRIVER" \
     "$DELTA_LOWERING_PLAN_DRIVER_SIZE" "$DELTA_LOWERING_PLAN_DRIVER_SHA256" \
-    "_recycling/tests/delta/lowering-plan/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/lowering-plan/README.md"
 }
 
 # require_delta_normalization_driver_identity : the normalization gate's
@@ -174,7 +174,7 @@ require_delta_normalization_driver_identity() {
   require_bound_identity "normalization_driver.gamma" \
     "$OMEGA_PATH_DELTA_NORMALIZATION_DRIVER" \
     "$DELTA_NORMALIZATION_DRIVER_SIZE" "$DELTA_NORMALIZATION_DRIVER_SHA256" \
-    "_recycling/tests/delta/normalization/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/normalization/README.md"
 }
 
 # require_delta_controls_identity LABEL SOURCES MANIFEST_SIZE MANIFEST_SHA256
@@ -209,7 +209,7 @@ require_delta_internal_boundary_controls_identity() {
     "$DELTA_INTERNAL_BOUNDARY_CONTROLS_MANIFEST_SHA256" \
     "$DELTA_INTERNAL_BOUNDARY_CONTROLS_PACKED_SIZE" \
     "$DELTA_INTERNAL_BOUNDARY_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/delta/internal-boundary/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/internal-boundary/README.md"
 }
 
 # require_delta_emission_controls_identity : the emission gate's packed
@@ -221,7 +221,7 @@ require_delta_emission_controls_identity() {
     "$DELTA_EMISSION_CONTROLS_MANIFEST_SHA256" \
     "$DELTA_EMISSION_CONTROLS_PACKED_SIZE" \
     "$DELTA_EMISSION_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/delta/emission/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/emission/README.md"
 }
 
 # materialize_delta_compiler DEST : write the canonical entry-plus-member

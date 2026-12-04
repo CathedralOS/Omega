@@ -53,7 +53,9 @@ impl<'request> SourcePreparationRequest<'request> {
         providers: InvocationProviders<'_>,
     ) -> Result<JudgedSource, SourcePreparationFailure> {
         let compilation = self.compilation;
-        self.settle(providers, &mut Default::default())?
+        let demand = self.value_demand();
+        self.settle(providers, &demand, &mut Default::default())?
+            .freeze_for(Some(&demand))?
             .judge(compilation, publication, providers)
     }
 
@@ -66,20 +68,32 @@ impl<'request> SourcePreparationRequest<'request> {
         self,
         timings: &mut crate::CompileTimings,
     ) -> Result<FrozenSource, SourcePreparationFailure> {
-        let settled = self.settle(Default::default(), timings)?;
+        let demand = self.value_demand();
+        let settled = self.settle(Default::default(), &demand, timings)?;
         timings.record_result(
             artifacts::compile_timings::StageMeta::new(
                 "preparation / freeze",
                 "SettledSource",
                 "PreparedTypedTrees",
             ),
-            || settled.freeze(),
+            || settled.freeze_for(Some(&demand)),
         )
+    }
+
+    fn value_demand(&self) -> crate::compile_time_invocations::ValueDemand<'request> {
+        crate::compile_time_invocations::ValueDemand {
+            compilation: self.compilation,
+            layout_scopes: self.admission.layout_scopes,
+            constant_providers: self.admission.constant_providers,
+            authority: self.admission.layout_selection_authority.clone(),
+            source_consent: self.admission.invocation_sources.clone(),
+        }
     }
 
     fn settle(
         self,
         providers: InvocationProviders<'_>,
+        demand: &crate::compile_time_invocations::ValueDemand<'request>,
         timings: &mut crate::CompileTimings,
     ) -> Result<SettledSource, SourcePreparationFailure> {
         let mut accounting = self.accounting;
@@ -91,13 +105,7 @@ impl<'request> SourcePreparationRequest<'request> {
             // require rather than kind by kind.
             let evaluated = crate::compile_time_invocations::evaluate_demanded_values_with_timings(
                 &mut program,
-                &crate::compile_time_invocations::ValueDemand {
-                    compilation: self.compilation,
-                    layout_scopes: self.admission.layout_scopes,
-                    constant_providers: self.admission.constant_providers,
-                    authority: self.admission.layout_selection_authority,
-                    source_consent: self.admission.invocation_sources,
-                },
+                demand,
                 &mut accounting,
                 timings,
             )?;

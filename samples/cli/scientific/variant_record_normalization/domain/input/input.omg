@@ -14,7 +14,7 @@ public data Input {
 machine character(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     transition index < 64 && index < count {
         true -> read(line, index),
-        _ -> 0
+        _ -> 0 as + |numeric_policy|::Wrapping
     }
     machine read(line: @[u8; 64], index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         line[index] as u64 + |numeric_policy|::Wrapping
@@ -22,11 +22,11 @@ machine character(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, ind
 }
 public machine parse(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, input: @mutable Input) {
     input.valid = false;
-    input.removed.length = 0;
-    input.inserted.length = 0;
-    let kind: u64 in |numeric_policy|::Wrapping = character(line, count, 0);
-    let contig: u64 in |numeric_policy|::Wrapping = character(line, count, 1);
-    let separator: u64 in |numeric_policy|::Wrapping = character(line, count, 2);
+    input.removed.length = 0 as + |numeric_policy|::Wrapping;
+    input.inserted.length = 0 as + |numeric_policy|::Wrapping;
+    let kind: u64 in |numeric_policy|::Wrapping = character(line, count, 0 as + |numeric_policy|::Wrapping);
+    let contig: u64 in |numeric_policy|::Wrapping = character(line, count, 1 as + |numeric_policy|::Wrapping);
+    let separator: u64 in |numeric_policy|::Wrapping = character(line, count, 2 as + |numeric_policy|::Wrapping);
     transition contig >= 48 && contig <= 49 && separator == 58 && count <= 64 {
         true -> kind_select(line, count, input, kind, contig - 48),
         _ -> stop()
@@ -41,13 +41,13 @@ public machine parse(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, 
         }
     }
     machine reference(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, input: @mutable Input) {
-        input.kind = 0;
-        transition { _ -> sequence(line, count, input, 3, 0) }
+        input.kind = 0 as + |numeric_policy|::Wrapping;
+        transition { _ -> sequence(line, count, input, 3 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine variant(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, input: @mutable Input) {
-        input.kind = 1;
-        let position: u64 in |numeric_policy|::Wrapping = character(line, count, 3);
-        let separator: u64 in |numeric_policy|::Wrapping = character(line, count, 4);
+        input.kind = 1 as + |numeric_policy|::Wrapping;
+        let position: u64 in |numeric_policy|::Wrapping = character(line, count, 3 as + |numeric_policy|::Wrapping);
+        let separator: u64 in |numeric_policy|::Wrapping = character(line, count, 4 as + |numeric_policy|::Wrapping);
         transition position >= 48 && position <= 56 && separator == 58 {
             true -> variant_start(line, count, input, position - 48),
             _ -> stop()
@@ -55,16 +55,16 @@ public machine parse(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, 
     }
     machine variant_start(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, input: @mutable Input, position: u64 in |numeric_policy|::Wrapping) {
         input.position = position;
-        transition { _ -> sequence(line, count, input, 5, 0) }
+        transition { _ -> sequence(line, count, input, 5 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine sequence(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, input: @mutable Input,
                    index: u64 in |numeric_policy|::Wrapping, field: u64 in |numeric_policy|::Wrapping) {
         let byte: u64 in |numeric_policy|::Wrapping = character(line, count, index);
         transition byte {
-            65 -> append(line, count, input, index, field, 1),
-            67 -> append(line, count, input, index, field, 2),
-            71 -> append(line, count, input, index, field, 3),
-            84 -> append(line, count, input, index, field, 4),
+            65 -> append(line, count, input, index, field, 1 as + |numeric_policy|::Wrapping),
+            67 -> append(line, count, input, index, field, 2 as + |numeric_policy|::Wrapping),
+            71 -> append(line, count, input, index, field, 3 as + |numeric_policy|::Wrapping),
+            84 -> append(line, count, input, index, field, 4 as + |numeric_policy|::Wrapping),
             45 -> empty(line, count, input, index, field),
             58 -> separator(line, count, input, index, field),
             10 -> end(line, count, input, index),
@@ -83,7 +83,7 @@ public machine parse(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, 
                   index: u64 in |numeric_policy|::Wrapping, base: u64 in |numeric_policy|::Wrapping) {
         let accepted: bool = |sequence|::sequence_append(@mutable input.removed, base);
         transition accepted && input.removed.length <= 8 {
-            true -> sequence(line, count, input, index + 1, 0),
+            true -> sequence(line, count, input, index + 1, 0 as + |numeric_policy|::Wrapping),
             _ -> stop()
         }
     }
@@ -91,7 +91,7 @@ public machine parse(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, 
                    index: u64 in |numeric_policy|::Wrapping, base: u64 in |numeric_policy|::Wrapping) {
         let accepted: bool = |sequence|::sequence_append(@mutable input.inserted, base);
         transition accepted && input.inserted.length <= 4 {
-            true -> sequence(line, count, input, index + 1, 1),
+            true -> sequence(line, count, input, index + 1, 1 as + |numeric_policy|::Wrapping),
             _ -> stop()
         }
     }
@@ -120,7 +120,7 @@ public machine parse(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, 
     machine next_field(line: @[u8; 64], count: u64 in |numeric_policy|::Wrapping, input: @mutable Input,
                      index: u64 in |numeric_policy|::Wrapping, field: u64 in |numeric_policy|::Wrapping) {
         transition field == 0 {
-            true -> sequence(line, count, input, index + 1, 1),
+            true -> sequence(line, count, input, index + 1, 1 as + |numeric_policy|::Wrapping),
             _ -> provenance(line, count, input, index + 1)
         }
     }

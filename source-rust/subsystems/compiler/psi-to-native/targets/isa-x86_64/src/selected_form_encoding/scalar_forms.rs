@@ -422,8 +422,17 @@ pub(crate) fn encode_unchecked(
             append_self_clear(&mut bytes, regs[0]);
         }
         Kind::MaterializeI64 { value } => {
-            bytes.extend([0x48 | (regs[0] >> 3), 0xb8 | (regs[0] & 7)]);
-            bytes.extend(integer_bits(value)?.to_le_bytes());
+            let bits = integer_bits(value)?;
+            if bits <= u32::MAX as u64 {
+                if regs[0] >= 8 {
+                    bytes.push(0x41);
+                }
+                bytes.push(0xb8 | (regs[0] & 7));
+                bytes.extend((bits as u32).to_le_bytes());
+            } else {
+                bytes.extend([0x48 | (regs[0] >> 3), 0xb8 | (regs[0] & 7)]);
+                bytes.extend(bits.to_le_bytes());
+            }
         }
         Kind::ImageAddress { .. } => bytes.extend(byte_literal_address_bytes(regs[0])),
         Kind::MaterializeBooleanEqual

@@ -388,14 +388,13 @@ impl<'ranges> FailedDomain<'ranges> {
 
     #[inline]
     fn loop_uses_of(&self, register: VirtualRegisterId) -> u64 {
-        let table = if let Some(index) = self.index {
-            &index.loop_uses
+        if let Some(index) = self.index {
+            index.loop_uses_of(self.ranges, register)
         } else if let Some(loop_uses) = &self.loop_uses {
-            loop_uses
+            loop_uses.get(register.0 as usize).copied().unwrap_or(0)
         } else {
-            return 0;
-        };
-        table.get(register.0 as usize).copied().unwrap_or(0)
+            0
+        }
     }
 
     #[cfg(test)]

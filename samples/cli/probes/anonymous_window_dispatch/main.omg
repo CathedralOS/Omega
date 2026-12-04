@@ -9,7 +9,7 @@ machine change(value: @mutable u64) -> u64 ensures $value == 1 && result == 2 {
 machine selected<'input>(holder: @'input mutable Holder) -> Report<'input>
 ensures result.events.length == 1 {
     match holder.which {
-        0 -> match 0 {
+        0 -> match 0u64 {
             0 -> Report { events: @holder.route[0..holder.which + 1], changed: change(@mutable holder.which) },
             _ -> Report { changed: 0, events: @holder.route[0..1] }
         },
@@ -33,5 +33,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

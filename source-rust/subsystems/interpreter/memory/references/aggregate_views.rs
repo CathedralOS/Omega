@@ -1,4 +1,6 @@
-use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralFieldId, StructuralTypeId};
+use semantic_vocabulary::{
+    CanonicalStructuralPathSegment, StructuralCaseId, StructuralFieldId, StructuralTypeId,
+};
 use terminal_psi::{StructuralFieldType, StructuralPathSegment, StructuralTypeShape};
 
 use crate::boundary::values::TerminalStructuralValue;
@@ -68,8 +70,23 @@ pub(crate) fn translate_aggregate_view_path(
     }
     let byte_offset = view.byte_offset.checked_add(selected.byte_offset)?;
     if let Some(scalar) = selected.scalar {
-        let fragments =
-            scalar_storage_fragments(types, backing, byte_offset, selected.byte_length)?;
+        // Resolving a sum's byte contents needs the live case at the original
+        // home. Leave that part to the execution that owns the case selection.
+        let mut needs_case = false;
+        let fragments = match scalar_storage_fragments(
+            types,
+            backing,
+            byte_offset,
+            selected.byte_length,
+            &mut |_, _| {
+                needs_case = true;
+                None
+            },
+        ) {
+            Some(fragments) => fragments,
+            None if needs_case => Vec::new(),
+            None => return None,
+        };
         if let [fragment] = fragments.as_slice()
             && fragment.addressable_cell
             && fragment.bit_offset == byte_offset.checked_mul(8)?
@@ -121,6 +138,7 @@ pub(crate) struct ScalarStorageFragmentGeometry {
     pub(crate) source_bit_offset: u64,
     pub(crate) bit_length: u64,
     pub(crate) addressable_cell: bool,
+    pub(crate) tag_byte: Option<(StructuralTypeId, u8)>,
 }
 
 pub(crate) fn scalar_storage_fragments(
@@ -128,6 +146,10 @@ pub(crate) fn scalar_storage_fragments(
     backing: StructuralTypeId,
     byte_offset: u64,
     byte_length: u64,
+    selected_case: &mut impl FnMut(
+        StructuralTypeId,
+        &[StructuralPathSegment],
+    ) -> Option<StructuralCaseId>,
 ) -> Option<Vec<ScalarStorageFragmentGeometry>> {
     let start = byte_offset.checked_mul(8)?;
     let end = byte_offset.checked_add(byte_length)?.checked_mul(8)?;
@@ -140,6 +162,7 @@ pub(crate) fn scalar_storage_fragments(
         start,
         end,
         &mut fragments,
+        selected_case,
     )?;
     fragments.sort_by_key(|fragment| fragment.bit_offset);
     let mut covered = start;
@@ -162,6 +185,10 @@ fn collect_scalar_fragments(
     start: u64,
     end: u64,
     fragments: &mut Vec<ScalarStorageFragmentGeometry>,
+    selected_case: &mut impl FnMut(
+        StructuralTypeId,
+        &[StructuralPathSegment],
+    ) -> Option<StructuralCaseId>,
 ) -> Option<()> {
     if path.len() >= 128 {
         return None;
@@ -179,6 +206,7 @@ fn collect_scalar_fragments(
                         source_bit_offset,
                         bit_length,
                         addressable_cell,
+                        tag_byte: None,
                     });
                 }
                 Some(())
@@ -230,12 +258,74 @@ fn collect_scalar_fragments(
         return Some(());
     }
     match &types.get(&carrier)?.shape {
-        StructuralTypeShape::Record { fields, .. } => {
-            for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+        shape @ (StructuralTypeShape::Record { .. } | StructuralTypeShape::TargetSum { .. }) => {
+            let case = match shape {
+                StructuralTypeShape::TargetSum {
+                    storage: terminal_psi::StructuralSumStorage::Resolved(geometry),
+                    cases,
+                    ..
+                } => {
+                    let selected =
+                        terminal_psi::find_structural_case(cases, selected_case(carrier, path)?)?;
+                    let tag_start = region.byte_offset.checked_add(geometry.tag_byte_offset)?;
+                    for byte in 0..u8::try_from(geometry.tag.byte_size).ok()? {
+                        let byte_offset = tag_start.checked_add(u64::from(byte))?;
+                        let bit_offset = byte_offset.checked_mul(8)?;
+                        if bit_offset < end && bit_offset.checked_add(8)? > start {
+                            let scalar = semantic_vocabulary::ScalarType::Integer(
+                                semantic_vocabulary::IntegerType::new(
+                                    semantic_vocabulary::IntegerSign::Unsigned,
+                                    8,
+                                )
+                                .ok()?,
+                            );
+                            fragments.push(ScalarStorageFragmentGeometry {
+                                path: path.clone(),
+                                scalar: terminal_semantics::ReferenceStorageProjection {
+                                    byte_offset,
+                                    logical_scalar: scalar,
+                                    stored_scalar: scalar,
+                                },
+                                bit_offset,
+                                source_bit_offset: 0,
+                                bit_length: 8,
+                                addressable_cell: true,
+                                tag_byte: Some((carrier, byte)),
+                            });
+                        }
+                    }
+                    Some(selected)
+                }
+                StructuralTypeShape::TargetSum { .. } => return None,
+                _ => None,
+            };
+            for (owner, field) in
+                shape
+                    .direct_fields()?
+                    .iter()
+                    .map(|field| (None, field))
+                    .chain(case.into_iter().flat_map(|case| {
+                        case.fields.iter().map(move |field| (Some(case.id), field))
+                    }))
+                    .filter(|(_, field)| !field.relevance.is_erased())
+            {
+                path.extend(owner.map(StructuralPathSegment::Case));
                 path.push(StructuralPathSegment::Field(field.identity));
                 let child = field.field_type.as_structural().unwrap_or(carrier);
-                collect_scalar_fragments(types, root, child, path, start, end, fragments)?;
+                collect_scalar_fragments(
+                    types,
+                    root,
+                    child,
+                    path,
+                    start,
+                    end,
+                    fragments,
+                    selected_case,
+                )?;
                 path.pop();
+                if owner.is_some() {
+                    path.pop();
+                }
             }
         }
         StructuralTypeShape::FixedArray {
@@ -261,7 +351,16 @@ fn collect_scalar_fragments(
                 .min(length - 1);
             for index in first_index..=final_index {
                 *path.last_mut()? = StructuralPathSegment::FixedIndex(index);
-                collect_scalar_fragments(types, root, *element, path, start, end, fragments)?;
+                collect_scalar_fragments(
+                    types,
+                    root,
+                    *element,
+                    path,
+                    start,
+                    end,
+                    fragments,
+                    selected_case,
+                )?;
             }
             path.pop();
         }

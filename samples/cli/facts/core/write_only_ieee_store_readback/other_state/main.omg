@@ -8,7 +8,7 @@ machine main() crashes? Trap {
     let mutable slot: f64;
     store(@write slot);
     transition { _ -> compare(slot) }
-    machine compare(v: f64) {
+    machine compare(v: f64) crashes? Trap {
         transition v == 0.75 { true -> done(), _ -> bad() }
     }
     machine done() {} machine bad() crashes Trap { crash Trap; }

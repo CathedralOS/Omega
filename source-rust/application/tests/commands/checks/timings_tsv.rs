@@ -1,0 +1,361 @@
+//! Machine-readable `--timings-tsv` and human `--timings` stage telemetry.
+
+use super::support;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const FIXTURE: &str = "tests/fixtures/calls/run/indexed_case_discriminator/build.omg";
+const TSV_HEADER: &str = "# omega-timings-tsv/1\tscope\tstage\telapsed_us\tmeasurements\tinput_units\tinput_kind\toutput_units\toutput_kind";
+
+#[derive(Debug)]
+struct TsvRow {
+    scope: String,
+    stage: String,
+    elapsed_us: u128,
+    measurements: u64,
+    input_units: Option<u64>,
+    input_kind: Option<String>,
+    output_units: Option<u64>,
+    output_kind: Option<String>,
+}
+
+fn scratch_dir(label: &str) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "omega-timings-tsv-{label}-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
+
+fn parse_optional_units(units: &str, kind: &str, line: &str) -> (Option<u64>, Option<String>) {
+    match (units, kind) {
+        ("-", "-") => (None, None),
+        (u, k) if u != "-" && k != "-" => {
+            let parsed = u
+                .parse::<u64>()
+                .unwrap_or_else(|error| panic!("invalid unit count `{u}` in `{line}`: {error}"));
+            (Some(parsed), Some(k.to_owned()))
+        }
+        _ => panic!("mismatched unit/kind pair (`{units}`, `{kind}`) in `{line}`"),
+    }
+}
+
+fn parse_tsv_rows(stderr: &str) -> Vec<TsvRow> {
+    assert!(
+        stderr.lines().any(|line| line == TSV_HEADER),
+        "missing `{TSV_HEADER}` header in stderr:\n{stderr}"
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line.starts_with("# omega-timings-counters/1\t")),
+        "missing `# omega-timings-counters/1` summary row in stderr:\n{stderr}"
+    );
+    let mut rows = Vec::new();
+    let mut in_table = false;
+    for line in stderr.lines() {
+        if line == TSV_HEADER {
+            in_table = true;
+            continue;
+        }
+        if !in_table || line.starts_with('#') || !line.contains('\t') {
+            continue;
+        }
+        let columns: Vec<_> = line.split('\t').collect();
+        assert_eq!(
+            columns.len(),
+            8,
+            "expected 8 TSV columns in `{line}`:\n{stderr}"
+        );
+        let elapsed_us = columns[2]
+            .parse::<u128>()
+            .unwrap_or_else(|error| panic!("invalid elapsed_us in `{line}`: {error}"));
+        let measurements = columns[3]
+            .parse::<u64>()
+            .unwrap_or_else(|error| panic!("invalid measurements in `{line}`: {error}"));
+        assert!(measurements >= 1, "zero measurements in `{line}`");
+        let (input_units, input_kind) = parse_optional_units(columns[4], columns[5], line);
+        let (output_units, output_kind) = parse_optional_units(columns[6], columns[7], line);
+        rows.push(TsvRow {
+            scope: columns[0].to_owned(),
+            stage: columns[1].to_owned(),
+            elapsed_us,
+            measurements,
+            input_units,
+            input_kind,
+            output_units,
+            output_kind,
+        });
+    }
+    assert!(!rows.is_empty(), "expected TSV phase rows in:\n{stderr}");
+    rows
+}
+
+fn find_row<'a>(rows: &'a [TsvRow], scope_prefix: &str, stage: &str) -> &'a TsvRow {
+    rows.iter()
+        .find(|row| row.scope.starts_with(scope_prefix) && row.stage == stage)
+        .unwrap_or_else(|| {
+            panic!("missing row for scope `{scope_prefix}` and stage `{stage}` in:\n{rows:#?}")
+        })
+}
+
+fn assert_nonzero_counts(row: &TsvRow, expected_input_kind: &str, expected_output_kind: &str) {
+    assert_eq!(
+        row.input_kind.as_deref(),
+        Some(expected_input_kind),
+        "unexpected input_kind for {row:?}"
+    );
+    assert_eq!(
+        row.output_kind.as_deref(),
+        Some(expected_output_kind),
+        "unexpected output_kind for {row:?}"
+    );
+    assert!(
+        row.input_units.unwrap_or(0) > 0,
+        "expected non-zero input_units for {row:?}"
+    );
+    assert!(
+        row.output_units.unwrap_or(0) > 0,
+        "expected non-zero output_units for {row:?}"
+    );
+    assert!(
+        row.measurements >= 1,
+        "expected at least one measurement for {row:?}"
+    );
+    let _ = row.elapsed_us;
+}
+
+#[test]
+fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
+    let scratch = scratch_dir("check");
+    let cache = scratch.join("cache");
+    std::fs::create_dir_all(&cache).expect("create cache dir");
+    let fixture = support::repository_root().join(FIXTURE);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--timings-tsv", "--target", "linux_x86_64"])
+        .arg(&fixture)
+        .env("OMEGA_CACHE_DIR", &cache)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run omega --check --timings-tsv");
+    let _ = std::fs::remove_dir_all(&scratch);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "omega --check failed:\n{stderr}");
+
+    let rows = parse_tsv_rows(&stderr);
+    let load = find_row(
+        &rows,
+        "Build",
+        "Source acquisition: SourcePaths -> SourceFiles",
+    );
+    assert_nonzero_counts(load, "files", "bytes");
+
+    let lex = find_row(&rows, "Build", "Psi 00: SourceFiles -> TokenStreams");
+    let parse = find_row(&rows, "Build", "Psi 01: TokenStreams -> SyntaxTrees");
+    assert_nonzero_counts(lex, "bytes", "tokens");
+    assert_nonzero_counts(parse, "tokens", "syntax_nodes");
+    assert_eq!(
+        lex.output_units, parse.input_units,
+        "Psi 00 output tokens must equal Psi 01 input tokens"
+    );
+
+    let resolve = find_row(
+        &rows,
+        "Product (source)",
+        "Psi 02: SyntaxTrees -> SymbolResolvedTrees",
+    );
+    let typing = find_row(
+        &rows,
+        "Product (source)",
+        "Psi 03: SymbolResolvedTrees -> TypedTrees",
+    );
+    let prepare = find_row(
+        &rows,
+        "Product (source)",
+        "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
+    );
+    let lower = find_row(
+        &rows,
+        "Product (source)",
+        "Psi 05: PreparedTypedTrees -> LoweredProgram",
+    );
+    let check = find_row(
+        &rows,
+        "Product (source)",
+        "Psi 06: LoweredProgram -> CheckedProgram",
+    );
+    let publish = find_row(
+        &rows,
+        "Product (source)",
+        "terminal-production/publication: CheckedPublicationModule -> TerminalProgramProduct",
+    );
+
+    assert_nonzero_counts(resolve, "syntax_nodes", "symbols");
+    assert_nonzero_counts(typing, "symbols", "typed_nodes");
+    assert_nonzero_counts(prepare, "typed_nodes", "prepared_bodies");
+    assert_nonzero_counts(lower, "prepared_bodies", "lowered_instructions");
+    assert_nonzero_counts(check, "lowered_instructions", "checked_instructions");
+    assert_nonzero_counts(publish, "lowered_instructions", "psi_bytes");
+    assert_eq!(
+        lower.output_units, check.input_units,
+        "Stage 05 output lowered_instructions must equal Stage 06 input lowered_instructions"
+    );
+}
+
+#[test]
+fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
+    let scratch = scratch_dir("build");
+    let cache = scratch.join("cache");
+    let build_tsv = scratch.join("build-tsv");
+    let build_human = scratch.join("build-human");
+    std::fs::create_dir_all(&cache).expect("create cache dir");
+    std::fs::create_dir_all(&build_tsv).expect("create build_tsv dir");
+    std::fs::create_dir_all(&build_human).expect("create build_human dir");
+    let fixture = support::repository_root().join(FIXTURE);
+
+    let tsv_output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "build",
+            "--timings-tsv",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+        ])
+        .arg(&build_tsv)
+        .arg(&fixture)
+        .env("OMEGA_CACHE_DIR", &cache)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run omega build --timings-tsv");
+
+    let human_output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "build",
+            "--timings",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+        ])
+        .arg(&build_human)
+        .arg(&fixture)
+        .env("OMEGA_CACHE_DIR", &cache)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run omega build --timings");
+
+    let _ = std::fs::remove_dir_all(&scratch);
+
+    let tsv_stderr = String::from_utf8_lossy(&tsv_output.stderr);
+    assert!(
+        tsv_output.status.success(),
+        "omega build --timings-tsv failed:\n{tsv_stderr}"
+    );
+    let rows = parse_tsv_rows(&tsv_stderr);
+
+    let lex = find_row(&rows, "Build", "Psi 00: SourceFiles -> TokenStreams");
+    let parse = find_row(&rows, "Build", "Psi 01: TokenStreams -> SyntaxTrees");
+    assert_nonzero_counts(lex, "bytes", "tokens");
+    assert_nonzero_counts(parse, "tokens", "syntax_nodes");
+    assert_eq!(lex.output_units, parse.input_units);
+
+    let lower = find_row(
+        &rows,
+        "Product (source)",
+        "Psi 05: PreparedTypedTrees -> LoweredProgram",
+    );
+    let check = find_row(
+        &rows,
+        "Product (source)",
+        "Psi 06: LoweredProgram -> CheckedProgram",
+    );
+    assert_nonzero_counts(lower, "prepared_bodies", "lowered_instructions");
+    assert_nonzero_counts(check, "lowered_instructions", "checked_instructions");
+    assert_eq!(lower.output_units, check.input_units);
+
+    let native_02 = find_row(
+        &rows,
+        "Product (linux_x86_64)",
+        "Native 02 lowering: BoundProgram -> AbstractOperations",
+    );
+    let native_04 = find_row(
+        &rows,
+        "Product (linux_x86_64)",
+        "Native 04: AbstractOperations -> TargetOperations",
+    );
+    let native_05 = find_row(
+        &rows,
+        "Product (linux_x86_64)",
+        "Native 05: TargetOperations -> SelectedInstructions",
+    );
+    let native_08 = find_row(
+        &rows,
+        "Product (linux_x86_64)",
+        "Native 08: RegisterHomes -> PostAllocationMachine",
+    );
+    let native_11 = find_row(
+        &rows,
+        "Product (linux_x86_64)",
+        "Native 11: BoundBody -> EncodedBody",
+    );
+    let native_13 = find_row(
+        &rows,
+        "Product (linux_x86_64)",
+        "Native 13: ResolvedLayout -> PlacedFunctions",
+    );
+    let native_14 = find_row(
+        &rows,
+        "Product (linux_x86_64)",
+        "Native 14: PlacedFunctions -> BodyObjects",
+    );
+    let native_15 = find_row(
+        &rows,
+        "Product (linux_x86_64)",
+        "Native 15: Objects -> ExecutableImage",
+    );
+
+    assert_nonzero_counts(native_02, "psi_ops", "abstract_ops");
+    assert_nonzero_counts(native_04, "abstract_ops", "target_ops");
+    assert_nonzero_counts(native_05, "target_ops", "machine_instructions");
+    assert_nonzero_counts(native_08, "machine_instructions", "machine_instructions");
+    assert_nonzero_counts(native_11, "machine_instructions", "machine_instructions");
+    assert_nonzero_counts(native_13, "machine_instructions", "emitted_bytes");
+    assert_nonzero_counts(native_14, "emitted_bytes", "emitted_bytes");
+    assert_nonzero_counts(native_15, "objects", "emitted_bytes");
+    assert_eq!(native_04.output_units, native_05.input_units);
+    assert_eq!(native_13.output_units, native_14.input_units);
+
+    let human_stderr = String::from_utf8_lossy(&human_output.stderr);
+    assert!(
+        human_output.status.success(),
+        "omega build --timings failed:\n{human_stderr}"
+    );
+    for expected in [
+        "Psi 00: SourceFiles -> TokenStreams",
+        "Psi 01: TokenStreams -> SyntaxTrees",
+        "Psi 05: PreparedTypedTrees -> LoweredProgram",
+        "Psi 06: LoweredProgram -> CheckedProgram",
+        "Native 04: AbstractOperations -> TargetOperations",
+        "Native 15: Objects -> ExecutableImage",
+        "lowered_instructions",
+        "Work counters:",
+        "total elapsed",
+        "timeline / compile_native",
+    ] {
+        assert!(
+            human_stderr.contains(expected),
+            "missing `{expected}` in human --timings stderr:\n{human_stderr}"
+        );
+    }
+    assert!(
+        !human_stderr.contains("# omega-timings-tsv/1"),
+        "human --timings should not emit TSV header:\n{human_stderr}"
+    );
+}

@@ -170,8 +170,10 @@ pub(crate) fn pointer_type(
 }
 
 pub(crate) fn provenance(edge: EdgeId) -> selected_instructions::SelectedInstructionProvenance {
-    selected_instructions::SelectedInstructionProvenance {
-        edges: vec![edge],
-        ..Default::default()
-    }
+    selected_instructions::SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            edges: vec![edge],
+            ..Default::default()
+        },
+    )
 }

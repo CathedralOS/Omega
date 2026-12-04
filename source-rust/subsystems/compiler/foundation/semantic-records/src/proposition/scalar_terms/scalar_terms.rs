@@ -194,6 +194,16 @@ pub enum ScalarReadProjection {
     Index(Box<ScalarTerm>),
 }
 
+impl ScalarReadProjection {
+    pub fn static_segment(&self) -> Option<CanonicalStructuralPathSegment> {
+        match self {
+            Self::Referent => Some(CanonicalStructuralPathSegment::Referent),
+            Self::Static(segment) => Some(*segment),
+            Self::Index(_) | Self::Extent | Self::Alignment => None,
+        }
+    }
+}
+
 impl From<CanonicalStructuralPathSegment> for ScalarReadProjection {
     fn from(segment: CanonicalStructuralPathSegment) -> Self {
         match segment {

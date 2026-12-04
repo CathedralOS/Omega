@@ -11,3 +11,9 @@ machine exercise(main: @mutable Main) {
     let a: |settings|::Value = bare();
     let b: |settings|::Value = braces();
 }
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() {
+    let mutable entry_storage: Main;
+    exercise(@mutable entry_storage);
+}

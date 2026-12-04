@@ -23,7 +23,7 @@ impl<'a> Storage<'a> {
         let mut weakened = false;
         loop {
             let row = &self.log[row_index];
-            if matches!(row.stored, Stored::MayChange { .. }) {
+            if matches!(row.stored, Stored::MayChange(_)) {
                 let prior = self.reaching_backing_supply(
                     references,
                     tables,
@@ -43,14 +43,21 @@ impl<'a> Storage<'a> {
                 if !row.backing.covers_whole_storage(watched)
                     || !matches!(
                         row.stored,
-                        Stored::Moved(_) | Stored::Zeroed | Stored::Established | Stored::Case(_)
+                        Stored::Moved(_)
+                            | Stored::Zeroed
+                            | Stored::Established
+                            | Stored::IdentityTransfer(_)
+                            | Stored::Case(_)
                     )
                 {
                     return Ok(Supply::Direct(Reached::Unestablished));
                 }
                 if matches!(
                     row.stored,
-                    Stored::Zeroed | Stored::Established | Stored::Case(_)
+                    Stored::Zeroed
+                        | Stored::Established
+                        | Stored::IdentityTransfer(_)
+                        | Stored::Case(_)
                 ) {
                     return Ok(Supply::Direct(Reached::Established(
                         watched.place.segments.len(),
@@ -151,8 +158,11 @@ impl<'a> Storage<'a> {
                 };
                 if let Some(stored) = stored
                     && stored != selected
-                    && matches!(&self.declaration(sum, concerns)?.shape,
-                        StructuralTypeShape::Sum { cases } if cases.iter().any(|case| case.id == stored))
+                    && terminal_psi::find_structural_case(
+                        self.declaration(sum, concerns)?.shape.cases(),
+                        stored,
+                    )
+                    .is_some()
                 {
                     return self.reaching_backing_supply(
                         references,
@@ -194,7 +204,7 @@ impl<'a> Storage<'a> {
                 } else if !matches!(
                     row.stored,
                     Stored::Vacated
-                        | Stored::MayChange { .. }
+                        | Stored::MayChange(_)
                         | Stored::ViewPayload
                         | Stored::UnknownPayloadWrite { .. }
                 ) {
@@ -207,6 +217,29 @@ impl<'a> Storage<'a> {
             };
             let Some(beneath) = beneath else {
                 if self.row_disjoint_from_watched(row, watched, budget) {
+                    // One operation can store several disjoint cells, as an
+                    // array literal stores each element. A row that misses
+                    // the watched cell leaves the operation's earlier rows
+                    // to answer before the walk crosses the operation.
+                    let earlier = self.log[..row_index]
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .take_while(|(_, previous)| {
+                            previous.block == row.block && previous.position == row.position
+                        })
+                        .find(|(_, previous)| {
+                            asked.observed_storage(budget.initialization).ended_by(
+                                self,
+                                watched,
+                                previous,
+                                &budget.crossed_entries,
+                            )
+                        });
+                    if let Some((index, _)) = earlier {
+                        row_index = index;
+                        continue;
+                    }
                     return self.reaching_backing_supply(
                         references,
                         tables,
@@ -247,6 +280,7 @@ impl<'a> Storage<'a> {
                     })
                     .find(|(_, previous)| {
                         asked.observed_storage(budget.initialization).ended_by(
+                            self,
                             watched,
                             previous,
                             &budget.crossed_entries,
@@ -291,9 +325,7 @@ impl<'a> Storage<'a> {
             };
             let reached = match (&row.stored, asked) {
                 (
-                    Stored::MayChange { .. }
-                    | Stored::ViewPayload
-                    | Stored::UnknownPayloadWrite { .. },
+                    Stored::MayChange(_) | Stored::ViewPayload | Stored::UnknownPayloadWrite { .. },
                     _,
                 ) => Reached::Unknown,
                 (Stored::Vacated, Asked::Contents(_)) => Reached::Unestablished,
@@ -353,12 +385,17 @@ impl<'a> Storage<'a> {
                 {
                     Reached::Extent(row.operation)
                 }
-                (Stored::Established, Asked::Contents(_))
+                (Stored::Established, Asked::Contents(leaf))
                     if budget.observations == Observations::WholeInput
-                        && beneath.is_empty()
                         && row.destination.segments.is_empty() =>
                 {
-                    Reached::Input(row.destination.root)
+                    if beneath.is_empty() {
+                        Reached::Input(row.destination.root)
+                    } else if let Some(exact) = self.interned(tables, leaf, concerns)? {
+                        Reached::InputProjection(exact)
+                    } else {
+                        Reached::Established(beneath.len())
+                    }
                 }
                 (Stored::Established, Asked::Contents(leaf)) => {
                     let lookup = |candidate: &Lineage| -> Checked<Option<ValueId>> {
@@ -430,10 +467,42 @@ impl<'a> Storage<'a> {
                     }
                 }
                 // A window is answered by the row alone, above.
-                (Stored::Zeroed | Stored::Established, Asked::Window { .. }) => {
+                (
+                    Stored::Zeroed | Stored::Established | Stored::IdentityTransfer(_),
+                    Asked::Window { .. },
+                ) => {
                     return Err(
                         self.foreign(concerns, "a window is followed into a store's contents")
                     );
+                }
+                (Stored::IdentityTransfer(source), Asked::Contents(_) | Asked::Case(..)) => {
+                    if self.is_pure_value_projection(&row.destination, beneath, concerns)? {
+                        let leaf = source.beneath(beneath);
+                        let asked = match asked {
+                            Asked::Contents(_) => Asked::Contents(&leaf),
+                            Asked::Case(_, excluded) => Asked::Case(&leaf, excluded),
+                            Asked::Window { .. } => unreachable!("handled above"),
+                        };
+                        let before = row.position - 1;
+                        let supply = self
+                            .reaching_supply(
+                                references, tables, asked, row.block, before, budget, concerns,
+                            )?
+                            .within(beneath.len());
+                        return Ok(if weakened {
+                            supply.without_identity()
+                        } else {
+                            supply
+                        });
+                    }
+                    if let Some(established) = self.log[..row_index].iter().rposition(|prev| {
+                        prev.operation == row.operation
+                            && matches!(prev.stored, Stored::Established)
+                    }) {
+                        row_index = established;
+                        continue;
+                    }
+                    Reached::Unknown
                 }
                 (Stored::Moved(source), _) => {
                     let carry_depth = !weakened
@@ -651,11 +720,14 @@ impl<'a> Storage<'a> {
                 let retired = self.log.iter().any(|row| {
                     row.block == from
                         && row.position > after
-                        && (Asked::Case(sum, excluded).ended_by(&tested.storage, row, crossed)
-                            || tested
-                                .pointers
-                                .iter()
-                                .any(|pointer| overlap(&row.backing, pointer)))
+                        && (Asked::Case(sum, excluded).ended_by(
+                            self,
+                            &tested.storage,
+                            row,
+                            crossed,
+                        ) || tested.pointers.iter().any(|pointer| {
+                            crate::places::overlap(&self.field_overlaps, &row.backing, pointer)
+                        }))
                 });
                 Ok((!retired).then_some(fact))
             }
@@ -715,7 +787,7 @@ impl<'a> Storage<'a> {
             }
             let actual = self.argument(argument, concerns)?;
             let actual = self.backing(references, &actual, block, position, concerns)?;
-            if !overlap(&watched, &actual) {
+            if !crate::places::overlap(&self.field_overlaps, &watched, &actual) {
                 continue;
             }
             // Replacing one element leaves its enclosing sequence's length

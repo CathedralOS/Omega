@@ -6,37 +6,37 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // The callee parameter makes the operands runtime values rather than constants.
 data Main { }
 
-machine doubled_sum(x: u64 in |numeric_policy|::Trapping) -> u64 in |numeric_policy|::Trapping {
+machine doubled_sum(x: u64 in |numeric_policy|::Trapping) -> u64 in |numeric_policy|::Trapping crashes? Trap {
     let amount: u64 in |numeric_policy|::Trapping = x + 1;
     amount + amount
 }
 
 // A later state loop retains fixed division sites after earlier real pressure.
-public machine integer(value: i32) reaches |process_authority|::StandardOutput
+public machine integer(value: i32) terminates? reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     transition value < 0 {
         true -> negative(value as i32 + |numeric_policy|::Wrapping),
         _ -> digits(value as i32 + |numeric_policy|::Wrapping, 1000000000i32 as + |numeric_policy|::Wrapping, false)
     }
-    machine negative(value: i32 in |numeric_policy|::Wrapping) {
+    machine negative(value: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte(45);
         transition { _ -> digits(0 - value, 1000000000i32 as + |numeric_policy|::Wrapping, false) }
     }
-    machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) {
+    machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
         transition divisor > 0 {
             true -> quotient(value, divisor, started),
             _ -> done()
         }
     }
-    machine quotient(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) {
+    machine quotient(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) terminates? {
         let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         transition digit != 0 || started || divisor == 1 {
             true -> emit(value, divisor, digit),
             _ -> digits(value, divisor / 10, false)
         }
     }
-    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping) {
+    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition divisor > 1 {
             true -> digits(value % divisor, divisor / 10, true),
@@ -45,13 +45,13 @@ invokes |console|::Console
     }
     machine done() { }
 }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) crashes? Trap terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let total: u64 in |numeric_policy|::Trapping = doubled_sum(1u64 as + |numeric_policy|::Trapping);
     transition total == 4 {
         true -> good(main),
         _ -> bad(main)
     }
-    machine good(main: @mutable Main) {
+    machine good(main: @mutable Main) terminates? {
         integer(1120);
         |process_exit|::ProcessExit::exit_process(70);
     }
@@ -59,7 +59,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine entry_start() crashes? Trap terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

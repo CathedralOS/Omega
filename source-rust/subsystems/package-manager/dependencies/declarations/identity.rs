@@ -1,7 +1,6 @@
 // Package names, snake_case dependency aliases, and domain-separated `PackageKey` nominal identities.
 
 use semantic_vocabulary::PackageKeyIdentity;
-use sha2::{Digest, Sha256};
 use source_acquisition::SourceLineage;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -76,12 +75,12 @@ impl PackageKey {
     }
 
     pub fn identity(&self) -> PackageKeyIdentity {
-        let mut hasher = Sha256::new();
+        let mut hasher = blake3::Hasher::new();
         hash_field(&mut hasher, b"omega-package-key-identity-v1");
         hash_field(&mut hasher, self.name.as_str().as_bytes());
         self.source_lineage.hash_canonical(&mut hasher);
         PackageKeyIdentity::from_digest(hasher.finalize().into())
-            .expect("domain-separated SHA-256 package identity must be nonzero")
+            .expect("domain-separated BLAKE3 package identity must be nonzero")
     }
 }
 
@@ -94,7 +93,33 @@ fn is_snake_case(value: &str) -> bool {
         })
 }
 
-fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
-    hasher.update((bytes.len() as u64).to_be_bytes());
+fn hash_field(hasher: &mut blake3::Hasher, bytes: &[u8]) {
+    hasher.update(&(bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_key_identity_matches_compiler_request_blake3_vectors() {
+        let name = PackageName::parse("program").unwrap();
+        let github = PackageKey::new(
+            name.clone(),
+            SourceLineage::git("https://github.com/example/pkg").unwrap(),
+        );
+        let ssh = PackageKey::new(
+            name,
+            SourceLineage::git("ssh://git@git.example:2222/org/pkg").unwrap(),
+        );
+        assert_eq!(
+            crate::Hex(&github.identity().digest()).to_string(),
+            "42be2ebbc6b873a7a921b50fb98f11e61a1b876cc1e5dad7437dd3b8871da6f2"
+        );
+        assert_eq!(
+            crate::Hex(&ssh.identity().digest()).to_string(),
+            "f4bbd55786769fc5cd7dc84ccdf017db1e7ee6ce55348837c1d05e94524192fa"
+        );
+    }
 }

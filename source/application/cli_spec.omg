@@ -31,6 +31,8 @@ wired with `cli.omg`, `omega_interpreter` (`psi_wire.omg`, `psi_memory.omg`,
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_source_to_psi}/index.omg as index;
+use {compiler_source_to_psi}/psi_opt.omg as popt;
+use {compiler_psi_to_native}/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_package_manager}/package_key.omg as pkey;
@@ -61,6 +63,10 @@ public const SCMD_PKG_UPDATE: u8       = 9;
 public const SCMD_PKG_AUDIT: u8        = 10;
 public const SCMD_FMT: u8              = 11;
 public const SCMD_DOC: u8              = 12;
+public const SCMD_HELP: u8             = 13;
+public const SCMD_VERSION: u8          = 14;
+public const SCMD_PKG_HELP: u8         = 15;
+public const SCMD_BATCH_CHECK: u8      = 16;
 
 public const PKG_KIND_NONE: u8  = 0;
 public const PKG_KIND_LOCAL: u8 = 1;
@@ -84,22 +90,28 @@ public data SpecCliPlan [copy] {
     exit_code: u8;
     cmd: u8;
     target: u8;
+    target_mask: u64;
     compare_tests: bool;
     psi_work_budget: u64;
     has_psi_work_budget: bool;
     floor_only: bool;
     verify: bool;
     timings: bool;
+    verbose: bool;
     disable_optimization: bool;
+    disable_opt_mask: u64;
+    validator_mask: u64;
     keep: bool;
 
-    // Input / output / report spans into CliArgv.buf
+    // Input / output / report / build-dir spans into CliArgv.buf
     input_start: u16;
     input_len: u16;
     output_start: u16;
     output_len: u16;
     report_start: u16;
     report_len: u16;
+    build_dir_start: u16;
+    build_dir_len: u16;
 
     // Saved .psi trust & containment
     emit_psi: bool;
@@ -327,21 +339,61 @@ machine parse_entry_ram_arg(buf: @[u8], s: u64, l: u64, out_pos: @mutable u64, o
     }
 }
 
+public machine count_target_mask(mask: u64) -> u64 terminates? {
+    let b1: u64 = match (mask & 2) != 0 { true -> 1, _ -> 0 };
+    let b2: u64 = match (mask & 4) != 0 { true -> 1, _ -> 0 };
+    let b3: u64 = match (mask & 8) != 0 { true -> 1, _ -> 0 };
+    let b4: u64 = match (mask & 16) != 0 { true -> 1, _ -> 0 };
+    let b5: u64 = match (mask & 32) != 0 { true -> 1, _ -> 0 };
+    let b6: u64 = match (mask & 64) != 0 { true -> 1, _ -> 0 };
+    b1 + b2 + b3 + b4 + b5 + b6
+}
+
+machine arg_looks_like_source_or_psi(av: @CliArgv, idx: u64) -> bool
+requires idx < 32 terminates? {
+    let s: u64 = av.arg_start[idx] as u64;
+    let l: u64 = av.arg_len[idx] as u64;
+    transition l >= 4 && s <= 2048 && l <= 2048 - s {
+        true -> calc_ext(av, s, l),
+        _ -> false
+    }
+    machine calc_ext(av: @CliArgv, s: u64, l: u64) -> bool
+    requires l >= 4, s <= 2048, l <= 2048 - s terminates? {
+        let e: u64 = s + (l - 4);
+        transition e <= 2044 {
+            true -> chk_ext(av, e),
+            _ -> false
+        }
+    }
+    machine chk_ext(av: @CliArgv, e: u64) -> bool
+    requires e <= 2044 terminates? {
+        let is_dot: bool = av.buf[e] == 46;
+        let is_omg: bool = is_dot && av.buf[e + 1] == 111 && av.buf[e + 2] == 109 && av.buf[e + 3] == 103;
+        let is_psi: bool = is_dot && av.buf[e + 1] == 112 && av.buf[e + 2] == 115 && av.buf[e + 3] == 105;
+        is_omg || is_psi
+    }
+}
+
 public machine reset_spec_cli_plan(p: @mutable SpecCliPlan) terminates? {
     p.exit_code = EXIT_COMPLETE;
     p.cmd = SCMD_NONE;
     p.target = |cli|::TGT_NONE;
+    p.target_mask = 0;
     p.compare_tests = false;
     p.psi_work_budget = 0;
     p.has_psi_work_budget = false;
     p.floor_only = false;
     p.verify = false;
     p.timings = false;
+    p.verbose = false;
     p.disable_optimization = false;
+    p.disable_opt_mask = 0;
+    p.validator_mask = 0;
     p.keep = false;
     p.input_start = 0; p.input_len = 0;
     p.output_start = 0; p.output_len = 0;
     p.report_start = 0; p.report_len = 0;
+    p.build_dir_start = 0; p.build_dir_len = 0;
     p.emit_psi = false;
     p.has_trusted_artifact = false; p.trusted_start = 0; p.trusted_len = 0;
     p.has_max_psi_in = false; p.max_psi_input_bytes = 0;
@@ -381,23 +433,67 @@ requires i < 32 terminates? {
     let f_flr: [u8; 12]  = "--floor-only";
     let f_ver: [u8; 8]   = "--verify";
     let f_tim: [u8; 9]   = "--timings";
+    let f_vrb: [u8; 9]   = "--verbose";
+    let f_v2: [u8; 2]    = "-v";
+    let f_bdir: [u8; 11] = "--build-dir";
     let f_dopt: [u8; 22] = "--disable-optimization";
+    let f_val: [u8; 11]  = "--validator";
+    let f_eval: [u8; 17] = "--every-validator";
     let f_keep: [u8; 6]  = "--keep";
     let f_rep: [u8; 13]  = "--report-file";
     let f_out: [u8; 8]   = "--output";
     let f_o: [u8; 2]     = "-o";
+    let f_hlp: [u8; 6]   = "--help";
+    let f_h: [u8; 2]     = "-h";
+    let f_ver2: [u8; 9]  = "--version";
+    let f_v: [u8; 2]     = "-V";
     transition {
+        arg_eq(av, i, @f_hlp[..]) || arg_eq(av, i, @f_h[..]) -> { p.cmd = SCMD_HELP; 1 },
+        arg_eq(av, i, @f_ver2[..]) || arg_eq(av, i, @f_v[..]) -> { p.cmd = SCMD_VERSION; 1 },
         arg_eq(av, i, @f_cmp[..])  -> { p.compare_tests = true; 1 },
         arg_eq(av, i, @f_flr[..])  -> { p.floor_only = true; 1 },
         arg_eq(av, i, @f_ver[..])  -> { p.verify = true; 1 },
         arg_eq(av, i, @f_tim[..])  -> { p.timings = true; 1 },
-        arg_eq(av, i, @f_dopt[..]) -> { p.disable_optimization = true; 1 },
+        arg_eq(av, i, @f_vrb[..]) || arg_eq(av, i, @f_v2[..]) -> { p.verbose = true; 1 },
+        arg_eq(av, i, @f_dopt[..]) -> parse_dopt(av, i + 1, p),
+        arg_eq(av, i, @f_eval[..]) -> { p.validator_mask = p.validator_mask | |ov|::VAL_ALL_BACKEND; 1 },
+        arg_eq(av, i, @f_val[..])  -> parse_val(av, i + 1, p),
         arg_eq(av, i, @f_keep[..]) -> { p.keep = true; 1 },
         arg_eq(av, i, @f_tgt[..])  -> parse_tgt(av, i + 1, p),
         arg_eq(av, i, @f_bud[..])  -> parse_bud(av, i + 1, p),
         arg_eq(av, i, @f_rep[..])  -> parse_rep(av, i + 1, p),
+        arg_eq(av, i, @f_bdir[..]) -> parse_bdir(av, i + 1, p),
         arg_eq(av, i, @f_out[..]) || arg_eq(av, i, @f_o[..]) -> parse_out(av, i + 1, p),
         _ -> 0
+    }
+    machine parse_dopt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
+        transition ni >= av.argc || ni >= 32 || arg_starts_with_dash(av, ni) {
+            true -> { p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
+            _ -> do_dopt(av, ni, p)
+        }
+    }
+    machine do_dopt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
+    requires ni < 32 terminates? {
+        let bit: u64 = |popt|::psi_opt_pass_bit_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
+        transition {
+            bit != 0 -> { p.disable_opt_mask = p.disable_opt_mask | bit; 2 },
+            arg_looks_like_source_or_psi(av, ni) -> { p.disable_optimization = true; p.disable_opt_mask = |popt|::OPT_ALL_MASK; 1 },
+            _ -> 255
+        }
+    }
+    machine parse_val(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
+        transition ni < av.argc && ni < 32 {
+            true -> do_val(av, ni, p),
+            _ -> 255
+        }
+    }
+    machine do_val(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
+    requires ni < 32 terminates? {
+        let bit: u64 = |ov|::parse_validator_name_span(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
+        transition bit != 0 {
+            true -> { p.validator_mask = p.validator_mask | bit; 2 },
+            _ -> 255
+        }
     }
     machine parse_tgt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
         transition ni < av.argc && ni < 32 {
@@ -408,7 +504,14 @@ requires i < 32 terminates? {
     machine do_tgt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
         let t: u8 = |cli|::parse_target_name(@av.buf[..], av.arg_start[ni] as u64, av.arg_len[ni] as u64);
-        transition t != |cli|::TGT_NONE { true -> { p.target = t; 2 }, _ -> 255 }
+        transition t != |cli|::TGT_NONE {
+            true -> {
+                p.target = t;
+                p.target_mask = p.target_mask | (|cli|::target_bit(t) as u64);
+                2
+            },
+            _ -> 255
+        }
     }
     machine parse_bud(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
         transition ni < av.argc && ni < 32 { true -> do_bud(av, ni, p), _ -> 255 }
@@ -435,6 +538,13 @@ requires i < 32 terminates? {
     machine wr_out(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
     requires ni < 32 terminates? {
         p.output_start = av.arg_start[ni]; p.output_len = av.arg_len[ni]; 2
+    }
+    machine parse_bdir(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
+        transition ni < av.argc && ni < 32 { true -> wr_bdir(av, ni, p), _ -> 255 }
+    }
+    machine wr_bdir(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8
+    requires ni < 32 terminates? {
+        p.build_dir_start = av.arg_start[ni]; p.build_dir_len = av.arg_len[ni]; 2
     }
 }
 
@@ -685,8 +795,16 @@ machine route_command(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? 
     let s_src: [u8; 6]   = "source";
     let s_pkg: [u8; 8]   = "packages";
     let s_pkg2: [u8; 3]  = "pkg";
+    let s_bchk: [u8; 11] = "batch-check";
+    let s_slst: [u8; 9]  = "scan-list";
+    let s_hlp: [u8; 6]   = "--help";
+    let s_h: [u8; 2]     = "-h";
+    let s_ver: [u8; 9]   = "--version";
+    let s_v: [u8; 2]     = "-V";
     transition {
         av.argc == 0 -> { p.exit_code = EXIT_USAGE_ERROR; 0 },
+        arg_eq(av, 0, @s_hlp[..]) || arg_eq(av, 0, @s_h[..]) -> { p.cmd = SCMD_HELP; 1 },
+        arg_eq(av, 0, @s_ver[..]) || arg_eq(av, 0, @s_v[..]) -> { p.cmd = SCMD_VERSION; 1 },
         is_retired_flat_command(av) -> { p.exit_code = EXIT_USAGE_ERROR; 0 },
         arg_eq(av, 0, @s_chk[..]) || arg_eq(av, 0, @s_chk2[..]) -> { p.cmd = SCMD_CHECK; 1 },
         arg_eq(av, 0, @s_bld[..]) -> { p.cmd = SCMD_BUILD; 1 },
@@ -694,6 +812,7 @@ machine route_command(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? 
         arg_eq(av, 0, @s_tst[..]) -> { p.cmd = SCMD_TEST; 1 },
         arg_eq(av, 0, @s_fmt[..]) -> { p.cmd = SCMD_FMT; 1 },
         arg_eq(av, 0, @s_doc[..]) -> { p.cmd = SCMD_DOC; 1 },
+        arg_eq(av, 0, @s_bchk[..]) || arg_eq(av, 0, @s_slst[..]) -> { p.cmd = SCMD_BATCH_CHECK; 1 },
         arg_eq(av, 0, @s_psi[..]) -> route_psi(av, p),
         arg_eq(av, 0, @s_src[..]) -> route_source(av, p),
         arg_eq(av, 0, @s_pkg[..]) || arg_eq(av, 0, @s_pkg2[..]) -> route_pkg(av, p),
@@ -717,13 +836,17 @@ machine route_command(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? 
         }
     }
     machine route_pkg(av: @CliArgv, p: @mutable SpecCliPlan) -> u64 terminates? {
-        let s_i: [u8; 7] = "install";
-        let s_u: [u8; 6] = "update";
-        let s_a: [u8; 5] = "audit";
+        let s_i: [u8; 7]  = "install";
+        let s_u: [u8; 6]  = "update";
+        let s_a: [u8; 5]  = "audit";
+        let s_h: [u8; 4]  = "help";
+        let s_dh: [u8; 6] = "--help";
+        let s_sh: [u8; 2] = "-h";
         transition {
             av.argc >= 2 && arg_eq(av, 1, @s_i[..]) -> { p.cmd = SCMD_PKG_INSTALL; 2 },
             av.argc >= 2 && arg_eq(av, 1, @s_u[..]) -> { p.cmd = SCMD_PKG_UPDATE; 2 },
             av.argc >= 2 && arg_eq(av, 1, @s_a[..]) -> { p.cmd = SCMD_PKG_AUDIT; 2 },
+            av.argc >= 2 && (arg_eq(av, 1, @s_h[..]) || arg_eq(av, 1, @s_dh[..]) || arg_eq(av, 1, @s_sh[..])) -> { p.cmd = SCMD_PKG_HELP; 2 },
             _ -> { p.exit_code = EXIT_USAGE_ERROR; 0 }
         }
     }
@@ -736,7 +859,8 @@ machine validate_plan_constraints(p: @mutable SpecCliPlan) terminates? {
     let bad_audit: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_kind != PKG_KIND_NONE && p.pkg_project_len > 0;
     let bad_rev: bool = p.cmd == SCMD_PKG_AUDIT && p.pkg_rev_len > 0 && p.pkg_kind == PKG_KIND_NONE;
     let bad_rw: bool = p.cmd == SCMD_SOURCE_REWRITE;
-    match bad_net || bad_prog || bad_audit || bad_rev || bad_rw {
+    let bad_multi_out: bool = count_target_mask(p.target_mask) > 1 && p.output_len > 0;
+    match bad_net || bad_prog || bad_audit || bad_rev || bad_rw || bad_multi_out {
         true -> { p.exit_code = EXIT_USAGE_ERROR; },
         _ -> {}
     };
@@ -813,19 +937,19 @@ public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 termi
     }
 }
 
-// --- `omega psi inspect`: `TerminalTraceV1` SHA-256 Observation Profile ---
+// --- `omega psi inspect`: `TerminalTraceV1` BLAKE3 Observation Profile ---
 
 public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable TerminalTraceProfile) -> u8 terminates? {
-    let mutable ctx: |pkey|::Sha256Ctx;
-    |pkey|::sha256_init(@mutable ctx);
+    let mutable ctx: |pkey|::Blake3Ctx;
+    |pkey|::blake3_init(@mutable ctx);
     let magic: [u8; 15] = "TerminalTraceV1";
-    |pkey|::sha256_update_bytes(@mutable ctx, @magic[..]);
-    |pkey|::sha256_update_u64_be(@mutable ctx, m.entry_machine_id);
-    |pkey|::sha256_update_u64_be(@mutable ctx, m.machine_count);
-    |pkey|::sha256_update_u64_be(@mutable ctx, m.blk_count);
-    |pkey|::sha256_update_u64_be(@mutable ctx, m.op_count);
+    |pkey|::blake3_update_bytes(@mutable ctx, @magic[..]);
+    |pkey|::blake3_update_u64_be(@mutable ctx, m.entry_machine_id);
+    |pkey|::blake3_update_u64_be(@mutable ctx, m.machine_count);
+    |pkey|::blake3_update_u64_be(@mutable ctx, m.blk_count);
+    |pkey|::blake3_update_u64_be(@mutable ctx, m.op_count);
     hash_ops(m, @mutable ctx, 1);
-    out_prof.digest = |pkey|::sha256_final(@mutable ctx);
+    out_prof.digest = |pkey|::blake3_final(@mutable ctx);
     out_prof.header_rows = 1;
     out_prof.machine_rows = m.machine_count;
     out_prof.block_rows = m.blk_count;
@@ -833,18 +957,18 @@ public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable
     out_prof.ok = m.ok;
     transition m.ok { true -> EXIT_COMPLETE, _ -> EXIT_REJECT }
 
-    machine hash_ops(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Sha256Ctx, oi: u64) terminates? {
+    machine hash_ops(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Blake3Ctx, oi: u64) terminates? {
         transition oi <= m.op_count && oi < 2048 {
             true -> step_op(m, ctx, oi),
             _ -> {}
         }
     }
-    machine step_op(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Sha256Ctx, oi: u64)
+    machine step_op(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Blake3Ctx, oi: u64)
     requires oi < 2048 terminates? {
-        |pkey|::sha256_update_byte(ctx, m.op_tag[oi]);
-        |pkey|::sha256_update_u64_be(ctx, m.op_arg0[oi]);
-        |pkey|::sha256_update_u64_be(ctx, m.op_arg1[oi]);
-        |pkey|::sha256_update_u64_be(ctx, m.op_imm[oi]);
+        |pkey|::blake3_update_byte(ctx, m.op_tag[oi]);
+        |pkey|::blake3_update_u64_be(ctx, m.op_arg0[oi]);
+        |pkey|::blake3_update_u64_be(ctx, m.op_arg1[oi]);
+        |pkey|::blake3_update_u64_be(ctx, m.op_imm[oi]);
         transition { _ -> hash_ops(m, ctx, oi + 1) }
     }
 }
@@ -934,10 +1058,10 @@ public machine cli_verify_saved_psi(
     p: @SpecCliPlan,
     out_digest: @mutable |pkey|::Digest32
 ) -> u8 terminates? {
-    let mutable ctx: |pkey|::Sha256Ctx;
-    |pkey|::sha256_init(@mutable ctx);
-    |pkey|::sha256_update_bytes(@mutable ctx, psi_bytes);
-    let dig: |pkey|::Digest32 = |pkey|::sha256_final(@mutable ctx);
+    let mutable ctx: |pkey|::Blake3Ctx;
+    |pkey|::blake3_init(@mutable ctx);
+    |pkey|::blake3_update_bytes(@mutable ctx, psi_bytes);
+    let dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable ctx);
     out_digest = dig;
     transition {
         p.has_max_psi_in && psi_bytes.length > p.max_psi_input_bytes -> EXIT_REJECT,

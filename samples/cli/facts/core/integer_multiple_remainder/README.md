@@ -9,7 +9,7 @@ places are `local`, `field`, `parameter`, `call_result`, `match_join`, `const_na
 `OFFSET` from 0 to 1 and declares its authored rejection identity in `sample.json`:
 seven construction twins fail with `cannot prove requires clause 1 of a data type` on
 the `EvenLength` literal, and `parameter` and `other_state` fail the call with `cannot
-prove requires contract for call receive` / `completed from probe: count * 2 + 1 as u16 % 2 == 0`.
+prove requires contract for call receive` / `completed from probe: count * 2 + OFFSET as u16 % 2 == 0`.
 The input bound, carrier, modulo obligation, and authored observation remain
 unchanged; the byte count stays representable but is no longer even.
 

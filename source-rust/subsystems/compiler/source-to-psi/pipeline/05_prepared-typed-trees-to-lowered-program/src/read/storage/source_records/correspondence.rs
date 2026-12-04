@@ -793,7 +793,7 @@ impl Program<'_> {
                 declaration.shape,
                 crate::StorageShape::FixedArray { .. }
                     | crate::StorageShape::PrimitiveScalar { .. }
-                    | crate::StorageShape::AtomicCell(_)
+                    | crate::StorageShape::AtomicCell(..)
             ) {
                 // These physical shapes have no nominal declaration or
                 // field schema; a builtin atomic cell such as `AtomicU32`

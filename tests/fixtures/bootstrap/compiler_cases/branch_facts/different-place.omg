@@ -1,0 +1,2 @@
+machine run(a:u32,b:u32)->u32 {match a>0 {true->b-1,_->0}}
+        machine main()->u8 {42}

@@ -631,7 +631,13 @@ mod direct {
                     Proposition::LessOrEqual(literal(i128_type, i128::MIN), i128_right,),
                 ]),
             ),
-            Err(IntegerAffineBoundConversionError::DirectAddBoundOverflow),
+            Ok(Proposition::IntegerMathLessOrEqual(
+                IntegerMathTerm::big_literal(&bignum::BigInt::from_i128(i128::MIN).shl_bits(1)),
+                IntegerMathTerm::Add(
+                    Box::new(math_value!(i128_type => ValueId::new(4).unwrap())),
+                    Box::new(math_value!(i128_type => ValueId::new(5).unwrap())),
+                ),
+            )),
         );
     }
 
@@ -940,6 +946,50 @@ mod direct {
 }
 
 #[test]
+fn direct_shift_bound_uses_arithmetic_right_shift_for_signed_endpoints() {
+    let ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let root = value(1, ty);
+    let count = value(2, ty);
+    let target =
+        ScalarTerm::exact_integer_shift_right(ty, ty, root.clone(), count.clone()).unwrap();
+    let context = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
+        (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
+    ])
+    .unwrap();
+    let checked = check_integer_affine_witness(
+        &context,
+        &[],
+        &IntegerAffineWitness {
+            root: root.clone(),
+            target: target.clone(),
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        },
+    )
+    .unwrap();
+    let lower_count = Proposition::LessOrEqual(literal(ty, 1), count.clone());
+    let upper_count = Proposition::LessOrEqual(count, literal(ty, 3));
+    for (endpoint, image, lower) in [(-9, -5, true), (-9, -2, false), (9, 1, true), (9, 4, false)] {
+        let (endpoint, image) = (literal(ty, endpoint), literal(ty, image));
+        let (premise, expected) = if lower {
+            (
+                Proposition::LessOrEqual(endpoint, root.clone()),
+                Proposition::LessOrEqual(image, target.clone()),
+            )
+        } else {
+            (
+                Proposition::LessOrEqual(root.clone(), endpoint),
+                Proposition::LessOrEqual(target.clone(), image),
+            )
+        };
+        let premises =
+            Proposition::Conjunction(vec![premise, lower_count.clone(), upper_count.clone()]);
+        assert_eq!(map_integer_affine_bound(&checked, &premises), Ok(expected));
+    }
+}
+
+#[test]
 
 fn unsigned_remainder_intersects_dividend_bounds_and_accepts_legacy_images() {
     let integer_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
@@ -1003,6 +1053,51 @@ fn unsigned_remainder_intersects_dividend_bounds_and_accepts_legacy_images() {
         map_integer_affine_bound(&form, &Proposition::LessThan(root, literal(57))),
         Err(IntegerAffineBoundConversionError::StrictBoundNotTranslation),
     );
+}
+
+#[test]
+fn direct_remainder_requires_a_safe_divisor_interval() {
+    let ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let dividend = value(1, ty);
+    let divisor = value(2, ty);
+    let target = ScalarTerm::ExactIntegerRemainder {
+        scalar_type: ty,
+        left: Box::new(dividend.clone()),
+        right: Box::new(divisor.clone()),
+    };
+    let context = PropositionContext::from_value_types([
+        (ValueId::new(1).unwrap(), ScalarType::Integer(ty)),
+        (ValueId::new(2).unwrap(), ScalarType::Integer(ty)),
+    ])
+    .unwrap();
+    let checked = check_integer_affine_witness(
+        &context,
+        &[],
+        &IntegerAffineWitness {
+            root: dividend.clone(),
+            target: target.clone(),
+            definition_axioms: Vec::new(),
+            literal_axioms: Vec::new(),
+        },
+    )
+    .unwrap();
+    let mapped = |dividend_min, divisor_min, divisor_max| {
+        map_integer_affine_bound(
+            &checked,
+            &Proposition::Conjunction(vec![
+                Proposition::LessOrEqual(literal(ty, dividend_min), dividend.clone()),
+                Proposition::LessOrEqual(dividend.clone(), literal(ty, 127)),
+                Proposition::LessOrEqual(literal(ty, divisor_min), divisor.clone()),
+                Proposition::LessOrEqual(divisor.clone(), literal(ty, divisor_max)),
+            ]),
+        )
+    };
+    let bound = Proposition::LessOrEqual(literal(ty, -4), target);
+    assert_eq!(mapped(-128, 2, 5), Ok(bound.clone()));
+    assert_eq!(mapped(-128, -5, -2), Ok(bound.clone()));
+    assert_eq!(mapped(-127, -5, -1), Ok(bound));
+    assert!(mapped(-128, -5, -1).is_err());
+    assert!(mapped(-128, -5, 2).is_err());
 }
 
 #[test]
@@ -1168,7 +1263,7 @@ fn affine_bound_mapping_rejects_shape_direction_and_arithmetic_drift() {
             &Proposition::LessOrEqual(root, literal(2)),
             &Proposition::LessOrEqual(target, literal(1)),
         ),
-        Err(IntegerAffineBoundConversionError::MappedBoundOverflow),
+        Err(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier),
     );
     assert_eq!(
         check_integer_affine_bound_conversion(
@@ -1187,6 +1282,43 @@ fn affine_bound_mapping_rejects_shape_direction_and_arithmetic_drift() {
             &Proposition::LessOrEqual(value(2, integer_type), literal(127)),
         ),
         Err(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier),
+    );
+}
+
+#[test]
+fn a_wide_signed_shift_rounds_negative_endpoints_down() {
+    use bignum::BigInt;
+    let ty = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let root = value(1, ty);
+    let target = value(2, ty);
+    let lit = |n| ScalarTerm::integer_literal(ty, n).unwrap();
+    let expression =
+        ScalarTerm::exact_integer_shift_right(ty, ty, root.clone(), lit(BigInt::from_i64(129)))
+            .unwrap();
+    let witness = affine_witness(root.clone(), target.clone(), vec![0], vec![None]);
+    let form = check_integer_affine_witness(
+        &value_context(ScalarType::Integer(ty), 2),
+        &[Proposition::Equal(target.clone(), expression)],
+        &witness,
+    )
+    .unwrap();
+    let one = BigInt::from_i64(1);
+    let limit = lit(one.shl_bits(130).negate().sub(&one));
+    let premise = Proposition::LessOrEqual(root, limit);
+    let result_at_most = |n| Proposition::LessOrEqual(target.clone(), lit(BigInt::from_i64(n)));
+    assert_eq!(
+        map_integer_affine_bound(&form, &premise),
+        Ok(result_at_most(-3))
+    );
+    assert!(check_integer_affine_bound_conversion(&form, &premise, &result_at_most(-4)).is_err());
+
+    let image = integer_affine_truth_bounds(&form).unwrap();
+    assert_eq!(
+        image,
+        vec![
+            Proposition::LessOrEqual(lit(one.shl_bits(127).negate()), target.clone()),
+            Proposition::LessOrEqual(target, lit(one.shl_bits(127).sub(&one))),
+        ]
     );
 }
 
@@ -1279,6 +1411,73 @@ fn maps_mixed_exact_shift_endpoints_and_rejects_witness_tamper() {
 }
 
 #[test]
+fn wide_bitwise_bounds_replay_embedded_and_landed_literals() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 257).unwrap();
+    let root = value(1, ty);
+    let sibling = value(2, ty);
+    let target = value(3, ty);
+    let context = value_context(ScalarType::Integer(ty), 3);
+    let one = bignum::BigInt::from_u64(1);
+    let wide = one.shl_bits(128);
+    let literal = |value| ScalarTerm::integer_literal(ty, value).unwrap();
+    let root_bound = Proposition::LessOrEqual(root.clone(), literal(wide.clone()));
+    for and in [false, true] {
+        let operation = if and {
+            ScalarTerm::integer_bitwise_and
+        } else {
+            ScalarTerm::integer_bitwise_or
+        };
+        let maximum = if and {
+            wide.clone()
+        } else {
+            wide.shl_bits(1).sub(&one)
+        };
+        let inline = operation(ty, root.clone(), literal(wide.clone())).unwrap();
+        let witness = affine_witness(root.clone(), inline.clone(), Vec::new(), Vec::new());
+        let form = check_integer_affine_witness(&context, &[], &witness).unwrap();
+        assert_eq!(
+            map_integer_affine_bound(&form, &root_bound),
+            Ok(Proposition::LessOrEqual(inline, literal(maximum.clone())))
+        );
+        for landed in [false, true] {
+            let mask = literal(wide.clone());
+            let (mut axioms, operand, landing) = if landed {
+                (
+                    vec![Proposition::Equal(sibling.clone(), mask)],
+                    sibling.clone(),
+                    Some(0),
+                )
+            } else {
+                (Vec::new(), mask, None)
+            };
+            let index = axioms.len();
+            axioms.push(Proposition::Equal(
+                target.clone(),
+                operation(ty, root.clone(), operand).unwrap(),
+            ));
+            let witness = affine_witness(root.clone(), target.clone(), vec![index], vec![landing]);
+            let form = check_integer_affine_witness(&context, &axioms, &witness).unwrap();
+            assert_eq!(
+                map_integer_affine_bound(&form, &root_bound),
+                Ok(Proposition::LessOrEqual(
+                    target.clone(),
+                    literal(maximum.clone())
+                ))
+            );
+            if and {
+                assert_eq!(
+                    integer_affine_truth_bounds(&form),
+                    Ok(vec![
+                        Proposition::LessOrEqual(literal(bignum::BigInt::zero()), target.clone()),
+                        Proposition::LessOrEqual(target.clone(), literal(maximum.clone())),
+                    ])
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn bitwise_and_mask_maps_every_root_endpoint_to_the_mask_image() {
     let integer_type = IntegerType::new(IntegerSign::Signed, 32).expect("i32");
     let root = value(1, integer_type);
@@ -1363,6 +1562,133 @@ fn bitwise_and_mask_maps_every_root_endpoint_to_the_mask_image() {
         map_integer_affine_bound(&chained, &Proposition::LessOrEqual(literal(0), root),),
         Ok(Proposition::LessOrEqual(literal(-3), widened)),
     );
+}
+
+#[test]
+fn wide_wrapping_endpoints_require_both_results_to_fit() {
+    let ty = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let left = value(1, ty);
+    let right = value(2, ty);
+    let context = value_context(ScalarType::Integer(ty), 2);
+    let one = bignum::BigInt::from_u64(1);
+    let offset = one.shl_bits(128);
+    let literal = |value| ScalarTerm::integer_literal(ty, value).unwrap();
+    let zero = literal(bignum::BigInt::zero());
+    for subtract in [false, true] {
+        let (edge, safe_edge, unsafe_edge, overflow) = if subtract {
+            let min = ty.minimum_big().unwrap();
+            (
+                min.clone(),
+                min.add(&offset),
+                min.add(&offset).sub(&one),
+                IntegerAffineBoundConversionError::DirectSubtractBoundOverflow,
+            )
+        } else {
+            let max = ty.maximum_big().unwrap();
+            (
+                max.clone(),
+                max.sub(&offset),
+                max.sub(&offset).add(&one),
+                IntegerAffineBoundConversionError::DirectAddBoundOverflow,
+            )
+        };
+        let operation = if subtract {
+            ScalarTerm::wrapping_integer_subtract
+        } else {
+            ScalarTerm::wrapping_integer_add
+        };
+        let target = operation(ty, left.clone(), right.clone()).unwrap();
+        let form = check_integer_affine_witness(
+            &context,
+            &[],
+            &affine_witness(left.clone(), target.clone(), Vec::new(), Vec::new()),
+        )
+        .unwrap();
+        let evidence = |edge, lower: bool| {
+            let [left_lower, left_upper] = if subtract {
+                [literal(edge), zero.clone()]
+            } else {
+                [zero.clone(), literal(edge)]
+            };
+            let mut left_bounds = [
+                Proposition::LessOrEqual(left_lower, left.clone()),
+                Proposition::LessOrEqual(left.clone(), left_upper),
+            ];
+            let mut right_bounds = [
+                Proposition::LessOrEqual(zero.clone(), right.clone()),
+                Proposition::LessOrEqual(right.clone(), literal(offset.clone())),
+            ];
+            if !lower {
+                left_bounds.reverse();
+                right_bounds.reverse();
+            }
+            Proposition::Conjunction(left_bounds.into_iter().chain(right_bounds).collect())
+        };
+        for lower in [true, false] {
+            let bound = if lower == subtract {
+                literal(edge.clone())
+            } else {
+                zero.clone()
+            };
+            let expected = if lower {
+                Proposition::LessOrEqual(bound, target.clone())
+            } else {
+                Proposition::LessOrEqual(target.clone(), bound)
+            };
+            assert_eq!(
+                map_integer_affine_bound(&form, &evidence(safe_edge.clone(), lower)),
+                Ok(expected)
+            );
+            assert_eq!(
+                map_integer_affine_bound(&form, &evidence(unsafe_edge.clone(), lower)),
+                Err(overflow.clone())
+            );
+        }
+    }
+}
+
+#[test]
+fn wide_saturating_endpoints_clamp_at_the_declared_width() {
+    let ty = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let left = value(1, ty);
+    let right = value(2, ty);
+    let context = value_context(ScalarType::Integer(ty), 2);
+    let offset =
+        ScalarTerm::integer_literal(ty, bignum::BigInt::from_u64(1).shl_bits(128)).unwrap();
+    for (subtract, endpoint) in [
+        (false, ty.maximum_big().unwrap()),
+        (true, ty.minimum_big().unwrap()),
+    ] {
+        let operation = if subtract {
+            ScalarTerm::saturating_integer_subtract
+        } else {
+            ScalarTerm::saturating_integer_add
+        };
+        let target = operation(ty, left.clone(), right.clone()).unwrap();
+        let form = check_integer_affine_witness(
+            &context,
+            &[],
+            &affine_witness(left.clone(), target.clone(), Vec::new(), Vec::new()),
+        )
+        .unwrap();
+        let edge = ScalarTerm::integer_literal(ty, endpoint).unwrap();
+        let (left_bound, expected) = if subtract {
+            (
+                Proposition::LessOrEqual(edge.clone(), left.clone()),
+                Proposition::LessOrEqual(edge, target),
+            )
+        } else {
+            (
+                Proposition::LessOrEqual(left.clone(), edge.clone()),
+                Proposition::LessOrEqual(target, edge),
+            )
+        };
+        let evidence = Proposition::Conjunction(vec![
+            left_bound,
+            Proposition::LessOrEqual(right.clone(), offset.clone()),
+        ]);
+        assert_eq!(map_integer_affine_bound(&form, &evidence), Ok(expected));
+    }
 }
 
 #[test]

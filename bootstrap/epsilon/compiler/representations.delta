@@ -7,8 +7,12 @@
 
 ; Keep source custody and resolved operations in named semantic records rather
 ; than another numeric opcode protocol. The checker remains their only owner.
+(data EpsilonDeltaBindingWrites
+  (NoEpsilonDeltaWrites)
+  (MoreEpsilonDeltaWrites Int EpsilonDeltaBindingWrites))
+
 (data EpsilonDeltaContext
-  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration))
+  (EpsilonDeltaContextAt EpsilonSourceView EpsilonResolutionCatalog EpsilonRuntimeReferences EpsilonDeclaration EpsilonDeltaBindingWrites))
 
 (data EpsilonDeltaCallTarget
   (EpsilonDeltaMachineTarget Bytes)
@@ -17,8 +21,16 @@
 ; Control is a named lowering decision, not the evaluator's numeric classifier.
 (data EpsilonDeltaBinaryFlow
   (EpsilonDeltaEvaluateBoth)
+  (EpsilonDeltaCompare Bytes Int Int) ; target predicate, reversed operands, inverted result
   (EpsilonDeltaShortOnTrue)
   (EpsilonDeltaShortOnFalse))
+
+; Literals and immutable bindings have no store or output effects at a
+; scalar use. Every remaining operand evaluates in the ordinary effect order.
+(data EpsilonDeltaScalarOperand
+  (EpsilonDeltaScalarLiteral)
+  (EpsilonDeltaScalarBinding Bytes)
+  (EpsilonDeltaScalarExpression))
 
 ; The module names its runtime requirement separately from expression fragments.
 ; Pure modules keep direct arithmetic and named cases. Storage modules share
@@ -32,6 +44,12 @@
   (EpsilonDeltaProgramRejected EpsilonRejectReason Int)
   (EpsilonDeltaProgramUnsupported Int)
   (EpsilonDeltaProgramInternal Int))
+
+; While lowering a field chain, keep its leaf type and the path from the base.
+(data EpsilonDeltaFieldSuffix
+  (NoEpsilonDeltaFieldSuffix)
+  (LastEpsilonDeltaField EpsilonType Bytes Bytes)
+  (MoreEpsilonDeltaFieldSuffix EpsilonType Bytes Bytes))
 
 ; A compiled place retains its checked leaf type with native target syntax.
 (data EpsilonDeltaPlaceCompilation
@@ -52,3 +70,17 @@
   (EpsilonDeltaBlockRejected EpsilonRejectReason Int)
   (EpsilonDeltaBlockUnsupported Int)
   (EpsilonDeltaBlockInternal Int))
+
+; A lifted state or block captures an immutable binding value directly.
+; Other bindings carry the identifier of their assignable home.
+(data EpsilonDeltaCapture
+  (EpsilonDeltaValueCapture EpsilonName)
+  (EpsilonDeltaHomeCapture EpsilonName))
+
+(data EpsilonDeltaCaptures
+  (NoEpsilonDeltaCaptures)
+  (MoreEpsilonDeltaCaptures EpsilonDeltaCapture EpsilonDeltaCaptures))
+
+(data EpsilonDeltaLocalAccess
+  (EpsilonDeltaDirectValue Bytes)
+  (EpsilonDeltaStoredPlace EpsilonDeltaPlaceCompilation))

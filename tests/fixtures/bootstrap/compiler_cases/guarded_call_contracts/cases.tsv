@@ -1,0 +1,14 @@
+direct	exit	42
+saved	exit	42
+copied	exit	42
+unselected	exit	7
+fallback	exit	42
+short-circuit	exit	42
+sibling-effects	exit	7
+swapped-branch	refuse	2
+wrong-operand	refuse	2
+disjunction	refuse	2
+changed-input	refuse	2
+changed-boolean	refuse	2
+borrowed-source	refuse	2
+outside-arm	refuse	2

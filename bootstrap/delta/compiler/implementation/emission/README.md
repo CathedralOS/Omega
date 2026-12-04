@@ -1,254 +1,206 @@
 # Expanded Gamma serialization
 
-Start at [program.gamma](program.gamma). It serializes the counted, ordered
-definitions in a completed [Gamma plan](../representation/README.md), emits
-their separators, and selects the existing profile adapter at program end.
-[declarations.gamma](declarations.gamma) writes each definition's name,
-parameters, and body. [expressions.gamma](expressions.gamma) prints the plan's
-ordinary Gamma calls and lets; [atoms.gamma](atoms.gamma) prints its atoms.
+Start at [program.gamma](program.gamma). It prints the counted, ordered
+definitions in a completed [Gamma plan](../representation/README.md), inserts
+separators, and appends the selected profile adapter at the end.
+[declarations.gamma](declarations.gamma) prints each definition's name,
+parameters, and body. [expressions.gamma](expressions.gamma) prints calls and
+lets; [atoms.gamma](atoms.gamma) prints atoms.
 
-The pipeline finishes the complete frontend, selected-profile schema check,
-and [lowering](../lowering/README.md) and
-[normalization](../normalization/README.md) of every authored body before
-writing the first receipt byte. A count-only serialization then measures the
-complete payload using cached expression extents. Emission does not classify
-Delta expressions, resolve locals, expand constructors or patterns, or choose
-checked-arithmetic guards. Those
-decisions are already explicit Gamma structure.
+All static checks, profile validation, [lowering](../lowering/README.md), and
+[normalization](../normalization/README.md) finish before any output byte is
+written. A count-only pass then sums cached expression extents to measure the
+full payload. Emission never classifies Delta constructs, resolves locals,
+expands constructors or patterns, or builds arithmetic guards — those are
+already explicit Gamma nodes.
 
 ## Atom and expression custody
 
-Source atoms retain exact admitted source spans through retained-node
-accessors. Serialization may copy those bytes without interpreting their
-Delta expression structure. Source binding references reuse the established
-binding atom; generated names retain their marker and coordinate. Function
-atoms receive the existing injective naming treatment, and fixed words and
-integer atoms have dedicated textual encodings.
+Source atoms store exact source spans via retained-node accessors, so the
+serializer copies those bytes directly without parsing Delta structure. Source
+binding references reuse their binding atom; generated names keep their marker
+and coordinate. Function atoms use the injective naming rule, and fixed words
+and integers use dedicated text writers.
 
-Expression serialization uses explicit continuations for pending sibling
-arguments and let initializers. Final arguments and let bodies tail-enter with
-a scalar pending-close count; unary projection chains allocate no continuation
-per projection. This traversal is over Gamma plan nodes, not retained
-Delta expression children. Counts govern list projections; continuation depth
-is neither source expression depth nor generated Gamma expression-list height.
-The plan's height summaries do not change serialization or silently select a
-different representation.
+Expression printing uses explicit continuations for pending sibling arguments
+and let initializers. Final arguments and let bodies tail-call with a scalar
+pending-close count, so unary projection chains allocate no continuation frames.
+This walk visits Gamma plan nodes, not Delta syntax nodes; counts govern list
+projections, and continuation depth is unrelated to source depth or Gamma
+expression-list height. Height summaries never alter printing or pick a
+different layout.
 
 ## Fixed publication text
 
-[text.gamma](text.gamma) owns textual primitives. [support.gamma](support.gamma)
-binds the ordered support members of
-[`bootstrap/delta/compiler/support/`](../../support/README.md): the byte-rope runtime,
-the shared sealed-input runtime, and both generated `main` adapters are authored
-once as ordinary readable Gamma files and copied verbatim from the sealed
-input's bound support section. The pipeline's runtime selection - which member
-a profile emits and where - remains separate from generic expression
-serialization. These helpers, definition order, whitespace, hygienic spellings,
-and the final publication byte retain the established receipt format.
+[text.gamma](text.gamma) handles low-level text output.
+[support.gamma](support.gamma) binds the ordered members under
+[`bootstrap/delta/compiler/support/`](../../support/README.md): the byte-rope
+runtime, sealed-input support, and both `main` adapters live as ordinary Gamma
+files and are copied verbatim from the sealed input's trailing support section.
+The pipeline decides which members a profile emits and where, keeping runtime
+selection out of expression printing while preserving definition order, spacing,
+hygienic names, and the trailing LF.
 
-Runtime text is ordinary authored Gamma source under `support/`, not emitter
-data. Admission checks the section's presence and `compile_admitted_source`
-validates every member's extent and byte sum against the bound table before
-any Delta-source phase; a missing or corrupt member refuses atomically in
-DCOUT space 5 before any output. Count mode advances by each member's bound
-extent; publication copies member bytes from the sealed input in order, then
-advances the count by the same extent, so counting covers every support byte
-alongside every generated byte. The copy allocates no pairs and reads only
-the sealed input. The
-[staged compiler gate](../../../../../_recycling/tests/delta/staged-compiler/run.sh) pins
-exact member bytes, receipt counts, and execution. No new Gamma syntax, host
-source generator, filename discovery, or semantic parser is involved. Generic
-packed-word serialization remains separate.
+Runtime text stays authored Gamma source under `support/`, not data baked into
+the emitter. Request admission verifies the section's presence, and
+`compile_admitted_source` checks every member's length and byte sum against the
+bound table before running any Delta-source phase; a missing or corrupt member
+fails atomically in DCOUT space 5 with no partial output. Count mode adds each
+member's bound length; publication copies member bytes in order from sealed
+input and adds the same length, allocating zero pairs. The
+[staged compiler gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/staged-compiler/run.sh)
+verifies exact member bytes, receipt lengths, and execution. Packed-word
+printing stays separate.
 
-Emission entrypoints receive a count/publication flag and running byte count.
-The expression entrance chooses cached counting or publication once; recursive
-publication does not carry or recheck that flag. Byte loops only write, and
-their callers advance the count once for each completely written extent.
-[extents.gamma](extents.gamma) supplies the canonical expression-size summary
-retained by each Gamma node constructor. Its count-only helpers share atom
-spellings and call/let prefixes with publication, adding cached child extents
-instead of unfolding shared children. Every rebuilt node recomputes its summary;
-reused immutable nodes keep theirs. Count mode adds span and packed-text lengths
-without reading or writing their bytes; it does not build a byte rope.
-The coordinator includes the entry-owned final LF in both totals. If the full
-count exceeds the selected payload limit, it returns DCOUT `Incomplete`
-resource 12 in payload space 2 at the limit, with the exact complete count.
-No application marker or partial program precedes that refusal. Admitted
-publication checks its returned count against the preflight count; disagreement
-remains an internal invariant failure, not a resource refusal.
+Emission entrypoints take a count/publish flag and a running byte count.
+Expression emission checks that flag once at entry; recursive printing never
+rechecks it. Byte loops only write, and callers advance the count once per
+written span. [extents.gamma](extents.gamma) computes the byte-size summary
+stored on every Gamma node constructor, sharing atom spellings and call/let
+prefixes with printing and summing cached child extents without unfolding
+shared subtrees. Rebuilt nodes recompute their extent; reused nodes keep
+theirs. Count mode sums span and packed-word lengths without reading or writing
+bytes or building a rope. The coordinator adds the final LF to both totals. If
+the total exceeds the profile's payload limit, it returns DCOUT `Incomplete`
+resource 12 in payload space 2 with coordinate and limit equal to the cap and
+the exact requested byte count, before writing a single byte. Publication
+asserts its written total matches the preflight total; any mismatch is an
+internal failure, not a resource refusal.
 
-Preflight accumulation and node summaries use checked nonnegative addition, never
-saturation. Negative metadata propagates the private failure sentinel `-1`
-through every subsequent count operation. Before publication, the coordinator
-turns that result into canonical `InternalFailure` code 2
-(`emission_metadata_contradiction`), internal-row space 3, row 0, with zero
-limit/requested. Row 0 identifies the singleton complete-program emission
-record; it does not claim to locate the first corrupt child or a source byte.
-This is a retained-metadata invariant, not a source-admission refusal.
+Preflight and node summaries use checked nonnegative addition, never
+saturation. Negative metadata propagates the sentinel `-1` through every later
+count operation. Before writing output, the coordinator converts `-1` into
+`InternalFailure` code 2 (`emission_metadata_contradiction`), space 3, row 0,
+limit/requested 0. Row 0 identifies the complete-program emission record, not a
+corrupt child or source offset.
 
-Positive signed overflow in private metadata still fails before any wrapped
-count can be admitted or published. The source argument below shows why admitted
-Delta cannot construct that demand; no additional refusal code is needed for it.
-Malformed private projections and late replay disagreement retain raw evaluator
-failures. The latter cannot append a failure frame after already written receipt
-bytes; its existing raw evaluator failure discards publication.
-Serialization summaries cost two additional immutable pairs per Gamma node:
-one for the extent and one for the optional unary-word prefix described below.
-Full Epsilon recompilation remains a storage regression check.
+Positive signed overflow in private metadata still traps before any wrapped
+count is accepted or written; the proof below shows profile-1 Delta source
+cannot trigger it. Malformed projections and late replay mismatches stay raw
+evaluator failures (a late mismatch cannot append a failure frame after bytes
+were already written, so evaluator failure discards output). Serialization
+summaries cost two extra immutable pairs per Gamma node (extent plus optional
+unary-word prefix). Full Epsilon recompilation serves as the storage regression
+check.
 
 ## Reachable byte-count bound
 
-This is a source-level audit of the selected producer, not a checked refinement
-certificate or a promise of sufficient compiler memory/time. Its numerical
-conclusion covers profile 1. Let `N` be admitted profile-1 source bytes (`3 <= N <= 4,194,304`); any well-formed complete Delta program is
-longer than three bytes. Counts below refer to expanded expression occurrences,
-not unique immutable pairs. Thus sharing cannot conceal a larger printed tree.
+This source-level audit covers profile 1 (`3 <= N <= 4,194,304` source bytes;
+every valid Delta program exceeds 3 bytes). It is not a machine-checked proof
+or a memory/time guarantee. Counts below measure expanded expression
+occurrences, not unique immutable pairs, so DAG sharing cannot hide a larger
+printed tree.
 
 The [lowering templates](../lowering/README.md) place each authored expression
-child once. Checked arithmetic binds operands instead of copying their trees;
-match selectors retain each arm body once. An inlined
+child once: checked arithmetic binds operands instead of duplicating subtrees,
+and match selectors keep each arm body once. An inline
 [pattern projection spine](../lowering/matches/bindings.gamma) with `k` binders
-prints at most a quadratic number of `first`/`second` calls. Only widths through
-256 use that inline form; wider patterns use linear call-site structure and
-one shared height-three projection definition. The following conservative
-quadratic envelope still bounds both forms, including that fixed definition.
-All pattern binders together consume distinct source tokens, so
-`sum(k) <= N` and `sum(k*k) <= N*N`. A conservative inventory allows 128
-node/atom occurrences per remaining source token/expression and `4*k*k` per
-pattern for expanded projections. Therefore the original program has at most
-`M = 128*N + 4*N*N <= 64*N*N` occurrences, including call heads and binders.
+prints at most a quadratic number of `first`/`second` calls (only widths up to
+256 inline; wider patterns use linear calls to one shared height-3 helper). The
+conservative quadratic bound below covers both forms. Pattern binders consume
+distinct source tokens, so `sum(k) <= N` and `sum(k*k) <= N*N`. Allowing 128
+occurrences per remaining source byte and `4*k*k` per pattern bounds total
+original occurrences (including heads and binders) by
+`M = 128*N + 4*N*N <= 64*N*N`.
 
-Byte literals are not charged just once as syntax atoms in this inventory.
-Their lowering adds at most `5*Decoded + 2*Literals` plan occurrences. Each
-decoded byte owns a distinct authored literal byte, and each literal also owns
-two quote bytes; charging those occurrences to their disjoint literal-source
-spans takes at most five occurrences per such source byte. The existing
-128-per-source-byte allowance therefore includes this expansion. Literal
-constructors add no local references or binders, so the separate reference and
-ancestor-cut bounds below are unchanged.
+Byte literals add at most `5*Decoded + 2*Literals` plan occurrences. Each
+decoded byte maps to a distinct literal source byte and each literal owns two
+quote bytes, costing at most 5 occurrences per literal source byte — well
+inside the 128-per-byte allowance. Literal trees add no local references or
+binders, so the reference and cut bounds below stay unchanged.
 
-Two smaller counts matter for capture. Local-reference occurrences are bounded
-by `R = 32*N`: an arithmetic template uses at most eleven generated references,
-match wrappers at most two per match, selectors one per arm, and each pattern
-initializer one payload reference regardless of projection-chain length.
-Authored references add at most `N`. A path has height at most `L = 16*N`:
-charge the constant expression wrappers, constructor fields, arm selectors,
-pattern lets and projection steps to their distinct source occurrences along
-that path. With `E` expression nodes, `F` constructor fields, `A` match arms,
-and `B` pattern binders on those constructs, `7*E + F + A + 2*B` covers the
-path: seven covers each expression's constant wrappers/comparisons, while the
-other terms cover the variable-length spines. Each count is at most `N`,
-so this fits the deliberately loose `16*N` allowance.
-This strengthens the separate height audit's looser overflow bound.
+Local-reference occurrences are at most `R = 32*N`: arithmetic uses at most 11
+generated references, match wrappers at most 2 per match, selectors 1 per arm,
+each pattern initializer 1 payload reference regardless of chain length, and
+authored references at most `N`. Any path has height at most `L = 16*N`: along
+a path with `E` expressions, `F` constructor fields, `A` match arms, and `B`
+pattern binders, `7*E + F + A + 2*B` covers constant wrappers plus variable
+spines, and each count is at most `N`, fitting `16*N` (tighter than the height
+audit's overflow bound).
 
-Normalization moves original subtrees into helpers; it never copies their
-composite structure into both caller and callee. Each extraction starts at a
-different original call/let occurrence, so helper count `J <= M`. Charge each
-distinct captured parameter to one free local-reference occurrence below its
-extraction point. Normalization completes descendant helpers before capturing
-the enclosing helper, so this charge must include forwarded call arguments.
-Initially each reference has its original expanded-occurrence origin. When an
-inner helper captures a binding, assign its replacement-call argument an origin
-from one of that binding's references in the extracted subtree. Outer capture
-can forward that origin again, but only across an ancestor cut. Its deduplication
-selects at most one parameter for each binding at that cut; different captured
-bindings cannot claim the same original reference. Thus `(origin, ancestor cut)`
-is an injective charge for capture incidences, including forwarded arguments.
-Replacement calls have height one and do not introduce further extraction
-points. A reference crosses at most `L` ancestor cuts, giving
-`C <= R*L <= 512*N*N` without assuming the old capture order. This bounds retained
-and intermediate capture incidences, not the work of looking them up or the
-cumulative allocation of traversal frames. These counts also bound the
-program-wide fresh-identity counter, which now advances only for helper names:
-`J <= 64*N*N <= 2^50`; generated names consequently fit within 21 bytes,
-without assuming that counter arithmetic was already safe.
+Normalization moves subtrees into helpers without duplicating composite trees
+into both caller and callee. Each extraction begins at a distinct original
+call/let occurrence, so helper count `J <= M`. Charge each captured parameter
+to one free local-reference occurrence inside its extracted subtree. Because
+descendant helpers finish before their parent's capture, assign each
+replacement-call argument an origin from one of that binding's references in
+the extracted subtree. Outer capture can forward that origin across an ancestor
+cut, deduplicating to at most one parameter per binding at that cut, so no two
+captured bindings claim the same original reference. Thus
+`(origin, ancestor cut)` injectively charges every capture, including forwarded
+arguments. Replacement calls have height 1 and never trigger new cuts. Each
+reference crosses at most `L` cuts, giving `C <= R*L <= 512*N*N`. This also
+bounds the helper-name counter (`J <= 64*N*N <= 2^50`), keeping generated
+names under 21 bytes.
 
-Long source names need a weighted bound, not `N` bytes for every generated
-atom. Original source-span spellings total at most `N`: a local reference reuses
-its declaration's spelling, but its equal-length use also occupies source bytes.
-Across extraction cuts, the original binding spelling is printed as both a
-helper parameter and a call argument. Added long-name copies therefore total
-at most `2*N*L`. Other generated atoms are short; unchanged body references are
-included in the original-occurrence allowance below. Counting fixed syntax generously gives
-the following complete-payload envelope:
+Long identifiers need a weighted bound rather than `N` bytes per atom. Original
+source-span spellings total at most `N` (each local reference reuses its
+declaration's spelling, and its equal-length use also occupies source bytes).
+At extraction cuts, a captured binding prints once as a helper parameter and
+once as a call argument, adding at most `2*N*L` long-name bytes. Generously
+charging fixed syntax gives the full payload bound:
 
 ```text
 64*M + 128*J + 128*C + 2*N*L + N + 4,096 < 2^18 * N^2 <= 2^62
 ```
 
-The 64-byte allowance covers each original occurrence's short atom spelling,
-punctuation, annotation, and spacing. Each 128-byte helper allowance covers its
-definition and replacement-call framing and names; each capture allowance covers
-its parameter declaration and argument. Authored declarations and parameters
-are included in the original inventory. Fixed marker, bound support members,
-and final LF total less than 4,096 bytes. This is deliberately not a tight size
-estimate or a proposed payload provision.
+Here 64 bytes per original occurrence covers short spellings, annotations, and
+punctuation; 128 bytes per helper covers definition and call framing; 128 bytes
+per capture covers parameter and argument framing; and marker, bound support
+members, and final LF total under 4,096 bytes.
 
-Capture retains normalized bodies and their original atoms unchanged;
-partially normalized programs add subsets of the helper/capture
-incidences above. The envelope therefore covers intermediate cached extents as
-well as final payloads, not the cumulative sizes of all discarded immutable
-copies. Counts are nonnegative sums of those extents and syntax
-bytes, so partial sums also fit signed 64-bit arithmetic. The actual publication
-profile-1 path runs only after exact preflight admits at most 16,777,212 bytes; its byte
-increments and pending closes follow the same immutable formatting structure.
-No saturation, fabricated requested count, or new source refusal is necessary.
-For profile 2, the same loose quadratic formula at 64 MiB exceeds the signed
-64-bit count range, so the profile-1 inequality does not prove overflow
-unreachable for all construction sources. The implementation still checks each
-extent addition and refuses a payload over the configured limit before writing.
-These counts do not establish canonical outcomes for underlying evaluator
-exhaustion; serialization's own traversal pairs are bounded
+Capture leaves normalized bodies and original atoms unchanged, and partially
+normalized plans contain subsets of these helper/capture counts, so the bound
+covers both intermediate cached extents and final payloads (not discarded
+immutable copies). All partial sums are nonnegative and fit signed 64-bit math.
+Profile-1 publication runs only after preflight accepts at most 16,777,212
+bytes. For profile 2 (64 MiB source), this loose quadratic formula exceeds
+signed 64-bit range and does not rule out overflow, though every extent
+addition remains checked and oversized payloads still refuse before writing.
+Serialization's own traversal pairs are bounded
 [below](#publication-traversal-pairs).
 
 ### Unary fixed-word prefixes
 
-[unary_words.gamma](unary_words.gamma) caches a compact publication prefix for
-one-argument calls whose head is a fixed word of one through seven bytes. The
-cache does not select a particular primitive or inspect authored source names.
-It encodes the visible low bytes and their length in one nonzero scalar below
-2^59; ignored high bytes are masked before encoding. All other call shapes use
-ordinary call publication. Zero means no cached prefix, not an empty spelling.
+[unary_words.gamma](unary_words.gamma) caches a compact prefix for one-argument
+calls whose head is a fixed word of 1 to 7 bytes, without special-casing
+primitives or inspecting source names. It packs the visible low bytes and their
+length into one nonzero scalar below 2^59 (masking ignored high bytes). Zero
+means no cached prefix, falling back to ordinary call printing.
 
-The expression visitor writes a cached prefix and tail-enters the sole argument
-with one more pending close. This skips repeated atom dispatch and argument
-dispatch when immutable call nodes occur many times in the expanded output.
-The same byte writer emits fixed words on both paths. Counts continue to come
-from canonical extents, and the final publication total must still agree.
-Every reconstructed node refreshes both summaries; no cache is keyed by pair
-address, compiler identity, or source pattern.
+The expression printer writes a cached prefix and tail-enters the single
+argument with one more pending close, skipping atom and argument dispatch when
+shared call nodes repeat in the output. Both paths share the same byte writer,
+counts still come from canonical extents, and the final total must match
+preflight. Rebuilt nodes refresh both summaries; nothing is keyed by pair
+address, compiler ID, or source pattern.
 
-No source-dependent lowering template remains in this directory. Calls,
-constructors, bindings, arithmetic, and matches belong under `lowering/`;
-durable Gamma plan nodes belong under `representation/`.
+No Delta lowering templates live here: calls, constructors, bindings,
+arithmetic, and matches live under `lowering/`, and Gamma plan nodes live under
+`representation/`.
 
 ### Publication traversal pairs
 
-The counts above bound emitted bytes; this bound covers the immutable pairs
-serialization itself allocates while producing them. The only pair
-allocations in this directory are the pending-work frames in
-[expressions.gamma](expressions.gamma): a nonfinal-argument frame costs four
-pairs (two frame cells plus a two-pair counted payload), and a pending
-let-body frame costs three (two plus one). Final children, unary-word calls,
-and the scalar pending-close count allocate none.
+The only pairs allocated in this directory are pending-work frames in
+[expressions.gamma](expressions.gamma): 4 pairs per nonfinal argument frame (2
+frame cells + 2-pair counted payload) and 3 pairs per pending let-body frame
+(2 + 1). Final children, unary-word calls, and pending-close counts allocate
+none.
 
-The count-only pass allocates zero pairs: every expression answers through
-its cached extent and each fixed or atom spelling advances by its measured
-length, so preflight never descends the plan. Publication's byte loops,
-decimal, marker, definition, and adapter writers likewise use only `write`
-effects, lexical rows, and scalar arithmetic, not pairs. The two summary
-pairs per Gamma node belong to plan construction, not to this traversal.
+Count mode allocates zero pairs: expressions return cached extents and fixed
+or atom spellings add measured lengths, so preflight never walks the plan.
+Byte loops and definition/adapter writers use only `write` effects, locals, and
+scalars. The two summary pairs per node belong to plan construction, not
+traversal.
 
-Publication runs only after exact preflight admits at most `P` bytes including
-the final LF. Profile 1 selects 16,777,212; profile 2 selects 134,217,728. Charge each frame to distinct emitted bytes: a
-nonfinal argument owns its separator byte and that argument's first emitted
-byte, and a `let` owns at least twelve bytes after its opening parenthesis
-(`let `, a binder, ` `, `Int`, ` `, the initializer-body separator, and `)`).
-An argument's first byte can be another let's opening parenthesis, which is
-why the let charge excludes it. Every other charged byte sits inside its own
-frame's extent, so the charged sets are disjoint. A shared immutable child
-revisited per occurrence simply charges that occurrence's own emitted bytes.
-Therefore
+Publication runs only after preflight accepts at most `P` bytes including the
+final LF (`16,777,212` for profile 1, `134,217,728` for profile 2). Charge each
+frame to disjoint emitted bytes: a nonfinal argument owns its separator byte
+and its own first emitted byte; a `let` owns at least 12 bytes after its
+opening parenthesis (`let `, binder, ` `, `Int`, ` `, separator, `)`),
+excluding the opening parenthesis since an enclosing argument can charge it.
+Shared subtrees revisited per occurrence charge that occurrence's emitted
+bytes. Hence:
 
 ```text
 traversal pairs <= 4 * floor(P / 2) + 3 * floor(P / 12)
@@ -256,38 +208,31 @@ profile 1: at most 37,748,727 pairs
 profile 2: at most 301,989,886 pairs
 ```
 
-Serialization alone therefore cannot exhaust the selected pair arena: it adds
-at most the selected number of cumulative pairs to a compilation whose earlier phases are
-separately owned. This bounds emission's own traversal, not generated-program
-execution; it manufactures no DCOUT outcome and changes no provision.
+Serialization therefore cannot exhaust the pair arena on its own. This bounds
+emission traversal only, not generated-program execution, and adds no DCOUT
+codes or profile limits.
 
 ## Validation and remaining boundaries
 
-The [emission gate](../../../../../_recycling/tests/delta/emission/README.md) exercises
-count/publication agreement, prefix eligibility and fallback, continuation
-ordering, and capture preservation on private Gamma-plan controls. These
-controls do not claim source admission or executable program semantics.
+The [emission gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/emission/README.md)
+tests count/publication agreement, prefix caching and fallback, continuation
+order, and capture preservation on private Gamma plans.
 
-The staged gate compares exact receipts, executes generated programs, and
-exercises nested expressions and wide payloads. Exact Epsilon checking and
-execution receipts remain separate full-customer reconstruction gates. A
-changed receipt requires explanation, not a relaxed expectation.
+The staged gate compares exact receipts, runs generated programs, and tests
+nested expressions and wide payloads. Epsilon checking and execution receipts
+remain separate customer gates; any changed receipt must be explained rather
+than silently updated.
 
-The [lowering-plan gate](../../../../../_recycling/tests/delta/lowering-plan/README.md)
-checks authored expectations against the pre-normalization plan's expanded
-body heights. The separate normalizer handles the
+The [lowering-plan gate](https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/delta/lowering-plan/README.md)
+checks pre-normalization body heights. The normalizer enforces the
 [selected Gamma profile](../../../../gamma/interpreter/EVALUATOR_PROFILE.md#exact-capacities)
-limit of 255 nested expression lists per generated function body. Serialization
-does not make extraction or capture decisions and does not alter those budgets.
+limit of 255 nested expression lists per body; serialization never makes
+extraction or capture choices.
 
-Plan and continuation pairs consume the selected evaluator's finite immutable
-arena. The traversal bound above covers serialization's own frames; combined with
-earlier phases, whole-producer profile-1 cumulative allocation is bounded
-universally below the selected 3,422,447,206-pair arena by the
+Combined with earlier phases, whole-compiler profile-1 pair allocation stays
+below the 3,422,447,206-pair arena by the
 [execution-storage audit](../boundary/execution_storage.md#cumulative-pair-containment)
-(`<= 3,092,641,319` pairs).
-The compiler-owned resource/internal outcomes are the enumerated DCOUT tables,
-and generated-program admission bounds are discharged by the payload extent
-and normalization audits. Stack-safe compiler traversal, complete-before-write
-planning, and exact receipt preservation still do not close the full Delta
-bootstrap edge.
+(`<= 3,092,641,319` pairs). Compiler-owned failure outcomes are limited to the
+DCOUT tables, and generated-program admission bounds are proved by the payload
+and normalization audits. Stack-safe traversal, complete-before-write planning,
+and exact output preservation still do not close the full Delta bootstrap edge.

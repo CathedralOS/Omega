@@ -112,6 +112,10 @@ impl EncodedCallable {
 }
 
 impl LaidOutCallable {
+    pub(super) fn text_byte_count(&self) -> u64 {
+        self.body.text_byte_count()
+    }
+
     pub(super) fn construct_object(self) -> Result<CallableObjectProduct, Vec<Diagnostic>> {
         let CallableCustody {
             code,

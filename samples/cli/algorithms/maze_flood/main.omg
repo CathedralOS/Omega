@@ -128,23 +128,16 @@ machine distance(search: @mutable MazeSearch) -> i32 terminates? {
         let row: i32 = (cell_w / 5 + row_offset) as - |numeric_policy|::Wrapping;
         let column: i32 = (cell_w % 5 + column_offset) as - |numeric_policy|::Wrapping;
         transition row >= 0 && row < 5 && column >= 0 && column < 5 {
-            true -> neighbour_cell(search, cell, direction_index, row * 5 + column),
+            true -> neighbour_cell(search, cell, direction_index, row, column),
             _ -> direction(search, cell, direction_index + 1)
         }
     }
     machine neighbour_cell(search: @mutable MazeSearch, cell: i32,
-                         direction_index: i32, neighbour_index: i32) -> i32
-    requires cell >= 0 && cell < 25 && direction_index >= 0 && direction_index < 4
+                         direction_index: i32, row: i32, column: i32) -> i32
+    requires cell >= 0 && cell < 25 && direction_index >= 0 && direction_index < 4 &&
+             row >= 0 && row < 5 && column >= 0 && column < 5
     terminates? {
-        transition neighbour_index >= 0 && neighbour_index < 25 {
-            true -> wall(search, cell, direction_index, neighbour_index),
-            _ -> 1
-        }
-    }
-    machine wall(search: @mutable MazeSearch, cell: i32,
-               direction_index: i32, neighbour_index: i32) -> i32
-    requires cell >= 0 && cell < 25 && direction_index >= 0 && direction_index < 4 && neighbour_index >= 0 && neighbour_index < 25
-    terminates? {
+        let neighbour_index: i32 = row * 5 + column;
         let blocked: i32 = search.walls[neighbour_index];
         transition blocked == 0 {
             true -> visited(search, cell, direction_index, neighbour_index),

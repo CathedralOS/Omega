@@ -1,0 +1,1 @@
+machine fit(n:u64)->u32 {transition n>4294967295u64 {_->(n as u32)}} machine main()->u8{42}

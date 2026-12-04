@@ -2,18 +2,17 @@ use {omega}/language/core/extent.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/run.omg;
 
-// Generic dense vector over a live typed run and adjacent vacant spare backing.
+// Dense vector backed by a `Run` of initialized elements followed by an
+// adjacent `Vacant` spare extent.
 //
-// `Vec<T>` is the canonical owned vector carrier shared by core, system, and
-// allocation libraries. Within-capacity operations (`open`, `push`, `pop`,
-// `close_empty`) use only already-held backing and declare `reaches none`.
-// Growth (`grow`) relocates the live run into caller-supplied replacement
-// backing and returns the vacated old backing, or restores both owners on
-// rejection. Allocation strategy, growth policy, and element disposal remain
-// ordinary library code.
+// `Vec<T>` is the core vector type shared by core, system, and allocation
+// libraries. In-capacity operations (`open`, `push`, `pop`, `close_empty`)
+// never allocate and declare `reaches none`. `grow` moves elements into a
+// caller-supplied replacement extent and returns the vacated old extent (or
+// returns both inputs unchanged on failure). Allocation strategy, growth
+// policy, and element disposal stay in higher-level library code.
 
-// Ordinary native array placement. The element keeps its own access rules.
-// The compiler checks the actual backing and selected profile at each transfer.
+// Placement domain for contiguous native array elements inside `Vec<T>`.
 public domain<T> T::VectorPlacement;
 
 public data Vacant = |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
@@ -272,7 +271,7 @@ ensures (match result {
     }
 }
 
-// Discharge an empty vector and return its full vacant backing.
+// Unpacks an empty `Vec<T>` and returns its entire backing extent as `Vacant`.
 public machine close_empty<T>(vec: Vec<T>) -> Vacant
 reaches none
 requires vec.live.count == 0

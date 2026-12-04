@@ -1,0 +1,9 @@
+data Record { count: u32; }
+machine reset(record: @mutable Record) { record.count = 0; }
+machine step(record: @mutable Record) {
+    transition record.count > 0 {
+        true -> { reset(record); record.count = record.count - 1; },
+        _ -> {}
+    }
+}
+machine main() -> u8 { let mutable record: Record; step(@mutable record); 42 }

@@ -1,0 +1,18 @@
+
+public data Entry [copy] { value:u8; }
+machine read(view:@[Entry], pos:u32, count:u32, extra:u32)->u8
+requires pos<64, count>0, count<=4, extra<=8 {
+    let size:u32=(2*count)+extra;
+    transition ((pos+size) as u64) <= view.length && (pos as u64) < view.length {
+        true -> inside(view,pos,count,extra,size),
+        _ -> 7
+    }
+    machine inside(view:@[Entry],pos:u32,count:u32,extra:u32,size:u32)->u8
+    requires pos<64, (pos as u64)<view.length, ((pos+size) as u64)<=view.length, size==(2*count)+extra {
+        view[pos as u64].value
+    }
+}
+machine main()->u8 {
+    let entries:[Entry;4]=[Entry {value:42}, Entry {value:1}, Entry {value:2}, Entry {value:3}];
+    read(@entries[..],0,1,2)
+}

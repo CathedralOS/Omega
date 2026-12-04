@@ -1,0 +1,117 @@
+// An instruction that declares a result place uses exactly the same write
+// authority, lifetime, copy and field-invariant checks as a source assignment.
+machine OmegaScalarCompiler::check_store_value(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, target: i32, value: i32, at: i32) -> i32 {
+    let loans: i32 = self.loan_count;
+    let checked: i32 = self.check_store_operands(source, owner, state, before, target, value, at);
+    self.loan_count = loans;
+    return checked;
+}
+machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, target: i32, value: i32, at: i32) -> i32 {
+    transition self.check_place(source, state, before, target, 1) { 1 -> access() _ -> return 0 }
+    machine access() {
+        transition self.place_writable[target] == 1 { true -> available() _ -> reject() }
+    }
+    machine available() {
+        transition (self.place_available(source, target, 1) == 1) &&
+            (self.require_cell(source, state, 49152 + target, 32) == 1) { true -> copy() _ -> return 0 }
+    }
+    machine copy() {
+        transition self.type_copy(source, self.place_types[target]) { 1 -> loan() _ -> incomplete() }
+    }
+    machine loan() {
+        transition self.parser.expressions[target].kind {
+            OmegaExpressionKind::Indexed -> indexed()
+            _ -> operand()
+        }
+    }
+    machine indexed() {
+        // The address is captured. Shared reads can finish before the store;
+        // a mutable loan of this backing could invalidate the captured place.
+        transition self.retain_index_loan(target, 0) { 1 -> operand() _ -> return 0 }
+    }
+    machine operand() {
+        transition self.check_value(source, owner, state, before, value, self.place_types[target]) {
+            1 -> field(self.place_fields[target])
+            _ -> return 0
+        }
+    }
+    machine field(slot: i32) {
+        transition slot >= 0 { true -> return self.check_field_bound(source, slot, value) _ -> return 1 }
+    }
+    machine incomplete() { self.record_incomplete(4, at); return 0; }
+    machine reject() { self.record_reject(-1, 4, at); return 0; }
+}
+
+machine OmegaScalarCompiler::check_declared_local(
+    @mutable self, source: @[u8], index: i32, state_index: i32, statement_offset: i32,
+    slot: i32
+) -> i32 {
+    let local: OmegaLocalDataStatementSyntax = self.parser.local_data_statements[slot];
+    transition local.role {
+        OmegaLocalBindingRole::Declared -> return self.check_typed_local(source, index, state_index, statement_offset, slot, local)
+        OmegaLocalBindingRole::Subject{pattern} -> return self.check_pattern_subject(source, index, state_index, statement_offset, slot, pattern)
+        OmegaLocalBindingRole::Field{subject, pattern_field} -> return self.check_pattern_local(source, state_index, statement_offset, slot, pattern_field)
+    }
+}
+
+machine OmegaScalarCompiler::check_typed_local(
+    @mutable self, source: @[u8], index: i32, state_index: i32, statement_offset: i32,
+    local_index: i32, local: OmegaLocalDataStatementSyntax
+) -> i32 {
+    let kind: i32 = self.scalar_type(source, local.type_reference);
+    let array_row: i32 = self.indexable_array_row(kind, 0);
+    let array_local: i32 = (array_row >= 0) && ((local.has_initial_value == 1) ||
+        (self.zero_array_element(source, self.array_element_kind(source, array_row)) == 1));
+    transition ((kind > 0) && (kind != 2) && (kind < 200000)) || array_local ||
+        ((omega_shared_slice_element(kind) > 0) && (local.is_mutable == 0) && (local.has_initial_value == 1)) {
+        true -> local_name()
+        _ -> unsupported(local.start)
+    }
+
+    machine local_name() {
+        transition self.value_cell(source, state_index, statement_offset,
+            local.name.start, local.name.end) < 0 {
+            true -> local_scope()
+            _ -> rejected(10, local.name.start)
+        }
+    }
+
+    machine local_scope() {
+        transition self.resolve_machine(source, local.name.start, local.name.end) < 0 {
+            true -> local_value()
+            _ -> unsupported(local.name.start)
+        }
+    }
+
+    machine local_value() {
+        self.local_befores[local_index] = statement_offset;
+        let kind: i32 = self.scalar_type(source, local.type_reference);
+        transition (local.has_initial_value == 0) && (self.uninhabited_type(kind) == 1) {
+            true -> rejected(-1, local.start)
+            _ -> local_storage(kind)
+        }
+    }
+    machine local_storage(kind: i32) {
+        transition self.require_cell(source, state_index, 16384 + local_index, kind) {
+            1 -> local_initial_value()
+            _ -> return 0
+        }
+    }
+    machine local_initial_value() {
+        transition local.has_initial_value {
+            0 -> return 1
+            _ -> local_check_initial()
+        }
+    }
+    machine local_check_initial() {
+        let kind: i32 = self.scalar_type(source, local.type_reference);
+        transition self.check_local_initial_value(source, index, state_index, statement_offset, local, kind) {
+            1 -> return 1
+            _ -> return 0
+        }
+    }
+    machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
+    machine rejected(code: i32, at: i32) { self.record_reject(code, 4, at); return 0; }
+}

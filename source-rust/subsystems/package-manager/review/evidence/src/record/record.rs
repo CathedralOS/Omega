@@ -173,11 +173,10 @@ mod restricted_build;
 #[path = "signatures/signatures.rs"]
 pub(crate) mod signatures;
 
-// Callable behavior meaning without implementation locations or proof receipts.
+// Callable behavior summaries without source locations or proof receipts.
 //
-// `PackagePolicyInferredCrash::Unknown` indicates the checked local dependency
-// graph did not yield a closed summary; `Complete` records a conservative,
-// complete cause set rather than proof that each cause occurs.
+// `PackagePolicyInferredCrash::Unknown` means local dependency analysis had no
+// closed summary; `Complete` lists every possible crash cause conservatively.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyCapabilityFlow {
@@ -271,11 +270,10 @@ pub enum PackagePolicyTermination {
     },
 }
 
-// Stable public-data evidence.
+// Public data-type records.
 //
-// `PackageReviewDataKind::Quotient` records the carrier family plus relation
-// declaration; the proof implementation that licensed formation is not API
-// identity. The properties record retains the declaration's multiplicity.
+// `PackageReviewDataKind::Quotient` stores the underlying type and equivalence
+// relation without the formation proof. Properties store declaration multiplicity.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageReviewDataField {
@@ -314,31 +312,28 @@ pub struct PackageReviewDataProperties {
 
 impl PackageReviewDataProperties {}
 
-// Stable public-domain evidence.
+// Public domain records.
 //
-// `PackageReviewDomainSemanticRole` records closed compiler semantic roles
-// without exporting compiler-private semantic-domain IDs across the canonical
-// package-review boundary. `PackageReviewDomainEstablishmentRoute` records
-// inert issuer identity without inventing traits for concrete machines or
-// granting invocation/admission.
+// `PackageReviewDomainSemanticRole` exposes fixed compiler roles without
+// leaking internal domain IDs. `PackageReviewDomainEstablishmentRoute` records
+// issuer identities without granting call or admission rights.
 
-/// Domains required in addition to the declaration's own predicates and issuer routes.
+/// Extra domains required alongside a declaration's predicates and issuers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageReviewDomainRequirements {
-    /// Earlier reviews retained alias declarations without applications or inherited issuance.
+    /// Legacy alias records stored without type arguments or inherited issuers.
     Legacy(Option<Vec<PackageReviewNominalIdentity>>),
     Inherited(Vec<PackageReviewDomainAtom>),
     Alias(Vec<PackageReviewDomainAtom>),
 }
 
-/// Satisfying a domain requires every atom. Each atom independently admits
-/// any one of its named issuer routes.
+/// A value must satisfy every domain atom; each atom accepts any listed issuer.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewDomainAtom {
     pub declaration: PackageReviewNominalIdentity,
-    /// The checked carrier and indices, in the declaration’s parameter order.
+    /// Checked base type and index arguments in declaration order.
     pub arguments: Vec<PackageReviewTypeIdentity>,
-    /// Omission permits any issuer. An empty list permits none.
+    /// `None` allows any issuer; an empty list allows none.
     pub issuance: Option<Vec<PackageReviewDomainEstablishmentRoute>>,
     /// Evaluated access rules from this atom's `access Policy` clause.
     pub access_plan: Option<PackageReviewDomainAccessPlan>,
@@ -353,7 +348,7 @@ pub enum PackageReviewDomainUsePosition {
     Predicate,
 }
 
-/// One checked declaration site mentioning a reviewed public domain.
+/// A checked declaration site that references a public domain.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewDomainUse {
     pub owner: PackageReviewNominalIdentity,
@@ -370,7 +365,7 @@ pub struct PackageReviewDomainAccessPlan {
     pub readers: Vec<PackageReviewDomainAccessCallerRule>,
     /// Writer rules; rows intersect. An empty caller list denies the region.
     pub writers: Vec<PackageReviewDomainAccessCallerRule>,
-    /// Authored per-field observation demands (`None` is `Inaccessible`).
+    /// Per-field access requirements (`None` means `Inaccessible`).
     pub observations: Vec<PackageReviewDomainFieldObservation>,
 }
 
@@ -492,15 +487,12 @@ impl PackageReviewDomainEstablishmentRoute {
     }
 }
 
-// Nominal declaration identity, toolchain source digests, and semantic
-// dependency exposure vocabulary.
+// Nominal declaration identities, toolchain digests, and dependency exposure.
 //
-// `write_framed_identity` formats length-prefixed semantic identities
-// (`len:label`) independent of source capture or persistence envelopes.
-// `PackageReviewNominalOwner::Unresolved` surfaces any nominal reference that
-// checked lowering retained without an authored source owner or mandatory
-// compiler derivation origin so admission rejects it; `validate_resolved`
-// enforces non-empty path + resolved owner across all record families.
+// `write_framed_identity` writes length-prefixed (`len:label`) identities.
+// `PackageReviewNominalOwner::Unresolved` marks references with no source or
+// compiler owner so checks reject them; `validate_resolved` requires a
+// non-empty path and a resolved owner.
 
 pub fn write_framed_identity<'a>(
     writer: &mut impl std::fmt::Write,
@@ -545,15 +537,14 @@ impl PackageReviewNominalIdentity {
 
     pub(crate) fn validate_resolved(&self) -> Result<(), &'static str> {
         if self.path.is_empty() || self.owner == PackageReviewNominalOwner::Unresolved {
-            Err("nominal identity is empty or unresolved")
+            Err("named type identity is empty or unresolved")
         } else {
             Ok(())
         }
     }
 }
 
-/// One boundary effect. Its original declaration establishes ownership, while
-/// an applied declaration also retains the compiler's normalized static inputs.
+/// A boundary service identity: its declaration plus optional normalized type arguments.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewServiceIdentity {
     pub declaration: PackageReviewNominalIdentity,
@@ -599,14 +590,11 @@ pub enum PackageReviewSemanticDependencyExposure {
 
 pub type PackageReviewSemanticDependencyKind = semantic_vocabulary::SemanticDependencyKind;
 
-// Compiler-issued semantic-binding proposals paired with their exact checked
-// service schemas (`SemanticBindingReviewCandidate`).
+// Semantic-binding review proposals paired with their checked service schemas.
 //
-// The schema and any hosted permission rows are review proposals, not grants:
-// permissions bind exact requirement identities to the compiler's hosted-leaf
-// classifications, consumer scoping removes them from non-root/build inputs,
-// and the resulting binding still requires complete checked recompilation and
-// the project's explicit policy decision.
+// Schemas and permission rows here are proposals, not grants: consumer scoping
+// strips them outside root builds, and accepting a binding still requires full
+// recompilation and explicit project approval.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticBindingReviewCandidate {
@@ -630,9 +618,9 @@ impl SemanticBindingReviewCandidate {
     field_projection_accessors!(borrowed service_schema: &ServiceSchema);
 }
 
-// A declaration selected by source and a nominal carried through another API
-// have different dependency contracts. A carried type commits to its supplier's
-// whole checked source occurrence without granting source selection.
+// Directly referenced declarations and types passed through another API have
+// different dependency rules: a passed type commits to its supplier's checked
+// sources without granting direct import access.
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackagePolicySemanticDependencyConsumer {
@@ -671,12 +659,11 @@ impl PackagePolicySemanticDependency {
     }
 }
 
-// Authored deployment scope of a disclosed callable (`PackagePolicyTargetContext`).
+// Target scope declared on a reviewed callable (`PackagePolicyTargetContext`).
 //
-// One activation reviews every authored leaf, including inactive private
-// external supplies, so its selected target cannot stand in for each leaf's
-// authored target. Uncatalogued tags remain valid inert disclosure for pure
-// bodies, whereas a physical binding still requires a catalogued profile.
+// A review covers every declared leaf, including inactive target-specific ones,
+// so each leaf keeps its own target tag. Unlisted tags are allowed for pure
+// bodies, while physical bindings still require a known target profile.
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackagePolicyTargetContext {
@@ -689,7 +676,7 @@ impl PackagePolicyTargetContext {
         if let Self::TargetMember { target } = self
             && target.is_empty()
         {
-            return Err("authored target member has an empty target tag");
+            return Err("declared target member has an empty target tag");
         }
         Ok(())
     }

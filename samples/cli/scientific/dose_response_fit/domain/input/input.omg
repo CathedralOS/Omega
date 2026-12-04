@@ -67,8 +67,8 @@ crashes? Trap
     }
     machine sign(reader: @mutable InputReader, byte: i32) -> Token {
         transition byte == 45 {
-            true -> next(reader, 0, 0, true),
-            _ -> digit(reader, byte, 0, 0, false)
+            true -> next(reader, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, true),
+            _ -> digit(reader, byte, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false)
         }
     }
     machine digit(reader: @mutable InputReader, byte: i32, magnitude: i32 in |numeric_policy|::Wrapping,
@@ -163,7 +163,7 @@ crashes? Trap
     }
     machine begin(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool {
         let mutable row: Row;
-        transition { _ -> rows(reader, observations, @mutable row, 0, 0) }
+        transition { _ -> rows(reader, observations, @mutable row, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
     machine rows(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
                position: i32 in |numeric_policy|::Wrapping, field: i32 in |numeric_policy|::Wrapping) -> bool blocks? {
@@ -201,7 +201,7 @@ crashes? Trap
                position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool {
         row.dose = value;
         transition value >= 0 && value <= 10000 {
-            true -> rows(reader, observations, row, position, 1),
+            true -> rows(reader, observations, row, position, 1 as + |numeric_policy|::Wrapping),
             _ -> false
         }
     }
@@ -209,7 +209,7 @@ crashes? Trap
                     position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool {
         row.replicate = value;
         transition value >= 1 && value <= 32 {
-            true -> rows(reader, observations, row, position, 2),
+            true -> rows(reader, observations, row, position, 2 as + |numeric_policy|::Wrapping),
             _ -> false
         }
     }
@@ -217,7 +217,7 @@ crashes? Trap
                position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool {
         row.role = value;
         transition value >= 0 && value <= 2 {
-            true -> rows(reader, observations, row, position, 3),
+            true -> rows(reader, observations, row, position, 3 as + |numeric_policy|::Wrapping),
             _ -> false
         }
     }
@@ -242,10 +242,10 @@ crashes? Trap
 // Observation identity includes dose, role and replicate. Reusing an identity
 // would silently double its statistical weight, so it is an input refusal.
 machine validate_design(observations: @|model|::Observations) -> bool {
-    transition { _ -> scan(observations, 0, 0) }
+    transition { _ -> scan(observations, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     machine scan(observations: @|model|::Observations, position: i32 in |numeric_policy|::Wrapping, distinct: i32 in |numeric_policy|::Wrapping) -> bool {
         transition position >= 0 && position < 32 && position < observations.count {
-            true -> compare(observations, position, 0, distinct, false),
+            true -> compare(observations, position, 0 as + |numeric_policy|::Wrapping, distinct, false),
             _ -> (distinct >= 5)
         }
     }

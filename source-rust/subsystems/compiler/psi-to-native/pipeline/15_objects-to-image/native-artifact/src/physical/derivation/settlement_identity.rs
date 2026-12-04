@@ -30,10 +30,10 @@ pub(crate) fn hosted_builtin_settlement_identity(
 ) -> Result<[u8; 32], &'static str> {
     let mut digest = DomainDigestEncoder::new(match result {
         CompilerBuiltinResult::Unit => {
-            b"omega.d41-boundary-trait-settlement.sha256.v1\0".as_slice()
+            b"omega.d41-boundary-trait-settlement.blake3.v1\0".as_slice()
         }
         CompilerBuiltinResult::Structural(_) => {
-            b"omega.d41-boundary-trait-settlement.sha256.v3\0".as_slice()
+            b"omega.d41-boundary-trait-settlement.blake3.v3\0".as_slice()
         }
     });
     digest.raw(&occurrence.identity().bytes());
@@ -92,7 +92,7 @@ pub(crate) fn admitted_provider_boundary_trait_settlement_identity(
     structural_arguments: &[terminal_psi::StructuralArgument],
     structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
 ) -> [u8; 32] {
-    let mut digest = DomainDigestEncoder::new(b"omega.d41-boundary-trait-settlement.sha256.v7\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.d41-boundary-trait-settlement.blake3.v7\0");
     digest.raw(&occurrence.identity().bytes());
     digest.bytes(requirement_identity.as_bytes());
     match selected_supply {
@@ -141,7 +141,7 @@ pub(crate) fn admitted_provider_settlement_identity(
     settlement: &machine_code::BoundarySettlementRecord,
     port_effect: Option<&PortEffectRecord>,
 ) -> Result<[u8; 32], &'static str> {
-    let mut digest = DomainDigestEncoder::new(b"omega.d41-boundary-trait-settlement.sha256.v4\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.d41-boundary-trait-settlement.blake3.v4\0");
     digest.raw(&occurrence.identity().bytes());
     digest.bytes(requirement_identity.as_bytes());
     digest.raw(selected_plan_digest.as_bytes());
@@ -171,7 +171,7 @@ pub(crate) fn installed_provider_internal_call_identity(
     candidate_identity: &str,
     call: &BoundaryInternalCallCustody,
 ) -> [u8; 32] {
-    let mut digest = DomainDigestEncoder::new(b"omega.d41-boundary-trait-settlement.sha256.v6\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.d41-boundary-trait-settlement.blake3.v6\0");
     digest.raw(&occurrence.identity().bytes());
     digest.bytes(requirement_identity.as_bytes());
     digest.raw(selected_plan_digest.as_bytes());

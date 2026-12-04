@@ -7,36 +7,42 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public machine write_integer(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 {
     transition value < 0 {
         true -> negative(value),
         false -> magnitude(value)
     }
-    machine negative(value: i64 in |numeric_policy|::Wrapping) {
+    machine negative(value: i64 in |numeric_policy|::Wrapping) terminates? {
         |console|::Console::write("-");
         transition { _ -> magnitude(0 - value) }
     }
-    machine magnitude(value: i64 in |numeric_policy|::Wrapping) {
-        transition { _ -> find_divisor(value, 1i64 as + |numeric_policy|::Wrapping) }
+    machine magnitude(value: i64 in |numeric_policy|::Wrapping) terminates? {
+        transition { _ -> find_divisor(value, 1) }
     }
-    machine find_divisor(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) {
-        transition divisor > 0 {
+    machine find_divisor(value: i64 in |numeric_policy|::Wrapping, divisor: i64)
+    requires divisor >= 1 && divisor <= 1000000000000000000
+    terminates?
+    {
+        transition divisor <= 100000000000000000 {
             true -> grow(value, divisor),
-            false -> done()
+            false -> emit(value, divisor)
         }
     }
-    machine grow(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping)
-    requires divisor > 0
+    machine grow(value: i64 in |numeric_policy|::Wrapping, divisor: i64)
+    requires divisor >= 1 && divisor <= 100000000000000000
+    terminates?
     {
-        transition value / divisor >= 10 && divisor < 1000000000000000000 {
+        transition (value as - |numeric_policy|::Wrapping) / divisor >= 10 {
             true -> find_divisor(value, divisor * 10),
             false -> emit(value, divisor)
         }
     }
-    machine emit(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping)
-    requires divisor > 0
+    machine emit(value: i64 in |numeric_policy|::Wrapping, divisor: i64)
+    requires divisor >= 1 && divisor <= 1000000000000000000
+    terminates?
     {
-        let digit: i32 = ((value / divisor) % 10) as - |numeric_policy|::Wrapping as i32;
+        let digit: i32 = (((value as - |numeric_policy|::Wrapping) / divisor) % 10) as i32;
         |console|::Console::write_byte(digit + 48);
         transition divisor >= 10 {
             true -> emit(value, divisor / 10),
@@ -48,17 +54,18 @@ invokes |console|::Console
 
 public machine write_scaled(value: f64) reaches |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 {
     transition value < 0.0 {
         true -> negative(value),
         false -> positive(value)
     }
-    machine negative(value: f64) {
+    machine negative(value: f64) terminates? {
         |console|::Console::write("-");
         let rounded: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64((0.0 - value) * 1000000.0 + 0.5);
         write_integer(rounded as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping);
     }
-    machine positive(value: f64) {
+    machine positive(value: f64) terminates? {
         let rounded: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0 + 0.5);
         write_integer(rounded as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping);
     }

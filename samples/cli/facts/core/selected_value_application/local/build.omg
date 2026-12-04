@@ -6,7 +6,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
-    Build::accept_boundary::<|app|::SelectedValue>(builder);
+    Build::accept_boundary::<|app|::SelectionAdapter>(builder);
     Build::select_provider::<|app|::SelectedValue, |app|::SelectionAdapter>(builder, windows_x86_64);
     Build::select_provider::<|app|::SelectedValue, |app|::SelectionAdapter>(builder, linux_x86_64);
     Build::select_provider::<|app|::SelectedValue, |app|::SelectionAdapter>(builder, macos_arm64);

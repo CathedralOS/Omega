@@ -1,3 +1,6 @@
 public machine depapp_value() -> i32 {
     9
 }
+
+// An application binds its program entry on every deployment target.
+machine main() {}

@@ -1,0 +1,82 @@
+// Check each result against its destination, even after another arm matches
+// the same case. The scrutinee has one typed storage cell for the whole match.
+machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
+    transition true { true -> subject(self.expression_type(source, owner, state, before, row.payload2)) }
+    machine subject(kind: i32) {
+        transition (self.inhabited_sum(kind) == 1) && (self.type_copy(source, kind) == 1) &&
+            (self.type_copy(source, expected) == 1) {
+            true -> checked(kind)
+            _ -> unsupported()
+        }
+    }
+    machine checked(kind: i32) {
+        transition self.check_value(source, owner, state, before, row.payload2, kind) {
+            1 -> arm(kind - 100000, row.payload0)
+            _ -> return 0
+        }
+    }
+    machine arm(declaration: i32, index: i32) {
+        transition index >= 0 {
+            true -> named(declaration, index, self.parser.match_arms[index], self.pattern_scope)
+            _ -> fallback(declaration)
+        }
+    }
+    machine named(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
+        let slot: i32 = self.check_named_case(source, state, before, row.payload2, declaration, item.pattern);
+        transition slot >= 0 {
+            true -> result(declaration, index, item, slot, outer)
+            _ -> return 0
+        }
+    }
+    machine result(declaration: i32, index: i32, item: OmegaValueMatchArm, slot: i32, outer: i32) {
+        self.match_arm_cases[index] = slot - self.parser.data_items[declaration].first_case;
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.pattern_scope = outer;
+        transition ok { 1 -> arm(declaration, item.next_arm) _ -> return 0 }
+    }
+    machine fallback(declaration: i32) {
+        transition row.payload1 >= 0 {
+            true -> otherwise()
+            _ -> coverage(declaration, 0)
+        }
+    }
+    machine otherwise() {
+        transition self.check_value(source, owner, state, before, row.payload1, expected) {
+            1 -> done()
+            _ -> return 0
+        }
+    }
+    // Child matches have finished using these marks before coverage begins.
+    // Each declaration uses its own local ordinals, including case zero.
+    machine coverage(declaration: i32, cursor: i32) {
+        transition cursor < self.parser.data_items[declaration].case_count {
+            true -> clear(declaration, cursor)
+            _ -> count(declaration, row.payload0, 0)
+        }
+    }
+    machine clear(declaration: i32, cursor: i32) {
+        self.match_case_marks[cursor] = 0;
+        transition true { true -> coverage(declaration, cursor + 1) }
+    }
+    machine count(declaration: i32, index: i32, covered: i32) {
+        transition index >= 0 {
+            true -> mark(declaration, index, covered, self.match_arm_cases[index])
+            _ -> complete(declaration, covered)
+        }
+    }
+    machine mark(declaration: i32, index: i32, covered: i32, ordinal: i32) {
+        let old: i32 = self.match_case_marks[ordinal];
+        self.match_case_marks[ordinal] = 1;
+        transition true { true -> count(declaration, self.parser.match_arms[index].next_arm, covered + 1 - old) }
+    }
+    machine complete(declaration: i32, covered: i32) {
+        transition covered == self.parser.data_items[declaration].case_count { true -> done() _ -> missing() }
+    }
+    machine done() {
+        self.value_kinds[expression] = OmegaCheckedValueKind::CaseMatch;
+        return 1;
+    }
+    machine missing() { self.record_reject(-1, 4, row.payload3); return 0; }
+    machine unsupported() { self.record_incomplete(4, row.payload3); return 0; }
+}

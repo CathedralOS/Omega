@@ -1,13 +1,11 @@
-//! SHA-256 input framing and lowercase hexadecimal output.
-
-use sha2::{Digest, Sha256};
+//! BLAKE3 input framing and lowercase hexadecimal output.
 
 #[derive(Clone)]
-pub struct DomainDigestEncoder(Sha256);
+pub struct DomainDigestEncoder(blake3::Hasher);
 
 impl DomainDigestEncoder {
     pub fn new(domain: &[u8]) -> Self {
-        let mut digest = Sha256::new();
+        let mut digest = blake3::Hasher::new();
         digest.update(domain);
         Self(digest)
     }
@@ -17,27 +15,27 @@ impl DomainDigestEncoder {
     }
 
     pub fn byte(&mut self, value: u8) {
-        self.0.update([value]);
+        self.0.update(&[value]);
     }
 
     pub fn len(&mut self, value: usize) {
-        self.0.update((value as u64).to_le_bytes());
+        self.0.update(&(value as u64).to_le_bytes());
     }
 
     pub fn u16(&mut self, value: u16) {
-        self.0.update(value.to_le_bytes());
+        self.0.update(&value.to_le_bytes());
     }
 
     pub fn u32(&mut self, value: u32) {
-        self.0.update(value.to_le_bytes());
+        self.0.update(&value.to_le_bytes());
     }
 
     pub fn u64(&mut self, value: u64) {
-        self.0.update(value.to_le_bytes());
+        self.0.update(&value.to_le_bytes());
     }
 
     pub fn i64(&mut self, value: i64) {
-        self.0.update(value.to_le_bytes());
+        self.0.update(&value.to_le_bytes());
     }
 
     /// Appends a field whose width or boundary is already defined by the format.

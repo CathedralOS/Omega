@@ -1,0 +1,51 @@
+// Alpha instructions include an opcode and at most ten operand bytes.
+// The packed producer changes only the absolute code addresses. In particular,
+// an imm word can have any bits, even the bits of a relocated address.
+public data Instruction { bytes: [u8; 11]; }
+
+public machine width(opcode: u8) -> u64 {
+    transition opcode {
+        0 -> 2u64,
+        1 -> 10u64,
+        12 -> 9u64,
+        13 -> 10u64,
+        14 -> 10u64,
+        15 -> 11u64,
+        16 -> 11u64,
+        17 -> 2u64,
+        18 -> 2u64,
+        19 -> 9u64,
+        20 -> 1u64,
+        _ -> arithmetic(opcode)
+    }
+    machine arithmetic(opcode: u8) -> u64 {
+        transition opcode >= 2 && opcode <= 11 { true -> 3u64, _ -> 0u64 }
+    }
+}
+
+public machine has_code_address(opcode: u8) -> bool {
+    (opcode >= 12 && opcode <= 16) || opcode == 19
+}
+
+// Every relocated target is in [0x28000000,end]. Both endpoints fit in
+// four bytes; reject a nonzero upper word before using the low word.
+public machine normalize(row: @mutable Instruction, start: u64, end: u64) -> bool
+requires start <= 3u64 {
+    let low: u64 = row.bytes[start] as u64;
+    let middle: u64 = row.bytes[start + 1u64] as u64;
+    let high: u64 = row.bytes[start + 2u64] as u64;
+    let page: u8 = row.bytes[start + 3u64];
+    let target: u64 = low | (middle << 8u64) | (high << 16u64) | ((page as u64) << 24u64);
+    let upper_zero: bool = row.bytes[start + 4u64] == 0 && row.bytes[start + 5u64] == 0 && row.bytes[start + 6u64] == 0 && row.bytes[start + 7u64] == 0;
+    // The base has 0x28 in this byte and zeros below it. Only this byte
+    // changes when rebasing a valid address. The low bytes remain intact.
+    transition upper_zero && page >= 40 && target <= end {
+        true -> store(row, start, page),
+        _ -> false
+    }
+    machine store(row: @mutable Instruction, start: u64, page: u8) -> bool
+    requires start <= 3u64, page >= 40 {
+        row.bytes[start + 3u64] = page - 40;
+        true
+    }
+}

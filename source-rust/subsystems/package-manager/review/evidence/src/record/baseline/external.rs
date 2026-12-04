@@ -17,7 +17,7 @@ impl PackagePolicyBaseline {
             .windows(2)
             .any(|pair| pair[0].callable() == pair[1].callable())
         {
-            return Err("external policy repeats one exact callable coordinate");
+            return Err("internal compiler error: external policy repeats a callable ID");
         }
         for supply in &self.external_supplies {
             supply.validate_canonical_structure()?;
@@ -36,7 +36,9 @@ impl PackagePolicyBaseline {
                 return Err("external policy has no public or private external callable surface");
             }
             if callable.target_context() != supply.target_context() {
-                return Err("external policy target context differs from its retained callable");
+                return Err(
+                    "internal compiler error: external policy target context does not match its saved callable",
+                );
             }
             let signature = supply.signature();
             if signature.lifetime_parameter_count() != callable.lifetime_parameter_count
@@ -52,7 +54,9 @@ impl PackagePolicyBaseline {
                     },
                 )
             {
-                return Err("external policy signature differs from its retained callable surface");
+                return Err(
+                    "internal compiler error: external policy signature does not match its saved callable",
+                );
             }
             match supply.requirement() {
                 PackagePolicyExternalRequirement::Trait(required)
@@ -68,7 +72,7 @@ impl PackagePolicyBaseline {
                         && callable.operator_realizations.is_empty() => {}
                 _ => {
                     return Err(
-                        "external policy requirement differs from its retained callable realization",
+                        "internal compiler error: external policy requirement does not match its saved callable",
                     );
                 }
             }

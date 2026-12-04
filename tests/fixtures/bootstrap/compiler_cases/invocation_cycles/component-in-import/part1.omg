@@ -1,0 +1,1 @@
+public machine run(done:bool)->u8 terminates? {match done {true->42,_->run(true)}}

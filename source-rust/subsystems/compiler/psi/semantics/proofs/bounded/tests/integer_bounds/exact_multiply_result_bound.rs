@@ -14,10 +14,9 @@
 //! Every test goes through `verify_obligation` on the certificate route.
 
 use proof_admission::{
-    AcceptedFactRoute, CertificateEnvelope, EvidenceError, EvidenceRoute,
-    IntegerAffineBoundConversionError, IntegerAffineWitness, MathematicalCoreDecision, Obligation,
-    ObligationClass, PrimitiveJudgment, ProofError, ProofNode, ProofRule, ProofSystemMarker,
-    verify_obligation,
+    AcceptedFactRoute, CertificateEnvelope, EvidenceError, EvidenceRoute, IntegerAffineWitness,
+    MathematicalCoreDecision, Obligation, ObligationClass, PrimitiveJudgment, ProofNode, ProofRule,
+    ProofSystemMarker, verify_obligation,
 };
 use semantic_vocabulary::{
     EvidenceIdentity, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, ObligationId,
@@ -269,15 +268,6 @@ fn assert_refused(
         "{case}: {:?} must be refused",
         proof.conclusion
     );
-}
-
-fn overflow_refusal(error: EvidenceError) -> bool {
-    matches!(
-        error,
-        EvidenceError::Certificate(ProofError::IntegerAffineBoundConversion(
-            IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow
-        ))
-    )
 }
 
 #[test]
@@ -537,9 +527,7 @@ fn an_inverted_interval_proves_only_what_its_contradictory_hypotheses_entail() {
 }
 
 #[test]
-fn a_corner_product_beyond_the_kernels_integers_is_refused() {
-    // Endpoints are a sign and a 128-bit magnitude; the corner product is a
-    // checked multiply of magnitudes. 2^128 - 2^64 is the last that fits.
+fn products_crossing_128_bits_keep_their_mathematical_endpoints() {
     let integer = integer(IntegerSign::Unsigned, 128);
     let context = context(integer);
     let axioms = [result_equation(integer)];
@@ -568,31 +556,34 @@ fn a_corner_product_beyond_the_kernels_integers_is_refused() {
         (unsigned(0), unsigned(two_64)),
         (unsigned(0), unsigned(two_64)),
     );
-    // Neither the wrapped product (0), the saturated one, nor any other
-    // endpoint is accepted, on either side.
-    for (side, endpoint) in [
-        (Side::Upper, 0),
-        (Side::Upper, u128::MAX),
-        (Side::Upper, two_64),
-        (Side::Lower, 0),
-    ] {
-        let term_bound = product_term_bound(
-            integer,
-            operand_bounds(&beyond, side),
-            side,
-            unsigned(endpoint),
-        );
-        let refusal = verdict(&context, &beyond, &axioms, &term_bound)
-            .expect_err("a corner product does not fit");
-        assert!(overflow_refusal(refusal.clone()), "{refusal:?}");
+    for endpoint in [0, u128::MAX, two_64] {
+        let side = Side::Upper;
         assert_refused(
             &context,
             &beyond,
             &axioms,
             &result_bound(integer, &beyond, side, unsigned(endpoint)),
-            "corner overflow",
+            "product may reach 2^128",
         );
     }
+    let lower = product_term_bound(
+        integer,
+        operand_bounds(&beyond, Side::Lower),
+        Side::Lower,
+        unsigned(0),
+    );
+    assert_proved(&context, &beyond, &axioms, &lower);
+    let mut upper = product_term_bound(
+        integer,
+        operand_bounds(&beyond, Side::Upper),
+        Side::Upper,
+        unsigned(0),
+    );
+    let Proposition::IntegerMathLessOrEqual(_, endpoint) = &mut upper.conclusion else {
+        unreachable!()
+    };
+    *endpoint = IntegerMathTerm::big_literal(&bignum::BigInt::from_u64(1).shl_bits(128));
+    assert_proved(&context, &beyond, &axioms, &upper);
 
     // The same for a negative corner of the widest signed carrier.
     let integer = self::integer(IntegerSign::Signed, 128);
@@ -604,13 +595,26 @@ fn a_corner_product_beyond_the_kernels_integers_is_refused() {
         (signed(i128::MIN), signed(0)),
         (signed(0), signed(i128::MAX)),
     );
-    for (side, endpoint) in [(Side::Lower, i128::MIN), (Side::Upper, 0)] {
-        let term_bound =
-            product_term_bound(integer, operand_bounds(&wide, side), side, signed(endpoint));
-        let refusal = verdict(&context, &wide, &axioms, &term_bound)
-            .expect_err("a corner product does not fit");
-        assert!(overflow_refusal(refusal.clone()), "{refusal:?}");
-    }
+    let upper = product_term_bound(
+        integer,
+        operand_bounds(&wide, Side::Upper),
+        Side::Upper,
+        signed(0),
+    );
+    assert_proved(&context, &wide, &axioms, &upper);
+    let lower = product_term_bound(
+        integer,
+        operand_bounds(&wide, Side::Lower),
+        Side::Lower,
+        signed(i128::MIN),
+    );
+    assert_refused(
+        &context,
+        &wide,
+        &axioms,
+        &lower,
+        "product can fall below i128::MIN",
+    );
 }
 
 #[test]

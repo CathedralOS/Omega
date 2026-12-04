@@ -155,7 +155,9 @@ mod canonical_scalar {
             if self.usage.schedule() != terminal_work::WorkSchedule::CURRENT.identity()
                 || self.usage.total_units() > PURE_PSI_WORK_BUDGET
             {
-                return Err("canonical scalar evaluation work policy changed".into());
+                return Err(
+                    "internal compiler error: scalar evaluation work policy changed".into(),
+                );
             }
             let total = self
                 .usage
@@ -163,7 +165,9 @@ mod canonical_scalar {
                 .values()
                 .try_fold(0_u64, |total, row| total.checked_add(row.units()));
             if total != Some(self.usage.total_units()) {
-                return Err("canonical scalar evaluation attribution is inconsistent".into());
+                return Err(
+                    "internal compiler error: scalar evaluation attribution is inconsistent".into(),
+                );
             }
             if !matches!(
                 self.artifact()
@@ -173,7 +177,10 @@ mod canonical_scalar {
                     .declaration(self.application),
                 Some(terminal_psi::ScalarApplication::Evaluate { .. })
             ) {
-                return Err("canonical scalar receipt has no actual evaluation entry".into());
+                return Err(
+                    "internal compiler error: scalar evaluation record has no evaluation entry"
+                        .into(),
+                );
             }
             Ok(())
         }

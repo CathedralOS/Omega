@@ -1,8 +1,8 @@
 // A match arm treats its integer pattern as the subject's value, so in the arm
 // `which == 0` the window `items[0..which + 2]` has length 2, the same length
 // as the other arm, and the returned window publishes length 2.
-// Invalid control: the other arm hands `open_end` the coordinate 3 while that machine
-// requires its `end` to be 2, so the handed coordinate is structurally false.
+// Invalid control: the arm `which == 0` hands `open_end` the coordinate `which + 3`
+// while that machine requires its `end` to be 2, so the handed coordinate is false.
 machine open_end<'row>(items: @'row mutable [u8; 4], end: i64) -> @'row mutable [u8]
     requires end == 2
     ensures result.length == 2
@@ -14,8 +14,8 @@ machine from_machine<'row>(items: @'row mutable [u8; 4], which: i64) -> @'row mu
     ensures result.length == 2
 {
     match which {
-        0 -> open_end(items, which + 2),
-        _ -> open_end(items, 3)
+        0 -> open_end(items, which + 3),
+        _ -> @mutable items[2..4]
     }
 }
 machine main() crashes? Trap {

@@ -95,41 +95,7 @@ pub fn emit_macho_executable_signed(
     code_signature_identifier: &str,
 ) -> Result<ExecutableImageOutput, Diagnostic> {
     let isa = isa::macho_isa_for(image.target)?;
-    let MachoContainerContents {
-        mut image,
-        bytes,
-        layout,
-        executable_regions,
-        data_regions,
-    } = emit_macho_container_contents(image, code_signature_identifier, isa, None, &[])?;
-    // The writer owns the image, so the output takes its final section bytes.
-    let text_bytes = image.memory.text.len();
-    let data_bytes = image.memory.data.len();
-    Ok(ExecutableImageOutput {
-        final_image_layout: layout,
-        final_text_bytes: std::mem::take(&mut image.memory.text),
-        final_data_bytes: std::mem::take(&mut image.memory.data),
-        final_import_data_bytes: Vec::new(),
-        bytes,
-        file_name: OMEGA_EXECUTABLE_LEAF.to_owned(),
-        format: isa.format_name().to_owned(),
-        text_bytes,
-        data_bytes,
-        bss_bytes: image.memory.bss_size,
-        symbols: image.symbol_table.symbols.len(),
-        imports: image.symbol_table.imports.len(),
-        relocations: image.relocation_table.relocations.len(),
-        executable_regions,
-        data_regions,
-        import_data_regions: PlacedDataRegionInventory::empty(),
-    })
-}
-struct MachoContainerContents {
-    image: FinalImage,
-    bytes: Vec<u8>,
-    layout: image::FinalImageLayout,
-    executable_regions: image::PlacedExecutableRegionInventory,
-    data_regions: image::PlacedDataRegionInventory,
+    emit_macho_container_contents(image, code_signature_identifier, isa, None, &[])
 }
 
 fn build_macho_symtab(
@@ -180,7 +146,7 @@ fn emit_macho_container_contents(
     isa: MachoIsa,
     identity: Option<&dyld_linking::load_commands::MachoDylib>,
     exports: &[image::SharedLibraryExport],
-) -> Result<MachoContainerContents, Diagnostic> {
+) -> Result<ExecutableImageOutput, Diagnostic> {
     if identity.is_some() != !exports.is_empty() {
         return Err(Diagnostic::error(
             "Mach-O container kind differs from its exact export roster",
@@ -268,15 +234,15 @@ fn emit_macho_container_contents(
     let executable_regions = place_executable_regions(&image, layout)?;
     let data_regions = place_data_regions(&image, layout)?;
 
-    let mut bytes = Vec::new();
+    let mut header = Vec::with_capacity(plan.text_offset);
     if identity.is_some() {
-        write_macho_dylib_header(&mut bytes, plan.command_count, plan.sizeofcmds, isa);
+        write_macho_dylib_header(&mut header, plan.command_count, plan.sizeofcmds, isa);
     } else {
-        write_macho_executable_header(&mut bytes, plan.command_count, plan.sizeofcmds, isa);
-        write_macho_pagezero_segment(&mut bytes);
+        write_macho_executable_header(&mut header, plan.command_count, plan.sizeofcmds, isa);
+        write_macho_pagezero_segment(&mut header);
     }
     write_macho_executable_text_segment(
-        &mut bytes,
+        &mut header,
         plan.text_offset,
         image.memory.text.len(),
         plan.text_file_size,
@@ -284,7 +250,7 @@ fn emit_macho_container_contents(
     );
     if plan.has_data_segment {
         write_macho_executable_data_segment(
-            &mut bytes,
+            &mut header,
             plan.data_offset,
             image.memory.data.len(),
             plan.bss_address,
@@ -294,22 +260,22 @@ fn emit_macho_container_contents(
         );
     }
     if identity.is_none() {
-        write_macho_load_dylinker_command(&mut bytes);
+        write_macho_load_dylinker_command(&mut header);
     }
-    write_macho_uuid_command(&mut bytes);
-    write_macho_executable_build_version_command(&mut bytes);
+    write_macho_uuid_command(&mut header);
+    write_macho_executable_build_version_command(&mut header);
     if let Some(entry_offset) = entry_offset {
-        write_macho_main_command(&mut bytes, entry_offset);
+        write_macho_main_command(&mut header, entry_offset);
     }
     if let Some(identity) = identity {
-        write_macho_id_dylib_command(&mut bytes, identity);
+        write_macho_id_dylib_command(&mut header, identity);
     }
     for dylib in &dylibs {
-        write_macho_load_dylib_command(&mut bytes, dylib);
+        write_macho_load_dylib_command(&mut header, dylib);
     }
     if plan.has_dyld_info {
         write_macho_dyld_info_command(
-            &mut bytes,
+            &mut header,
             plan.rebase_offset,
             rebase_info.bytes.len(),
             plan.bind_offset,
@@ -317,30 +283,39 @@ fn emit_macho_container_contents(
         );
     }
     if identity.is_some() {
-        write_macho_exports_trie_command(&mut bytes, plan.export_offset, export_bytes.len());
+        write_macho_exports_trie_command(&mut header, plan.export_offset, export_bytes.len());
     }
     write_macho_linkedit_segment(
-        &mut bytes,
+        &mut header,
         plan.linkedit_vmaddr,
         plan.linkedit_offset,
         plan.linkedit_filesize,
         plan.linkedit_vmsize,
     );
     write_macho_symtab_command(
-        &mut bytes,
+        &mut header,
         plan.symtab_offset,
         nsyms,
         plan.strtab_offset,
         strtab_bytes.len(),
     );
-    write_macho_dysymtab_command(&mut bytes, nsyms);
+    write_macho_dysymtab_command(&mut header, nsyms);
     write_macho_code_signature_command(
-        &mut bytes,
+        &mut header,
         plan.code_signature_offset,
         plan.code_signature_size,
     );
-    bytes.resize(plan.text_offset, 0);
-    bytes.extend(&image.memory.text);
+    header.resize(plan.text_offset, 0);
+    let text = plan.text_offset..plan.text_offset + image.memory.text.len();
+    let data = plan.data_offset..plan.data_offset + image.memory.data.len();
+    let mut bytes = std::mem::take(&mut image.memory.text);
+    if cfg!(test) {
+        // Preserve independent relocated bytes for the loader replay below.
+        image.memory.text.clone_from(&bytes);
+    }
+    let file_size = plan.code_signature_offset + plan.code_signature_size;
+    bytes.reserve_exact(file_size - bytes.len());
+    bytes.splice(..0, header);
     if plan.has_data_segment {
         bytes.resize(plan.data_offset, 0);
         bytes.extend(&image.memory.data);
@@ -407,11 +382,25 @@ fn emit_macho_container_contents(
         }
     }
 
-    Ok(MachoContainerContents {
-        image,
+    let bytes = image::ImageBytes::from(bytes);
+    let text_bytes = text.len();
+    let data_bytes = data.len();
+    Ok(ExecutableImageOutput {
+        final_image_layout: layout,
+        final_text_bytes: bytes.slice(text),
+        final_data_bytes: bytes.slice(data),
+        final_import_data_bytes: Vec::new(),
         bytes,
-        layout,
+        file_name: OMEGA_EXECUTABLE_LEAF.to_owned(),
+        format: isa.format_name().to_owned(),
+        text_bytes,
+        data_bytes,
+        bss_bytes: image.memory.bss_size,
+        symbols: image.symbol_table.symbols.len(),
+        imports: image.symbol_table.imports.len(),
+        relocations: image.relocation_table.relocations.len(),
         executable_regions,
         data_regions,
+        import_data_regions: PlacedDataRegionInventory::empty(),
     })
 }

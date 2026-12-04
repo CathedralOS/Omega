@@ -31,8 +31,9 @@ pub(crate) use declarations::{domain_attachments, targets, top_level};
 pub(crate) use namespaces::file_imports::{NamespaceDeclarations, select_machine_entry};
 pub(crate) use namespaces::lookup::{
     DomainMembership, MembershipSelection, builtin_type_atom_by_symbol_name, constructor_type,
-    domain_name_reaches, membership_domain_lookup, membership_selection,
-    qualified_payload_free_case_type,
+    constructor_type_through_aliases, data_declares_case, domain_name_reaches,
+    membership_domain_lookup, membership_selection, qualified_payload_free_case_type,
+    qualified_payload_free_case_type_through_aliases,
 };
 pub(crate) use namespaces::paths::qualified_declaration_owners;
 pub(crate) use namespaces::scopes::{owned_conformance_namespace, owned_conformance_realization};

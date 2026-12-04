@@ -112,8 +112,10 @@ impl StagedSelectedLoweringOptimizationRun {
         let source = self.source.record();
         selected_instruction_analyses::SelectedOptimizationRecord {
             selected_lowering_output: Some(
-                crate::selected_rewrites::SelectedProgramView::shared_selected_plan(
-                    &self.current().selected,
+                selected_instructions::SelectedInstructionPlanHandle::of(
+                    &crate::selected_rewrites::SelectedProgramView::shared_selected_plan(
+                        &self.current().selected,
+                    ),
                 ),
             ),
             pre_allocation_output: source.pre_allocation_output.clone(),

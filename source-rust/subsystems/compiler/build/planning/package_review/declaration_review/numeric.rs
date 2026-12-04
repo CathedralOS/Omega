@@ -167,7 +167,7 @@ pub(in crate::planning::package_review) fn prepare(
         let identity = module
             .identities
             .text(boundary.identity)
-            .ok_or_else(|| unavailable("the accepted numeric callable coordinate"))?;
+            .ok_or_else(|| unavailable("the accepted numeric callable ID"))?;
         if !coordinate.matches_policy_requirement(identity) {
             return Err(unavailable(
                 "the numeric declaration's exact accepted application",
@@ -345,7 +345,7 @@ impl NumericMethod {
                     ));
                 };
                 let digest = machine.file.core_revision_digest().ok_or_else(|| {
-                    unavailable("the checked float machine's canonical core revision")
+                    unavailable("the checked float machine's resolved core revision")
                 })?;
                 let build_providers::plans::ProviderBinding::CheckedAdapter {
                     machine_identity,

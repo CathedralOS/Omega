@@ -10,10 +10,10 @@ public data Solver {
     feasible: i64 in |numeric_policy|::Wrapping;
 }
 
-machine report(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+machine report(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
     solver.roots = solver.roots + 1;
     let branch_sum: i64 in |numeric_policy|::Wrapping = solver.network.r1 + solver.network.r2;
-    let accepted: bool = lower >= solver.network.demand * 1024;
+    let accepted: bool = (lower as - |numeric_policy|::Wrapping) >= ((solver.network.demand * 1024) as - |numeric_policy|::Wrapping);
     |console|::Console::write("ROOT ");
     |decimal|::number(lower); |decimal|::number(upper);
     |decimal|::number(lower * solver.network.r2); |decimal|::number(lower * solver.network.r1);
@@ -42,58 +42,60 @@ machine report(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping
 public machine solve(solver: @mutable Solver)
 reaches |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 {
     let quadratic: i64 in |numeric_policy|::Wrapping = -solver.network.c * (solver.network.r1 + solver.network.r2);
     let linear: i64 in |numeric_policy|::Wrapping = solver.network.b * (solver.network.r1 + solver.network.r2)
         - solver.network.d * solver.network.r1 * solver.network.r2;
     let constant: i64 in |numeric_policy|::Wrapping = (solver.network.a - solver.network.elevation * solver.network.d)
         * (solver.network.r1 + solver.network.r2);
-    transition quadratic != 0 && linear * linear - 4 * quadratic * constant == 0 {
+    transition (quadratic as - |numeric_policy|::Wrapping) != 0 && ((linear * linear - 4 * quadratic * constant) as - |numeric_policy|::Wrapping) == 0 {
         true -> tangent(solver, quadratic, linear),
         false -> initial(solver)
     }
-    machine tangent(solver: @mutable Solver, quadratic: i64 in |numeric_policy|::Wrapping, linear: i64 in |numeric_policy|::Wrapping) {
+    machine tangent(solver: @mutable Solver, quadratic: i64 in |numeric_policy|::Wrapping, linear: i64 in |numeric_policy|::Wrapping) terminates? {
         let denominator: i64 in |numeric_policy|::Wrapping = 2 * quadratic;
-        transition denominator != 0 {
+        transition (denominator as - |numeric_policy|::Wrapping) != 0 {
             true -> tangent_divide(solver, quadratic, linear, denominator),
             false -> done(solver)
         }
     }
     machine tangent_divide(solver: @mutable Solver, quadratic: i64 in |numeric_policy|::Wrapping, linear: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping)
-    requires denominator != 0
+    terminates?
+    requires (denominator as - |numeric_policy|::Wrapping) != 0
     {
         let vertex: i64 in |numeric_policy|::Wrapping = -linear * 1024 / denominator;
-        transition linear >= 0 && linear <= -2 * quadratic * solver.network.maximum {
+        transition (linear as - |numeric_policy|::Wrapping) >= 0 && (linear as - |numeric_policy|::Wrapping) <= ((-2 * quadratic * solver.network.maximum) as - |numeric_policy|::Wrapping) {
             true -> tangent_report(solver, vertex),
             false -> done(solver)
         }
     }
-    machine tangent_report(solver: @mutable Solver, vertex: i64 in |numeric_policy|::Wrapping) {
-        transition |network|::residual(@solver.network, vertex) == 0 {
+    machine tangent_report(solver: @mutable Solver, vertex: i64 in |numeric_policy|::Wrapping) terminates? {
+        transition (|network|::residual(@solver.network, vertex) as - |numeric_policy|::Wrapping) == 0 {
             true -> tangent_exact(solver, vertex),
             false -> tangent_interval(solver, vertex)
         }
     }
-    machine tangent_exact(solver: @mutable Solver, vertex: i64 in |numeric_policy|::Wrapping) {
+    machine tangent_exact(solver: @mutable Solver, vertex: i64 in |numeric_policy|::Wrapping) terminates? {
         report(solver, vertex, vertex);
         transition { _ -> done(solver) }
     }
-    machine tangent_interval(solver: @mutable Solver, vertex: i64 in |numeric_policy|::Wrapping) {
+    machine tangent_interval(solver: @mutable Solver, vertex: i64 in |numeric_policy|::Wrapping) terminates? {
         report(solver, vertex, vertex + 1);
         transition { _ -> done(solver) }
     }
-    machine initial(solver: @mutable Solver) {
-        transition |network|::residual(@solver.network, 0) == 0 {
+    machine initial(solver: @mutable Solver) terminates? {
+        transition (|network|::residual(@solver.network, 0i64 as + |numeric_policy|::Wrapping) as - |numeric_policy|::Wrapping) == 0 {
             true -> zero(solver),
-            false -> scan(solver, 0)
+            false -> scan(solver, 0i64 as + |numeric_policy|::Wrapping)
         }
     }
-    machine zero(solver: @mutable Solver) {
-        report(solver, 0, 0);
-        transition { _ -> scan(solver, 0) }
+    machine zero(solver: @mutable Solver) terminates? {
+        report(solver, 0i64 as + |numeric_policy|::Wrapping, 0i64 as + |numeric_policy|::Wrapping);
+        transition { _ -> scan(solver, 0i64 as + |numeric_policy|::Wrapping) }
     }
-    machine scan(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) {
-        transition lower < solver.network.maximum * 1024 {
+    machine scan(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) terminates? {
+        transition (lower as - |numeric_policy|::Wrapping) < ((solver.network.maximum * 1024) as - |numeric_policy|::Wrapping) {
             true -> split_vertex(solver, lower),
             false -> done(solver)
         }
@@ -102,84 +104,85 @@ invokes |console|::Console
     // hiding in one coarse bracket. Nonzero integer discriminant gives root
     // separation >= 1/512 because |quadratic| <= 512: the rounded vertex
     // remains between both roots. Thus sign brackets cover every simple root.
-    machine split_vertex(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) {
-        transition solver.network.c > 0 {
+    machine split_vertex(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) terminates? {
+        transition (solver.network.c as - |numeric_policy|::Wrapping) > 0 {
             true -> vertex(solver, lower),
             false -> bracket(solver, lower, lower + 64)
         }
     }
-    machine vertex(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) {
+    machine vertex(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) terminates? {
         let linear: i64 in |numeric_policy|::Wrapping = solver.network.b * (solver.network.r1 + solver.network.r2)
             - solver.network.d * solver.network.r1 * solver.network.r2;
         let denominator: i64 in |numeric_policy|::Wrapping = 2 * solver.network.c * (solver.network.r1 + solver.network.r2);
-        transition denominator != 0 {
+        transition (denominator as - |numeric_policy|::Wrapping) != 0 {
             true -> vertex_divide(solver, lower, linear, denominator),
             false -> done(solver)
         }
     }
     machine vertex_divide(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, linear: i64 in |numeric_policy|::Wrapping, denominator: i64 in |numeric_policy|::Wrapping)
-    requires denominator != 0
+    terminates?
+    requires (denominator as - |numeric_policy|::Wrapping) != 0
     {
         let middle: i64 in |numeric_policy|::Wrapping = linear * 1024 / denominator;
-        transition middle > lower && middle < lower + 64 {
+        transition (middle as - |numeric_policy|::Wrapping) > (lower as - |numeric_policy|::Wrapping) && (middle as - |numeric_policy|::Wrapping) < ((lower + 64) as - |numeric_policy|::Wrapping) {
             true -> bracket(solver, lower, middle),
             false -> capped(solver, lower)
         }
     }
-    machine capped(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) {
+    machine capped(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping) terminates? {
         // Stage the scalar before forwarding the mutable solver loan.
         let maximum: i64 in |numeric_policy|::Wrapping = solver.network.maximum * 1024;
-        transition lower + 64 > maximum {
+        transition ((lower + 64) as - |numeric_policy|::Wrapping) > (maximum as - |numeric_policy|::Wrapping) {
             true -> bracket(solver, lower, maximum),
             false -> bracket(solver, lower, lower + 64)
         }
     }
-    machine bracket(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping) {
+    machine bracket(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping) terminates? {
         let left: i64 in |numeric_policy|::Wrapping = |network|::residual(@solver.network, lower);
         let right: i64 in |numeric_policy|::Wrapping = |network|::residual(@solver.network, upper);
-        transition right == 0 {
+        transition (right as - |numeric_policy|::Wrapping) == 0 {
             true -> endpoint(solver, upper),
             false -> crossing(solver, lower, upper, left, right)
         }
     }
-    machine endpoint(solver: @mutable Solver, upper: i64 in |numeric_policy|::Wrapping) {
+    machine endpoint(solver: @mutable Solver, upper: i64 in |numeric_policy|::Wrapping) terminates? {
         report(solver, upper, upper);
         transition { _ -> scan(solver, upper) }
     }
-    machine crossing(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Wrapping) {
+    machine crossing(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Wrapping) terminates? {
         transition |network|::opposite(left, right) {
             true -> refine(solver, lower, upper, upper),
             false -> scan(solver, upper)
         }
     }
-    machine refine(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping) {
-        transition upper - lower > 1 {
+    machine refine(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping) terminates? {
+        transition ((upper - lower) as - |numeric_policy|::Wrapping) > 1 {
             true -> midpoint(solver, lower, upper, resume, (lower + upper) / 2),
             false -> interval(solver, lower, upper, resume)
         }
     }
-    machine midpoint(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping, middle: i64 in |numeric_policy|::Wrapping) {
+    machine midpoint(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping, middle: i64 in |numeric_policy|::Wrapping) terminates? {
         let value: i64 in |numeric_policy|::Wrapping = |network|::residual(@solver.network, middle);
-        transition value == 0 {
+        transition (value as - |numeric_policy|::Wrapping) == 0 {
             true -> exact(solver, middle, resume),
             false -> half(solver, lower, upper, resume, middle, value)
         }
     }
-    machine exact(solver: @mutable Solver, middle: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping) {
+    machine exact(solver: @mutable Solver, middle: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping) terminates? {
         report(solver, middle, middle);
         transition { _ -> scan(solver, resume) }
     }
-    machine half(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping, middle: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) {
+    machine half(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping, middle: i64 in |numeric_policy|::Wrapping, value: i64 in |numeric_policy|::Wrapping) terminates? {
         transition |network|::opposite(|network|::residual(@solver.network, lower), value) {
             true -> refine(solver, lower, middle, resume),
             false -> refine(solver, middle, upper, resume)
         }
     }
-    machine interval(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping) {
+    machine interval(solver: @mutable Solver, lower: i64 in |numeric_policy|::Wrapping, upper: i64 in |numeric_policy|::Wrapping, resume: i64 in |numeric_policy|::Wrapping) terminates? {
         report(solver, lower, upper);
         transition { _ -> scan(solver, resume) }
     }
-    machine done(solver: @mutable Solver) {
+    machine done(solver: @mutable Solver) terminates? {
         |console|::Console::write("SUMMARY "); |decimal|::number(solver.roots); |decimal|::number(solver.feasible);
         |console|::Console::write_line("");
     }

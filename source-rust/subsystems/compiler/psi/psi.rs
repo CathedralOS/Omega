@@ -87,4 +87,13 @@ impl Psi {
             layouts: Default::default(),
         }
     }
+
+    /// Total operations across every block in the module, summed from existing vector lengths.
+    pub fn operation_count(&self) -> u64 {
+        self.machines
+            .iter()
+            .flat_map(|machine| &machine.blocks)
+            .map(|block| block.operations.len() as u64)
+            .sum()
+    }
 }

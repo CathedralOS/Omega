@@ -93,18 +93,14 @@ with that same compiler and run configuration `6ab3b2410ace`; the other hosts ru
 it in the matrix above. Each capture verifies all 180 copied inputs and nine
 product files, including `.omega-owner`.
 
-## Unchanged failure in the broader row
+## Reject twin expectations
 
-The nested twin expects caller/state names `main`/`pick`; the diagnostic reports
-`pick`/`entry` for the same missing 17 requirement. Its source, Build file and expectations are unchanged from fixed main.
-The compiler and library sources are also unchanged.
-The changed provider and control packages do not enter that nested program.
-The failure therefore predates this migration and is outside its changed scope,
-as allowed by [validation scope](../../../../../wiki/development/testing.md#validation-scope).
-
-The expectation and strict validation rule are unchanged. Every failed report
-remains failed. Correcting that expectation is separate work on the broader row;
-this migration does not claim the row or either parent task complete.
+Each twin pins the diagnostic the compiler prints for the unproved read:
+`cannot prove requires contract for call read_through from <caller>: $joined == 17`,
+with the fact the call needs (`$place == 17`) and the state it is in. The
+diagnostic names the joined reference by its binding rather than repeating the
+match expression. The nested twin names `pick` as the caller and `entry` as
+its state, because `pick` is the machine that makes the call.
 
 Earlier experiments and four-host observations retain their actual producer
 identities and failed conclusions in the

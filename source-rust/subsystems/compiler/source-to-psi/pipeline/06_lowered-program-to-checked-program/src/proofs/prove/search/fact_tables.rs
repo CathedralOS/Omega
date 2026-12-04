@@ -248,12 +248,12 @@ impl BoundFacts {
                 Proposition::Equal(l, r)
                 | Proposition::LessThan(l, r)
                 | Proposition::LessOrEqual(l, r) => {
-                    [l, r].into_iter().all(|t| {
-                        t.scalar_type().as_integer().is_some()
-                            && !matches!(t, ScalarTerm::Integer { .. })
-                    }) && [l, r]
+                    [l, r]
                         .into_iter()
-                        .any(|t| !matches!(t, ScalarTerm::Value { .. }))
+                        .all(|t| t.scalar_type().as_integer().is_some())
+                        && [l, r]
+                            .into_iter()
+                            .any(|t| !matches!(t, ScalarTerm::Value { .. }))
                 }
                 _ => false,
             };
@@ -386,13 +386,22 @@ impl ProofSearchActivity {
         self.exhausted_steps == 0 || self.exhausted_steps >= EXHAUSTED_SCOPE_ALLOWANCE
     }
 
+    /// An independent machine or concrete witness inherits the Product's proof
+    /// policy and starts its own allowance for goals that exhaust the budget.
+    pub(crate) fn independent_scope(&self) -> Self {
+        Self {
+            mode: self.mode,
+            index_expansion_terms: self.index_expansion_terms,
+            ..Self::default()
+        }
+    }
+
     /// Each result search in an immutable inference batch starts with the
     /// same spent allowance as the serial search it may replace.
     pub(crate) fn continuation(&self) -> Self {
         Self {
-            mode: self.mode,
             exhausted_steps: self.exhausted_steps,
-            ..Self::default()
+            ..self.independent_scope()
         }
     }
 

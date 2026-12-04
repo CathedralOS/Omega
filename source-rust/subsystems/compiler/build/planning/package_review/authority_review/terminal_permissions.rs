@@ -152,7 +152,7 @@ fn project_service<'a>(
     let schema_arguments = (0..static_parameters.len())
         .map(|ordinal| {
             review_evidence::record::PackageReviewTypeIdentity::service_parameter(ordinal)
-                .map_err(|_| unavailable("the canonical identity of a service declaration binder"))
+                .map_err(|_| unavailable("the resolved identity of a service declaration binder"))
         })
         .collect::<Result<Vec<_>, _>>()?;
     if signatures.len() != schema.declaration.methods.len() {
@@ -224,7 +224,7 @@ fn project_service<'a>(
                     });
             let (Some(application), None) = (matches.next(), matches.next()) else {
                 return Err(unavailable(
-                    "the exact checked calling application retained by the permission schema",
+                    "the checked calling application recorded in the permission schema",
                 ));
             };
             reviewed.calling.push(calling::project(

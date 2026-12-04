@@ -21,52 +21,68 @@ pub fn component_lock_order(
 ) -> Option<LockOrderSummary> {
     let body = producer.machine(candidate)?;
     let mut summary = lock_order_summary(producer, candidate, |_| None)?;
-    if !summary.has_lock_behavior() && summary.definite_stores.is_empty() {
+    if !summary.has_lock_behavior()
+        && summary.definite_stores.is_empty()
+        && summary.returned_references.is_empty()
+    {
         return None;
     }
-    if let Some(guard) = &mut summary.returned_guard {
+    if !summary.returned_references.is_empty() {
         let result = body.result.structural()?;
         let terminal_psi::BoundaryMachineResult::Structural(target) = &receiving.result else {
             return None;
         };
-        for reference in &mut guard.references {
-            let formal = body.structural_parameters.get(reference.source.parameter)?;
-            let actual = receiving
-                .structural_parameters
-                .get(reference.source.parameter)?;
-            if formal.access != actual.access
-                || formal.access == terminal_psi::StructuralAccess::Owned
-            {
-                return None;
+        for reference in &mut summary.returned_references {
+            let field = translate_path(
+                producer,
+                result.structural_type,
+                receiver,
+                target.structural_type,
+                &reference.field,
+            )?;
+            for source in &mut reference.sources {
+                let formal = body.structural_parameters.get(source.parameter)?;
+                let actual = receiving.structural_parameters.get(source.parameter)?;
+                if formal.access != actual.access {
+                    return None;
+                }
+                let translated = translate_path(
+                    producer,
+                    formal.structural_type,
+                    receiver,
+                    actual.structural_type,
+                    &source.path,
+                )?;
+                for (module, result_type, field_path, input_type, input_path) in [
+                    (
+                        producer,
+                        result.structural_type,
+                        &reference.field,
+                        formal.structural_type,
+                        &source.path,
+                    ),
+                    (
+                        receiver,
+                        target.structural_type,
+                        &field,
+                        actual.structural_type,
+                        &translated,
+                    ),
+                ] {
+                    let types = &module.types.structural_types;
+                    let output =
+                        crate::runtime_structural_path_tip(types.iter(), result_type, field_path)?;
+                    crate::reference_source_projection_compatible(
+                        types.iter(),
+                        input_type,
+                        input_path,
+                        output.id,
+                    )
+                    .then_some(())?;
+                }
+                source.path = translated;
             }
-            reference_matches(
-                producer,
-                result.structural_type,
-                &reference.field,
-                formal.structural_type,
-                &reference.source.path,
-            )?;
-            reference.field = translate_path(
-                producer,
-                result.structural_type,
-                receiver,
-                target.structural_type,
-                &reference.field,
-            )?;
-            reference.source.path = translate_path(
-                producer,
-                formal.structural_type,
-                receiver,
-                actual.structural_type,
-                &reference.source.path,
-            )?;
-            reference_matches(
-                receiver,
-                target.structural_type,
-                &reference.field,
-                actual.structural_type,
-                &reference.source.path,
-            )?;
+            reference.field = field;
         }
     }
     summary
@@ -97,11 +113,11 @@ pub fn component_normal_effects(
     candidate: MachineId,
 ) -> Option<NormalEffects> {
     let body = producer.machine(candidate)?;
-    let mut effects = if let Some(result) = body.result.structural() {
+    let mut effects = normal_effects(producer, candidate, |_| None)?;
+    if let Some(result) = body.result.structural() {
         let terminal_psi::BoundaryMachineResult::Structural(target) = &receiving.result else {
             return None;
         };
-        let mut effects = NormalEffects::returned_guard(producer, body)?;
         for reference in &mut effects.references {
             let source = reference.source.fixed_path()?;
             let formal = body.structural_parameters.get(reference.source.parameter)?;
@@ -142,10 +158,7 @@ pub fn component_normal_effects(
                 &reference.source.path,
             )?;
         }
-        effects
-    } else {
-        normal_effects(producer, candidate, |_| None)?
-    };
+    }
     effects.map_operands(|operand| {
         if let Operand::Parameter {
             position,

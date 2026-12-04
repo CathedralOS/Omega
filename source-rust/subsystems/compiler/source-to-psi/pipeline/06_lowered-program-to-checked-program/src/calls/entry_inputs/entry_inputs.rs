@@ -10,8 +10,10 @@ it to the same prover and kernel as an authored requirement. Describing an
 arrival is inference, never evidence: the final discharge checks all calls,
 body operations and joins before anything can be accepted.
 
-Only facts about exact actuals cross here. Scalar inputs and the current
-values of fields under structural inputs have names in the callee. A written
+Only facts about exact actuals cross here. Scalar inputs, the scalar a
+reference such as `@i64` refers to, and the current values of fields under
+structural inputs have names in the callee, and so does the case a sum input
+holds when the callee's entry names it. A written
 boundary stops caller inference, while its own declared facts can justify calls
 within its body.
 */
@@ -251,6 +253,7 @@ fn describe_calls<'module>(
             describe_arrivals(
                 prepared,
                 tables,
+                &elaboration.tables.machines,
                 &elaboration.sources,
                 calls,
                 member,
@@ -268,7 +271,6 @@ fn seed_arrival_values(
     seeds: &mut Vec<ValueId>,
     actuals: &[ValueId],
     fields: &[(ScalarTerm, ScalarTerm)],
-    extra_seeds: &[ValueId],
     heads: &[(BlockId, MachineId, Vec<(ScalarTerm, ValueId)>)],
 ) {
     seeds.clear();
@@ -279,7 +281,6 @@ fn seed_arrival_values(
             true
         });
     }
-    seeds.extend_from_slice(extra_seeds);
     for (_, _, names) in heads {
         seeds.extend(names.iter().map(|(_, value)| *value));
     }
@@ -289,6 +290,7 @@ fn seed_arrival_values(
 fn describe_arrivals<'calls>(
     mut prepared: PreparedMachine<'_, '_>,
     tables: &mut MachineTables,
+    machines: &IdTable<MachineId, MachineTables>,
     sources: &IdTable<MachineId, MachineSources>,
     calls: impl Iterator<Item = &'calls Arrival>,
     member: bool,
@@ -385,14 +387,13 @@ fn describe_arrivals<'calls>(
             point,
             Construct::Edge(edge),
         )?;
-        let (field_crossings, extra_seeds) = fields.observations().field_crossings_with_seeds();
-        seed_arrival_values(
-            &mut seed_values,
-            actuals,
-            &field_crossings,
-            &extra_seeds,
-            &heads,
-        );
+        let cases = held_cases(
+            &mut fields,
+            terminal_check_tables::row(machines, callee, id, Construct::Machine)?,
+            &target.structural_parameters,
+        )?;
+        let field_crossings = fields.observations().field_crossings();
+        seed_arrival_values(&mut seed_values, actuals, &field_crossings, &heads);
         let known = known_at_indexed(
             tables,
             graph,
@@ -417,6 +418,7 @@ fn describe_arrivals<'calls>(
             &heads,
             point,
         )?;
+        let predicate = with_cases(predicate, cases);
         descriptions.push(DescribedArrival {
             callee,
             predicate,
@@ -448,14 +450,13 @@ fn describe_arrivals<'calls>(
             call.site,
             Construct::Invocation(site.invocation),
         )?;
-        let (field_crossings, extra_seeds) = fields.observations().field_crossings_with_seeds();
-        seed_arrival_values(
-            &mut seed_values,
-            &actuals,
-            &field_crossings,
-            &extra_seeds,
-            &heads,
-        );
+        let cases = held_cases(
+            &mut fields,
+            terminal_check_tables::row(machines, callee, id, Construct::Machine)?,
+            &target.structural_parameters,
+        )?;
+        let field_crossings = fields.observations().field_crossings();
+        seed_arrival_values(&mut seed_values, &actuals, &field_crossings, &heads);
         let known = known_at_indexed(
             tables,
             graph,
@@ -493,6 +494,7 @@ fn describe_arrivals<'calls>(
         // What the helper learns of such a formal describes an operation
         // the integer rules do not reach, in the caller.
         let mut parts = derived.bounds;
+        parts.extend(cases);
         parts.push(predicate);
         let predicate = joins::connective(parts, true);
         descriptions.push(DescribedArrival {
@@ -503,6 +505,59 @@ fn describe_arrivals<'calls>(
         });
     }
     Ok(descriptions)
+}
+
+/// The case each sum input holds at this arrival, stated of the callee's
+/// formal. A helper that reads a payload needs its case the way it needs a
+/// scalar's bound, and no scalar name carries it. The callee's entry names
+/// the cases its body or contract can ask about (`ValueOrigin::StorageCase`
+/// with no boundary call); only those can appear in its requirement. Only
+/// what the caller's storage decides is stated, and every arrival still
+/// proves the joined result.
+fn held_cases(
+    fields: &mut dyn Bindings<Error = crate::Unbound>,
+    callee: &MachineTables,
+    formals: &[terminal_psi::StructuralParameterDeclaration],
+) -> Checked<Vec<Proposition>> {
+    let mut held = Vec::new();
+    for (_, row) in callee.values.iter() {
+        let terminal_check_tables::values::ValueOrigin::StorageCase {
+            place,
+            case,
+            after: None,
+        } = row.origin
+        else {
+            continue;
+        };
+        let Some(formal) = formals
+            .iter()
+            .find(|formal| callee.roots.get(formal.place) == Some(&place))
+        else {
+            continue;
+        };
+        match fields.case(formal.place, &[], case) {
+            Ok(crate::CaseAnswer::Holds(true)) => {
+                held.push(Proposition::StructuralCaseMembership {
+                    subject: semantic_vocabulary::StructuralCaseSubject::new(
+                        formal.place,
+                        Vec::new(),
+                    ),
+                    case,
+                });
+            }
+            Err(crate::Unbound::Refused(refusal)) => return Err(refusal),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    Ok(held)
+}
+
+fn with_cases(predicate: Proposition, mut cases: Vec<Proposition>) -> Proposition {
+    if cases.is_empty() {
+        return predicate;
+    }
+    cases.push(predicate);
+    joins::connective(cases, true)
 }
 
 type PreservedInputs = (MachineId, Vec<(ScalarTerm, ScalarTerm)>);

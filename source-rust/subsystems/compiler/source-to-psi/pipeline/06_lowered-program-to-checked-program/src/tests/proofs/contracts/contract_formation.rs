@@ -1143,3 +1143,27 @@ machine build_entry() {
         "{violations:?}"
     );
 }
+
+/// A data clause may state its bound through a one-expression machine. A
+/// reader of the field must learn the machine's body, not only an
+/// implication whose premise is the field compared with itself.
+#[test]
+fn a_data_clause_that_calls_a_predicate_machine_bounds_its_readers() {
+    let source = r#"
+public machine bounded(value: i32) -> bool { value <= 60 }
+public data Counter [copy] requires bounded(self.value) { value: i32; }
+public machine compute(counter: @Counter) -> i32 { 70 + counter.value }
+"#;
+    let positive = crate::tests::entryless::judged(source, false);
+    assert!(
+        matches!(positive, crate::RouteVerdict::Accepted(_)),
+        "{positive:?}"
+    );
+
+    let overflowing = source.replace("70 + counter.value", "2147483600 + counter.value");
+    let negative = crate::tests::entryless::judged(&overflowing, false);
+    assert!(
+        matches!(negative, crate::RouteVerdict::Rejected { .. }),
+        "{negative:?}"
+    );
+}

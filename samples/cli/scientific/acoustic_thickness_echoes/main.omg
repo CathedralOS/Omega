@@ -8,7 +8,7 @@ use {system}/console.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Complete bounded echo acquisition, validation, prediction and reporting.
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
     let mutable acquisition: |records|::Acquisition;
     let layers: |records|::Token = blocks? |tokens|::read_token();
     let echoes: |records|::Token = blocks? |tokens|::read_token();
@@ -19,7 +19,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> blocks? header(@mutable acquisition, layers.value, echoes.value, window.value, present.value, reference.value),
         false -> malformed()
     }
-    machine header(acquisition: @mutable |records|::Acquisition, layers: i64 in |numeric_policy|::Saturating, echoes: i64 in |numeric_policy|::Saturating, window: i64 in |numeric_policy|::Saturating, present: i64 in |numeric_policy|::Saturating, reference: i64 in |numeric_policy|::Saturating) blocks? {
+    machine header(acquisition: @mutable |records|::Acquisition, layers: i64 in |numeric_policy|::Saturating, echoes: i64 in |numeric_policy|::Saturating, window: i64 in |numeric_policy|::Saturating, present: i64 in |numeric_policy|::Saturating, reference: i64 in |numeric_policy|::Saturating) blocks? crashes? Trap terminates? {
         transition layers >= 1 && layers <= 4 && echoes >= 1 && echoes <= 8 && window <= 1000 && reference <= 1000000 && present <= 1 {
             true -> blocks? reference_check(acquisition, layers, echoes, window, present, reference),
             false -> invalid_header()
@@ -27,25 +27,25 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine reference_check(acquisition: @mutable |records|::Acquisition, layers: i64 in |numeric_policy|::Saturating, echoes: i64 in |numeric_policy|::Saturating, window: i64 in |numeric_policy|::Saturating, present: i64 in |numeric_policy|::Saturating, reference: i64 in |numeric_policy|::Saturating)
     requires layers >= 1 && layers <= 4
-    requires echoes >= 1 && echoes <= 8 blocks? {
-        acquisition.layers = layers as u64 + |numeric_policy|::Saturating;
-        acquisition.echoes = echoes as u64 + |numeric_policy|::Saturating;
+    requires echoes >= 1 && echoes <= 8 blocks? crashes? Trap terminates? {
+        acquisition.layers = layers as - |numeric_policy|::Saturating as u64 + |numeric_policy|::Saturating;
+        acquisition.echoes = echoes as - |numeric_policy|::Saturating as u64 + |numeric_policy|::Saturating;
         acquisition.window = window;
         acquisition.reference_present = present;
         acquisition.reference = reference;
         transition present == 1 {
-            true -> blocks? layer(acquisition, 0),
+            true -> blocks? layer(acquisition, 0 as + |numeric_policy|::Saturating),
             false -> missing_reference()
         }
     }
-    machine layer(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating) blocks? {
+    machine layer(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating) blocks? crashes? Trap terminates? {
         transition index < acquisition.layers && index < 4 {
             true -> blocks? read_layer(acquisition, index),
-            false -> blocks? echo(acquisition, 0)
+            false -> blocks? echo(acquisition, 0 as + |numeric_policy|::Saturating)
         }
     }
     machine read_layer(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating)
-    requires index < 4 blocks? {
+    requires index < 4 blocks? crashes? Trap terminates? {
         let speed: |records|::Token = blocks? |tokens|::read_token();
         let thickness: |records|::Token = blocks? |tokens|::read_token();
         transition speed.valid && thickness.valid {
@@ -54,26 +54,26 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine validate_layer(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating, speed: i64 in |numeric_policy|::Saturating, thickness: i64 in |numeric_policy|::Saturating)
-    requires index < 4 blocks? {
+    requires index < 4 blocks? crashes? Trap terminates? {
         transition speed >= 1000 && speed <= 10000 && thickness >= 1 && thickness <= 1000000 {
             true -> blocks? store_layer(acquisition, index, speed, thickness),
             false -> invalid_layer()
         }
     }
     machine store_layer(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating, speed: i64 in |numeric_policy|::Saturating, thickness: i64 in |numeric_policy|::Saturating)
-    requires index < 4 blocks? {
-        acquisition.speeds[index] = speed;
-        acquisition.thicknesses[index] = thickness;
+    requires index < 4 blocks? crashes? Trap terminates? {
+        acquisition.speeds[index as - |numeric_policy|::Saturating] = speed;
+        acquisition.thicknesses[index as - |numeric_policy|::Saturating] = thickness;
         transition { _ -> blocks? layer(acquisition, index + 1) }
     }
-    machine echo(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating) blocks? {
+    machine echo(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating) blocks? crashes? Trap terminates? {
         transition index < acquisition.echoes && index < 8 {
             true -> blocks? read_echo(acquisition, index),
             false -> blocks? finish_input(acquisition)
         }
     }
     machine read_echo(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating)
-    requires index < 8 blocks? {
+    requires index < 8 blocks? crashes? Trap terminates? {
         let arrival: |records|::Token = blocks? |tokens|::read_token();
         transition arrival.valid {
             true -> blocks? validate_echo(acquisition, index, arrival.value),
@@ -81,38 +81,38 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine validate_echo(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating, arrival: i64 in |numeric_policy|::Saturating)
-    requires index < 8 blocks? {
+    requires index < 8 blocks? crashes? Trap terminates? {
         transition arrival >= acquisition.reference && arrival <= 9000000 {
             true -> blocks? store_echo(acquisition, index, arrival),
             false -> invalid_echo()
         }
     }
     machine store_echo(acquisition: @mutable |records|::Acquisition, index: u64 in |numeric_policy|::Saturating, arrival: i64 in |numeric_policy|::Saturating)
-    requires index < 8 blocks? {
-        acquisition.arrivals[index] = arrival;
+    requires index < 8 blocks? crashes? Trap terminates? {
+        acquisition.arrivals[index as - |numeric_policy|::Saturating] = arrival;
         transition { _ -> blocks? echo(acquisition, index + 1) }
     }
-    machine finish_input(acquisition: @mutable |records|::Acquisition) blocks? {
+    machine finish_input(acquisition: @mutable |records|::Acquisition) blocks? crashes? Trap terminates? {
         let ended: bool = blocks? |tokens|::at_end();
         transition ended {
             true -> process(acquisition),
             false -> malformed()
         }
     }
-    machine process(acquisition: @mutable |records|::Acquisition) {
+    machine process(acquisition: @mutable |records|::Acquisition) terminates? {
         |paths|::build_boundaries(acquisition);
         |console|::Console::write_line("acoustic thickness echoes: ns / um / m_per_s");
-        transition { _ -> report(acquisition, 0) }
+        transition { _ -> report(acquisition, 0 as + |numeric_policy|::Saturating) }
     }
-    machine report(acquisition: @|records|::Acquisition, index: u64 in |numeric_policy|::Saturating) {
+    machine report(acquisition: @|records|::Acquisition, index: u64 in |numeric_policy|::Saturating) terminates? {
         transition index < acquisition.echoes && index < 8 {
             true -> report_echo(acquisition, index),
             false -> success()
         }
     }
     machine report_echo(acquisition: @|records|::Acquisition, index: u64 in |numeric_policy|::Saturating)
-    requires index < 8 {
-        let result: |records|::EchoResult = |paths|::match_echo(acquisition, acquisition.arrivals[index]);
+    requires index < 8 terminates? {
+        let result: |records|::EchoResult = |paths|::match_echo(acquisition, acquisition.arrivals[index as - |numeric_policy|::Saturating]);
         |output|::write_echo(index + 1, result);
         transition { _ -> report(acquisition, index + 1) }
     }
@@ -125,7 +125,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? crashes? Trap terminates? {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

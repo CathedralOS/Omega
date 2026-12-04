@@ -72,15 +72,17 @@ fn apply_frame_protocol_to_fragments(
                         && row.normalized_foreign_call_fixup.is_none()
                 );
                 let fixup = row.internal_machine_fixup.as_ref();
-                origins.instructions.push(FragmentInstructionOrigin {
-                    id: row.instruction,
-                    provenance: row.provenance.clone(),
-                    control: Ok(row.control.clone()),
-                    callee: fixup.map(|f| f.callee),
-                    foreign: None,
-                    image_reference: None,
-                    import_free: Ok(false),
-                });
+                origins
+                    .instructions
+                    .push(FragmentInstructionOrigin::from_parts(
+                        row.instruction,
+                        row.provenance.clone(),
+                        Ok(row.control.clone()),
+                        fixup.map(|f| f.callee),
+                        None,
+                        None,
+                        Ok(false),
+                    ));
                 rows.instructions.push(ResolvedSelectedFormRow { instruction: row.instruction, alternative: row.alternative, offset: row.offset,
                     bytes: row.bytes.clone(), branch: row.branch.clone(), image_address_fixup: None, normalized_foreign_call_fixup: None,
                     internal_machine_fixup: fixup.map(|f| Box::new(machine_code::SelectedFormInternalMachineFixup {
@@ -281,7 +283,9 @@ fn source_plan() -> FunctionFragmentEmissionPlan {
             program_fingerprint: SemanticFingerprint::from_bytes([3; 32]),
         },
         work_schedule: WorkScheduleIdentity::new(1).unwrap(),
-        selected: selected_instructions::test_support::placeholder_plan(1),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(
+            &selected_instructions::test_support::placeholder_plan(1),
+        ),
         target: NativeTarget::linux_x64(),
         entry: machine,
         functions: vec![FunctionFragment {
@@ -1152,4 +1156,67 @@ fn current_branch_readback_refuses_changed_targets_bytes_and_rosters() {
     };
     branch.when_taken_edge = branch.when_fallthrough_edge;
     assert!(check(&wrong_origin, original).is_err());
+}
+
+#[test]
+fn an_elided_jump_falls_into_the_next_blocks_return_epilogue() {
+    let mut source = source_plan();
+    let function = &mut source.functions[0];
+    let first = SelectedBlockId(1);
+    let next = SelectedBlockId(2);
+    let mut ret = function.blocks[0].instructions.pop().unwrap();
+    ret.offset = 0;
+    let row = &mut function.blocks[0].instructions[0];
+    row.alternative = MachineAlternativeKey {
+        family: MachineAlternativeFamily::Jump,
+        variant: 0,
+    };
+    let encoding =
+        isa_x86_64::encode_x86_64_selected_jump_form(physical(), row.alternative, 0).unwrap();
+    row.control = FunctionFragmentControlProvenance::Jump {
+        successor: Box::new(machine_code::FunctionFragmentSuccessorProvenance {
+            role: selected_instructions::SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(2).unwrap()),
+            block: next,
+            source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+            bindings: vec![],
+            work: vec![],
+        }),
+    };
+    row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Jump(
+        machine_code::ResolvedJumpEvidence {
+            source_block: first,
+            target_edge: Some(EdgeId::new(2).unwrap()),
+            target_block: next,
+            target_offset: 0,
+            byte_displacement: 0,
+            decoded_effects: encoding.footprint().encoded.clone(),
+        },
+    )));
+    row.internal_machine_fixup = None;
+    row.bytes.clear();
+    function.blocks[0].byte_count = 0;
+    function.byte_count = 1;
+    function.bytes = ret.bytes.clone();
+    function.blocks.push(FunctionFragmentBlockSpan {
+        block: next,
+        offset: 0,
+        byte_count: 1,
+        instructions: vec![ret],
+    });
+    let machine = function.machine;
+    let protocol = protocol(machine);
+    let placed = apply_frame_protocol_to_fragments(&source, &protocol, physical()).unwrap();
+    validate_frame_protocol_application(&source, &protocol, physical(), &placed).unwrap();
+    let fragment = &placed.fragments.functions[0];
+    let row = &fragment.blocks[0].instructions[0];
+    assert_eq!(row.offset, fragment.blocks[1].offset);
+    assert_eq!(row.offset, placed.functions[0].epilogues[0].function_offset);
+    assert!(row.bytes.is_empty());
+    let controls = fixture_controls(&source, physical());
+    let origins = [super::branch_origins(&source.functions[0], &controls[0])];
+    check_published_branch_bytes(&placed.fragments, &origins, machine, row);
+    let mut forged = placed.clone();
+    forged.fragments.functions[0].blocks[1].offset += 1;
+    assert!(validate_frame_protocol_application(&source, &protocol, physical(), &forged).is_err());
 }

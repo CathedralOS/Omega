@@ -8,6 +8,7 @@ use super::{
 use selected_instructions::PackedShuffleFastPattern as Fast;
 use x86_64_encoding::packed_integer::Instruction as Insn;
 
+mod avx2_dot;
 mod width_changes;
 
 struct PackedSpec {
@@ -381,6 +382,7 @@ fn spec(
     match kind {
         Kind::PackedAddI16x8
         | Kind::PackedSubI16x8
+        | Kind::PackedMulI16x8
         | Kind::PackedAddU8x16
         | Kind::PackedMinI16x8
         | Kind::PackedCmpGtI16x8
@@ -412,6 +414,13 @@ fn spec(
                 Kind::PackedSubI16x8 => (
                     Family::PackedSubI16x8,
                     Insn::SubWords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMulI16x8 => (
+                    Family::PackedMulI16x8,
+                    Insn::MulLowWords {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -1319,6 +1328,7 @@ fn spec(
         }
         Kind::PackedAddI16x8Reg
         | Kind::PackedSubI16x8Reg
+        | Kind::PackedMulI16x8Reg
         | Kind::PackedAddU8x16Reg
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
@@ -1342,6 +1352,7 @@ fn spec(
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
+                Kind::PackedMulI16x8Reg => Family::PackedMulI16x8Reg,
                 Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
                 Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
@@ -1380,6 +1391,11 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedSubI16x8Reg => Insn::Vpsubw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulI16x8Reg => Insn::Vpmullw {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,
@@ -1677,6 +1693,12 @@ pub(super) fn encode(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    if matches!(
+        kind,
+        Kind::PackedDot1F32x8 | Kind::PackedDot1F32x64 | Kind::PackedDot4F32x1024x2048
+    ) {
+        return avx2_dot::encode(physical, kind, alternative, operands);
+    }
     let spec = spec(physical, kind, alternative, operands)?;
     let bytes = encode_spec(&spec)?;
     build_validated(physical, spec, bytes)
@@ -1689,6 +1711,12 @@ pub(super) fn validate(
     operands: &[RegisterViewId],
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    if matches!(
+        kind,
+        Kind::PackedDot1F32x8 | Kind::PackedDot1F32x64 | Kind::PackedDot4F32x1024x2048
+    ) {
+        return avx2_dot::validate(physical, kind, alternative, operands, bytes);
+    }
     let spec = spec(physical, kind, alternative, operands)?;
     let expected = encode_spec(&spec)?;
     if bytes != expected {

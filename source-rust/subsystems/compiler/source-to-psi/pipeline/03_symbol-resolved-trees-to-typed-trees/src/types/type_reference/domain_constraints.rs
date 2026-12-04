@@ -231,7 +231,7 @@ fn normalize_constraint_span(
             )
             .map_err(|error| {
                 Diagnostic::error(format!(
-                    "failed to retain authored domain-constraint selection: {error:?}"
+                    "internal compiler error: failed to record domain-constraint selection: {error:?}"
                 ))
                 .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
                 .with_source_span(authored.source_span)
@@ -446,7 +446,7 @@ fn written_domain_candidates(
             && let Some(at) = reference
         {
             return Err(Diagnostic::error(format!(
-                "no visible domain `{name}` accepts the qualifications of carrier `{}`",
+                "no visible domain `{name}` accepts the qualifications of type `{}`",
                 program.display_type_reference_with_constraints(carrier),
             ))
             .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
@@ -472,7 +472,7 @@ fn written_domain_candidates(
                 format!("{name}<{arguments}>")
             };
             Err(Diagnostic::error(format!(
-                "domain `{application}` does not qualify carrier `{}`",
+                "domain `{application}` does not apply to type `{}`",
                 program.display_type_reference_with_constraints(carrier),
             ))
             .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)

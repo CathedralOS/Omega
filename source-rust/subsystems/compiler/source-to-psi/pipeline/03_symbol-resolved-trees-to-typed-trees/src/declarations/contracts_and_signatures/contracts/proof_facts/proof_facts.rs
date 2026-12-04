@@ -317,10 +317,8 @@ pub(crate) fn intern_proof_membership_instances(
                     != program.package_qualified_type_identity(found)
             }) {
                 return Err(with_optional_source_span(
-                    Diagnostic::error(
-                        "domain membership has conflicting declared carrier contexts",
-                    )
-                    .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid),
+                    Diagnostic::error("domain membership has conflicting base types")
+                        .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid),
                     source_span,
                 ));
             }
@@ -372,10 +370,8 @@ pub(crate) fn intern_proof_membership_instances(
             let source_span = program.proof_fact_source_span(handle).unwrap_or_default();
             if holders.is_empty() {
                 return Err(with_optional_source_span(
-                    Diagnostic::error(
-                        "no product route yet: domain membership has no declared carrier owner",
-                    )
-                    .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid),
+                    Diagnostic::error("domain membership has no declared base type owner")
+                        .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid),
                     Some(source_span),
                 ));
             }

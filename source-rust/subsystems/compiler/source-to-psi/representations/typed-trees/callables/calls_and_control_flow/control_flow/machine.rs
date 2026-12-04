@@ -220,6 +220,52 @@ impl SatisfiedDeclaration<'_> {
     }
 }
 
+/// A selected generic implementation declares its overload before its type
+/// parameters are replaced. Only the matching prepared application can use that
+/// declaration's signature to distinguish its siblings.
+fn overload_implementation_template<'program>(
+    program: &'program crate::source_state::TypedTrees,
+    machine: &'program Machine,
+    edge: &TraitConformance,
+) -> Option<&'program Machine> {
+    let Some(crate::source_state::MachineInstantiation::Specialization(receipt)) =
+        program.machine_instantiation(machine.symbol).ok()?
+    else {
+        return Some(machine);
+    };
+    let table = &program.expression_table;
+    if !table.static_machine_application_is_valid(receipt.binding_application) {
+        return None;
+    }
+    let actual = table.static_machine_application(receipt.binding_application);
+    let Some(selected) = program.closed_requirement_application(actual.registration_operation)
+    else {
+        return Some(machine);
+    };
+    if selected.template != edge.requirement_symbol
+        || program.specialization_binding_declaration(receipt).ok()? != receipt.template
+    {
+        return None;
+    }
+    program
+        .require_closed_requirement_call_application(
+            selected.signature.symbol,
+            selected.application,
+        )
+        .ok()?;
+    let template = program.machine_by_symbol(receipt.template)?;
+    let mut declared = program
+        .machine_trait_conformances(template)
+        .iter()
+        .filter(|candidate| {
+            candidate.symbol == edge.symbol
+                && candidate.requirement_symbol == selected.template
+                && candidate.requirement == edge.requirement
+        });
+    declared.next()?;
+    declared.next().is_none().then_some(template)
+}
+
 pub fn resolve_satisfied_declaration<'program>(
     program: &'program crate::source_state::TypedTrees,
     machine: &'program Machine,
@@ -227,16 +273,21 @@ pub fn resolve_satisfied_declaration<'program>(
 ) -> Option<SatisfiedDeclaration<'program>> {
     let requirement_name = conformance.requirement.as_ref()?;
     if let Some(definition) = program.trait_definition_by_symbol(conformance.symbol) {
-        let entry = program.machine_states(machine).first()?;
-        let implementation_dispatch = program.normalized_result_dispatch_set(entry.return_type);
         let named = program
             .trait_machine_signatures(definition)
             .iter()
             .filter(|requirement| requirement.name == *requirement_name)
             .collect::<Vec<_>>();
+        let header_machine = if named.len() > 1 {
+            overload_implementation_template(program, machine, conformance)?
+        } else {
+            machine
+        };
+        let entry = program.machine_states(header_machine).first()?;
         let matching = if named.len() == 1 {
             named
         } else {
+            let implementation_dispatch = program.normalized_result_dispatch_set(entry.return_type);
             named
                 .into_iter()
                 .filter(|requirement| {
@@ -245,9 +296,29 @@ pub fn resolve_satisfied_declaration<'program>(
                 })
                 .collect()
         };
-        let [requirement] = matching.as_slice() else {
-            return None;
+        let requirement = match matching.as_slice() {
+            [only] => *only,
+            _ => {
+                let mut exact = matching.into_iter().filter(|requirement| {
+                    crate::source_state::callable_signature_shapes::realizes_signature(
+                        program,
+                        header_machine,
+                        program.state_signature_type_parameters(requirement),
+                        program.state_signature_parameters(requirement),
+                        requirement.return_type,
+                    )
+                });
+                let (Some(only), None) = (exact.next(), exact.next()) else {
+                    return None;
+                };
+                only
+            }
         };
+        if header_machine.symbol != machine.symbol
+            && requirement.symbol != conformance.requirement_symbol
+        {
+            return None;
+        }
         return Some(SatisfiedDeclaration::Trait {
             definition,
             requirement,

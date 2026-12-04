@@ -9,7 +9,7 @@ use crate::descriptors::descriptor_results::*;
 use crate::exactly_one::exactly_one;
 
 mod input_contents;
-pub(crate) use input_contents::{retained_input_debts, retained_parameter_debts};
+pub(crate) use input_contents::{retained_input_debts_indexed, retained_parameter_debts};
 mod location_map;
 use location_map::LocationMap;
 
@@ -394,26 +394,32 @@ impl DescriptorSlotKind {
         matches!(self, Self::References | Self::BorrowedStorage)
     }
 
+    pub(crate) fn is_slot_declaration(self, declaration: &StructuralTypeDeclaration) -> bool {
+        match self {
+            Self::Views => declaration.shape.is_view_descriptor(),
+            Self::AccessOrigins => matches!(
+                declaration.shape,
+                StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::Record {
+                        storage: terminal_psi::StructuralRecordStorage::AccessView(_)
+                            | terminal_psi::StructuralRecordStorage::Accessor(_),
+                        ..
+                    }
+            ),
+            Self::References => {
+                matches!(declaration.shape, StructuralTypeShape::Reference { .. })
+            }
+            Self::BorrowedStorage => {
+                declaration.shape.is_borrowed_descriptor() || declaration.has_erased_lifetimes
+            }
+        }
+    }
+
     pub fn is_slot(self, types: &[StructuralTypeDeclaration], ty: StructuralTypeId) -> bool {
         match self {
             Self::Views => is_descriptor(types.iter(), ty),
-            Self::AccessOrigins => find_structural_type(types, ty).is_some_and(|declaration| {
-                matches!(
-                    declaration.shape,
-                    StructuralTypeShape::Reference { .. }
-                        | StructuralTypeShape::Record {
-                            storage: terminal_psi::StructuralRecordStorage::AccessView(_)
-                                | terminal_psi::StructuralRecordStorage::Accessor(_),
-                            ..
-                        }
-                )
-            }),
-            Self::References => find_structural_type(types, ty).is_some_and(|declaration| {
-                matches!(declaration.shape, StructuralTypeShape::Reference { .. })
-            }),
-            Self::BorrowedStorage => find_structural_type(types, ty).is_some_and(|declaration| {
-                declaration.shape.is_borrowed_descriptor() || declaration.has_erased_lifetimes
-            }),
+            _ => find_structural_type(types, ty)
+                .is_some_and(|declaration| self.is_slot_declaration(declaration)),
         }
     }
 
@@ -810,7 +816,7 @@ fn slot_inventory(
             return None;
         }
         let declaration = exactly_one(types.iter(), |declaration| declaration.id == ty)?;
-        if kind.is_slot(types, ty) {
+        if kind.is_slot_declaration(declaration) {
             result.slots.push(location.clone());
             if !kind.tracks_references()
                 || (scope == DescriptorStorageScope::Owned && !declaration.has_erased_lifetimes)
@@ -896,9 +902,7 @@ fn slot_inventory(
             }
             _ => {}
         }
-        if let StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } =
-            &declaration.shape
-        {
+        if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
             for case in cases {
                 for field in case
                     .fields
@@ -1049,7 +1053,7 @@ fn compute_slot_inventory_template(
         }
         active.push(ty);
         let declaration = types.unique(ty)?;
-        if kind.is_slot_indexed(types, ty) {
+        if kind.is_slot_declaration(declaration) {
             result.slots.push(path.clone());
             if !kind.tracks_references()
                 || (scope == DescriptorStorageScope::Owned && !declaration.has_erased_lifetimes)
@@ -1133,9 +1137,7 @@ fn compute_slot_inventory_template(
             }
             _ => {}
         }
-        if let StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } =
-            &declaration.shape
-        {
+        if let terminal_psi::sum_or_mixed_shape_pattern!(cases) = &declaration.shape {
             for case in cases {
                 for field in case
                     .fields
@@ -1290,7 +1292,25 @@ impl DescriptorSlotKind {
         .fully_enumerated()
     }
 
-    pub(crate) fn inventory_indexed(
+    pub fn tracks_returned_value_indexed(
+        self,
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+    ) -> bool {
+        self.owned_inventory_indexed(types, place, structural_type)
+            .is_some_and(|inventory| {
+                !inventory.slots.is_empty() || !inventory.unknown_contents.is_empty()
+            })
+            || case_flow::contains_case(
+                types.types(),
+                structural_type,
+                &mut BTreeMap::new(),
+                &mut BTreeSet::new(),
+            )
+    }
+
+    pub fn inventory_indexed(
         self,
         types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         root: PlaceId,

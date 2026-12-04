@@ -236,7 +236,10 @@ impl<'a> Storage<'a> {
                 && touch.cleanup.is_none()
                 && touch.releases
                 && matches!(touch.at, Construct::Edge(_));
-            if (expires || used.iter().any(|place| overlap(place, &hole.place)))
+            if (expires
+                || used
+                    .iter()
+                    .any(|place| crate::places::overlap(&self.field_overlaps, place, &hole.place)))
                 && self.open_at(references, tables, &hole.place, hole.opened_by, &[], touch)?
             {
                 return Ok(true);

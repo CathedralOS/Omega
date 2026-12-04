@@ -1,0 +1,3 @@
+machine operate(n:u32)->u32 {transition {n>0 && n<=64 -> next(n-1), _->0}
+        machine next(n:u32)->u32 requires n<64 {n}}
+        machine main()->u8 {match operate(43)==42u32 {true->42,_->7}}

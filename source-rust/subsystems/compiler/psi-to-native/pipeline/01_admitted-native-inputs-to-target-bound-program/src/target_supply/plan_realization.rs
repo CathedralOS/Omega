@@ -1,8 +1,6 @@
-//! Derive provider plans from the canonical contracts and exact choices in Psi.
+//! Build target provider plans from checked Psi contracts and provider choices.
 //!
-//! The source producer has already normalized the selected static value and
-//! checked its conformance. This operation neither reopens source nor treats
-//! retaining a candidate or a descriptor as an invocation.
+//! Never reopens source files or treats retained candidates as live calls.
 
 use std::sync::Arc;
 
@@ -15,8 +13,8 @@ use terminal_psi::TerminalModule;
 use super::realized_supply::{ProviderPlanRealizationInput, RealizedTargetSupply};
 use crate::provider_rows::DirectBoundaryInput;
 
-/// Actual normalized products of the Build, calling, and permission owners.
-/// No default constructor turns an unfinished projection into empty supply.
+/// Normalized Build, calling-convention, and permission inputs for target supply.
+/// Deliberately has no `Default` so incomplete inputs cannot appear empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetSupplyExecutionInputs {
     pub components: Option<PublishedComponentSuppliers>,
@@ -42,14 +40,12 @@ pub struct TargetSupplyRealizationRequest<'a> {
     inputs: TargetSupplyExecutionInputs,
     logical: &'a terminal_semantics::logical_providers::ClosedLogicalProviders,
     module: &'a TerminalModule,
-    /// The identity of `module`, taken from its sealed artifact or hashed
-    /// once by the caller that holds only the module.
+    /// Module identity from the sealed artifact or hashed once by the caller.
     program: terminal_psi::TerminalPsiIdentity,
 }
 
 impl<'a> TargetSupplyRealizationRequest<'a> {
-    /// Realize supply for an accepted artifact. The artifact's sealed identity
-    /// names its module, so realization never re-hashes the program.
+    /// Builds a request from a sealed artifact without re-hashing its module.
     #[cfg(feature = "test-support")]
     pub fn from_execution_inputs(
         artifact: terminal_codec::TerminalArtifactView<'a>,
@@ -307,8 +303,7 @@ fn direct_leaves(
         {
             continue;
         }
-        // A source-free external header is retained independently of a direct
-        // call. A leaf exists only when Psi also published its exact boundary.
+        // Create a direct leaf only if Psi published a matching boundary machine.
         let key = (row.realization.machine.identity(), row.realization.callable);
         let begin = declarations.partition_point(|(candidate, _)| *candidate < key);
         let end = begin + declarations[begin..].partition_point(|(candidate, _)| *candidate == key);
@@ -576,8 +571,7 @@ pub(crate) fn assess_target_supply(
     request.logical.require_program(program)?;
     let logical = request.logical.providers();
     let mut plans = Vec::with_capacity(logical.len());
-    // Each provider names the reached boundaries it covers. Look them up by
-    // sorted boundary instead of rescanning every covered list per boundary.
+    // Sort reached boundaries once so provider coverage checks use binary search.
     let mut reached_order = reached
         .iter()
         .enumerate()
@@ -616,9 +610,8 @@ pub(crate) fn assess_target_supply(
             }
         }
     }
-    // Two selected owners compete for a shared inherited receiver whenever
-    // its declaration and every calling plan's promise agree (even if their
-    // owner-bound commitments differ).
+    // Reject two providers that claim the same inherited receiver with matching
+    // calling promises, even if their owner-bound commitments differ.
     check_shared_receiver_conflicts(&plans)?;
     let mut direct_boundary_leaves = direct_leaves(
         module,
@@ -643,7 +636,7 @@ pub(crate) fn assess_target_supply(
             .collect::<Vec<_>>()
             .join("; ")
     })?;
-    // A primitive leaf joins only when no earlier leaf has its key.
+    // Keep only primitive leaves not already supplied by an earlier leaf.
     let mut known = direct_boundary_leaves
         .iter()
         .map(super::direct_leaf_key)
@@ -679,9 +672,8 @@ pub(crate) fn assess_target_supply(
             .declaration
             .as_ref()
             .ok_or("reached boundary has no genuine checked declaration")?;
-        // The interpreter runs checked worker operations itself. Native admission
-        // binds them to the selected worker and verifies its target stack transfer.
-        // Static interrupt operations are compiler builtins settled by provider admission.
+        // Worker operations and static interrupts are handled by the interpreter
+        // or native worker/builtin checks, not ordinary provider leaves.
         if matches!(
             declaration.execution,
             terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
@@ -700,6 +692,9 @@ pub(crate) fn assess_target_supply(
                 .iter()
                 .any(|plan| plan.boundary == *boundary))
         {
+            continue;
+        }
+        if terminal_semantics::hosted_program_launcher(module, row).is_some() {
             continue;
         }
         if !super::boundary_leaf_key(&module.identities, row.kind, declaration)
@@ -844,12 +839,12 @@ mod tests {
         let right_same_promise = schema_with_inherited_base("Right", 1, 2);
         let right_distinct_promise = schema_with_inherited_base("Right", 2, 2);
 
-        // Negative twin: agreeing calling promises still compete even when owner-bound commitments differ.
+        // Negative twin: matching calling promises conflict even with different commitments.
         let conflict = check_shared_receiver_schema_conflicts(&[&left, &right_same_promise])
             .expect_err("agreeing calling promises on shared Base must conflict");
         assert!(conflict.contains("shared inherited receiver"), "{conflict}");
 
-        // Positive twin: distinct calling promises on shared Base do not compete.
+        // Positive twin: distinct calling promises on shared Base do not conflict.
         check_shared_receiver_schema_conflicts(&[&left, &right_distinct_promise])
             .expect("distinct calling promises on shared Base must be admitted");
     }

@@ -1,3 +1,0 @@
-data Buffer<const N: u8> {}
-machine make<const N: u8>() -> Buffer<N + 1> { Buffer::<N + 1>{} }
-machine main() { _ = make::<255>(); }

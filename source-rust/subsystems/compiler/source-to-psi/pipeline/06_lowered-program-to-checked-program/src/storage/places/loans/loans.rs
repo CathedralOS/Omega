@@ -63,7 +63,6 @@ mod conflicts;
 mod projected_callables;
 mod site_effects;
 mod sources;
-use super::overlap;
 use language_core::ReferenceAccess;
 use semantic_vocabulary::{EdgeId, MachineId, ObligationId, PlaceId};
 use site_effects::{ActiveLoanIndex, PostRetentionLoanIndex, PreparedSiteEffects, holds};
@@ -202,9 +201,9 @@ impl Formed {
     /// A joined descriptor can select loans formed on different arms against
     /// exactly the same backing. If neither loan survives at the other's
     /// formation, they cannot govern the same execution of the joined use.
-    fn can_govern_same_use(&self, parent: &Self) -> bool {
+    fn can_govern_same_use(&self, storage: &Storage, parent: &Self) -> bool {
         if let (LoanRegion::Storage(a), LoanRegion::Storage(b)) = (&self.lineage, &parent.lineage)
-            && !overlap(a, b)
+            && !crate::places::overlap(&storage.field_overlaps, a, b)
         {
             return false;
         }
@@ -321,6 +320,7 @@ fn loan_lender(source: terminal_semantics::BorrowedLoanSource) -> Lender {
 }
 
 fn competing_borrows(
+    storage: &Storage,
     left: ReferenceAccess,
     left_place: &LoanRegion,
     right: ReferenceAccess,
@@ -361,7 +361,7 @@ fn competing_borrows(
     let same_address = left_place
         .native_operand
         .is_some_and(|address| right_place.native_operand == Some(address));
-    if (!same_address && !overlap(left_place, right_place))
+    if (!same_address && !crate::places::overlap(&storage.field_overlaps, left_place, right_place))
         || (!left.is_exclusive() && !right.is_exclusive())
     {
         None
@@ -435,7 +435,37 @@ pub(crate) fn reference_graph_with_generic_calls<'r>(
                         | terminal_psi::OperationKind::EstablishElementView { .. }
                         | terminal_psi::OperationKind::EstablishMutableElementView { .. }
                         | terminal_psi::OperationKind::ReleaseReference { .. }
-                )
+                ) || terminal_psi::direct_call_parts(&operation.kind).is_some_and(|call| {
+                    module.machine(call.callee).is_some_and(|callee| {
+                        !callee.blocks.is_empty()
+                            && callee.contract.published_writes.as_ref().is_some_and(|writes| {
+                                writes.iter().any(|(ordinal, fields)| {
+                                    let Some((
+                                        terminal_psi::BoundaryParameterKind::Structural,
+                                        position,
+                                    )) = callee.contract.write_formal(*ordinal)
+                                    else {
+                                        return false;
+                                    };
+                                    let Some(formal) = callee.structural_parameters.get(position)
+                                    else {
+                                        return false;
+                                    };
+                                    let path: Vec<_> = fields
+                                        .iter()
+                                        .copied()
+                                        .map(semantic_vocabulary::CanonicalStructuralPathSegment::Field)
+                                        .collect();
+                                    terminal_semantics::canonical_structural_path_tip(
+                                        module.types.structural_types.iter(),
+                                        formal.structural_type,
+                                        &path,
+                                    )
+                                    .is_some_and(|decl| decl.shape.sum_cases().is_some())
+                                })
+                            })
+                    })
+                })
             })
         });
     if !demanded {
@@ -638,7 +668,13 @@ impl<'a> super::Storage<'a> {
         let active_loans = ActiveLoanIndex::build(&formed, tables.obligations.len());
         self.parents(references, module, &mut formed, &active_loans)?;
         self.successor_borrows(references, &formed, &active_loans)?;
-        self.reference_completions(references, module, &formed, flow.as_ref())?;
+        self.reference_completions(
+            references,
+            module,
+            &formed,
+            active_loans.by_obligation(),
+            flow.as_ref(),
+        )?;
         let escaped_callables =
             self.retain_projected_callables(module, &mut formed, &active_loans)?;
         self.retain_ancestors(&mut formed)?;
@@ -738,6 +774,7 @@ impl<'a> super::Storage<'a> {
                         continue;
                     }
                     if let Some(conflict) = competing_borrows(
+                        self,
                         loan.access,
                         &loan.lineage,
                         earlier.access,
@@ -745,6 +782,18 @@ impl<'a> super::Storage<'a> {
                     ) {
                         if self.borrows_stored_input_through(references, loan, earlier)
                             || self.borrows_stored_input_through(references, earlier, loan)
+                            || self.borrows_stored_view_through(
+                                loan,
+                                earlier,
+                                &formed,
+                                post_loans.by_obligation,
+                            )
+                            || self.borrows_stored_view_through(
+                                earlier,
+                                loan,
+                                &formed,
+                                post_loans.by_obligation,
+                            )
                         {
                             continue;
                         }

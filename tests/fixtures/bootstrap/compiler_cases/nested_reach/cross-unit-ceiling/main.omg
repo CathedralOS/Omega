@@ -1,0 +1,1 @@
+use part1.omg; machine main()->u8 reaches none {|part1|::start()}

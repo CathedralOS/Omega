@@ -1,5 +1,4 @@
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "invalid_dup_counter" };
-    builder.optimizations.selected[2] = 2 as + |numeric_policy|::Saturating;
+    builder.optimizations.selected[2] = 2;
 }

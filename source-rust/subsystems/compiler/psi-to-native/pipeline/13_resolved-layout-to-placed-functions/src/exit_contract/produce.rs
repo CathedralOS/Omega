@@ -198,7 +198,7 @@ pub(crate) fn check_exits(
                 block.instructions.iter().zip(&machine_block.instructions)
             {
                 let instruction = &machine_instruction.source;
-                let control = origin.control.as_ref().map_err(|_| RootMismatch)?;
+                let control = origin.control().map_err(|_| RootMismatch)?;
                 let return_edge = match control {
                     Control::Return { psi_return_edge } => Some(*psi_return_edge),
                     _ => None,
@@ -214,11 +214,9 @@ pub(crate) fn check_exits(
                 let (resolved_block, resolved_row) = layout_rows
                     .get(&instruction_key)
                     .ok_or(MissingInstruction(instruction.id))?;
-                let relaxed_less_than_alternative = matches!(
-                    layout_custody,
-                    WholeFunctionExitLayoutCustody::X86RelaxConditionalBranchesToRel8
-                ) && (instruction.comparison_branch
-                    == Some(machine_instruction.alternative.key.family))
+                let relaxed_less_than_alternative = layout_custody.relax_conditional_branches
+                    && (instruction.comparison_branch()
+                        == Some(machine_instruction.alternative.key.family))
                     && machine_instruction.alternative.key.variant == 0
                     && resolved_row.alternative.family
                         == machine_instruction.alternative.key.family
@@ -319,7 +317,7 @@ pub(crate) fn check_exits(
                         encoded,
                     )?);
                 } else {
-                    if instruction.call.is_some() {
+                    if let Some(call_target) = instruction.call() {
                         if function_frame.is_none() {
                             return Err(NonReturnControlEffect(instruction.id));
                         }
@@ -328,21 +326,16 @@ pub(crate) fn check_exits(
                             physical,
                             stack_pointer,
                             instruction.id,
-                            instruction
-                                .call
-                                .ok_or(NonReturnControlEffect(instruction.id))?,
+                            call_target,
                             encoding_row,
                             resolved_row,
                             encoded,
                         )?;
                         continue;
                     }
-                    if instruction.foreign.is_some() {
+                    if let Some(foreign_constraint) = instruction.foreign() {
                         if function_frame.is_none()
-                            && instruction
-                                .foreign
-                                .ok_or(NonReturnControlEffect(instruction.id))?
-                                .family
+                            && foreign_constraint.family
                                 != register_model::RegisterConstraintFamily::SystemCall
                         {
                             return Err(NonReturnControlEffect(instruction.id));
@@ -351,9 +344,7 @@ pub(crate) fn check_exits(
                             &program.exit_requirements.abi,
                             stack_pointer,
                             instruction.id,
-                            instruction
-                                .foreign
-                                .ok_or(NonReturnControlEffect(instruction.id))?,
+                            foreign_constraint,
                             encoding_row,
                             resolved_row,
                             encoded,
@@ -396,7 +387,7 @@ pub(crate) fn check_exits(
     }
 
     let contract = WholeFunctionExitContract {
-        post_allocation_machine: Arc::clone(&machine.plan),
+        post_allocation_machine: machine.plan.clone(),
         register_environment: machine.register_environment,
         physical_register_model: machine.physical_register_model,
         pre_layout: encoding.pre_layout.clone(),

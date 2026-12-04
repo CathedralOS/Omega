@@ -1,0 +1,58 @@
+// Only the closed toolchain unit supplies these ordinary bodyless machines.
+// Match the complete library file, including comments, as the hosted catalog does.
+data OmegaByteObservation {
+    case Absent;
+    case ValidUtf8;
+    case NoNul;
+    case AsciiOnly;
+    case NonEmpty;
+}
+
+machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item: OmegaMachineSyntax) -> OmegaByteObservation {
+    let name: OmegaRelativeSpan = self.parser.members[item.first_path_member];
+    let unit: i32 = self.parser.sources.unit_at(name.start);
+    transition unit >= 0 {
+        true -> supplier(name, self.parser.sources.units[unit])
+        _ -> return OmegaByteObservation::Absent
+    }
+    machine supplier(name: OmegaRelativeSpan, unit: OmegaSourceUnit) {
+        transition (self.parser.sources.packages[unit.package].role == 1) &&
+            (self.byte_observation_path(source, unit) == 1) &&
+            (self.byte_observation_file(source, unit) == 1) {
+            true -> operation(name)
+            _ -> return OmegaByteObservation::Absent
+        }
+    }
+    machine operation(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "valid_utf8") {
+            1 -> return OmegaByteObservation::ValidUtf8
+            _ -> no_nul(name)
+        }
+    }
+    machine no_nul(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "no_nul") {
+            1 -> return OmegaByteObservation::NoNul
+            _ -> ascii_only(name)
+        }
+    }
+    machine ascii_only(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "ascii_only") {
+            1 -> return OmegaByteObservation::AsciiOnly
+            _ -> non_empty(name)
+        }
+    }
+    machine non_empty(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "non_empty") {
+            1 -> return OmegaByteObservation::NonEmpty
+            _ -> return OmegaByteObservation::Absent
+        }
+    }
+}
+
+machine OmegaScalarCompiler::byte_observation_path(@mutable self, source: @[u8], unit: OmegaSourceUnit) -> i32 {
+    return self.span_equals(source, unit.path.start, unit.path.end, "byte_observation/byte_observation.omg");
+}
+
+machine OmegaScalarCompiler::byte_observation_file(@mutable self, source: @[u8], unit: OmegaSourceUnit) -> i32 {
+    return self.span_equals(source, unit.start, unit.end, "// These bodyless observations have exact closed-catalog supply. Their ordinary\n// signatures do not authorize a same-spelled declaration in another source.\n// Results describe the currently observed bytes; they grant no owned access.\npublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine no_nul<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine ascii_only<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine non_empty<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n");
+}

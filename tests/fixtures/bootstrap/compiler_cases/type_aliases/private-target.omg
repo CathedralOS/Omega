@@ -1,0 +1,1 @@
+data Byte=u8;public data Published=Byte;machine main()->u8{42}

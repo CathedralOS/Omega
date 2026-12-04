@@ -23,6 +23,7 @@
 //! Every other form is refused by name and forms nothing.
 
 mod aliases;
+pub(super) mod members;
 mod qualifications;
 
 use crate::declaration_selection::product_operands::{

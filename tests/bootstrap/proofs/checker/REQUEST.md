@@ -1,21 +1,20 @@
 # Derivation-checker request envelope
 
-This defines the outer admission layer for the
+This document specifies the outer framing layer for the
 [ground equality checker design](README.md).
-The [inner theory, proposition, and certificate formats](FORMAT.md) have a
-separate [physical layout traversal](LAYOUT.md) and
-[conservative theory formation](FORMATION.md), followed by
-[ground-term validation](GROUND.md). [Structural comparison](COMPARISON.md)
-operates on that validated input, and [checked substitution](SUBSTITUTION.md)
-checks one stated unfolding. [Explicit proof checking](CHECKING.md) validates all
-rows and the final owner root under its combined generic execution provision.
-**Framed is not proof acceptance.** No canonical checker
-entry or accepted artifact is supplied by this layer.
+The [inner theory, proposition, and certificate formats](FORMAT.md) go through
+[physical layout traversal](LAYOUT.md), [conservative theory formation](FORMATION.md),
+and [ground-term validation](GROUND.md). [Structural comparison](COMPARISON.md)
+compares validated terms, [checked substitution](SUBSTITUTION.md) verifies one
+clause unfolding, and [explicit proof checking](CHECKING.md) checks all proof
+rows and the owner root under a combined resource budget. **Framed is not proof
+acceptance.** This layer supplies no canonical checker entry point or accepted
+artifact.
 
 ## Byte framing
 
 All offsets are relative to one immutable Gamma sealed input, not to the Gamma
-source or its four-byte evaluator frame. The envelope is:
+source or its four-byte evaluator frame. The envelope layout is:
 
 | Offset | Width | Meaning |
 | ---: | ---: | --- |
@@ -29,72 +28,68 @@ source or its four-byte evaluator frame. The envelope is:
 | next | certificate length | Exact certificate bytes, followed by exact end |
 
 Lengths are little-endian unsigned words with the high bit clear. They are
-administrative extents in `0..2^31-1`, not numeric values in the proof theory.
-Empty sections are physically framed; their eventual inner decoders must decide
-whether they are valid. Unknown inner tags cannot be accepted on the strength of
-outer framing.
+header sizes in `0..2^31-1`, not numbers in the proof theory. Empty sections
+pass outer framing; inner decoders decide whether they are valid. Unknown inner
+tags are never accepted based on outer framing.
 
-The caller responsible for the artifact independently supplies the theory and
-proposition sections. A certificate producer supplies only the third section.
-Concatenation alone provides no authentication or subject authority. The later
-artifact owner must retain and verify the exact first two sections before
-interpreting a generic checker result as evidence about that artifact; a
-certificate-provided digest cannot replace this ownership check.
+The artifact owner supplies the theory and proposition sections independently;
+the certificate producer supplies only the third section. Concatenating them
+does not authenticate the subject. The artifact owner must verify the first two
+sections before treating a generic checker result as proof about an artifact; a
+digest inside the certificate cannot replace that check.
 
 ## Deterministic admission
 
-`admit_derivation_request()` reads the current sealed input and returns a private
-owned outcome without writing bytes. Checks occur in this order:
+`admit_derivation_request()` reads the sealed input and returns a private
+result without writing bytes. It checks in this order:
 
-1. A request shorter than 24 bytes is rejected at its extent.
-2. Check the eight identity bytes in increasing offset order, then the reserved
-   bytes at 20 through 23 in increasing order.
-3. Check the high length bytes at 11, 15, and 19 in that order before decoding.
-4. Compare each section length against its remaining input extent, in section
-   order. Only a fitting section advances the cursor. Then require exact end.
-5. Apply the request-byte provision to the structurally exact whole envelope.
+1. Reject any request shorter than 24 bytes at its byte length.
+2. Check the eight header identity bytes (0..7) in order, then reserved bytes
+   20..23 in order.
+3. Check the high length bytes at 11, 15, and 19 in order before decoding.
+4. Check each section length against remaining input bytes in section order,
+   advancing the cursor only when it fits, then require exact end of input.
+5. Apply the request-byte cap to the complete, structurally exact envelope.
 
-Section ends are computed only after the subtractive remaining-extent check.
-No declared length controls input consumption, allocation, or an unchecked
-sum. A short request claiming a huge section is malformed, not a capacity
-refusal. The envelope does not read section contents or allocate a row per
-section byte.
+Each section end is computed only after checking remaining bytes by subtraction.
+No declared length drives input reads, allocation, or unchecked addition. A
+short request claiming a huge section is malformed, not a capacity error. Outer
+framing neither reads section contents nor allocates per section byte.
 
-The private outcomes are:
+Private result tags:
 
 | Tag | Payload |
 | ---: | --- |
-| 0 Framed | Three ordered section-end offsets; the first start is 24 and each later start is the preceding end. |
-| 1 Rejected | Rejection code, request-byte coordinate, zero limit, zero requested. |
-| 2 Incomplete | Resource code, request-byte coordinate, limit, requested. |
+| 0 Framed | Three ordered section-end offsets; section 1 starts at 24 and each later section starts at the previous end. |
+| 1 Rejected | Rejection code, request-byte offset, zero limit, zero requested. |
+| 2 Incomplete | Resource code, request-byte offset, limit, requested. |
 
-Rejection codes are 1 `short_header` (coordinate input extent), 2
-`identity_or_reserved` (first offending byte), 3 `length_high_bit` (offending high
-byte), 4 `section_extent` (the section's length-field start), and 5
-`trailing_input` (first trailing byte). Resource code 1 is `request_bytes`:
-coordinate and limit 136,314,880; requested is the exact sealed-input length.
-These are admission-layer outcomes, not compiler-boundary or proof judgments.
+Rejection codes are 1 `short_header` (offset is input length), 2
+`identity_or_reserved` (first bad byte), 3 `length_high_bit` (offending high
+byte), 4 `section_extent` (start of that section's length field), and 5
+`trailing_input` (first trailing byte). Resource code 1 is `request_bytes`, with
+offset and limit 136,314,880 and requested equal to the sealed-input length.
+These are framing results, not compiler-boundary or proof verdicts.
 
-The provision is 130 MiB, the least whole-MiB extent above the measured
-135,451,492-byte complete certificate request, and sits within the selected
-Gamma evaluator frame of 131 MiB together with checker source and framing. This is a private
-implementation provision, adjustable with measured certificate requirements;
-it does not restrict the calculus. Its exact and adjacent extents are tested.
-The [generic checking profile](CHECKING.md#complete-generic-execution-provision)
-accounts for source framing and underlying evaluator requirements. The artifact
-owner must still measure the full Beta certificate under its exact entry/profile.
-An outer evaluator refusal, trap, or host timeout is not an admission result.
+The 130 MiB cap is the smallest whole MiB above the measured 135,451,492-byte
+complete certificate request and fits inside the 131 MiB Gamma evaluator frame
+along with the checker source and framing. This cap is an adjustable
+implementation budget, not a calculus limit. Both exact and adjacent sizes are
+tested. The [generic checking profile](CHECKING.md#complete-generic-execution-provision)
+accounts for source framing and evaluator limits. The artifact owner must still
+measure the full Beta certificate under its exact entry point and profile. An
+outer evaluator refusal, trap, or host timeout is never a framing result.
 
 ## Private representation
 
-An outcome is `(pair tag payload)`. A framed payload is
-`(pair theory_end (pair proposition_end certificate_end))`; a failure payload
-is `(pair code (pair coordinate (pair limit requested)))`. Named accessors own
-these projections. Only tag 0 permits reading section ends. Failure outcomes
-do not preserve earlier partial section cursors as valid custody.
+Every result is `(pair tag payload)`. A framed payload is
+`(pair theory_end (pair proposition_end certificate_end))`; a failure payload is
+`(pair code (pair coordinate (pair limit requested)))`. Named accessors read
+these fields. Only tag 0 allows reading section ends; failure results never
+expose partial section cursors as valid.
 
-The production entrance and helpers live in `implementation/`, selected by
-`implementation.gamma.sources`. Tests provide their own explicit diagnostic
-entry; no host script extracts, parses, or replaces production functions.
-The generic `check_derivation` entrance supplies an owned proof result, but there
-is no artifact-admitting production `main` or accepted Beta certificate here.
+The production entry point and helpers live in `implementation/`, listed by
+`implementation.gamma.sources`. Tests supply separate diagnostic entry points;
+no host script extracts, parses, or replaces production functions. The generic
+`check_derivation` entry point returns a structured proof result, but no
+artifact-admitting production `main` or accepted Beta certificate lives here.

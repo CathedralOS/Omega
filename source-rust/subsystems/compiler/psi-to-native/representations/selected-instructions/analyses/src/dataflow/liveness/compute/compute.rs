@@ -6,11 +6,13 @@ use register_model::{RegisterOperandAccess, RegisterUnitId};
 use selected_instructions::{
     BlockLiveness, EntryDefinition, FunctionLiveness, InstructionLiveness, LivenessPlan,
     LivenessPosition, OperandPosition, SelectedBlock, SelectedFunction, SelectedInstruction,
-    SuccessorLiveness, VirtualRegisterId,
+    SuccessorLiveness,
 };
 
 mod control;
 mod flow;
+
+pub(crate) use flow::FunctionFlow;
 
 pub(crate) fn compute_terminal_liveness(
     selected: &impl crate::SelectedProgramView,
@@ -155,39 +157,37 @@ pub fn compute_function_units_filtered(
         .collect();
     Ok(UnitFunctionLiveness { blocks })
 }
-fn transfer_units(live: &mut BTreeSet<RegisterUnitId>, instruction: &SelectedInstruction) {
-    for killed in instruction
-        .implicit_defs
-        .iter()
-        .chain(&instruction.clobbers)
-    {
-        live.remove(killed);
-    }
-    live.extend(instruction.implicit_uses.iter().copied());
+
+pub(crate) fn compute_function_flow(
+    function_index: usize,
+    function: &SelectedFunction,
+) -> Result<flow::FunctionFlow, LivenessError> {
+    reject_unsupported_constraints(function_index, function)?;
+    super::edge_values::validate_transports(function_index, function)?;
+    flow::FunctionFlow::compute(function_index, function)
+}
+
+pub(crate) fn compute_function_flow_compact(
+    function_index: usize,
+    function: &SelectedFunction,
+) -> Result<flow::FunctionFlow, LivenessError> {
+    reject_unsupported_constraints(function_index, function)?;
+    super::edge_values::validate_transports(function_index, function)?;
+    flow::FunctionFlow::compute_compact(function_index, function)
 }
 
 pub(crate) fn compute_function(
     function_index: usize,
     function: &SelectedFunction,
 ) -> Result<FunctionLiveness, LivenessError> {
-    compute_function_inner(function_index, function, true)
-}
-
-pub(crate) fn compute_function_for_ranges(
-    function_index: usize,
-    function: &SelectedFunction,
-) -> Result<FunctionLiveness, LivenessError> {
-    compute_function_inner(function_index, function, false)
+    compute_function_inner(function_index, function)
 }
 
 fn compute_function_inner(
     function_index: usize,
     function: &SelectedFunction,
-    materialize_instruction_live_sets: bool,
 ) -> Result<FunctionLiveness, LivenessError> {
-    reject_unsupported_constraints(function_index, function)?;
-    super::edge_values::validate_transports(function_index, function)?;
-    let mut flow = flow::FunctionFlow::compute(function_index, function)?;
+    let mut flow = compute_function_flow(function_index, function)?;
 
     let mut block_first_pos = Vec::with_capacity(function.blocks.len());
     let mut next_position = 0_u32;
@@ -253,7 +253,6 @@ fn compute_function_inner(
                 &operand_spans,
                 &mut flow,
                 block_index,
-                materialize_instruction_live_sets,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -475,112 +474,31 @@ fn materialize_block(
     operand_spans: &[arena::HandleSpan<OperandPosition>],
     flow: &mut flow::FunctionFlow,
     block_index: usize,
-    materialize_instruction_live_sets: bool,
 ) -> Result<BlockLiveness, LivenessError> {
     let inst_count = block.instructions.len() + 1;
-    let instructions = if materialize_instruction_live_sets {
-        let state = &flow.blocks[block_index];
-        let mut instructions = Vec::with_capacity(inst_count);
-        if flow.can_use_unit_masks {
-            let mut live_mask = state.unit_exit_mask;
-            let mut current_unit_live = state.unit_exit.clone();
-            for (rev_idx, instruction) in block_instructions(block).rev().enumerate() {
-                let unit_live_out = current_unit_live.clone();
-                let (uses, defs) = virtual_uses_defs_vec(instruction);
-                if !instruction.implicit_defs.is_empty()
-                    || !instruction.clobbers.is_empty()
-                    || !instruction.implicit_uses.is_empty()
-                {
-                    let prev_mask = live_mask;
-                    for killed in instruction
-                        .implicit_defs
-                        .iter()
-                        .chain(&instruction.clobbers)
-                    {
-                        live_mask &= !(1u128 << killed.0);
-                    }
-                    for used in &instruction.implicit_uses {
-                        live_mask |= 1u128 << used.0;
-                    }
-                    if live_mask != prev_mask {
-                        current_unit_live = flow::mask_to_units(live_mask);
-                    }
-                }
-                let pos = block_first_pos + (inst_count - 1 - rev_idx) as u32;
-                instructions.push(InstructionLiveness {
-                    position: LivenessPosition(pos),
-                    instruction: instruction.id,
-                    operands: operand_spans[pos as usize],
-                    virtual_uses: uses,
-                    virtual_defs: defs,
-                    unit_uses: instruction.implicit_uses.clone(),
-                    unit_defs: instruction.implicit_defs.clone(),
-                    unit_clobbers: instruction.clobbers.clone(),
-                    unit_live_in: current_unit_live.clone(),
-                    unit_live_out,
-                });
-            }
-        } else {
-            let mut unit_live: BTreeSet<_> = state.unit_exit.iter().copied().collect();
-            let mut current_unit_live = state.unit_exit.clone();
-            for (rev_idx, instruction) in block_instructions(block).rev().enumerate() {
-                let unit_live_out = current_unit_live.clone();
-                let (uses, defs) = virtual_uses_defs_vec(instruction);
-                if !instruction.implicit_defs.is_empty()
-                    || !instruction.clobbers.is_empty()
-                    || !instruction.implicit_uses.is_empty()
-                {
-                    transfer_units(&mut unit_live, instruction);
-                    current_unit_live = sorted(&unit_live);
-                }
-                let pos = block_first_pos + (inst_count - 1 - rev_idx) as u32;
-                instructions.push(InstructionLiveness {
-                    position: LivenessPosition(pos),
-                    instruction: instruction.id,
-                    operands: operand_spans[pos as usize],
-                    virtual_uses: uses,
-                    virtual_defs: defs,
-                    unit_uses: instruction.implicit_uses.clone(),
-                    unit_defs: instruction.implicit_defs.clone(),
-                    unit_clobbers: instruction.clobbers.clone(),
-                    unit_live_in: current_unit_live.clone(),
-                    unit_live_out,
-                });
-            }
-        }
-        instructions.reverse();
-        instructions
-    } else {
-        let mut instructions = Vec::with_capacity(inst_count);
-        for (idx, instruction) in block_instructions(block).enumerate() {
-            let pos = block_first_pos + idx as u32;
-            instructions.push(InstructionLiveness {
-                position: LivenessPosition(pos),
-                instruction: instruction.id,
-                operands: operand_spans[pos as usize],
-                virtual_uses: Vec::new(),
-                virtual_defs: Vec::new(),
-                unit_uses: instruction.implicit_uses.clone(),
-                unit_defs: instruction.implicit_defs.clone(),
-                unit_clobbers: instruction.clobbers.clone(),
-                unit_live_in: Vec::new(),
-                unit_live_out: Vec::new(),
-            });
-        }
-        instructions
-    };
+    let mut instructions = Vec::with_capacity(inst_count);
+    for (idx, instruction) in block_instructions(block).enumerate() {
+        let pos = block_first_pos + idx as u32;
+        instructions.push(InstructionLiveness {
+            position: LivenessPosition(pos),
+            instruction: instruction.id,
+            operands: operand_spans[pos as usize],
+        });
+    }
     let terminator = selected_instructions::terminator_instruction(&block.terminator);
     let successors = control::successors(&block.terminator)
         .enumerate()
         .map(|(ordinal, successor)| {
-            let edge = &flow.edges[block_index][ordinal];
-            let target_entry = &flow.blocks[edge.target].virtual_entry;
-            let virtual_live = if edge.substitutions.is_empty() {
+            let (target, substitutions) = flow.edge_target_and_subs(block_index, ordinal);
+            let target_entry = &flow.blocks[target].virtual_entry;
+            let virtual_live = if substitutions.is_empty() {
                 target_entry.clone()
             } else {
                 let mut virtual_live = target_entry
                     .iter()
-                    .map(|register| flow.incoming_argument(function_index, edge, *register))
+                    .map(|register| {
+                        flow.incoming_argument(function_index, substitutions, *register)
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 virtual_live.sort_unstable();
                 virtual_live.dedup();
@@ -592,7 +510,7 @@ fn materialize_block(
                 psi_edge: successor.psi_edge,
                 target: successor.block,
                 virtual_live,
-                unit_live: flow.blocks[edge.target].unit_entry.clone(),
+                unit_live: flow.blocks[target].unit_entry.clone(),
             })
         })
         .collect::<Result<Vec<_>, LivenessError>>()?;
@@ -607,36 +525,6 @@ fn materialize_block(
         instructions,
         successors,
     })
-}
-
-fn virtual_uses_defs_vec(
-    instruction: &SelectedInstruction,
-) -> (Vec<VirtualRegisterId>, Vec<VirtualRegisterId>) {
-    let mut uses = Vec::new();
-    let mut defs = Vec::new();
-    for operand in &instruction.operands {
-        match operand.access {
-            RegisterOperandAccess::Use => {
-                uses.push(operand.virtual_register);
-            }
-            RegisterOperandAccess::Def => {
-                defs.push(operand.virtual_register);
-            }
-            RegisterOperandAccess::UseDef => {
-                uses.push(operand.virtual_register);
-                defs.push(operand.virtual_register);
-            }
-        }
-    }
-    if uses.len() > 1 {
-        uses.sort_unstable();
-        uses.dedup();
-    }
-    if defs.len() > 1 {
-        defs.sort_unstable();
-        defs.dedup();
-    }
-    (uses, defs)
 }
 
 fn block_instructions(

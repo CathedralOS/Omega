@@ -38,9 +38,9 @@ impl AbstractOperation {
             | Self::EstablishAccessReference { source, .. }
             | Self::EstablishElementView { source, .. } => exclusive(std::slice::from_ref(source)),
             Self::PrimitiveLocalStore { destination, .. }
-            | Self::ByteSequenceWrite { destination, .. }
             | Self::ByteSequenceStore { destination, .. } => region(*destination, &[], None),
-            Self::ElementViewWrite { destination, .. } => {
+            Self::ElementViewWrite { destination, .. }
+            | Self::ByteSequenceWrite { destination, .. } => {
                 region(destination.place, &destination.path, None)
             }
             Self::StructuralByteSequenceFieldByteStore {

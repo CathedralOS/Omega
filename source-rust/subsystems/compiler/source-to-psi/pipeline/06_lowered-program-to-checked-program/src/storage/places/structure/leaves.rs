@@ -109,7 +109,7 @@ impl Storage<'_> {
                 storage: terminal_psi::StructuralRecordStorage::Packed,
                 ..
             }
-            | StructuralTypeShape::Sum { .. } => {
+            | terminal_psi::sum_or_mixed_shape_pattern!() => {
                 for field in declaration.shape.fields() {
                     if field.relevance.is_erased() {
                         continue;
@@ -199,13 +199,16 @@ impl Storage<'_> {
             // whatever its case: the sum's own place stands for its
             // discriminator, and the payload leaves of every case lie under
             // it. A sum with no payload has only that one leaf.
-            StructuralTypeShape::Sum { cases } => {
+            shape @ terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
                 if self.inline_array_element(structural_type, concerns, &mut Vec::new())?
                     && established_array(state, at)
                 {
                     return Ok(());
                 }
                 visit(state, at);
+                if let Some(fields) = shape.direct_fields() {
+                    self.field_leaves(fields, at, concerns, state, established_array, visit)?;
+                }
                 for case in cases {
                     at.segments.push(Segment::Case(case.id));
                     self.field_leaves(&case.fields, at, concerns, state, established_array, visit)?;

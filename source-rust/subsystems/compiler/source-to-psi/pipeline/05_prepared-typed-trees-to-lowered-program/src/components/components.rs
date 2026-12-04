@@ -43,12 +43,12 @@ mod graph;
 pub(crate) use graph::Components;
 mod rankings;
 
-/// All call occurrences in body order, grouped by caller without one allocation
-/// per machine. Graph discovery and cycle admission borrow the same occurrences.
+/// Flat list of all call sites grouped by caller machine, shared between
+/// component discovery and cycle checks.
 struct CallGraph<'body> {
     sites: Vec<CallSite<'body>>,
     offsets: Vec<usize>,
-    /// Exact Build input occurrences currently require one emitted site.
+    /// True when the machine has a designated Build input call site.
     has_designated: Vec<bool>,
 }
 
@@ -71,8 +71,7 @@ impl CallGraph<'_> {
     }
 }
 
-/// One call in a body: its callee, and whether its result completes the
-/// caller.
+/// One call site in a body: its target machine and whether it is in tail position.
 struct CallSite<'body> {
     callee: MachineId,
     terminal: bool,
@@ -81,13 +80,46 @@ struct CallSite<'body> {
     proof_arguments: &'body [crate::body::ProofSupply],
 }
 
+/// Refuses a terminating `machine` that reaches an unranked cycle through
+/// `cycle` (`wiki/spec/language/termination.md`). Points at the promising
+/// machine so the author knows where to add `terminates by` or `terminates?`.
+fn unranked_cycle(
+    machine: MachineId,
+    cycle: MachineId,
+    describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
+) -> terminal_check_tables::Refusal {
+    const RULE: &str = "recursive machine-call cycle has no ordinary termination proof";
+    let Some((caller, at)) = describe(machine) else {
+        return crate::reject(
+            machine,
+            crate::SourceOrigin::of(source_text::SourceSpan::default()),
+            RULE,
+        );
+    };
+    let place = if cycle == machine {
+        format!("machine `{caller}` lies on the cycle and guarantees termination")
+    } else {
+        let member = describe(cycle).map_or_else(|| String::from("<unnamed>"), |(name, _)| name);
+        format!(
+            "machine `{caller}` guarantees termination and reaches the cycle through `{member}`"
+        )
+    };
+    crate::reject(
+        machine,
+        at,
+        format!(
+            "{RULE}: {place}; give each machine on the cycle a `terminates by` witness, \
+             or declare `terminates?` on the cycle and on every machine that reaches it"
+        ),
+    )
+}
+
 pub(crate) fn index(machine: MachineId) -> usize {
     usize::try_from(machine.get() - 1).unwrap_or(usize::MAX)
 }
 
-/// The call components of the bodies read, before any cycle is judged, so a
-/// test can settle outcomes (`outcome::outcomes`) over a cycle that lowering
-/// would refuse. Compilation settles over the admitted `components` table.
+/// Discovers call components before checking cycle rules, for tests that run
+/// `outcome::outcomes` on cycles lowering would refuse.
 #[cfg(test)]
 pub(crate) fn discover(bodies: &IdTable<MachineId, Body>) -> Checked<Components> {
     Ok(call_graph(bodies)?.1)
@@ -139,6 +171,7 @@ pub(crate) fn components<'a>(
     const_scopes: impl Iterator<Item = (MachineId, &'a [crate::read::ConstBinding])>,
     allow_nontail_ranked: bool,
     runtime_entry: Option<MachineId>,
+    describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<Components> {
     let (calls, mut table) = call_graph(bodies)?;
     rankings::carry(&calls, &table, signatures)?;
@@ -150,9 +183,9 @@ pub(crate) fn components<'a>(
         })
         .collect::<Checked<Vec<_>>>()?;
     table.rank(&calls, &ranked);
-    // When compiling a runtime product with an explicit entry, machines not
-    // reachable from that entry (e.g. compile-time-only helpers) may still use
-    // ranked non-tail recursion; runtime-reachable recursion remains tail-only.
+    // When a runtime product names an entry machine, unreachable helpers (such
+    // as compile-time functions) may still use ranked non-tail recursion;
+    // runtime-reachable recursion stays tail-only.
     let mut runtime_reachable = vec![!allow_nontail_ranked; bodies.len()];
     if !allow_nontail_ranked
         && let Some(entry_id) = runtime_entry
@@ -177,15 +210,11 @@ pub(crate) fn components<'a>(
             terminal_check_tables::row(signatures, machine, machine, Construct::Machine)?;
         let members = table.members(machine)?;
         let unserved = |what| Err(refuse(machine, Construct::Machine, what));
-        // A promise depends on every reachable cyclic member retaining its
-        // own measure. The graph propagates missing witnesses once; lowering
-        // and the control judgment still prove their actual edge comparisons.
+        // A terminating machine can only reach cycles where every member has a
+        // ranking measure; lowering and checking still verify each edge's descent.
         if signature.termination == Termination::Promised && table.reaches_unranked_cycle(this) {
-            return Err(crate::reject(
-                machine,
-                crate::SourceOrigin::of(source_text::SourceSpan::default()),
-                "recursive machine-call cycle has no ordinary termination proof",
-            ));
+            let cycle = table.unranked_cycle_member(&calls, this).unwrap_or(machine);
+            return Err(unranked_cycle(machine, cycle, describe));
         }
         if !members.is_empty() {
             let has_non_tail = calls
@@ -206,20 +235,16 @@ pub(crate) fn components<'a>(
                 non_tail_ranked.extend_from_slice(members);
                 continue;
             }
-            // A frame-reusing jump cannot yet retain the public call's exact
-            // invocation association. Keep that contract instead of erasing it.
+            // A loop jump cannot preserve an explicit public contract binding
+            // on the call, so refuse rather than drop it.
             if calls.calls(this).iter().any(|site| {
                 site.required_contract.is_some() && table.same_component(this, index(site.callee))
             }) {
                 return unserved(Unserved::Call("selected public contract on a call cycle"));
             }
-            // Every member's body is lowered beneath every member's heads, and
-            // a jump to a head carries no proof argument. So a theorem formal
-            // named in any member's body must mean the same implication in
-            // every member, and a call around the cycle must hand each formal
-            // on unchanged: the jump then keeps the proof the caller received.
-            // The jump still proves the callee's substituted `requires` at the
-            // head and its descent, like any other call around the cycle.
+            // Loop jumps carry no proof arguments, so every cycle member must
+            // declare the same theorem parameters and pass each formal through
+            // unchanged. Jumps still prove substituted `requires` and descent.
             if let Some(reason) = cyclic_theorems(&calls, &table, this, members, theorems) {
                 return unserved(Unserved::Call(reason));
             }
@@ -262,8 +287,8 @@ pub(crate) fn components<'a>(
             forwarding.push(machine);
         }
     }
-    // Every receiver keeps its local loop. An ordinary forwarding invocation
-    // cannot enter another forwarding frame, even when several inputs qualify.
+    // Receivers keep their local loops; a forwarding entry cannot chain into
+    // another forwarding frame.
     for machine in forwarding {
         table.forward_entry(machine);
     }
@@ -274,10 +299,9 @@ pub(crate) fn components<'a>(
     Ok(table)
 }
 
-/// One receiver keeps the complete loop. An ordinary entry can reach it through
-/// a bounded chain when every internal successor already reaches the receiver.
-/// Each retained call must also preserve its own entry's rank under that entry's
-/// contract. Lowering checks the actual value before choosing the shorter body.
+/// Lets cycle entries forward to one loop-owning receiver through a bounded
+/// chain when every internal call reaches that receiver and keeps the entry's
+/// rank unchanged. Lowering verifies the rank value before using the shorter body.
 fn share_rank_preserving_entries(
     signatures: &IdTable<MachineId, Signature>,
     calls: &CallGraph<'_>,
@@ -369,9 +393,8 @@ fn rank_formal(signature: &Signature) -> Option<usize> {
     .then_some(position)
 }
 
-/// A condition known only at the receiver cannot justify another entry's rank.
-/// Identity of the immutable integer passed to each internal call establishes
-/// preservation even for inputs the receiver never supplies.
+/// Checks that every internal call passes the entry's integer rank parameter
+/// unchanged, proving rank preservation without relying on receiver-only facts.
 pub(crate) fn preserves_entry_rank(
     lowered: &crate::lower::Lowered,
     members: &[MachineId],
@@ -406,11 +429,9 @@ pub(crate) fn preserves_entry_rank(
         })
 }
 
-/// An ordinary invocation can execute its first body and pass its result
-/// straight back from a receiver that owns the loop. Acyclic forwarding chains
-/// terminate at retained loop owners, so no traversal of a cycle can accumulate
-/// calling frames. Internal-only members forward first so external entries stay
-/// as the retained loop owners when possible.
+/// Lets eligible cycle members execute once and call a loop-owning receiver
+/// instead of duplicating the whole cycle. Forwards internal-only members first
+/// so external entries stay loop owners, keeping forwarding chains acyclic.
 fn share_loop_entries(
     bodies: &IdTable<MachineId, Body>,
     signatures: &IdTable<MachineId, Signature>,
@@ -437,10 +458,9 @@ fn share_loop_entries(
             }
             let signature =
                 terminal_check_tables::row(signatures, machine, machine, Construct::Machine)?;
-            // Input loans may stay in this outer invocation. Owned local and
-            // returned region-free records carry no loans into or out of this
-            // forwarding frame and are never lent to internal callees (checked
-            // by `call_borrows_inputs`).
+            // Input borrows may stay in this outer frame; local and returned
+            // region-free records carry no borrows and are not lent to callees
+            // (checked by `call_borrows_inputs`).
             if !can_exit_loop_frame(body, signature) {
                 continue;
             }
@@ -477,10 +497,8 @@ fn share_loop_entries(
     Ok(())
 }
 
-/// Inner sub-cycles inside a larger component cannot forward away their own
-/// loop, but they do not need a full copy of the enclosing component either.
-/// Retain only the minimal sub-loop whose exiting calls stay acyclic in the
-/// intra-component call graph and obey the same frame-exit rules as forwarding.
+/// Shrinks inner sub-cycles inside a larger component so they keep only the
+/// minimal sub-loop whose exiting calls stay acyclic and obey frame-exit rules.
 fn share_sub_loop_entries(
     bodies: &IdTable<MachineId, Body>,
     signatures: &IdTable<MachineId, Signature>,
@@ -532,8 +550,8 @@ fn share_sub_loop_entries(
                 }
             }
         }
-        // Reverse edges of the effective intra-component ordinary-call graph:
-        // full-component anchors have no intra-component ordinary calls.
+        // Reverse edges of intra-component ordinary calls; full-component
+        // anchors have none.
         let mut eff_rev: Vec<Vec<usize>> = vec![Vec::new(); count];
         for (local, &id) in scc_members.iter().enumerate() {
             let Some(sub) = components.shrunk_members(id) else {
@@ -596,10 +614,9 @@ fn share_sub_loop_entries(
                 while let Some(node) = worklist.pop() {
                     let node_tainted = tainted[node];
                     for &(callee, cuttable) in &internal_edges[node] {
-                        // A non-cuttable edge can lend local storage to its
-                        // target; keep that target and everything reachable
-                        // from it inside the sub-loop so local loans never
-                        // cross an exiting ordinary call.
+                        // Keep targets of non-cuttable edges (and anything they
+                        // reach) inside the sub-loop so local borrows never
+                        // cross an exiting call.
                         let edge_tainted = node_tainted || !cuttable;
                         if edge_tainted || reaches[callee] {
                             let added = !std::mem::replace(&mut in_sub[callee], true);
@@ -666,9 +683,8 @@ fn call_borrows_inputs(site: &CallSite<'_>, inputs: &[bool], signature: &Signatu
     })
 }
 
-/// A receiver with a full loop executes subsequent transfers as block jumps.
-/// Following only the entries lowered as calls therefore enumerates every way
-/// the proposed forwarding call could re-enter its own frame.
+/// Checks whether forwarding `caller` to `callee` could re-enter `caller` by
+/// following only forwarding edges (full-loop receivers never call back).
 fn closes_forwarding_cycle(
     caller: MachineId,
     callee: MachineId,
@@ -735,8 +751,8 @@ fn can_forward_result(body: &Body, signature: &Signature) -> bool {
         && signature.termination == Termination::Silent
 }
 
-/// Keep the first reborrow under the invocation that supplies its exact
-/// shared parent. The other copies of these bodies still use the cyclic heads.
+/// Finds a single cycle receiver that can own the loop so `machine` can pass
+/// its shared borrow once before entering the cycle.
 fn forwarding_receiver(
     machine: MachineId,
     body: &Body,
@@ -750,9 +766,8 @@ fn forwarding_receiver(
         return Ok(None);
     }
     let signature = terminal_check_tables::row(signatures, machine, machine, Construct::Machine)?;
-    // This entry leaves no owned structural storage in an outer frame while
-    // the receiver runs its component. Its normal exit owes no extra result
-    // or guarantee, and the canonical heads keep their ranking evidence.
+    // This entry leaves no owned storage in an outer frame, returns Unit with
+    // no extra guarantees, and leaves ranking checks on the loop heads.
     if signature.result.is_some()
         || !can_forward_result(body, signature)
         || !signature
@@ -785,8 +800,8 @@ fn forwarding_receiver(
     }) {
         return Ok(None);
     }
-    // Component admission above already proved that these edges are terminal
-    // and that they have no separately selected invocation contract.
+    // Component checks above already confirmed these calls are tail calls with
+    // no separate public contract.
     let receiver_body = terminal_check_tables::row(bodies, receiver, machine, Construct::Machine)?;
     let receiver_inputs = unchanged_inputs(receiver_body, receiving);
     let observations = calls.calls(index(receiver));
@@ -866,9 +881,8 @@ fn unchanged_inputs(body: &Body, signature: &Signature) -> Vec<bool> {
     unchanged
 }
 
-/// After the first use, a cyclic successor can carry unrelated input storage
-/// or by-value data with no carried lifetime. A copied scalar can observe the
-/// shared input without carrying its loan into the successor.
+/// Checks that a cyclic call argument does not carry `observed`'s borrow into
+/// later iterations (unrelated inputs and region-free values are allowed).
 fn independent_successor_argument(argument: &Expression, inputs: &[bool], observed: usize) -> bool {
     let other_input = |slot| slot != observed && inputs.get(slot) == Some(&true);
     match &argument.kind {
@@ -880,9 +894,8 @@ fn independent_successor_argument(argument: &Expression, inputs: &[bool], observ
     }
 }
 
-/// Keep an incoming permission's first use apart from a cyclic arrival that
-/// borrows owned local storage. The checker verifies both bodies with their
-/// own parent occurrences.
+/// Splits a machine's entry body from its loop head when a cyclic call passes
+/// a borrow of local storage, so the checker sees distinct borrow parents.
 fn needs_separate_entry(
     machine: MachineId,
     body: &Body,
@@ -912,7 +925,7 @@ fn needs_separate_entry(
     }
     let mut direct_allowed = true;
     for statement in &body.statements {
-        // Only an unchanged formal has the invocation's original permission.
+        // Only an unchanged parameter still holds the caller's original borrow.
         let slot = match statement {
             Statement::CaptureReference { slot, .. } | Statement::Observe { slot, .. } => {
                 direct_allowed = false;
@@ -983,8 +996,8 @@ fn cyclic_local_arrival(
     Ok(false)
 }
 
-/// In a direct projection body, only an unchanged input can lend storage.
-/// Scalar locals carry no storage into a cyclic successor.
+/// Checks whether the body only reads scalar fields of candidate inputs and
+/// borrows only from input parameters.
 fn direct_scalar_observation(body: &Body, signature: &Signature, candidates: &[bool]) -> bool {
     if !has_no_owned_structural_slots(body, signature) {
         return false;
@@ -1020,8 +1033,8 @@ fn has_no_owned_structural_slots(body: &Body, signature: &Signature) -> bool {
             })
 }
 
-/// A static inline field path has one exact root. Crossing a descriptor,
-/// indexing, captured aliases and computed places need another supported slice.
+/// Returns the root slot of a plain field projection chain, or `None` for
+/// dereferences, indexing, or computed places.
 fn static_field_slot(mut value: &Expression) -> Option<usize> {
     loop {
         match &value.kind {
@@ -1032,8 +1045,8 @@ fn static_field_slot(mut value: &Expression) -> Option<usize> {
     }
 }
 
-/// Declare and by-value Bind establish local storage. A reference capture
-/// instead aliases another place and supplies no owned-local evidence.
+/// True if `slot` is a local record created by `Declare` or `Bind`, not a
+/// `CaptureReference` alias.
 fn owned_local(body: &Body, signature: &Signature, slot: usize) -> bool {
     slot >= signature.parameters.len()
         && matches!(body.slots.get(slot), Some(ValueType::Record(..)))
@@ -1073,7 +1086,7 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
                 expression(destination, false, sites);
                 expression(value, false, sites);
             }
-            // Declarations, erased terms and reference captures call nothing.
+            // Declarations, erased terms, and reference captures make no calls.
             Statement::AssemblyRegister { .. }
             | Statement::AssemblyAdjacent { .. }
             | Statement::Declare { .. }
@@ -1113,11 +1126,8 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
     }
 }
 
-/// Why the cycle through `this` cannot keep its theorem formals, if it cannot.
-/// The component's members must declare the same implications in the same
-/// order, and every call between members must pass formal `k` as its `k`th
-/// proof argument. Any other supply, such as a named citation, would need the
-/// head to receive a new proof, which a jump cannot carry.
+/// Returns a refusal reason if cycle members declare mismatched theorem
+/// parameters or any cyclic call fails to pass each theorem formal unchanged.
 fn cyclic_theorems(
     calls: &CallGraph<'_>,
     table: &Components,
@@ -1157,10 +1167,8 @@ fn cyclic_theorems(
         .then_some("a call around a cycle must forward each theorem formal unchanged")
 }
 
-/// An arm's target is the one terminal position: a call there forwards its
-/// result as the machine's (`wiki/spec/language/machines.md`: "A machine
-/// call in a terminal `transition` arm forwards its normal result as the
-/// current invocation's result, with no continuation in that invocation.").
+/// Walks a transition arm target, where a call is in tail position and forwards
+/// its result directly (`wiki/spec/language/machines.md`).
 fn target<'body>(target: &'body Target, sites: &mut BodyWalk<'body, '_>) {
     match target {
         Target::Unit | Target::Crash(_) => {}
@@ -1182,9 +1190,8 @@ fn call<'body>(
     for argument in arguments {
         expression(argument, false, walk);
     }
-    // These components lower statically named tail transfers to local jumps.
-    // A value call stays an invocation with its retained contract; selecting
-    // code is not an edge, and no eligible-body list substitutes for it.
+    // Only statically named machine calls form loop edges; indirect calls keep
+    // their invocation contract.
     if let BodyWalk::Calls { sites, .. } = walk
         && let CallTarget::Machine(callee) = callee
     {
@@ -1354,8 +1361,8 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
             if let BodyWalk::Calls { has_designated, .. } = sites
                 && designated.is_some()
             {
-                // The source publication owner rejects duplicate emitted
-                // Build input sites. Do not peel this body until it serves them.
+                // Source publication rejects duplicate designated Build input
+                // sites, so do not peel bodies that contain one.
                 *has_designated = true;
             }
             call(

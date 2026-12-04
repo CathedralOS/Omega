@@ -12,6 +12,10 @@ pub(crate) struct AtCall<'s, 'a> {
     pub(in crate::storage::places) callee_formals:
         &'s [terminal_psi::StructuralParameterDeclaration],
     pub(in crate::storage::places) extent_owner: Option<MachineId>,
+    /// The invocation whose checked nominal correspondence relates a
+    /// const-generic record actual to the callee's own instance of that
+    /// record type. Absent where no invocation supplies the inputs.
+    pub(in crate::storage::places) site: Option<terminal_psi::CallSite>,
     pub(in crate::storage::places) block: BlockId,
     pub(in crate::storage::places) up_to: usize,
     pub(in crate::storage::places) concerns: Construct,
@@ -387,13 +391,11 @@ impl<'a> AtCall<'_, 'a> {
     }
 }
 
-impl crate::Bindings for AtCall<'_, '_> {
-    type Error = crate::Unbound;
-
-    fn identity_input(
+impl AtCall<'_, '_> {
+    fn supplied_identity(
         &mut self,
         subject: &semantic_vocabulary::StructuralCaseSubject,
-    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, crate::Unbound> {
         let actual = self.actual(subject.root(), subject.path())?;
         let mut trace = self.storage.budget();
         trace.observations = Observations::WholeInput;
@@ -410,15 +412,16 @@ impl crate::Bindings for AtCall<'_, '_> {
             .map_err(crate::Unbound::Refused)?
         {
             Reached::Input(root) => {
-                return Ok(semantic_vocabulary::StructuralCaseSubject::new(
+                return Ok(semantic_vocabulary::ProjectedClauseInput {
                     root,
-                    Vec::new(),
-                ));
+                    path: Vec::new(),
+                });
             }
             Reached::InputProjection(exact) => {
                 lineage(self.storage.machine, &self.tables.places, exact)
                     .map_err(crate::Unbound::Refused)?
             }
+            Reached::Established(_) => actual,
             _ if actual.segments.is_empty() => actual,
             _ => {
                 return Err(crate::Unbound::Unproved(
@@ -426,18 +429,76 @@ impl crate::Bindings for AtCall<'_, '_> {
                 ));
             }
         };
-        let path = origin
-            .segments
-            .iter()
-            .map(canonical_segment)
-            .collect::<Option<Vec<_>>>()
+        let mut path = Vec::with_capacity(origin.segments.len());
+        for segment in &origin.segments {
+            let step = match *segment {
+                Segment::RuntimeIndex { selector } => {
+                    let value =
+                        self.tables
+                            .values
+                            .get(selector)
+                            .ok_or(crate::Unbound::Unsupported(
+                                "an identity operand has no typed index",
+                            ))?;
+                    semantic_vocabulary::ScalarReadProjection::Index(Box::new(ScalarTerm::value(
+                        selector,
+                        value.scalar_type,
+                    )))
+                }
+                _ => canonical_segment(segment)
+                    .ok_or(crate::Unbound::Unproved(
+                        "an identity operand has no input path",
+                    ))?
+                    .into(),
+            };
+            path.push(step);
+        }
+        Ok(semantic_vocabulary::ProjectedClauseInput {
+            root: origin.root,
+            path,
+        })
+    }
+}
+
+impl crate::Bindings for AtCall<'_, '_> {
+    type Error = crate::Unbound;
+
+    fn identity_input(
+        &mut self,
+        subject: &semantic_vocabulary::StructuralCaseSubject,
+    ) -> Result<semantic_vocabulary::StructuralCaseSubject, Self::Error> {
+        self.supplied_identity(subject)?
+            .static_subject()
             .ok_or(crate::Unbound::Unproved(
                 "an identity operand has no static input path",
-            ))?;
-        Ok(semantic_vocabulary::StructuralCaseSubject::new(
-            origin.root,
-            path,
-        ))
+            ))
+    }
+
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, Self::Error> {
+        if let Some(fixed) = subject.static_subject() {
+            return self.supplied_identity(&fixed);
+        }
+        let formal = terminal_psi::StructuralParameterDeclaration::find_by_place(
+            self.callee_formals,
+            subject.root,
+        )
+        .ok_or(crate::Unbound::Unsupported(
+            "indexed identity has no formal",
+        ))?;
+        let actual = self.readable_actual(formal)?;
+        if self.storage.projection_type(actual, self.concerns) != Some(formal.structural_type) {
+            return Err(crate::Unbound::Unproved(
+                "indexed identity needs corresponding storage types",
+            ));
+        }
+        let mut input = self.supplied_identity(
+            &semantic_vocabulary::StructuralCaseSubject::new(subject.root, Vec::new()),
+        )?;
+        input.path.extend_from_slice(&subject.path);
+        Ok(input)
     }
     fn whole_input(&mut self, root: PlaceId) -> Result<PlaceId, Self::Error> {
         let actual = self.actual(root, &[])?;
@@ -503,7 +564,42 @@ impl crate::Bindings for AtCall<'_, '_> {
             return self.bind_call_alignment(&actual, formal, location, ty);
         }
         let actual_type = self.storage.projection_type(&actual, self.concerns);
+        // A const-generic record that a nested machine re-lowers is another
+        // instance of the same declaration, so its field ids differ. The
+        // call's checked nominal correspondence relates the two; the clause's
+        // path is then rewritten onto the actual's own fields.
+        let nominal_actual = actual_type
+            .zip(self.site)
+            .zip(self.extent_owner)
+            .filter(|((actual_type, site), callee)| {
+                *actual_type != formal.structural_type
+                    && self.storage.nominal_parameter_matches(
+                        *site,
+                        *callee,
+                        formal.position,
+                        *actual_type,
+                        formal.structural_type,
+                    )
+            })
+            .map(|((actual_type, _), _)| actual_type);
+        let translated;
+        let path = match nominal_actual {
+            Some(actual_type) => {
+                translated = terminal_semantics::call_projection::translate_read(
+                    self.storage.types,
+                    formal.structural_type,
+                    actual_type,
+                    path,
+                )
+                .ok_or(crate::Unbound::Unsupported(
+                    "a contract projection has no corresponding field on the actual storage",
+                ))?;
+                translated.as_slice()
+            }
+            None => path,
+        };
         if actual_type != Some(formal.structural_type)
+            && nominal_actual.is_none()
             && !actual_type.is_some_and(|actual_type| {
                 self.storage
                     .reads_as_lent_view(actual_type, formal.structural_type)

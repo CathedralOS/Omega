@@ -28,7 +28,7 @@ machine sum(total: u64, remaining: u64) -> u64 reaches Scheduler suspends? termi
 }
 const ROUNDS: u64 = 100000;
 const NONE: u64 = 0;
-machine main() reaches Scheduler crashes? Trap {
+machine main() reaches Scheduler suspends? crashes? Trap {
     let full: u64 = suspends? sum(0, ROUNDS);
     let empty: u64 = suspends? sum(7, NONE);
     transition full == 15000150000 && empty == 7 {

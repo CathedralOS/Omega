@@ -1,0 +1,7 @@
+{
+  "role": "intended-invalid",
+  "entry": "build.omg",
+  "rejection_contains": [
+    "cannot prove requires clause 1 of a data type"
+  ]
+}

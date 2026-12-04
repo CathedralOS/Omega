@@ -126,7 +126,7 @@ impl ProductDeclarationSource {
             None,
             &mut CompileTimings::default(),
         )?;
-        Ok(crate::compile_product::ProductDeclarations { typed })
+        Ok(crate::compile_product::ProductDeclarations::new(typed))
     }
 }
 
@@ -302,7 +302,7 @@ impl CheckedBuildInvocation {
                 .symbol_provenance_source_span(entry)
                 .ok_or_else(|| {
                     uncharged(vec![
-                        Diagnostic::error("Build entry has no admitted source occurrence")
+                        Diagnostic::error("Build entry has no matching source declaration")
                             .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
                     ])
                 })?,

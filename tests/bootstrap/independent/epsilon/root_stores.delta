@@ -1,0 +1,36 @@
+; Every active home has a distinct value. Change each depth in turn using the
+; same original store, then read every neighbor and the original snapshot.
+(def home_test_allocate ((count Int) (store EpsilonRuntimeStore)) EpsilonRuntimeStore
+  (if (eq count 25) store
+    (match (epsilon_runtime_allocate (EpsilonRuntimeInteger count) store)
+      ((EpsilonRuntimeAllocated id next)
+        (home_test_allocate (+ count 1) next)))))
+
+(def home_test_place ((id Int)) EpsilonRuntimePlace
+  (EpsilonRuntimePlaceAt id NoEpsilonRuntimePath (EpsilonI32Type 0 1)))
+
+(def home_test_read ((store EpsilonRuntimeStore) (id Int) (changed Int)) Int
+  (if (eq id 25) 1
+    (match (epsilon_runtime_read (home_test_place id) store)
+      (NoEpsilonRuntimeValue 0)
+      ((SomeEpsilonRuntimeValue home)
+        (match home
+          ((EpsilonRuntimeInteger value)
+            (if (eq value (if (eq id changed) 42 id))
+              (home_test_read store (+ id 1) changed) 0))
+          ((EpsilonRuntimeAggregate ty children) 0)
+          ((EpsilonRuntimeViewValue view) 0)
+          ((EpsilonRuntimeSumValue tag payloads) 0))))))
+
+(def home_test_write ((store EpsilonRuntimeStore) (id Int)) Int
+  (if (eq id 25) (home_test_read store 0 -1)
+    (match (epsilon_runtime_write (home_test_place id) (EpsilonRuntimeInteger 42) store)
+      (EpsilonRuntimeStoreInternal 0)
+      ((EpsilonRuntimeStoreTrapped code) 0)
+      ((EpsilonRuntimeStoreUpdated next)
+        (if (home_test_read next 0 id) (home_test_write store (+ id 1)) 0)))))
+
+(def main ((input Bytes)) Bytes
+  (let empty EpsilonRuntimeStore
+    (EpsilonRuntimeStoreState 0 NoEpsilonRuntimeRoots (EpsilonRuntimeConsoleInputAt input 0))
+    (bytes_single (home_test_write (home_test_allocate 0 empty) 0))))

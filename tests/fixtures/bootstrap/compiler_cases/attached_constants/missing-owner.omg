@@ -1,0 +1,1 @@
+const Size::VALUE:u8=42; machine main()->u8{Size::VALUE}

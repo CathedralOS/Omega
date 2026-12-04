@@ -38,6 +38,48 @@ impl ClauseBindings for Scope<'_, '_> {
         self.observe(Observation::Input(id), ty)
     }
 
+    fn projected_identity(
+        &mut self,
+        subject: &semantic_vocabulary::ProjectedClauseInput,
+    ) -> Result<semantic_vocabulary::ProjectedClauseInput, BindingError> {
+        use semantic_vocabulary::ScalarReadProjection;
+        let (_, root) = self.root(subject.root)?;
+        let path: Vec<_> = self
+            .subject_prefix
+            .iter()
+            .copied()
+            .map(ScalarReadProjection::from)
+            .chain(subject.path.iter().cloned())
+            .collect();
+        if subject.indices().next().is_some() {
+            let scalar = terminal_semantics::structural_read_scalar_type(
+                self.module.types.structural_types.iter(),
+                root.ty,
+                &path,
+            )
+            .ok_or("indexed contract borrow has no readable scalar endpoint")?;
+            // A borrow must prove the same index bounds as a read. The relation
+            // identifies the selected storage by its path.
+            self.structural_read(subject.root, &subject.path, scalar)?;
+        } else if !path.is_empty() {
+            let fixed = path
+                .iter()
+                .map(ScalarReadProjection::static_segment)
+                .collect::<Option<Vec<_>>>()
+                .ok_or("contract input has no structural path")?;
+            terminal_semantics::canonical_structural_path_tip(
+                self.module.types.structural_types.iter(),
+                root.ty,
+                &fixed,
+            )
+            .ok_or("contract input projection has no declared type")?;
+        }
+        Ok(semantic_vocabulary::ProjectedClauseInput {
+            root: root.place,
+            path,
+        })
+    }
+
     fn field(
         &mut self,
         version: Version,
@@ -47,7 +89,7 @@ impl ClauseBindings for Scope<'_, '_> {
     ) -> Result<ScalarTerm, BindingError> {
         let (index, root) = self.root(place)?;
         let path = self.subject_path(path);
-        if version == Version::Entry && !root.has_entry {
+        if version == Version::Entry && root.parameter_position.is_none() {
             return Err("contract result or data subject has no entry observation".into());
         }
         // A nominal view element does not prove that the element exists.
@@ -75,12 +117,13 @@ impl ClauseBindings for Scope<'_, '_> {
             root.ty,
             &path,
         )
-        .ok_or("contract field is not an admitted scalar projection")?;
+        .ok_or("contract field is not an allowed scalar projection")?;
         if found != ty {
             return Err("contract field scalar type differs from its declaration".into());
         }
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
-        let version = if root.has_entry && (!self.completion || !live || version == Version::Entry)
+        let version = if root.parameter_position.is_some()
+            && (!self.completion || !live || version == Version::Entry)
         {
             Version::Entry
         } else {
@@ -191,7 +234,7 @@ impl ClauseBindings for Scope<'_, '_> {
         }
         let live = root.access != StructuralAccess::Owned
             || path.contains(&ScalarReadProjection::Referent);
-        let version = if root.has_entry && (!self.completion || !live) {
+        let version = if root.parameter_position.is_some() && (!self.completion || !live) {
             Version::Entry
         } else {
             Version::Current
@@ -278,7 +321,7 @@ impl ClauseBindings for Scope<'_, '_> {
         // grant of access. Actual storage availability remains independently
         // checked. Completion cannot reuse an entry predicate of live backing.
         let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
-        let version = if root.has_entry && (!self.completion || !live) {
+        let version = if root.parameter_position.is_some() && (!self.completion || !live) {
             Version::Entry
         } else {
             Version::Current
@@ -291,11 +334,38 @@ impl ClauseBindings for Scope<'_, '_> {
 
     fn case(
         &mut self,
-        _: PlaceId,
-        _: &[Segment],
-        _: StructuralCaseId,
+        place: PlaceId,
+        path: &[Segment],
+        case: StructuralCaseId,
     ) -> Result<crate::CaseAnswer, BindingError> {
-        Err("partial contract under a case requires its exact case observation".into())
+        let (index, root) = self.root(place)?;
+        let path = self.subject_path(path);
+        let selected = terminal_semantics::canonical_structural_path_tip(
+            self.module.types.structural_types.iter(),
+            root.ty,
+            &path,
+        )
+        .ok_or("contract case observation has no declared sum")?;
+        let Some(cases) = selected.shape.sum_cases() else {
+            return Err("contract case observation targets a non-sum type".into());
+        };
+        if !cases.iter().any(|declared| declared.id == case) {
+            return Err("contract case observation names an undeclared sum case".into());
+        }
+        let live = root.access != StructuralAccess::Owned || path.contains(&Segment::Referent);
+        let version = if root.parameter_position.is_some() && (!self.completion || !live) {
+            Version::Entry
+        } else {
+            Version::Current
+        };
+        let ScalarTerm::Value { id, .. } = self.observe(
+            Observation::Case(version, index, path.into_owned(), case),
+            ScalarType::Boolean,
+        )?
+        else {
+            return Err("contract case observation lost its logical boolean identity".into());
+        };
+        Ok(crate::CaseAnswer::Named(id))
     }
 
     fn computed(&mut self, mut term: ScalarTerm) -> Result<ScalarTerm, BindingError> {
@@ -366,5 +436,9 @@ impl ClauseBindings for Scope<'_, '_> {
     fn pop_implication_premise(&mut self, count: usize) {
         let new_len = self.facts.premises.len().saturating_sub(count);
         self.facts.premises.truncate(new_len);
+    }
+
+    fn connective_supplies_premises(&self) -> bool {
+        self.connective_premises
     }
 }

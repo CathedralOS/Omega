@@ -14,16 +14,16 @@ public data Process {
     degraded_stays: u64 in |numeric_policy|::Wrapping;
 }
 machine initialize(process: @mutable Process, variant: u64 in |numeric_policy|::Wrapping) {
-    process.healthy = 1;
-    process.degraded = 0;
-    process.failed = 0;
-    process.denominator = 1;
-    process.lifetime = 0;
-    process.healthy_stays = 2;
-    process.healthy_degrades = 1;
-    process.degraded_repairs = 0;
-    process.degraded_stays = 2;
-    transition variant {
+    process.healthy = 1 as + |numeric_policy|::Wrapping;
+    process.degraded = 0 as + |numeric_policy|::Wrapping;
+    process.failed = 0 as + |numeric_policy|::Wrapping;
+    process.denominator = 1 as + |numeric_policy|::Wrapping;
+    process.lifetime = 0 as + |numeric_policy|::Wrapping;
+    process.healthy_stays = 2 as + |numeric_policy|::Wrapping;
+    process.healthy_degrades = 1 as + |numeric_policy|::Wrapping;
+    process.degraded_repairs = 0 as + |numeric_policy|::Wrapping;
+    process.degraded_stays = 2 as + |numeric_policy|::Wrapping;
+    transition variant as - |numeric_policy|::Wrapping {
         1 -> repair(process),
         2 -> unreachable(process),
         3 -> absorbed(process),
@@ -32,26 +32,26 @@ machine initialize(process: @mutable Process, variant: u64 in |numeric_policy|::
         _ -> done()
     }
     machine repair(process: @mutable Process) {
-        process.degraded_repairs = 1;
+        process.degraded_repairs = 1 as + |numeric_policy|::Wrapping;
     }
     machine unreachable(process: @mutable Process) {
-        process.healthy_stays = 3;
-        process.healthy_degrades = 1;
-        process.degraded_repairs = 1;
-        process.degraded_stays = 3;
+        process.healthy_stays = 3 as + |numeric_policy|::Wrapping;
+        process.healthy_degrades = 1 as + |numeric_policy|::Wrapping;
+        process.degraded_repairs = 1 as + |numeric_policy|::Wrapping;
+        process.degraded_stays = 3 as + |numeric_policy|::Wrapping;
     }
     machine absorbed(process: @mutable Process) {
-        process.healthy = 0;
-        process.failed = 1;
+        process.healthy = 0 as + |numeric_policy|::Wrapping;
+        process.failed = 1 as + |numeric_policy|::Wrapping;
     }
     machine deterministic(process: @mutable Process) {
-        process.healthy_stays = 0;
-        process.healthy_degrades = 4;
-        process.degraded_stays = 0;
+        process.healthy_stays = 0 as + |numeric_policy|::Wrapping;
+        process.healthy_degrades = 4 as + |numeric_policy|::Wrapping;
+        process.degraded_stays = 0 as + |numeric_policy|::Wrapping;
     }
     machine degraded(process: @mutable Process) {
-        process.healthy = 0;
-        process.degraded = 1;
+        process.healthy = 0 as + |numeric_policy|::Wrapping;
+        process.degraded = 1 as + |numeric_policy|::Wrapping;
     }
     machine done() { }
 }

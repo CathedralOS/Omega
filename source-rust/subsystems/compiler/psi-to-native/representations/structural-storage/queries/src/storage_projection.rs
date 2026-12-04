@@ -438,18 +438,9 @@ pub fn resolve_path<'types>(
             if payload_fields.is_some() {
                 return None;
             }
-            let (terminal_psi::StructuralTypeShape::Sum { cases }
-            | terminal_psi::StructuralTypeShape::Mixed { cases, .. }) = &declaration.shape
-            else {
-                return None;
-            };
-            payload_fields = Some(
-                cases
-                    .iter()
-                    .find(|candidate| candidate.id == *case)?
-                    .fields
-                    .as_slice(),
-            );
+            let selected =
+                terminal_psi::find_structural_case(declaration.shape.sum_cases()?, *case)?;
+            payload_fields = Some(selected.fields.as_slice());
             continue;
         }
         if payload_fields.is_some() && !matches!(segment, StructuralPathSegment::Field(_)) {

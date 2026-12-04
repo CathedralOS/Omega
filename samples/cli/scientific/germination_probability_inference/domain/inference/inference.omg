@@ -7,35 +7,38 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Posterior [copy] { alpha: i32 in |numeric_policy|::Wrapping; beta: i32 in |numeric_policy|::Wrapping; mean: f64; variance: f64; lower: f64; upper: f64; above_half: f64; }
-machine tail(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, value: f64) -> f64 {
-    let length: i32 in |numeric_policy|::Wrapping = alpha + beta - 1;
+machine tail(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, value: f64) -> f64 terminates? {
+    let length: i32 = (alpha + beta - 1) as - |numeric_policy|::Wrapping;
     transition { _ -> initial(alpha, length, value, 0, 1.0) }
-    machine initial(alpha: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping, value: f64, position: i32 in |numeric_policy|::Wrapping, mass: f64) -> f64 {
+    machine initial(alpha: i32 in |numeric_policy|::Wrapping, length: i32, value: f64, position: i32, mass: f64) -> f64 terminates? {
         transition position < length { true -> initial(alpha, length, value, position + 1, mass * (1.0 - value)), _ -> terms(alpha, length, value, 0, mass, 0.0) }
     }
-    machine terms(alpha: i32 in |numeric_policy|::Wrapping, length: i32 in |numeric_policy|::Wrapping, value: f64, position: i32 in |numeric_policy|::Wrapping, mass: f64, total: f64) -> f64 {
-        let next: f64 = match position >= alpha { true -> total + mass, _ -> total };
+    machine terms(alpha: i32 in |numeric_policy|::Wrapping, length: i32, value: f64, position: i32, mass: f64, total: f64) -> f64 terminates? {
+        let next: f64 = match position >= (alpha as - |numeric_policy|::Wrapping) { true -> total + mass, _ -> total };
         transition position < length {
-            true -> terms(alpha, length, value, position + 1, mass * |float_operations|::F64::from_i32((length - position) as - |numeric_policy|::Wrapping) * value / (|float_operations|::F64::from_i32((position + 1) as - |numeric_policy|::Wrapping) * (1.0 - value)), next),
+            true -> terms(alpha, length, value, position + 1, mass * |float_operations|::F64::from_i32(((length as + |numeric_policy|::Wrapping) - (position as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) * value / (|float_operations|::F64::from_i32(((position as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) * (1.0 - value)), next),
             _ -> next
         }
     }
 }
-public machine beta_cdf(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, value: f64) -> f64 {
+public machine beta_cdf(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, value: f64) -> f64 terminates? {
     transition value <= 0.5 { true -> tail(alpha, beta, value), _ -> 1.0 - tail(beta, alpha, 1.0 - value) }
 }
-machine quantile(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, probability: f64) -> f64 {
+machine quantile(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, probability: f64) -> f64 terminates? {
     transition { _ -> bisect(alpha, beta, probability, 0, 0.0, 1.0) }
-    machine bisect(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, probability: f64, iteration: i32 in |numeric_policy|::Wrapping, lower: f64, upper: f64) -> f64 {
+    machine bisect(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, probability: f64, iteration: i32, lower: f64, upper: f64) -> f64 terminates? {
         let midpoint: f64 = (lower + upper) * 0.5;
         transition iteration < 48 { true -> classify(alpha, beta, probability, iteration, lower, upper, midpoint), _ -> midpoint }
     }
-    machine classify(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, probability: f64, iteration: i32 in |numeric_policy|::Wrapping, lower: f64, upper: f64, midpoint: f64) -> f64 {
+    machine classify(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, probability: f64, iteration: i32, lower: f64, upper: f64, midpoint: f64) -> f64
+    requires iteration < 48
+    terminates?
+    {
         let observed: f64 = beta_cdf(alpha, beta, midpoint);
         transition observed < probability { true -> bisect(alpha, beta, probability, iteration + 1, midpoint, upper), _ -> bisect(alpha, beta, probability, iteration + 1, lower, midpoint) }
     }
 }
-public machine posterior(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping) -> Posterior {
+public machine posterior(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping) -> Posterior terminates? {
     let first: f64 = |float_operations|::F64::from_i32(alpha as - |numeric_policy|::Wrapping);
     let second: f64 = |float_operations|::F64::from_i32(beta as - |numeric_policy|::Wrapping);
     let total: f64 = first + second;
@@ -46,21 +49,26 @@ public machine posterior(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in 
 }
 // P(K=0)=product_j (b+j)/(a+b+j), followed by adjacent-bin ratios.
 // All denominators are positive for a,b>=1 and 0<=K<m<=32.
-public machine predict(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, bins: @mutable [f64; 33]) {
-    transition { _ -> zero(alpha, beta, future, bins, 0, 1.0) }
-    machine zero(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, bins: @mutable [f64; 33], position: i32 in |numeric_policy|::Wrapping, mass: f64) {
-        transition position < future { true -> zero(alpha, beta, future, bins, position + 1, mass * |float_operations|::F64::from_i32((beta + position) as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32((alpha + beta + position) as - |numeric_policy|::Wrapping)), _ -> first(alpha, beta, future, bins, mass) }
+public machine predict(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, bins: @mutable [f64; 33]) terminates? {
+    let future_plain: i32 = future as - |numeric_policy|::Wrapping;
+    transition { _ -> zero(alpha, beta, future, future_plain, bins, 0, 1.0) }
+    machine zero(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, future_plain: i32, bins: @mutable [f64; 33], position: i32, mass: f64) terminates? {
+        transition position < future_plain { true -> zero(alpha, beta, future, future_plain, bins, position + 1, mass * |float_operations|::F64::from_i32((beta + (position as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32((alpha + beta + (position as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping)), _ -> first(alpha, beta, future, future_plain, bins, mass) }
     }
-    machine first(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, bins: @mutable [f64; 33], mass: f64) {
+    machine first(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, future_plain: i32, bins: @mutable [f64; 33], mass: f64) terminates? {
         bins[0] = mass;
-        transition { _ -> next(alpha, beta, future, bins, 0, mass) }
+        transition { _ -> next(alpha, beta, future, future_plain, bins, 0, mass) }
     }
-    machine next(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, bins: @mutable [f64; 33], position: i32 in |numeric_policy|::Wrapping, mass: f64) {
-        transition position >= 0 && position < 32 && position < future { true -> bin(alpha, beta, future, bins, position, mass), _ -> {} }
+    machine next(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, future_plain: i32, bins: @mutable [f64; 33], position: i32, mass: f64) terminates? {
+        transition position >= 0 && position < 32 && position < future_plain { true -> bin(alpha, beta, future, future_plain, bins, position, mass), _ -> {} }
     }
-    machine bin(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, bins: @mutable [f64; 33], position: i32 in |numeric_policy|::Wrapping, mass: f64) {
-        let following: f64 = mass * |float_operations|::F64::from_i32((future - position) as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32((position + 1) as - |numeric_policy|::Wrapping) * |float_operations|::F64::from_i32((alpha + position) as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32((beta + future - position - 1) as - |numeric_policy|::Wrapping);
+    machine bin(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, future_plain: i32, bins: @mutable [f64; 33], position: i32, mass: f64)
+    requires position >= 0 && position < 32
+    terminates?
+    {
+        let pos_w: i32 in |numeric_policy|::Wrapping = position as + |numeric_policy|::Wrapping;
+        let following: f64 = mass * |float_operations|::F64::from_i32((future - pos_w) as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32((pos_w + 1) as - |numeric_policy|::Wrapping) * |float_operations|::F64::from_i32((alpha + pos_w) as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32((beta + future - pos_w - 1) as - |numeric_policy|::Wrapping);
         bins[position + 1] = following;
-        transition { _ -> next(alpha, beta, future, bins, position + 1, following) }
+        transition { _ -> next(alpha, beta, future, future_plain, bins, position + 1, following) }
     }
 }

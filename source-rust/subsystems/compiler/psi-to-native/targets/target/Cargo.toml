@@ -16,6 +16,6 @@ record-storage = { path = "../../../../../foundation/record-storage" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 
-sha2 = "0.10.9"
+blake3 = "1.8.7"
 
 source-provenance = { path = "../../../foundation/source-provenance" }

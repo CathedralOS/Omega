@@ -1,0 +1,1 @@
+public boundary trait Input {machine view<'a>(value:@'a u32)->@'b u32 reaches none;} machine main()->u8{42}

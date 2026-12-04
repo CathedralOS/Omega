@@ -425,6 +425,248 @@ machine main() {}"#;
     assert!(!output.status.success(), "{report}");
 }
 
+/// Machines that author their own interval laws over a package-local carrier.
+/// Nothing calls them from `main`, so each law is judged from its body alone.
+const AUTHORED_INTERVAL_LAWS: &str = r#"use {omega}/language/core/content.omg;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/nat.omg;
+use {omega}/language/core/drop.omg;
+data Region [linear] dropped by drop_region { base: u64; length: u64; }
+machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
+domain Region::Owned;
+machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
+satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
+    |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
+        end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
+}
+data Parts { left: Region in Owned; right: Region in Owned; }
+machine split(whole: Region in Owned, cut: u64) -> Parts
+requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
+ensures result.left.base == whole.base, result.left.length == cut,
+    result.right.base == whole.base + cut, result.right.length == whole.length - cut,
+    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    Owned::content(old(@whole)),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{
+    let left: Region in Owned = Region { base: whole.base, length: cut } as +Owned;
+    let right: Region in Owned = Region { base: whole.base + cut, length: whole.length - cut } as +Owned;
+    |drop|::drop(whole);
+    Parts { left: left, right: right }
+}
+machine keep(region: Region in Owned) { |drop|::drop(region); }
+machine forward(left: Region in Owned, right: Region in Owned) -> Parts
+requires embed(left.base) + embed(left.length) == embed(right.base)
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    separate(Owned::content(old(@left)), Owned::content(old(@right))),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{
+    let pair: Parts = Parts { left: left, right: right };
+    pair
+}
+machine choose(left: Region in Owned, right: Region in Owned, selected: bool) -> Parts
+requires embed(left.base) + embed(left.length) == embed(right.base)
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    separate(Owned::content(old(@left)), Owned::content(old(@right))),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{
+    match selected {
+        true -> Parts { left: left, right: right },
+        false -> Parts { left: left, right: right },
+    }
+}
+machine relay(left: Region in Owned, right: Region in Owned) -> Parts
+requires embed(left.base) + embed(left.length) == embed(right.base)
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    separate(Owned::content(old(@left)), Owned::content(old(@right))),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{ forward(left, right) }
+machine rebuild(region: Region in Owned) -> Region in Owned
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    Owned::content(old(@region)), Owned::content(@result))
+{
+    let { base, length } = region;
+    Region { base: base, length: length } as +Owned
+}
+machine merge(left: Region in Owned, right: Region in Owned) -> Region in Owned
+requires left.base <= 1000 && left.length <= 1000 && right.length <= 1000
+    && right.base == left.base + left.length
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    separate(Owned::content(old(@left)), Owned::content(old(@right))),
+    Owned::content(@result))
+{
+    let { base as left_base, length as left_length } = left;
+    let { base as right_base, length as right_length } = right;
+    Region { base: left_base, length: left_length + right_length } as +Owned
+}
+machine reunite(whole: Region in Owned, cut: u64) -> Region in Owned
+requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    Owned::content(old(@whole)), Owned::content(@result))
+{
+    let parts: Parts = split(whole, cut);
+    let joined: Region in Owned = merge(parts.left, parts.right);
+    let { base, length } = joined;
+    Region { base: base, length: length } as +Owned
+}
+machine main() {}"#;
+
+fn check_authored_law(source: &str, machine: &str) -> (bool, String) {
+    let (output, report) = program::invoke(source, &["psi", "inspect", "--machine", machine]);
+    (output.status.success(), report)
+}
+
+#[test]
+fn a_split_may_bind_its_pieces_and_drop_the_consumed_input() {
+    let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, "split");
+    assert!(accepted, "{report}");
+
+    // `keep` takes the input by value without opening it in its own entry, so
+    // the input's claim could outlive the two pieces built from its fields.
+    let kept = AUTHORED_INTERVAL_LAWS.replace("|drop|::drop(whole);", "keep(whole);");
+    let (accepted, report) = check_authored_law(&kept, "split");
+    assert!(
+        !accepted && report.contains("neither conserves nor opens it"),
+        "{report}"
+    );
+}
+
+#[test]
+fn inputs_returned_whole_conserve_content_only_when_they_are_separate() {
+    // Directly, in both arms of a match, and through a call with the same law.
+    for machine in ["forward", "choose", "relay"] {
+        let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, machine);
+        assert!(accepted, "{machine}: {report}");
+    }
+
+    let overlapping = AUTHORED_INTERVAL_LAWS.replace(
+        "embed(left.base) + embed(left.length) == embed(right.base)",
+        "embed(left.base) + embed(left.length) >= embed(right.base)",
+    );
+    let (accepted, report) = check_authored_law(&overlapping, "forward");
+    assert!(
+        !accepted && report.contains("interval pieces") && report.contains("no proof found"),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_opened_input_may_be_rebuilt_with_exactly_its_content() {
+    let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, "rebuild");
+    assert!(accepted, "{report}");
+    let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, "merge");
+    assert!(accepted, "{report}");
+
+    let emptied = AUTHORED_INTERVAL_LAWS.replace(
+        "    let { base, length } = region;\n    Region { base: base, length: length } as +Owned",
+        "    let { base, length } = region;\n    Region { base: base, length: 0 } as +Owned",
+    );
+    assert_ne!(emptied, AUTHORED_INTERVAL_LAWS);
+    let (accepted, report) = check_authored_law(&emptied, "rebuild");
+    assert!(
+        !accepted && report.contains("interval pieces") && report.contains("no proof found"),
+        "{report}"
+    );
+
+    let shortened = AUTHORED_INTERVAL_LAWS.replace(
+        "length: left_length + right_length } as +Owned",
+        "length: left_length } as +Owned",
+    );
+    let (accepted, report) = check_authored_law(&shortened, "merge");
+    assert!(
+        !accepted && report.contains("do not reach the whole endpoint"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_wrapper_composes_conserving_calls_and_reopens_their_result() {
+    let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, "reunite");
+    assert!(accepted, "{report}");
+
+    // Dropping one piece and rebuilding the other loses the dropped content.
+    let lost = AUTHORED_INTERVAL_LAWS.replace(
+        "    let joined: Region in Owned = merge(parts.left, parts.right);",
+        "    |drop|::drop(parts.right);\n    let joined: Region in Owned = rebuild(parts.left);",
+    );
+    assert_ne!(lost, AUTHORED_INTERVAL_LAWS);
+    let (accepted, report) = check_authored_law(&lost, "reunite");
+    assert!(!accepted, "{report}");
+}
+
+/// Nested states that write no law of their own. Their enclosing machines
+/// may still rely on the content each body conserves (a local call summary).
+const NESTED_STATES: &str = r#"machine hand_over(left: Region in Owned, right: Region in Owned) -> Parts
+requires embed(left.base) + embed(left.length) == embed(right.base)
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    separate(Owned::content(old(@left)), Owned::content(old(@right))),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{
+    transition { _ -> carry(left, right) }
+    machine carry(left: Region in Owned, right: Region in Owned) -> Parts
+    requires embed(left.base) + embed(left.length) == embed(right.base)
+    { Parts { left: left, right: right } }
+}
+machine split_later(whole: Region in Owned, cut: u64) -> Parts
+requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    Owned::content(old(@whole)),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{
+    transition { _ -> cut_now(whole, cut) }
+    machine cut_now(whole: Region in Owned, cut: u64) -> Parts
+    requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
+    {
+        let left: Region in Owned = Region { base: whole.base, length: cut } as +Owned;
+        let right: Region in Owned = Region { base: whole.base + cut, length: whole.length - cut } as +Owned;
+        |drop|::drop(whole);
+        Parts { left: left, right: right }
+    }
+}
+machine main() {}"#;
+
+fn with_nested_states() -> String {
+    AUTHORED_INTERVAL_LAWS.replace("machine main() {}", NESTED_STATES)
+}
+
+#[test]
+fn a_nested_state_conserves_the_content_its_body_returns() {
+    let source = with_nested_states();
+    for machine in ["hand_over", "split_later"] {
+        let (accepted, report) = check_authored_law(&source, machine);
+        assert!(accepted, "{machine}: {report}");
+    }
+
+    // A gap between the rebuilt pieces leaves the nested state without a
+    // law, so its casts would introduce content nothing transfers.
+    let gapped = source.replace(
+        "Region { base: whole.base + cut, length: whole.length - cut } as +Owned;\n        |drop|",
+        "Region { base: whole.base + cut + 1, length: whole.length - cut } as +Owned;\n        |drop|",
+    );
+    assert_ne!(gapped, source);
+    let (accepted, report) = check_authored_law(&gapped, "split_later");
+    assert!(
+        !accepted && report.contains("fresh content needs an authorized introduction"),
+        "{report}"
+    );
+}
+
+/// A cast never introduces content, even for a domain that declares no
+/// access policy or backing: the root must come from an admitted provider.
+#[test]
+fn a_cast_cannot_mint_the_root_of_a_content_domain() {
+    let source = AUTHORED_INTERVAL_LAWS.replace(
+        "machine main() {}",
+        "machine main() {\n    let root: Region in Owned = Region { base: 10, length: 80 } as +Owned;\n    |drop|::drop(root);\n}",
+    );
+    let (output, report) = program::invoke(&source, &["--check"]);
+    assert!(
+        !output.status.success()
+            && report.contains("fresh content needs an authorized introduction")
+            && !report.contains("internal compiler error"),
+        "{report}"
+    );
+}
+
 fn with_transfer_contract() -> String {
     let transfer = r#"use {omega}/language/core/foundation.omg as proof;
 public boundary trait Transfer {

@@ -364,11 +364,18 @@ impl LoanGraph {
                 incoming_whole.push((param.place, idx));
             }
             if contains_borrows(module, param.structural_type)
-                && let Some(inventory) = DescriptorSlotKind::BorrowedStorage.inventory(
-                    types,
-                    param.place,
-                    param.structural_type,
-                )
+                && let Some(inventory) = match analyses {
+                    Some(analyses) => DescriptorSlotKind::BorrowedStorage.inventory_indexed(
+                        analyses.types(),
+                        param.place,
+                        param.structural_type,
+                    ),
+                    None => DescriptorSlotKind::BorrowedStorage.inventory(
+                        types,
+                        param.place,
+                        param.structural_type,
+                    ),
+                }
             {
                 for slot in inventory.slots {
                     if slot.path.is_empty() && param.access != StructuralAccess::Owned {
@@ -476,11 +483,18 @@ impl LoanGraph {
             //    borrowed field or a boundary/provider view).
             let existing_birth_count = births.len();
             for (at, operation, result) in candidate_calls {
-                let Some(inventory) = DescriptorSlotKind::BorrowedStorage.inventory(
-                    types,
-                    result.place,
-                    result.structural_type,
-                ) else {
+                let Some(inventory) = (match analyses {
+                    Some(analyses) => DescriptorSlotKind::BorrowedStorage.inventory_indexed(
+                        analyses.types(),
+                        result.place,
+                        result.structural_type,
+                    ),
+                    None => DescriptorSlotKind::BorrowedStorage.inventory(
+                        types,
+                        result.place,
+                        result.structural_type,
+                    ),
+                }) else {
                     continue;
                 };
                 let call_args = terminal_psi::call_structural_arguments(&operation.kind);

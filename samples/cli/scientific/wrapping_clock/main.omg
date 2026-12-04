@@ -8,20 +8,20 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 // IND17: independent acquisition counter reconstruction and clock fitting.
 
-machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? crashes? Trap {
     let mutable acquisition: |model|::Acquisition;
     blocks? |reader|::read_acquisition(@mutable acquisition);
     transition acquisition.error == 0 { true -> decode(@mutable acquisition), false -> reject(@acquisition) }
-    machine decode(acquisition: @mutable |model|::Acquisition) {
+    machine decode(acquisition: @mutable |model|::Acquisition) terminates? crashes? Trap {
         |reconstruct|::reconstruct(acquisition);
         transition acquisition.error == 0 { true -> fitted(acquisition), false -> reject(acquisition) }
     }
-    machine fitted(acquisition: @mutable |model|::Acquisition) {
+    machine fitted(acquisition: @mutable |model|::Acquisition) terminates? crashes? Trap {
         |fit|::fit_clock(acquisition);
         |output|::report(acquisition);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine reject(acquisition: @|model|::Acquisition) {
+    machine reject(acquisition: @|model|::Acquisition) terminates? crashes? Trap {
         |console|::Console::write("ERROR "); |output|::number(acquisition.error); |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(2);
     }

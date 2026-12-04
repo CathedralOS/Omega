@@ -1,13 +1,9 @@
 use {omega}/language/core/foundation.omg as proof;
 
-// Proof-only relation properties.
-//
-// A relation is a family of types `R: C -> C -> |proof|::Type`, not an
-// executable Boolean decision procedure: `R(a, b)` holds when it has a
-// witness. Each independent property owns exactly one law. The composite
-// traits inherit those requirements without redeclaring or renaming them, so
-// selecting a different proof conformance does not change the relation's
-// nominal identity.
+// Proof-only binary relation traits (`Reflexive`, `Symmetric`, `Transitive`,
+// `Equivalence`, etc.). A relation is a proof type family `R(a, b)` rather
+// than a runtime boolean test: it holds when inhabited. Composite traits
+// inherit the individual laws directly without redefining them.
 
 public trait Reflexive<C, R: C -> C -> |proof|::Type> {
     machine reflexive(value: C)

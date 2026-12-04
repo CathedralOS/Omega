@@ -56,7 +56,7 @@ Each place (and the root witness) has an `invalid/` twin that supplies code `6`
 while leaving the cleanup hook's `requires keeper.code == 7` requirement intact.
 Because automatic cleanup must satisfy the hook's prerequisite at scope exit,
 the compiler rejects all 10 invalid controls at compile time:
-`cannot prove automatic cleanup requires drop_keeper clause keeper.code == 7`.
+`cannot prove requires contract for call drop_keeper from main: keeper.code == 7`.
 
 ## Pinned Fixtures
 
@@ -116,7 +116,7 @@ Full 8-layer specification and lowering evidence:
   - `other_machine`: seed code is forwarded through an intermediate machine call chain.
   - `target_body`: seed code is received and verified across target-scoped machine bodies for all four hosted platforms.
   In each place, `<place>/main.omg` vs. `<place>/invalid/main.omg` differ only in supplying code 6 instead of 7, isolating the exact cleanup contract violation.
-- **Soundness boundaries:** All 10 reject twins (`invalid/main.omg` and `<place>/invalid/main.omg`) fail closed during type and proof checking. When `seed.code` is 6, the compiler detects that `drop_keeper` requires `keeper.code == 7`, rejecting compilation with `cannot prove automatic cleanup requires drop_keeper clause keeper.code == 7`. Borrow checker rules strictly prevent concurrent access to `output` while borrowed by `Keeper`, and unproved prerequisites cannot escape to runtime.
+- **Soundness boundaries:** All 10 reject twins (`invalid/main.omg` and `<place>/invalid/main.omg`) fail closed during type and proof checking. When `seed.code` is 6, the compiler detects that `drop_keeper` requires `keeper.code == 7`, rejecting compilation with `cannot prove requires contract for call drop_keeper from main: keeper.code == 7`. Borrow checker rules strictly prevent concurrent access to `output` while borrowed by `Keeper`, and unproved prerequisites cannot escape to runtime.
 - **Checked-to-Terminal Psi lowering (`Psi 06–08`):** Nominal reference wrappers lower without semantic loss into canonical target-neutral Terminal Psi (`PSITERM\0`). Lowering materializes explicit affine cleanup actions (`InvokeNominal` for `drop_keeper`, `DiscardResidual`, `RetireHome`) and manages borrow restoration windows (`reborrow restored call uses`) for the borrowed `Counter`. The program executes identically in the Terminal Psi interpreter.
 - **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** Build companion rows bind `ProgramEntry` across all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`). Target layout plans validate the geometry of `Keeper` (16 bytes: 8-byte pointer to `Counter` + 8-byte `u64` code, alignment 8) and `Counter` (8 bytes). `CallPlan` and `StatePlan` lower nominal wrapper references and cleanup hook calls across ABI parameter registers and stack slots according to target calling conventions.
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA instructions (`x86_64` and `arm64`) for pointer loads and indirect stores (`mov [rax], rcx` on `x86_64`, `str x1, [x0]` on `arm64`), as well as the cleanup hook invocation. Register allocators assign register homes and disjoint stack-frame activation storage for the local `Counter` referent and `Keeper` carrier, inserting function prologues and multi-return restoration epilogues that respect `StatePlan` stack bounds.

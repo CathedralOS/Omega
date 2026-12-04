@@ -38,6 +38,13 @@ impl TypeContracts for SourceContracts<'_> {
         }
     }
 
+    fn case_id(&self, index: usize, case: usize) -> Option<semantic_vocabulary::StructuralCaseId> {
+        match &self.record(index).shape {
+            StorageShape::Sum(cases) => cases.get(case).map(|variant| variant.id),
+            _ => None,
+        }
+    }
+
     fn visit_owned_fields(
         &self,
         index: usize,
@@ -69,7 +76,7 @@ impl TypeContracts for SourceContracts<'_> {
             // A descriptor carries no owned referent value. In particular,
             // neither an empty referent nor an empty view proves that the
             // descriptor itself is uninhabited.
-            StorageShape::AtomicCell(_)
+            StorageShape::AtomicCell(..)
             | StorageShape::Opaque
             | StorageShape::BorrowingOpaque { .. }
             | StorageShape::TypeParameter(_)

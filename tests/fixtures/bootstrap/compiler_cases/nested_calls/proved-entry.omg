@@ -1,0 +1,4 @@
+machine main() -> u8 {
+        helper(42)
+        machine helper(value: u8) -> u8 requires value > 0 { value }
+    }

@@ -63,8 +63,8 @@ public data RegAllocPlan {
     place_flags: [u8; 128];      // 128 B: PF_* bitflags
     place_first_use: [u16; 128]; // 256 B: first inst touching Place
     place_last_use: [u16; 128];  // 256 B: last inst touching Place
-    block_start: [u16; 256];     // 256 B: first inst idx of block
-    block_end: [u16; 256];       // 256 B: last inst idx of block
+    block_start: [u16; 512];     // 1024 B: first inst idx of block
+    block_end: [u16; 512];       // 1024 B: last inst idx of block
     backedge_src: [u16; 8];      // 16 B: jump/branch/self-tail inst idx
     backedge_dst: [u16; 8];      // 16 B: target loop header inst idx
     param_places: [u8; 8];       // 8 B: PlaceId of non-erased params 0..7
@@ -700,7 +700,7 @@ public machine plan_regalloc(
         clear_params(plan, 0);
     }
     machine clear_vals(plan: @mutable RegAllocPlan, i: u64, lim: u64) terminates? {
-        transition i <= lim && i < 512 {
+        transition i <= lim && i < 1024 {
             true -> do_cv(plan, i, lim),
             _ -> {}
         }
@@ -729,13 +729,13 @@ public machine plan_regalloc(
         transition { _ -> clear_places(plan, i + 1, lim) }
     }
     machine clear_blocks(plan: @mutable RegAllocPlan, i: u64, lim: u64) terminates? {
-        transition i <= lim && i < 128 {
+        transition i <= lim && i < 512 {
             true -> do_cb(plan, i, lim),
             _ -> {}
         }
     }
     machine do_cb(plan: @mutable RegAllocPlan, i: u64, lim: u64)
-    requires i < 128 terminates? {
+    requires i < 512 terminates? {
         plan.block_start[i] = 0;
         plan.block_end[i] = 0;
         transition { _ -> clear_blocks(plan, i + 1, lim) }
@@ -811,17 +811,17 @@ public machine plan_regalloc(
         walk_b(prog, ir, arch, self_sret, 1, plan);
     }
     machine walk_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan) terminates? {
-        transition bi <= ir.block_count && bi < 128 {
+        transition bi <= ir.block_count && bi < 512 {
             true -> step_b(prog, ir, arch, self_sret, bi, plan),
             _ -> {}
         }
     }
     machine step_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan)
-    requires bi < 128 terminates? {
+    requires bi < 512 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
-        let s: u64 = match b.first_inst < 512 { true -> b.first_inst, _ -> 0 };
-        let c: u64 = match b.inst_count <= 512 { true -> b.inst_count, _ -> 0 };
-        let end_i: u64 = match s + c <= 512 { true -> (s + c), _ -> 512 };
+        let s: u64 = match b.first_inst < 1024 { true -> b.first_inst, _ -> 0 };
+        let c: u64 = match b.inst_count <= 1024 { true -> b.inst_count, _ -> 0 };
+        let end_i: u64 = match s + c <= 1024 { true -> (s + c), _ -> 1024 };
         let e: u64 = match end_i > 0 { true -> (end_i - 1), _ -> 0 };
         plan.block_start[bi] = s as u16;
         plan.block_end[bi] = e as u16;
@@ -1129,25 +1129,25 @@ public machine plan_regalloc(
     machine rec_backedge(bi: u64, idx: u64, ins: |fir|::Inst, is_st: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         transition {
             is_st -> push_be(idx as u16, 1, plan),
-            ins.op == |fir|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bi && ins.arg0 < 128
+            ins.op == |fir|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bi && ins.arg0 < 256
                 -> push_be_blk(idx as u16, ins.arg0, plan),
             ins.op == |fir|::OP_BRANCH -> rec_br_be(bi, idx as u16, ins.arg1, ins.imm, plan),
             _ -> true
         }
     }
     machine rec_br_be(bi: u64, idx: u16, t_blk: u64, f_blk: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        let _b1: bool = match t_blk > 0 && t_blk <= bi && t_blk < 128 {
+        let _b1: bool = match t_blk > 0 && t_blk <= bi && t_blk < 256 {
             true -> push_be_blk(idx, t_blk, plan),
             _ -> true
         };
-        let _b2: bool = match f_blk > 0 && f_blk <= bi && f_blk < 128 {
+        let _b2: bool = match f_blk > 0 && f_blk <= bi && f_blk < 256 {
             true -> push_be_blk(idx, f_blk, plan),
             _ -> true
         };
         true
     }
     machine push_be_blk(src_i: u16, tgt_b: u64, plan: @mutable RegAllocPlan) -> bool
-    requires tgt_b < 128 terminates? {
+    requires tgt_b < 256 terminates? {
         let dst_i: u16 = plan.block_start[tgt_b];
         push_be(src_i, dst_i, plan)
     }
@@ -1225,38 +1225,38 @@ public machine plan_regalloc(
         }
     }
     machine walk_fc(ir: @|fir|::FlatIR, bi: u64, plan: @mutable RegAllocPlan) terminates? {
-        transition bi <= ir.block_count && bi < 128 {
+        transition bi <= ir.block_count && bi < 512 {
             true -> step_fc(ir, bi, plan),
             _ -> {}
         }
     }
     machine step_fc(ir: @|fir|::FlatIR, bi: u64, plan: @mutable RegAllocPlan)
-    requires bi < 128 terminates? {
+    requires bi < 512 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let fi: u64 = b.first_inst;
         let ic: u64 = b.inst_count;
-        let _ok: bool = match fi <= 512 && ic >= 2 && ic <= 512 {
+        let _ok: bool = match fi <= 1024 && ic >= 2 && ic <= 1024 {
             true -> chk_fc_end(ir, fi, ic, plan),
             _ -> true
         };
         transition { _ -> walk_fc(ir, bi + 1, plan) }
     }
     machine chk_fc_end(ir: @|fir|::FlatIR, fi: u64, ic: u64, plan: @mutable RegAllocPlan) -> bool
-    requires fi <= 512, ic >= 2, ic <= 512 terminates? {
+    requires fi <= 1024, ic >= 2, ic <= 1024 terminates? {
         let end_i: u64 = fi + ic;
-        transition end_i >= 2 && end_i <= 512 {
+        transition end_i >= 2 && end_i <= 1024 {
             true -> call_tf(ir, end_i - 2, end_i - 1, plan),
             _ -> true
         }
     }
     machine call_tf(ir: @|fir|::FlatIR, prev: u64, last: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        transition prev < 512 && last < 512 {
+        transition prev < 1024 && last < 1024 {
             true -> try_fuse(ir, prev, last, plan),
             _ -> true
         }
     }
     machine try_fuse(ir: @|fir|::FlatIR, prev: u64, last: u64, plan: @mutable RegAllocPlan) -> bool
-    requires prev < 512, last < 512 terminates? {
+    requires prev < 1024, last < 1024 terminates? {
         let ip: |fir|::Inst = ir.insts[prev];
         let il: |fir|::Inst = ir.insts[last];
         let is_cmp: bool = ip.op == |fir|::OP_CMP_LT || ip.op == |fir|::OP_CMP_LE
@@ -1302,14 +1302,14 @@ public machine plan_regalloc(
     machine step_mci(ir: @|fir|::FlatIR, arch: u8, v: u64, any_c: bool, plan: @mutable RegAllocPlan) -> bool
     requires v < 1024 terminates? {
         let d: u64 = plan.val_def[v] as u64;
-        let hit: bool = match d > 0 && d < 512 {
+        let hit: bool = match d > 0 && d < 1024 {
             true -> chk_mci(ir, arch, v, d, plan),
             _ -> false
         };
         transition { _ -> mark_const_imms(ir, arch, v + 1, any_c || hit, plan) }
     }
     machine chk_mci(ir: @|fir|::FlatIR, arch: u8, v: u64, d: u64, plan: @mutable RegAllocPlan) -> bool
-    requires v < 1024, d < 512 terminates? {
+    requires v < 1024, d < 1024 terminates? {
         let ins: |fir|::Inst = ir.insts[d];
         let bits: u64 = const_signed_bits(ins);
         let fits: bool = ins.op == |fir|::OP_CONST_INT

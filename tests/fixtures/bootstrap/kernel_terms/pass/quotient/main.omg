@@ -1,0 +1,34 @@
+use {kernel}/levels.omg;
+use {kernel}/quotient.omg;
+use {kernel}/term.omg;
+
+machine main() -> u8 terminates? {
+    let mutable levels: |levels|::LevelArena;
+    let mutable terms: |term|::TermArena;
+    let mutable declarations: [|term|::Declaration; 64];
+    |levels|::level_arena_reset(@mutable levels);
+    |term|::term_arena_reset(@mutable terms);
+    let count: u32 = |quotient|::quotient_scheme(@mutable levels, @mutable terms, @mutable declarations);
+    transition count == 20 {
+        true -> check(@declarations, 0),
+        _ -> 7
+    }
+
+    machine check(declarations: @[|term|::Declaration; 64], index: u32) -> u8 terminates? {
+        transition index < 20 {
+            true -> row(declarations, index),
+            _ -> 42
+        }
+    }
+
+    machine row(declarations: @[|term|::Declaration; 64], index: u32) -> u8
+    requires index < 20
+    terminates? {
+        let declaration: |term|::Declaration = declarations[index];
+        let assumed: bool = (index >= 1 && index <= 5) || index == 7 || index == 8;
+        transition declaration.ty != 0 && (declaration.body == 0) == assumed {
+            true -> check(declarations, index + 1),
+            _ -> 7
+        }
+    }
+}

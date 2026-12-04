@@ -143,7 +143,7 @@
   (pattern EpsilonPattern) (caseValue EpsilonResolvedSumCase)
   (continuation EpsilonContinuation) (otherwise Bytes) (coordinate Int)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match caseValue
         ((EpsilonResolvedSumCaseSyntax caseStart caseEnd caseName caseParams)
           (match pattern
@@ -185,7 +185,7 @@
       (match arm
         ((EpsilonArmSyntax armStart armEnd pattern continuation)
           (match context
-            ((EpsilonDeltaContextAt source catalog references declaration)
+            ((EpsilonDeltaContextAt source catalog references declaration writes)
               (match (epsilon_runtime_find_complete_transition_pattern pattern references)
                 (NoEpsilonTransitionPatternKind (EpsilonDeltaInternal armStart))
                 ((OneEpsilonTransitionPatternKind kind)
@@ -207,7 +207,7 @@
   (ownerName EpsilonName) (ownerEnd Int) (members EpsilonDataMemberList)
   (arms EpsilonArmList) (coordinate Int) (subjectText Bytes)) EpsilonDeltaCompilation
   (match context
-    ((EpsilonDeltaContextAt source catalog references declaration)
+    ((EpsilonDeltaContextAt source catalog references declaration writes)
       (match (epsilon_delta_stored_sum_arms context ownerName ownerEnd members arms coordinate)
         ((EpsilonDeltaCompiled armText)
           (let valid Bytes (epsilon_delta_stored_sum_valid source catalog ownerName members
@@ -223,7 +223,7 @@
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (let coordinate Int (epsilon_expression_start subject)
     (match context
-      ((EpsilonDeltaContextAt source catalog references declaration)
+      ((EpsilonDeltaContextAt source catalog references declaration writes)
         (match (epsilon_runtime_find_transition_subject terminal references)
           (NoEpsilonTransitionSubjectReference (EpsilonDeltaInternal coordinate))
           ((OneEpsilonTransitionSubjectReference kind)
@@ -247,12 +247,12 @@
                   ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                   ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
               (EpsilonScalarTransitionSubject
-                (let literal Int (epsilon_delta_is_total_scalar subject 0)
-                  (match (epsilon_delta_stored_operand context subject literal store output)
+                (let operand EpsilonDeltaScalarOperand (epsilon_delta_scalar_operand context subject)
+                  (match (epsilon_delta_stored_operand context subject operand store output)
                     ((EpsilonDeltaCompiled subjectText)
                       (match (epsilon_delta_stored_arms context arms coordinate)
                         ((EpsilonDeltaCompiled armText)
-                          (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then literal coordinate
+                          (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then operand coordinate
                             subjectText store output armText)))
                         ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
                         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
@@ -272,38 +272,37 @@
         ((EpsilonTransitionTerminal start end subject arms)
           (epsilon_delta_stored_transition context value subject arms store output))))))
 
-(def epsilon_delta_stored_let ((context EpsilonDeltaContext)
-  (name EpsilonName) (initializer EpsilonExpression) (nextCoordinate Int) (continuation Bytes)
-  (store Bytes) (output Bytes)) EpsilonDeltaCompilation
-  (let nextStore Bytes (epsilon_emit_generated "stmt_store" nextCoordinate)
-    (let nextOutput Bytes (epsilon_emit_generated "stmt_output" nextCoordinate)
+(def epsilon_delta_bind_let ((source EpsilonSourceView) (capture EpsilonDeltaCapture)
+  (value Bytes) (coordinate Int) (store Bytes) (output Bytes) (continuation Bytes)) Bytes
+  (match capture
+    ((EpsilonDeltaValueCapture name)
+      (epsilon_emit_call "let" (epsilon_emit_spaced
+        (epsilon_emit_spaced (epsilon_compiled_parameter_name source name) "EpsilonRuntimeValue")
+        (epsilon_emit_spaced value (epsilon_emit_stored_stmt_alias_effects coordinate store output continuation)))))
+    ((EpsilonDeltaHomeCapture name)
+      (epsilon_emit_match (epsilon_emit_call "epsilon_runtime_allocate" (epsilon_emit_spaced value store))
+        (epsilon_emit_case (epsilon_emit_call "EpsilonRuntimeAllocated"
+          (epsilon_emit_spaced (epsilon_delta_home_name source name) (epsilon_emit_generated "stmt_store" coordinate)))
+          (epsilon_emit_call "let" (epsilon_emit_spaced (epsilon_emit_spaced (epsilon_emit_generated "stmt_output" coordinate) "Bytes")
+            (epsilon_emit_spaced output continuation))))))))
+
+(def epsilon_delta_stored_let ((context EpsilonDeltaContext) (name EpsilonName) (typeValue EpsilonType)
+  (initializer EpsilonExpression) (nextCoordinate Int) (continuation Bytes) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (let capture EpsilonDeltaCapture (epsilon_delta_let_capture (epsilon_delta_context_writes context) name typeValue)
+    (let source EpsilonSourceView (epsilon_delta_context_source context)
       (if (epsilon_delta_is_total_scalar initializer 0)
         (match (epsilon_delta_total_scalar context initializer)
-          ((EpsilonDeltaCompiled scalarText)
-            (EpsilonDeltaCompiled (epsilon_emit_match
-              (epsilon_emit_call "epsilon_runtime_allocate"
-                (epsilon_emit_spaced (epsilon_emit_call "EpsilonRuntimeInteger" scalarText) store))
-              (epsilon_emit_case (epsilon_emit_call "EpsilonRuntimeAllocated"
-                (epsilon_emit_spaced (epsilon_delta_home_name (epsilon_delta_context_source context) name) nextStore))
-                (epsilon_emit_call "let" (epsilon_emit_spaced
-                  (epsilon_emit_spaced nextOutput "Bytes")
-                  (epsilon_emit_spaced output continuation)))))))
+          ((EpsilonDeltaCompiled text) (EpsilonDeltaCompiled (epsilon_delta_bind_let source capture
+            (epsilon_emit_call "EpsilonRuntimeInteger" text) nextCoordinate store output continuation)))
           ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
           ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
           ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
         (let coordinate Int (epsilon_expression_start initializer)
           (match (epsilon_delta_stored_expression context initializer store output)
             ((EpsilonDeltaCompiled text)
-              (let bound Bytes (epsilon_emit_match
-                (epsilon_emit_call "epsilon_runtime_allocate"
-                  (epsilon_emit_spaced (epsilon_emit_generated "value" coordinate)
-                    (epsilon_emit_generated "store" coordinate)))
-                (epsilon_emit_case (epsilon_emit_call "EpsilonRuntimeAllocated"
-                  (epsilon_emit_spaced (epsilon_delta_home_name (epsilon_delta_context_source context) name) nextStore))
-                  (epsilon_emit_call "let" (epsilon_emit_spaced
-                    (epsilon_emit_spaced nextOutput "Bytes")
-                    (epsilon_emit_spaced (epsilon_emit_generated "output" coordinate) continuation)))))
-                (EpsilonDeltaCompiled (epsilon_emit_stored_value_then coordinate text bound))))
+              (EpsilonDeltaCompiled (epsilon_emit_stored_value_then coordinate text
+                (epsilon_delta_bind_let source capture (epsilon_emit_generated "value" coordinate) nextCoordinate
+                  (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate) continuation))))
             ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
             ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
             ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))
@@ -383,7 +382,7 @@
   (statement EpsilonStatement) (continuation Bytes) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
   (match statement
     ((EpsilonLetStatement start end name typeValue initializer)
-      (epsilon_delta_stored_let context name initializer end continuation store output))
+      (epsilon_delta_stored_let context name typeValue initializer end continuation store output))
     ((EpsilonAssignmentStatement start end target value)
       (epsilon_delta_stored_assignment context target value end continuation store output))
     ((EpsilonPostfixStatement start end expression)

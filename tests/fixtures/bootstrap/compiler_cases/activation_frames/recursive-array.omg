@@ -1,0 +1,6 @@
+machine run(outer:bool)->u8 terminates? {
+        let mutable values:[u16;3];
+        values[2] = match outer { true -> 513u16, _ -> 7u16 };
+        let child:u8 = match outer { true -> run(false), _ -> 0 };
+        match values[2]==513u16 { true -> 42, _ -> 7 }
+    } machine main()->u8 {run(true)}

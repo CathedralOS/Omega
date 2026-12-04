@@ -41,9 +41,42 @@ impl SelectedCompilerProgramEntry {
             .declaration
             .as_ref()
             .ok_or_else(|| refuse("the selected entry has no checked declaration".into()))?;
-        if body.result != terminal_psi::TerminalMachineResult::Unit {
-            return Err(refuse("the selected program entry must return Unit".into()));
-        }
+        let result = if slot.schema == target::ProgramEntrySchema::UefiPhysicalImage {
+            let terminal_psi::TerminalMachineResult::Structural(output) = &body.result else {
+                return Err(refuse(
+                    "the selected UEFI physical entry must return EfiReturn in PreExitReturn"
+                        .into(),
+                ));
+            };
+            let geometry = calling_conventions::terminal_layout::NativeGeometry::new(
+                &module.types.structural_types,
+            )
+            .map_err(|error| {
+                refuse(format!(
+                    "UEFI physical entry result has invalid type geometry: {error:?}"
+                ))
+            })?;
+            let shape = geometry.shape(output.structural_type).map_err(|error| {
+                refuse(format!(
+                    "UEFI physical entry result has invalid geometry: {error:?}"
+                ))
+            })?;
+            if shape.byte_size != 8 || shape.alignment != 8 {
+                return Err(refuse(
+                    "the selected UEFI physical entry return type must be one 8-byte x86-64 word"
+                        .into(),
+                ));
+            }
+            program_entry_contracts::ProgramEntryResultSignature::Value {
+                normalized_type_identity: checked.result_type,
+                value_shape: calling_conventions::ValueShape::integer(8, 8),
+            }
+        } else {
+            if body.result != terminal_psi::TerminalMachineResult::Unit {
+                return Err(refuse("the selected program entry must return Unit".into()));
+            }
+            program_entry_contracts::ProgramEntryResultSignature::Unit
+        };
         let visible =
             visible_parameters::from_terminal(module, body, checked, slot).map_err(refuse)?;
         let declaration = module
@@ -63,7 +96,7 @@ impl SelectedCompilerProgramEntry {
             ));
         }
         let signature =
-            program_entry_contracts::SelectedProgramEntrySignature::from_checked_declaration(
+            program_entry_contracts::SelectedProgramEntrySignature::from_checked_declaration_with_result(
                 slot,
                 declaration.to_owned(),
                 declaration.to_owned(),
@@ -75,6 +108,7 @@ impl SelectedCompilerProgramEntry {
                     .to_owned(),
                 checked.callable,
                 visible,
+                result,
                 module.identities.clone(),
             )
             .map_err(refuse)?;
@@ -175,6 +209,9 @@ impl SelectedCompilerProgramEntry {
         module: &terminal_psi::TerminalModule,
         declarations: &[build_providers::plans::ProviderPlan],
     ) -> Result<(), Vec<Diagnostic>> {
+        if self.signature.target_slot().schema == target::ProgramEntrySchema::UefiPhysicalImage {
+            return Ok(());
+        }
         let Some(plans) = &self.calling_plans else {
             return Ok(());
         };

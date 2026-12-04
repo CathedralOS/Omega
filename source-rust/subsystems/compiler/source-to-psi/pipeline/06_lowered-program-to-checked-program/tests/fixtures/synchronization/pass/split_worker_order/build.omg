@@ -1,0 +1,51 @@
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/task.omg;
+use {omega}/language/core/never.omg;
+
+data Pair { flag: AtomicU32; }
+data PairRef<'s> { pair: @'s Pair; }
+machine await_signal(pair: @Pair) terminates? {
+    transition pair.flag.load(Receive) == 0u32 {
+        true -> await_signal(pair),
+        _ -> done()
+    }
+    machine done() {}
+}
+machine waiter<'s>(input: PairRef<'s>) -> u8 terminates? { await_signal(input.pair); 1u8 }
+machine signaler<'s>(input: PairRef<'s>) -> u8 terminates? { input.pair.flag.store(1u32, Publish); 2u8 }
+machine fail() -> |never|::Never reaches none crashes? Trap terminates? { crash Trap; }
+
+machine run_pair<'s>(pair: @'s Pair, stack_a: @'s mutable [u8], stack_b: @'s mutable [u8], execution_a: @'s mutable [u8], execution_b: @'s mutable [u8]) -> u8
+blocks? crashes? Abort crashes? Trap terminates? {
+    let input_a: PairRef<'s> = PairRef { pair: pair };
+    let a_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, signaler, |task|::ActivationStorage::Split>(move input_a, stack_a) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match blocks? |activation|::step_split::<PairRef<'s>, u8, signaler>(move owner, execution_a) {
+                |activation|::SplitActivationStep::Returned { value, retained } -> value,
+                |activation|::SplitActivationStep::Parked { owner as parked } -> fail(),
+                |activation|::SplitActivationStep::Rejected { owner as rejected } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    let input_b: PairRef<'s> = PairRef { pair: pair };
+    let b_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, waiter, |task|::ActivationStorage::Split>(move input_b, stack_b) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match blocks? |activation|::step_split::<PairRef<'s>, u8, waiter>(move owner, execution_b) {
+                |activation|::SplitActivationStep::Returned { value, retained } -> value,
+                |activation|::SplitActivationStep::Parked { owner as parked } -> fail(),
+                |activation|::SplitActivationStep::Rejected { owner as rejected } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    a_res +% b_res
+}
+
+machine build_entry() blocks? crashes? Abort crashes? Trap terminates? {
+    let mutable pair: Pair;
+    let mutable stack_a: [u8; 65536];
+    let mutable stack_b: [u8; 65536];
+    let mutable exec_a: [u8; 65536];
+    let mutable exec_b: [u8; 65536];
+    stack_a[0u64] = 0u8;
+    let _: u8 = blocks? run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64], @mutable exec_a[0u64..65536u64], @mutable exec_b[0u64..65536u64]);
+}

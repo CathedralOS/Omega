@@ -4,10 +4,10 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Exactly 17 small signed decimal fields. No partial record is admitted. The
 // parser bounds magnitude before accumulation, rejects extra fields and any
 // non-decimal byte, and accepts space, tab, CR, LF as separators.
-public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
-    transition { _ -> scan(bytes, problem, 0, 0, 0, false, false, false) }
+public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool terminates? {
+    transition { _ -> scan(bytes, problem, 0, 0, 0 as + |numeric_policy|::Wrapping, false, false, false) }
     machine scan(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
-        magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool {
+        magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool terminates? {
         transition cursor < bytes.length {
             true -> byte(bytes, problem, cursor, field, magnitude, negative, started, digit_seen),
             false -> finish(problem, field, magnitude, negative, started, digit_seen)
@@ -16,6 +16,7 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
     machine byte(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool
     requires cursor < bytes.length
+    terminates?
     {
         let value: u8 = bytes[cursor];
         transition {
@@ -28,6 +29,7 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
     machine digit(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, value: u8) -> bool
     requires cursor < bytes.length
+    terminates?
     {
         let next: i32 in |numeric_policy|::Wrapping = magnitude * 10 + (value as i32 + |numeric_policy|::Wrapping) - 48;
         transition next <= 20 {
@@ -38,9 +40,10 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
     machine separator(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool
     requires cursor < bytes.length
+    terminates?
     {
         transition {
-            !started -> scan(bytes, problem, cursor + 1, field, 0, false, false, false),
+            !started -> scan(bytes, problem, cursor + 1, field, 0 as + |numeric_policy|::Wrapping, false, false, false),
             digit_seen && field < 17 -> store(bytes, problem, cursor, field, magnitude, negative),
             _ -> (false)
         }
@@ -48,6 +51,7 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
     machine store(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping, negative: bool) -> bool
     requires cursor < bytes.length && field < 17
+    terminates?
     {
         transition negative {
             true -> write(bytes, problem, cursor, field, -magnitude),
@@ -57,9 +61,10 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
     machine write(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
         value: i32 in |numeric_policy|::Wrapping) -> bool
     requires cursor < bytes.length && field < 17
+    terminates?
     {
         problem.values[field] = value;
-        transition { _ -> scan(bytes, problem, cursor + 1, field + 1, 0, false, false, false) }
+        transition { _ -> scan(bytes, problem, cursor + 1, field + 1, 0 as + |numeric_policy|::Wrapping, false, false, false) }
     }
     machine finish(problem: @mutable |model|::Problem, field: u64, magnitude: i32 in |numeric_policy|::Wrapping,
         negative: bool, started: bool, digit_seen: bool) -> bool {
@@ -81,13 +86,13 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
     }
 }
 
-public machine valid(problem: @|model|::Problem) -> bool {
+public machine valid(problem: @|model|::Problem) -> bool terminates? {
     transition problem.values[0] <= problem.values[1] && problem.values[2] <= problem.values[3]
         && problem.values[4] == 3 {
         true -> ranges(problem, 0),
         false -> (false)
     }
-    machine ranges(problem: @|model|::Problem, index: u64) -> bool {
+    machine ranges(problem: @|model|::Problem, index: u64) -> bool terminates? {
         transition index < 3 {
             true -> range(problem, index),
             false -> (true)
@@ -95,6 +100,7 @@ public machine valid(problem: @|model|::Problem) -> bool {
     }
     machine range(problem: @|model|::Problem, index: u64) -> bool
     requires index < 3
+    terminates?
     {
         let offset: u64 = 5 + index * 4;
         transition problem.values[offset + 2] >= 0 && problem.values[offset + 2] <= problem.values[offset + 3] {

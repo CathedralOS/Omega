@@ -1,0 +1,17 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg"
+    ],
+    "uses": [
+      "bounds"
+    ]
+  },
+  {
+    "name": "bounds",
+    "files": [
+      "api.omg"
+    ]
+  }
+]

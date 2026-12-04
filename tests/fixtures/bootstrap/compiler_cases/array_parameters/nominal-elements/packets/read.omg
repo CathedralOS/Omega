@@ -1,0 +1,1 @@
+public data Cell [copy]{x:u32;}public machine read(cells:[Cell;2])->u8{match cells[0].x==41 && cells[1].x==42 {true->42,_->7}}

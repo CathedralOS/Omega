@@ -1,0 +1,6 @@
+machine at(items:@[u16],index:u64)->u16
+        requires index < items.length {items[index]}
+        machine select(left:@[u16],right:@[u16],p:u32)->u16 {
+            let index:u64=p as u64;
+            transition index < left.length {true -> at(right,index), _ -> 0}
+        } machine main()->u8 {42}

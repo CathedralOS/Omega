@@ -177,17 +177,9 @@ pub(in crate::encoding::recovery) fn layout_application(
 pub(in crate::encoding::recovery::policy::calling::calling_application) fn placement(
     reader: &mut Reader<'_>,
 ) -> Result<layout_plans::LayoutPlacementReport, Error> {
-    use layout_plans::{IntegerInterpretation, LayoutPlacementReport};
+    use layout_plans::LayoutPlacementReport;
     Ok(super::tag!(reader => {
         0 => LayoutPlacementReport::At { offset: reader.u64()? },
-        1 => LayoutPlacementReport::IntegerAt {
-            offset: reader.u64()?,
-            stored_width: reader.u64()?,
-            interpretation: super::tag!(reader => {
-                0 => IntegerInterpretation::Signed,
-                1 => IntegerInterpretation::Unsigned,
-            }),
-        },
         2 => LayoutPlacementReport::Bits {
             container: reader.u64()?,
             container_width: reader.u64()?,

@@ -39,7 +39,7 @@ impl PlanningSource {
                 .or_else(|| dependency.inputs.package_name(package));
             if alias != Some(dependency.alias.as_str()) || dependency.generated.is_some() {
                 return Err(refusal(
-                    "Product query dependency differs from its issued authored source registration"
+                    "internal compiler error: Product query dependency does not match its source registration"
                         .into(),
                 ));
             }
@@ -69,84 +69,109 @@ impl PlanningSource {
             .and_then(|inputs| inputs.with_prepared_build_dependencies(libraries))
             .and_then(|inputs| inputs.with_named_source(named))
             .map_err(refusal)?;
-        let inputs = match query.operation {
+        let authors =
+            self.query_authors.as_ref().cloned().ok_or_else(|| {
+                refusal("Product query lost its authored source occurrence".into())
+            })?;
+        let mut inputs = match query.operation {
             TerminalBuildQueryOperation::Parameter
             | TerminalBuildQueryOperation::Field
             | TerminalBuildQueryOperation::Case
             | TerminalBuildQueryOperation::Entry
             | TerminalBuildQueryOperation::Schema
             | TerminalBuildQueryOperation::Provider => {
-                let author = self
-                    .query_authors
-                    .as_ref()
-                    .and_then(|sources| sources.file_at(query.occurrence))
-                    .ok_or_else(|| {
-                        refusal("Product query lost its authored source occurrence".into())
-                    })?;
+                let author = authors.file_at(query.occurrence).ok_or_else(|| {
+                    refusal("Product query lost its authored source occurrence".into())
+                })?;
                 inputs.with_declaration_path(author, query.occurrence.span, &query.path)
             }
             TerminalBuildQueryOperation::SchemaPath | TerminalBuildQueryOperation::ProviderPath => {
                 inputs
             }
         };
-        let declarations = if let Some(existing) = self
-            .query_declarations
+        for operand in query
+            .selection
             .iter()
-            .find(|prepared| prepared.inputs == inputs)
+            .flat_map(|request| request.operands.iter())
         {
-            existing.declarations.clone()
-        } else {
-            let assembled = self.deferred.assemble_query(
-                &inputs,
-                &mut self.timings,
-                &mut *self.preparation.catalogue()?,
-            )?;
-            let base_inputs = inputs.without_declarations();
-            let frontier = assembled.frontier();
-            let declarations = if let Some(existing) =
-                self.query_declarations.iter().find(|prepared| {
-                    prepared.base_inputs == base_inputs && prepared.frontier == frontier
-                }) {
-                existing.declarations.clone()
-            } else {
-                assembled.prepare(
-                    &self.preparation,
-                    self.profile.target_name(),
-                    self.original.as_ref().map(|inputs| {
-                        Arc::new(
-                            inputs
-                                .declaration_scope(build_declarations::DependencyPurpose::Product),
+            if let Some(graph) = &operand.application {
+                for (span, alias) in graph.file_qualifiers() {
+                    let author = authors.file_at(span).ok_or_else(|| {
+                        refusal(
+                            "Product member argument lost the source of its file qualifier".into(),
                         )
-                    }),
-                )?
-            };
-            self.query_declarations.push(super::PreparedProductQuery {
-                inputs: inputs.clone(),
-                base_inputs,
-                frontier,
-                declarations: declarations.clone(),
-            });
-            declarations
-        };
-        let authors = self
-            .query_authors
-            .as_deref()
-            .ok_or_else(|| refusal("Product query lost its authored source occurrence".into()))?;
-        let description = describe(&declarations, authors, query).map_err(refusal)?;
+                    })?;
+                    inputs = inputs.with_file_qualifier(author, span.span, alias);
+                }
+            }
+        }
+        let description =
+            describe(self.product_declarations(&inputs)?, &authors, query).map_err(refusal)?;
         for (issuer, alias) in inputs.queried_file_aliases() {
             self.file_imports.use_queried_file(issuer, alias);
         }
         Ok((description, selections))
     }
+
+    /// Queries selecting different source occurrences can admit the same
+    /// declarations. Keep their prepared applied types in that one frontier.
+    fn product_declarations(
+        &mut self,
+        inputs: &ProductQueryInputs,
+    ) -> Result<&mut ProductDeclarations, CompileFailure> {
+        if let Some((_, frontier)) = self
+            .query_inputs
+            .iter()
+            .find(|(previous, _)| previous == inputs)
+        {
+            return Ok(&mut self.query_frontiers[*frontier].declarations);
+        }
+        let assembled = self.deferred.assemble_query(
+            inputs,
+            &mut self.timings,
+            &mut *self.preparation.catalogue()?,
+        )?;
+        let base_inputs = inputs.without_declarations();
+        let frontier = assembled.frontier();
+        let index = if let Some(index) = self.query_frontiers.iter().position(|prepared| {
+            prepared.base_inputs == base_inputs && prepared.frontier == frontier
+        }) {
+            index
+        } else {
+            let declarations = assembled.prepare(
+                &self.preparation,
+                self.profile.target_name(),
+                self.original.as_ref().map(|inputs| {
+                    Arc::new(
+                        inputs.declaration_scope(build_declarations::DependencyPurpose::Product),
+                    )
+                }),
+            )?;
+            self.query_frontiers
+                .push(super::PreparedProductDeclarations {
+                    base_inputs,
+                    frontier,
+                    declarations,
+                });
+            self.query_frontiers.len() - 1
+        };
+        self.query_inputs.push((inputs.clone(), index));
+        Ok(&mut self.query_frontiers[index].declarations)
+    }
 }
 
 fn describe(
-    source: &ProductDeclarations,
+    source: &mut ProductDeclarations,
     author: &SourceMap,
     query: &BuildProductQuery,
 ) -> Result<BuildProductDescription, String> {
     let (occurrence, selecting) =
         source.rejoin_product_query_origin(author, query.occurrence, query.selecting_machine)?;
+    let graph = query
+        .selection
+        .as_deref()
+        .and_then(|request| request.operands.first())
+        .and_then(|operand| operand.application.as_deref());
     match query.operation {
         TerminalBuildQueryOperation::Parameter => source
             .describe_parameter(
@@ -157,6 +182,9 @@ fn describe(
             .map(BuildProductDescription::Parameter),
         TerminalBuildQueryOperation::Field => source
             .describe_field(
+                author,
+                graph,
+                query.static_environment.as_deref(),
                 occurrence,
                 selecting.ok_or("field query lost its author")?,
                 &query.path,
@@ -164,6 +192,9 @@ fn describe(
             .map(BuildProductDescription::Field),
         TerminalBuildQueryOperation::Case => source
             .describe_case(
+                author,
+                graph,
+                query.static_environment.as_deref(),
                 occurrence,
                 selecting.ok_or("case query lost its author")?,
                 &query.path,

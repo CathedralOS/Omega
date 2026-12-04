@@ -15,7 +15,7 @@ machine relay(tag: u8) -> u8 {
     let mutable packet: [u8; 4];
     packet[0] = 11;
     packet[2] = 29;
-    read_third(Input { tag: tag, bytes: @packet, tail: 9 })
+    read_third(Input { tag: tag, bytes: @packet[..], tail: 9 })
 }
 machine main() crashes? Trap {
     let third: u8 = relay(5);

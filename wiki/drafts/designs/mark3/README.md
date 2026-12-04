@@ -1,38 +1,37 @@
 # MARK III Compiler Architecture Plan
 
 **Purpose:** Design the MARK III Omega-written compiler and its bootstrap path
-from first principles — super primitive, transparent, data-oriented, and easy
-for a human to read end to end. The Omega language specification in
-[wiki/spec/](../../../spec/) is fixed; compiler architecture and bootstrap
-construction are open under [MINIMIZATION.md](../../../../bootstrap/MINIMIZATION.md).
+from first principles so an engineer can read and trace every stage end to end.
+The language specification in [wiki/spec/](../../../spec/) is fixed; compiler
+layout and bootstrap construction are open under
+[MINIMIZATION.md](../../../../bootstrap/MINIMIZATION.md).
 
-**Status:** Living draft being built one stage at a time. Delete or promote to
-permanent stage documentation once MARK III is implemented and self-hosting.
+**Status:** Working draft, updated one stage at a time. Delete it or promote it
+to permanent stage docs once MARK III self-hosts.
 
 ## Design Principles
 
-1. **Primitive and auditable.** Every data structure, pass, and invariant should
-   be small enough to read and trace by hand. No hidden layers, no magic.
+1. **Simple and auditable.** Keep every data structure, pass, and invariant
+   small enough to trace by hand, with no hidden layers.
 2. **ZII (Zero Is Initialization).** Every handle (`DeclId`, `TypeId`, `NodeId`,
    `BlockId`, `ValId`, `PlaceId`) is a `u32` where `0` means *none / empty*.
-   Slot `0` of every table is a zeroed sentinel. Zeroed memory is a valid empty
-   state.
-3. **Arenas, no per-node heap churn.** Two bump-allocated arenas with explicit
-   lifetimes:
-   - **Program Arena** — lives for the whole compilation, becomes read-only
-     after Pass 1.
-   - **Scratch Arena** — holds one machine at a time and resets via `pos = 0`
-     between machines, keeping the hot working set inside L1/L2 cache and
-     avoiding repeated page faults.
-4. **No caching.** No memoization tables or incremental invalidation state.
-   Every pass is a straight-line linear scan over flat contiguous arrays.
+   Slot `0` of every table is a zeroed sentinel, so zeroed memory is a valid
+   empty state.
+3. **Two arenas, no per-node heap churn.** Use two bump-allocated arenas with
+   explicit lifetimes:
+   - **Program Arena** lives for the whole compile and becomes read-only after
+     Pass 1.
+   - **Scratch Arena** holds one machine at a time and resets via `pos = 0`
+     between machines, keeping the hot working set in L1/L2 cache and avoiding
+     repeated page faults.
+4. **No caching.** Skip memoization tables and invalidation state. Every pass
+   scans flat contiguous arrays in a straight line.
 5. **Check on the lowered form (MARK II's core lesson).** Lower one machine to
    explicit values, places, operations, and basic blocks *first*, then run one
    checker on that flat IR ([check_on_lowered_form.md](../check_on_lowered_form.md)).
-6. **Hardware-aware by measurement.** Build the simple, flat, correct version
-   first; only add optimization complexity when a measurement names the binding
-   hardware limit (Waste, Latency, Throughput, Front end, Branch, Bandwidth,
-   Cache, Fault / I/O).
+6. **Optimize from measurements.** Build the flat, correct version first. Add
+   complexity only when measurements name the hardware limit (Waste, Latency,
+   Throughput, Front end, Branch, Bandwidth, Cache, Fault / I/O).
 
 ## Top-Level Data & Arena Flow
 
@@ -96,9 +95,9 @@ flowchart LR
 
 ## Stage Testing & Measurement Contract
 
-Because every stage is a straight-line pass over explicit arenas (no hidden
-caches, no lazy callbacks), each stage is independently testable and measurable
-under `/perfaware` repetition testing:
+Because each stage scans explicit arenas in a straight line without hidden
+caches or lazy callbacks, we can test and measure each stage on its own under
+`/perfaware` repetition testing:
 
 | Stage | Isolated Test Input → Output | Measured Metrics | Physical Ceiling |
 | --- | --- | --- | --- |
@@ -107,66 +106,64 @@ under `/perfaware` repetition testing:
 | **3. Check** | `(frozen ProgramArena, FlatIR)` → `OK` or exact `Reject` | `cycles/block`, `cycles/obligation`, zone matrix bytes | Cache working-set threshold + dependency chain latency |
 | **4. Emit** | `(frozen ProgramArena, Checked FlatIR)` → `.psi` / Alpha / native | `cycles/inst`, emitted bytes/sec, native/Psi execution agreement | Write bandwidth / instruction count per IR op |
 
-Each coarse stage boundary carries a compile-time-togglable `RDTSC` anchor
-(`cycles`, `bytes_in`, `scratch_peak_bytes`), and `ScratchArena.pos = 0` lets
-the repetition tester measure warm L1/L2 throughput separately from cold
-first-touch page faults.
+Each stage boundary carries a compile-time `RDTSC` hook (`cycles`, `bytes_in`,
+`scratch_peak_bytes`). Resetting `ScratchArena.pos = 0` lets the repetition
+tester separate warm L1/L2 throughput from cold first-touch page faults.
 
 ## Plan Chapters (Built Incrementally)
 
-0. [00_mark2_audit.md](00_mark2_audit.md) — Ground-truth audit of all 8
-   `source-to-psi` stages and 14 `psi-to-native` stages in MARK II
-   (`source-rust/`), naming what survives and the 4 real mechanisms MARK III
-   must include.
+0. [00_mark2_audit.md](00_mark2_audit.md) — Audit of all 8 `source-to-psi` and
+   14 `psi-to-native` stages in MARK II (`source-rust/`), naming what survives
+   and the 4 mechanisms MARK III must add.
 1. [01_program_arena_and_decls.md](01_program_arena_and_decls.md) — Program
    Arena, Declaration Table, Type Table, imports, and layout freeze.
 2. [02_scratch_arena_and_lowering.md](02_scratch_arena_and_lowering.md) —
-   Scratch Arena, per-machine lexing, scratch AST, and direct lowering into
-   flat IR (Terminal Psi).
-3. [03_lowered_checker.md](03_lowered_checker.md) — ownership, loans,
-   interval + difference-bound zone matrix, contracts, and fail-closed verdict
-   on `FlatIR`.
+   Scratch Arena, per-machine lexing, scratch AST, and direct lowering to flat
+   IR (Terminal Psi).
+3. [03_lowered_checker.md](03_lowered_checker.md) — Ownership, loans, interval +
+   difference-bound zone matrix, contracts, and fail-closed checking on
+   `FlatIR`.
 4. [04_emission_and_targets.md](04_emission_and_targets.md) — `.psi` wire
-   output, Alpha tape, and native codegen (`x86_64`, `arm64`) with flat fixup
-   patching and zero external linkers.
-5. [05_bootstrap_chain.md](05_bootstrap_chain.md) — Bootstrap Subset,
-   collapsed seed-to-Gen-0 path, `omega0 → omega1 == omega2` self-hosting, and
-   vertical-slice build order.
+   output, Alpha tape, and native codegen (`x86_64`, `arm64`) with flat fixups
+   and no external linkers.
+5. [05_bootstrap_chain.md](05_bootstrap_chain.md) — Bootstrap Subset, collapsed
+   seed-to-Gen-0 path, `omega0 → omega1 == omega2` self-hosting, and vertical
+   slice build order.
 
 ## Implementation Status (Branch `mark3`, 2026-11-28)
 
-The 6-layer vertical slice lives under `source/mark3/` and passes **52/52 test
-groups** under `mbx run -p omega -- run source/mark3/build.omg` (`Psi exit 0`,
-zero warnings):
+The 6-layer vertical slice in `source/mark3/` passes **52/52 test groups**
+under `mbx run -p omega -- run source/mark3/build.omg` (`Psi exit 0`, zero
+warnings):
 
-- **Layer 1 (`lex/lexer.omg`):** Complete lexer (closed whitespace & string
-  escapes, nested block comments up to depth 64, `<<`/`>>`, `match`, `const`).
+- **Layer 1 (`lex/lexer.omg`):** Lexer with closed whitespace and string
+  escapes, nested block comments up to depth 64, `<<`/`>>`, `match`, `const`.
 - **Layer 2 (`arena/program.omg`, `pass1_index/index.omg`):** Multi-file
   `SourceFile[]` indexing (`scan_file_append`), `use ... as alias`, `const`,
-  `data` layouts, `machine` headers with compound `@T`/`@mutable T` params,
-  `requires` clauses, and nested `machine` declarations (`parent_decl`).
+  `data` layouts, `machine` headers with `@T`/`@mutable T` params, `requires`
+  clauses, and nested `machine` declarations (`parent_decl`).
 - **Layer 3 (`arena/flat_ir.omg`, `pass2_lower/lower.omg`):** Per-machine
   `FlatIR` lowering with `|alias|::name` visibility checks, nested machine
-  scoping, `transition` CFG, value `match` (`OP_SELECT`), `data` records &
-  field projections, `@`/`@mutable` borrows & dereferenced field access, ZII
+  scoping, `transition` CFG, value `match` (`OP_SELECT`), `data` records and
+  field projections, `@`/`@mutable` borrows and dereferenced field access, ZII
   fixed arrays `[T; N]`, `u8`/`u16`/`u32`/`u64`/`bool`, `*`/`/`/`%`/`&`/`|`/
   `<<`/`>>`/`!`/`&&`/`||`, and `as` casts.
 - **Layer 4 (`pass3_check/check.omg`):** Fail-closed lowered-form checker
-  (Engine A field-sensitive storage liveness, Engine B interval arithmetic &
-  branch-guard tightening, Engine C `Loan[]` borrow exclusivity + call-loan
+  (Engine A field-sensitive storage liveness, Engine B interval arithmetic and
+  branch-guard tightening, Engine C `Loan[]` borrow exclusivity and call-loan
   release) with positive, negative, and mutated-IR twins for all 11 refusal codes.
 - **Layer 5 (`pass4_emit/emit.omg`):** Direct x86-64 codegen into a 4 KiB
   `OutputBuffer` with `FIXUP_BLOCK`, cross-machine `FIXUP_CALL`, $O(1)$-stack
   tail-call `JMP` optimization, branchless `cmovne`, SIB-indexed array access,
-  `LEA` borrows, and dereferenced `@mutable` struct field loads/stores.
+  `LEA` borrows, and dereferenced `@mutable` struct field loads and stores.
 - **Layer 6 (`pass4_emit/pe64.omg`, `pass4_emit/elf64.omg`):** Zero-linker
-  multi-sector Windows x86-64 PE32+ (5,120 B) and static Linux x86-64 ELF64
-  emitters sharing the same `OutputBuffer`, verified byte-for-byte deterministic.
+  Windows x86-64 PE32+ (5,120 B) and static Linux x86-64 ELF64 emitters sharing
+  one `OutputBuffer`, verified byte-for-byte deterministic.
 
 ### Observed Native Windows x86-64 Execution Evidence
 
 All 4 MARK III-emitted 5,120-byte PE32+ executables ran directly on Windows
-x86-64 with zero external assembler and zero external linker:
+x86-64 with no external assembler or linker:
 
 | Binary | Features Exercised | Observed Native Exit Code |
 | --- | --- | --- |

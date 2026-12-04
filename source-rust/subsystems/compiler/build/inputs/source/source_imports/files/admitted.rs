@@ -121,10 +121,8 @@ fn bind_admitted(
             .is_some()
         {
             return Err(vec![
-                Diagnostic::error(format!(
-                    "more than one source was admitted as logical file `{logical}`"
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                Diagnostic::error(format!("multiple sources map to file `{logical}`"))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]);
         }
     }

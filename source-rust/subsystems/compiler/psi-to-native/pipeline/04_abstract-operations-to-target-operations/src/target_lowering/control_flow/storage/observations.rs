@@ -309,9 +309,7 @@ pub(crate) fn lower(
             result,
             source,
         } => {
-            if source.path.is_empty() {
-                live.lengths.insert(result.value, source.clone());
-            }
+            live.lengths.insert(result.value, source.clone());
             let expression =
                 removed_scalar_expression(&mut values, function.machine, result.value)?;
             (*psi_operation, result.value, result.scalar_type, expression)

@@ -1,0 +1,2 @@
+machine pick(a:u8, b:u8)->u8{b}
+        machine main()->u8{pick(7, match true {true -> 42, _ -> 40})}

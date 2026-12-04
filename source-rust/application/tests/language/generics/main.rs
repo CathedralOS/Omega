@@ -20,6 +20,8 @@ mod declaration_copy_layout;
 mod generic_case_payloads;
 #[path = "data/generic_record_fields.rs"]
 mod generic_record_fields;
+#[path = "data/numbered_and_opaque_declarations.rs"]
+mod numbered_and_opaque_declarations;
 #[path = "data/ranked_nested_slice.rs"]
 mod ranked_nested_slice;
 #[path = "data/structural_generic_matching.rs"]
@@ -33,5 +35,7 @@ mod indexed_casts;
 mod inherited_static_siblings;
 #[path = "operations/integer_carrier_families.rs"]
 mod integer_carrier_families;
+#[path = "operations/relation_parameter_statements.rs"]
+mod relation_parameter_statements;
 #[path = "operations/width_operators.rs"]
 mod width_operators;

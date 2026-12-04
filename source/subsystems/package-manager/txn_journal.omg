@@ -18,6 +18,10 @@ M28 crash-safe v2 package transaction journal
 */
 
 use package_key.omg as pkey;
+use editable_build.omg as ebuild;
+use fetch_git.omg as fgit;
+use review.omg as rev;
+use security.omg as sec;
 
 public const CHK_TXN_JOURNAL_INVALID: u8 = 231;
 
@@ -99,14 +103,16 @@ machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val:
     emit_rev(dst, pos, lim, @tmp, cnt)
 
     machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 terminates? {
+    requires k <= 20
+    ensures result <= 20 terminates? {
         transition k == 0 && v == 0 {
             true -> { tmp[0] = 48; 1 },
             _ -> loop_d(tmp, v, k)
         }
     }
     machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20 terminates? {
+    requires k <= 20
+    ensures result <= 20 terminates? {
         transition v > 0 && k < 20 {
             true -> {
                 tmp[k] = (48 + (v % 10)) as u8;
@@ -440,5 +446,503 @@ public machine txn_discard_review(
     transition b_is_before && l_is_before {
         true -> 0,
         _ -> CHK_TXN_JOURNAL_INVALID
+    }
+}
+
+// --- Track 3: Live Package-Manager Entry API (`pm_live_*`) ---
+
+public data PmLiveTxnResult {
+    ok: bool;
+    err_code: u8;
+    resume_action: u8;          // 0, RESUME_FORWARD_COMPLETE, RESUME_ALREADY_APPLIED, RESUME_CONFLICT
+    after_build: [u8; 2048];
+    after_build_len: u64;
+    after_lock: [u8; 512];
+    after_lock_len: u64;
+    journal_bytes: [u8; 2560];
+    journal_len: u64;
+    proposal_digest: |pkey|::Digest32;
+    hardened_git_arg_count: u64;
+}
+
+public data PmAuditDetailsOut {
+    ok: bool;
+    err_code: u8;
+    dep_count: u8;
+    critical_mask: u64;
+    text: [u8; 2048];
+    text_len: u64;
+}
+
+public machine reset_pm_live_txn_result(out: @mutable PmLiveTxnResult) terminates? {
+    out.ok = false;
+    out.err_code = 0;
+    out.resume_action = 0;
+    out.after_build_len = 0;
+    out.after_lock_len = 0;
+    out.journal_len = 0;
+    out.hardened_git_arg_count = 0;
+    clr_d(out, 0);
+    machine clr_d(out: @mutable PmLiveTxnResult, i: u64) terminates? {
+        transition i < 32 { true -> step(out, i), _ -> {} }
+    }
+    machine step(out: @mutable PmLiveTxnResult, i: u64)
+    requires i < 32 terminates? {
+        out.proposal_digest.bytes[i] = 0;
+        transition { _ -> clr_d(out, i + 1) }
+    }
+}
+
+public machine reset_pm_audit_details_out(out: @mutable PmAuditDetailsOut) terminates? {
+    out.ok = false;
+    out.err_code = 0;
+    out.dep_count = 0;
+    out.critical_mask = 0;
+    out.text_len = 0;
+}
+
+machine pm_copy_to_512(dst: @mutable [u8; 512], src: @[u8], n: u64) -> bool terminates? {
+    transition n <= 512 && n <= src.length {
+        true -> { walk(dst, src, 0, n); true },
+        _ -> false
+    }
+    machine walk(dst: @mutable [u8; 512], src: @[u8], i: u64, n: u64)
+    requires n <= 512, n <= src.length, i <= n terminates? {
+        transition i < n { true -> step(dst, src, i, n), _ -> {} }
+    }
+    machine step(dst: @mutable [u8; 512], src: @[u8], i: u64, n: u64)
+    requires n <= 512, n <= src.length, i < n terminates? {
+        dst[i] = src[i];
+        transition { _ -> walk(dst, src, i + 1, n) }
+    }
+}
+
+machine pm_copy_to_2048(dst: @mutable [u8; 2048], src: @[u8], n: u64) -> bool terminates? {
+    transition n <= 2048 && n <= src.length {
+        true -> { walk(dst, src, 0, n); true },
+        _ -> false
+    }
+    machine walk(dst: @mutable [u8; 2048], src: @[u8], i: u64, n: u64)
+    requires n <= 2048, n <= src.length, i <= n terminates? {
+        transition i < n { true -> step(dst, src, i, n), _ -> {} }
+    }
+    machine step(dst: @mutable [u8; 2048], src: @[u8], i: u64, n: u64)
+    requires n <= 2048, n <= src.length, i < n terminates? {
+        dst[i] = src[i];
+        transition { _ -> walk(dst, src, i + 1, n) }
+    }
+}
+
+machine pm_append_2048(dst: @mutable [u8; 2048], pos: @mutable u64, src: @[u8]) terminates? {
+    let base: u64 = $pos;
+    transition base <= 2048 && src.length <= 2048 - base {
+        true -> walk(dst, base, src, 0, pos),
+        _ -> {}
+    }
+    machine walk(dst: @mutable [u8; 2048], base: u64, src: @[u8], i: u64, pos: @mutable u64)
+    requires base <= 2048, src.length <= 2048 - base terminates? {
+        transition i < src.length {
+            true -> step(dst, base, src, i, pos),
+            _ -> { $pos = base + src.length; }
+        }
+    }
+    machine step(dst: @mutable [u8; 2048], base: u64, src: @[u8], i: u64, pos: @mutable u64)
+    requires base <= 2048, src.length <= 2048 - base, i < src.length terminates? {
+        dst[base + i] = src[i];
+        transition { _ -> walk(dst, base, src, i + 1, pos) }
+    }
+}
+
+machine pm_validate_git_source(
+    git_locator: @[u8],
+    git_commit_hex: @[u8],
+    offline: bool,
+    out_arg_count: @mutable u64
+) -> u8 terminates? {
+    $out_arg_count = 0;
+    transition {
+        offline -> |fgit|::GIT_ACQ_ERR_OFFLINE,
+        |sec|::check_transport_locator(git_locator) != 0 -> |fgit|::GIT_ACQ_ERR_TRANSPORT,
+        git_commit_hex.length > 0 && !|fgit|::validate_commit_hex(git_commit_hex) -> |fgit|::GIT_ACQ_ERR_COMMIT_ID,
+        _ -> build_args(out_arg_count)
+    }
+    machine build_args(out_arg_count: @mutable u64) -> u8 terminates? {
+        let mutable hargs: |fgit|::HardenedGitArgs;
+        let ok: bool = |fgit|::build_hardened_git_args(@mutable hargs);
+        transition ok {
+            true -> { $out_arg_count = hargs.count; |fgit|::GIT_ACQ_OK },
+            _ -> |fgit|::GIT_ACQ_ERR_PARSE
+        }
+    }
+}
+
+machine pm_live_mutate_build(
+    cmd_kind: u8,
+    build_src: @[u8],
+    build_len: u64,
+    has_lock: bool,
+    lock_src: @[u8],
+    lock_len: u64,
+    dep_name: @[u8],
+    new_src_expr: @[u8],
+    is_git: bool,
+    git_locator: @[u8],
+    git_commit_hex: @[u8],
+    offline: bool,
+    accept_all: bool,
+    reach_mask: u64,
+    restricted_reqs: u64,
+    txn: @mutable |rev|::ReviewTxn,
+    out: @mutable PmLiveTxnResult
+) -> u8 terminates? {
+    reset_pm_live_txn_result(out);
+    let mutable git_arg_cnt: u64 = 0;
+    let git_rc: u8 = match is_git {
+        true -> pm_validate_git_source(git_locator, git_commit_hex, offline, @mutable git_arg_cnt),
+        _ -> 0
+    };
+    out.hardened_git_arg_count = git_arg_cnt;
+    |rev|::begin_review_txn(txn, 0);
+    |rev|::project_audit_findings(txn, reach_mask, restricted_reqs);
+    match accept_all {
+        true -> { let _a: u8 = |rev|::review_accept(txn); },
+        _ -> {}
+    };
+    let gate_rc: u8 = match restricted_reqs != 0 {
+        true -> |rev|::can_execute_build_action(txn, restricted_reqs),
+        _ -> 0
+    };
+    transition {
+        git_rc != 0 -> { out.err_code = git_rc; git_rc },
+        gate_rc != 0 -> { out.err_code = gate_rc; gate_rc },
+        _ -> apply_edit(cmd_kind, build_src, build_len, has_lock, lock_src, lock_len, dep_name, new_src_expr, out)
+    }
+
+    machine apply_edit(
+        cmd_kind: u8,
+        build_src: @[u8],
+        build_len: u64,
+        has_lock: bool,
+        lock_src: @[u8],
+        lock_len: u64,
+        dep_name: @[u8],
+        new_src_expr: @[u8],
+        out: @mutable PmLiveTxnResult
+    ) -> u8 terminates? {
+        let edit_rc: u8 = match cmd_kind {
+            1 -> |ebuild|::editable_build_install(build_src, build_len, dep_name, new_src_expr, @mutable out.after_build, @mutable out.after_build_len),
+            2 -> |ebuild|::editable_build_update(build_src, build_len, dep_name, new_src_expr, @mutable out.after_build, @mutable out.after_build_len),
+            _ -> |ebuild|::CHK_BUILD_EDIT_UNSUPPORTED
+        };
+        let ab_len: u64 = out.after_build_len;
+        transition edit_rc == 0 && ab_len <= 2048 {
+            true -> hash_and_journal(cmd_kind, build_src, build_len, has_lock, lock_src, lock_len, ab_len, out),
+            _ -> { out.err_code = edit_rc; edit_rc }
+        }
+    }
+
+    machine hash_and_journal(
+        cmd_kind: u8,
+        build_src: @[u8],
+        build_len: u64,
+        has_lock: bool,
+        lock_src: @[u8],
+        lock_len: u64,
+        ab_len: u64,
+        out: @mutable PmLiveTxnResult
+    ) -> u8
+    requires ab_len <= 2048 terminates? {
+        let mutable hctx: |pkey|::Blake3Ctx;
+        |pkey|::blake3_init(@mutable hctx);
+        |pkey|::blake3_update_bytes(@mutable hctx, @out.after_build[0..ab_len]);
+        out.proposal_digest = |pkey|::blake3_final(@mutable hctx);
+
+        // Prepare after_lock bytes (carry existing lock or emit minimal v1 header).
+        let lock_hdr: [u8; 13] = "omega-lock 1\n";
+        let lock_ok: bool = match has_lock && lock_len <= 512 && lock_len <= lock_src.length {
+            true -> {
+                out.after_lock_len = lock_len;
+                pm_copy_to_512(@mutable out.after_lock, lock_src, lock_len)
+            },
+            _ -> {
+                out.after_lock_len = 13;
+                pm_copy_to_512(@mutable out.after_lock, @lock_hdr[..], 13)
+            }
+        };
+
+        // Encode v2 crash-safe transaction journal when payloads fit the 512B journal envelope.
+        let fits_j: bool = lock_ok && build_len <= 512 && out.after_build_len <= 512 && (!has_lock || lock_len <= 512);
+        match fits_j {
+            true -> encode_j(cmd_kind, build_src, build_len, has_lock, lock_src, lock_len, out),
+            _ -> { out.journal_len = 0; }
+        };
+        out.ok = lock_ok;
+        out.err_code = match lock_ok { true -> 0, _ -> CHK_TXN_JOURNAL_INVALID };
+        out.err_code
+    }
+
+    machine encode_j(
+        cmd_kind: u8,
+        build_src: @[u8],
+        build_len: u64,
+        has_lock: bool,
+        lock_src: @[u8],
+        lock_len: u64,
+        out: @mutable PmLiveTxnResult
+    ) terminates? {
+        let mutable rec: JournalRecord;
+        reset_journal_record(@mutable rec);
+        rec.cmd_kind = cmd_kind;
+        rec.proposal_digest = out.proposal_digest;
+        let ok_bb: bool = pm_copy_to_512(@mutable rec.before_build, build_src, build_len);
+        rec.before_build_len = match ok_bb { true -> build_len, _ -> 0 };
+        let ok_ab: bool = pm_copy_to_512(@mutable rec.after_build, @out.after_build[..], out.after_build_len);
+        rec.after_build_len = match ok_ab { true -> out.after_build_len, _ -> 0 };
+        rec.has_before_lock = has_lock;
+        let ok_bl: bool = match has_lock {
+            true -> pm_copy_to_512(@mutable rec.before_lock, lock_src, lock_len),
+            _ -> true
+        };
+        rec.before_lock_len = match has_lock && ok_bl { true -> lock_len, _ -> 0 };
+        let ok_al: bool = pm_copy_to_512(@mutable rec.after_lock, @out.after_lock[..], out.after_lock_len);
+        rec.after_lock_len = match ok_al { true -> out.after_lock_len, _ -> 0 };
+        match ok_bb && ok_ab && ok_bl && ok_al {
+            true -> {
+                let _jrc: u8 = txn_journal_encode(@rec, 512, 2560, @mutable out.journal_bytes, @mutable out.journal_len);
+            },
+            _ -> { out.journal_len = 0; }
+        }
+    }
+}
+
+// Live `omega packages install`: validates git transport/commit & hardened args (when `is_git`),
+// enforces review gate, applies format-preserving `build.omg` edit, and emits a v2 txn journal.
+public machine pm_live_install(
+    build_src: @[u8],
+    build_len: u64,
+    has_lock: bool,
+    lock_src: @[u8],
+    lock_len: u64,
+    dep_name: @[u8],
+    new_src_expr: @[u8],
+    is_git: bool,
+    git_locator: @[u8],
+    git_commit_hex: @[u8],
+    offline: bool,
+    accept_all: bool,
+    reach_mask: u64,
+    restricted_reqs: u64,
+    txn: @mutable |rev|::ReviewTxn,
+    out: @mutable PmLiveTxnResult
+) -> u8 terminates? {
+    pm_live_mutate_build(
+        TXN_CMD_INSTALL, build_src, build_len, has_lock, lock_src, lock_len,
+        dep_name, new_src_expr, is_git, git_locator, git_commit_hex, offline,
+        accept_all, reach_mask, restricted_reqs, txn, out
+    )
+}
+
+// Live `omega packages update`: validates git transport/commit & hardened args (when `is_git`),
+// enforces review gate, splices only the target dependency's `Source::...` span, and emits a v2 journal.
+public machine pm_live_update(
+    build_src: @[u8],
+    build_len: u64,
+    has_lock: bool,
+    lock_src: @[u8],
+    lock_len: u64,
+    dep_name: @[u8],
+    new_src_expr: @[u8],
+    is_git: bool,
+    git_locator: @[u8],
+    git_commit_hex: @[u8],
+    offline: bool,
+    accept_all: bool,
+    reach_mask: u64,
+    restricted_reqs: u64,
+    txn: @mutable |rev|::ReviewTxn,
+    out: @mutable PmLiveTxnResult
+) -> u8 terminates? {
+    pm_live_mutate_build(
+        TXN_CMD_UPDATE, build_src, build_len, has_lock, lock_src, lock_len,
+        dep_name, new_src_expr, is_git, git_locator, git_commit_hex, offline,
+        accept_all, reach_mask, restricted_reqs, txn, out
+    )
+}
+
+// Live `omega packages audit --details`: checks optional git locator, projects `build.omg`
+// dependencies, evaluates the critical-service catalog, and formats detailed text output.
+public machine pm_live_audit_details(
+    build_src: @[u8],
+    build_len: u64,
+    is_git: bool,
+    git_locator: @[u8],
+    reach_mask: u64,
+    restricted_reqs: u64,
+    custom_audit_mask: u64,
+    txn: @mutable |rev|::ReviewTxn,
+    out: @mutable PmAuditDetailsOut
+) -> u8 terminates? {
+    reset_pm_audit_details_out(out);
+    let git_bad: bool = is_git && |sec|::check_transport_locator(git_locator) != 0;
+    transition git_bad {
+        true -> { out.err_code = |fgit|::GIT_ACQ_ERR_TRANSPORT; |fgit|::GIT_ACQ_ERR_TRANSPORT },
+        _ -> run_audit(build_src, build_len, reach_mask, restricted_reqs, custom_audit_mask, txn, out)
+    }
+
+    machine run_audit(
+        build_src: @[u8],
+        build_len: u64,
+        reach_mask: u64,
+        restricted_reqs: u64,
+        custom_audit_mask: u64,
+        txn: @mutable |rev|::ReviewTxn,
+        out: @mutable PmAuditDetailsOut
+    ) -> u8 terminates? {
+        let mutable view: |ebuild|::EditableBuildView;
+        let _prc: u8 = |ebuild|::editable_build_project(build_src, build_len, @mutable view);
+        |rev|::begin_review_txn(txn, custom_audit_mask);
+        |rev|::project_audit_findings(txn, reach_mask, restricted_reqs);
+        out.dep_count = view.dep_count;
+        out.critical_mask = txn.critical_findings_mask;
+        let mutable pos: u64 = 0;
+        let mutable rev_buf: [u8; 1024];
+        let mutable rev_len: u64 = 0;
+        let _frc: u8 = |rev|::format_review_audit_details(txn, @mutable rev_buf, @mutable rev_len);
+        match rev_len <= 1024 {
+            true -> pm_append_2048(@mutable out.text, @mutable pos, @rev_buf[0..rev_len]),
+            _ -> {}
+        };
+        append_deps(build_src, build_len, @view, 0, @mutable out.text, @mutable pos);
+        out.text_len = pos;
+        out.ok = true;
+        out.err_code = 0;
+        0
+    }
+
+    machine append_deps(
+        src: @[u8],
+        lim: u64,
+        v: @|ebuild|::EditableBuildView,
+        i: u64,
+        dst: @mutable [u8; 2048],
+        pos: @mutable u64
+    ) terminates? {
+        transition i < (v.dep_count as u64) && i < 8 {
+            true -> step_d(src, lim, v, i, dst, pos),
+            _ -> {}
+        }
+    }
+
+    machine step_d(
+        src: @[u8],
+        lim: u64,
+        v: @|ebuild|::EditableBuildView,
+        i: u64,
+        dst: @mutable [u8; 2048],
+        pos: @mutable u64
+    ) requires i < 8 terminates? {
+        let ns: u64 = v.name_start[i] as u64;
+        let nl: u64 = v.name_len[i] as u64;
+        let ne: u64 = match lim <= src.length && ns <= lim && nl <= lim - ns { true -> ns + nl, _ -> 0 };
+        pm_append_2048(dst, pos, "dep: ");
+        match lim <= src.length && ns <= ne && ne <= src.length && nl > 0 {
+            true -> pm_append_2048(dst, pos, @src[ns..ne]),
+            _ -> pm_append_2048(dst, pos, "?")
+        };
+        match v.dep_form[i] {
+            1 -> pm_append_2048(dst, pos, " (unaliased)\n"),
+            2 -> pm_append_2048(dst, pos, " (aliased)\n"),
+            _ -> pm_append_2048(dst, pos, "\n")
+        };
+        transition { _ -> append_deps(src, lim, v, i + 1, dst, pos) }
+    }
+}
+
+// Live `omega packages --resume`: decodes v2 journal, checks for concurrent external edits,
+// and outputs `resume_action` (`RESUME_FORWARD_COMPLETE` / `RESUME_ALREADY_APPLIED`) plus
+// the exact `after_build` / `after_lock` bytes to apply.
+public machine pm_live_resume(
+    journal_raw: @[u8],
+    journal_len: u64,
+    live_build: @[u8],
+    live_build_len: u64,
+    live_has_lock: bool,
+    live_lock: @[u8],
+    live_lock_len: u64,
+    out: @mutable PmLiveTxnResult
+) -> u8 terminates? {
+    reset_pm_live_txn_result(out);
+    let mutable rec: JournalRecord;
+    let drc: u8 = txn_journal_decode(journal_raw, journal_len, 512, 2560, @mutable rec);
+    transition drc != 0 {
+        true -> { out.err_code = drc; drc },
+        _ -> check_resume(@rec, live_build, live_build_len, live_has_lock, live_lock, live_lock_len, out)
+    }
+    machine check_resume(
+        rec: @JournalRecord,
+        live_build: @[u8],
+        live_build_len: u64,
+        live_has_lock: bool,
+        live_lock: @[u8],
+        live_lock_len: u64,
+        out: @mutable PmLiveTxnResult
+    ) -> u8 terminates? {
+        let mutable action: u8 = 0;
+        let rrc: u8 = txn_resume_forward(rec, live_build, live_build_len, live_has_lock, live_lock, live_lock_len, @mutable action);
+        out.resume_action = action;
+        out.proposal_digest = rec.proposal_digest;
+        transition rrc != 0 {
+            true -> { out.err_code = rrc; rrc },
+            _ -> {
+                let ok_b: bool = pm_copy_to_2048(@mutable out.after_build, @rec.after_build[..], rec.after_build_len);
+                let ok_l: bool = pm_copy_to_512(@mutable out.after_lock, @rec.after_lock[..], rec.after_lock_len);
+                out.after_build_len = match ok_b { true -> rec.after_build_len, _ -> 0 };
+                out.after_lock_len = match ok_l { true -> rec.after_lock_len, _ -> 0 };
+                out.ok = ok_b && ok_l;
+                out.err_code = match out.ok { true -> 0, _ -> CHK_TXN_JOURNAL_INVALID };
+                out.err_code
+            }
+        }
+    }
+}
+
+// Live `omega packages --discard-review`: decodes v2 journal, refuses if commit is already
+// in flight (`CHK_TXN_JOURNAL_INVALID`), and marks the review transaction rejected when safe.
+public machine pm_live_discard_review(
+    journal_raw: @[u8],
+    journal_len: u64,
+    live_build: @[u8],
+    live_build_len: u64,
+    live_has_lock: bool,
+    live_lock: @[u8],
+    live_lock_len: u64,
+    txn: @mutable |rev|::ReviewTxn
+) -> u8 terminates? {
+    let mutable rec: JournalRecord;
+    let drc: u8 = txn_journal_decode(journal_raw, journal_len, 512, 2560, @mutable rec);
+    transition drc != 0 {
+        true -> drc,
+        _ -> check_discard(@rec, live_build, live_build_len, live_has_lock, live_lock, live_lock_len, txn)
+    }
+    machine check_discard(
+        rec: @JournalRecord,
+        live_build: @[u8],
+        live_build_len: u64,
+        live_has_lock: bool,
+        live_lock: @[u8],
+        live_lock_len: u64,
+        txn: @mutable |rev|::ReviewTxn
+    ) -> u8 terminates? {
+        let rc: u8 = txn_discard_review(rec, live_build, live_build_len, live_has_lock, live_lock, live_lock_len);
+        transition rc == 0 {
+            true -> {
+                match txn.state == |rev|::REV_PENDING {
+                    true -> { let _r: u8 = |rev|::review_reject(txn); },
+                    _ -> {}
+                };
+                0
+            },
+            _ -> rc
+        }
     }
 }

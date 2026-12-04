@@ -1,0 +1,1 @@
+machine n<'a>(s:@'a [u8])->u8{42} machine main()->u8{n("x")}

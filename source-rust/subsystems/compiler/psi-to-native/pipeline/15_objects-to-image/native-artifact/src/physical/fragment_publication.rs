@@ -111,7 +111,7 @@ pub(crate) fn derive_scope(
         foreign_call_plans: Arc::clone(object.foreign_call_plans()),
     };
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.native-artifact.validated-fragment-physical-scope.sha256.v1\0",
+        b"omega.native-artifact.validated-fragment-physical-scope.blake3.v1\0",
     );
     digest.raw(scope.identity());
     Ok(super::validated_fragment_native_physical_evidence_scope(

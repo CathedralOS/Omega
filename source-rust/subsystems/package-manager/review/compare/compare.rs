@@ -45,7 +45,6 @@ use package_compilation::build_execution::RestrictedBuildRequest;
 use review_evidence::encoding::PackageReviewEncodingError;
 use review_evidence::record::PackagePolicyRowKind;
 use semantic_vocabulary::PackageKeyIdentity;
-use sha2::Digest;
 use source_acquisition::ImmutableSourceResolution;
 use std::fmt;
 

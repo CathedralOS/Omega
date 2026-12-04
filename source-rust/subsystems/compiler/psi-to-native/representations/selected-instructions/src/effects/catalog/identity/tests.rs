@@ -205,6 +205,12 @@ fn keys() -> SelectedConstraintKeys {
             packed_deinterleave4_u8x16_mem_to_regs: Some(instruction(1036)),
             packed_interleave4_u8x16_regs_to_mem: Some(instruction(1037)),
             packed_interleave4_u8x8_regs_to_mem: Some(instruction(1038)),
+            packed_dot1_f32x8: Some(instruction(1039)),
+            packed_dot1_f32x64: Some(instruction(1040)),
+            packed_dot4_f32x1024x2048: Some(instruction(1041)),
+            scalar_float_binary_reg: Some(instruction(1042)),
+            scalar_float_unary_reg: Some(instruction(1043)),
+            scalar_float_compare_reg: Some(instruction(1044)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -404,7 +410,7 @@ fn declaration(semantic: MachineSemanticKind) -> MachineEffectDeclaration {
             MachineCallEffect::NoneV1
         },
         cleanup: MachineCleanupEffect::NoneV1,
-        alternatives: vec![MachineAlternative {
+        alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
             key: MachineAlternativeKey {
                 family: semantic.into(),
                 variant: 0,
@@ -451,7 +457,7 @@ fn declaration(semantic: MachineSemanticKind) -> MachineEffectDeclaration {
             } else {
                 MachineEncodedEffects::fallthrough_v1(vec![], vec![])
             },
-        }],
+        })]),
     }
 }
 
@@ -479,11 +485,13 @@ fn byte_copy_catalog_identity_binds_key_and_both_dynamic_pointers() {
             let declaration = changed
                 .declaration_by_semantic_mut(MachineSemanticKind::CopyBytes)
                 .unwrap();
-            declaration.alternatives[0].encoded.memory = MachineEncodedMemoryEffect::CopyBytesV1 {
-                source_pointer_operand: if mutation == 1 { 1 } else { 0 },
-                destination_pointer_operand: if mutation == 2 { 0 } else { 1 },
-                count_operand: 2,
-            };
+            declaration.edit_alternatives(|alts| {
+                alts[0].encoded.memory = MachineEncodedMemoryEffect::CopyBytesV1 {
+                    source_pointer_operand: if mutation == 1 { 1 } else { 0 },
+                    destination_pointer_operand: if mutation == 2 { 0 } else { 1 },
+                    count_operand: 2,
+                };
+            });
         }
         assert_ne!(baseline, machine_effect_catalog_identity(&changed));
     }
@@ -506,11 +514,12 @@ fn zero_fill_catalog_identity_binds_key_and_dynamic_operands() {
             if mutation == 3 {
                 declaration.memory = MachineMemoryEffect::CopyBytesV1;
             } else {
-                declaration.alternatives[0].encoded.memory =
-                    MachineEncodedMemoryEffect::ZeroBytesV1 {
+                declaration.edit_alternatives(|alts| {
+                    alts[0].encoded.memory = MachineEncodedMemoryEffect::ZeroBytesV1 {
                         destination_pointer_operand: if mutation == 1 { 1 } else { 0 },
                         count_operand: if mutation == 2 { 2 } else { 1 },
                     };
+                });
             }
         }
         assert_ne!(baseline, machine_effect_catalog_identity(&changed));
@@ -808,11 +817,12 @@ fn identity_binds_memory_call_and_subtraction_alternatives() {
     let subtract = changed
         .declaration_by_semantic_mut(MachineSemanticKind::ExactSubtractI64)
         .unwrap();
-    subtract.alternatives[0].applicability =
-        MachineAlternativeApplicability::ResultAliasesOperand {
+    subtract.edit_alternatives(|alts| {
+        alts[0].applicability = MachineAlternativeApplicability::ResultAliasesOperand {
             result: 2,
             operand: 0,
         };
+    });
     assert_ne!(baseline, machine_effect_catalog_identity(&changed));
     let mut changed = source;
     changed.declarations[0].barrier = MachineBarrier::ControlFlow;
@@ -1105,6 +1115,12 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 276] = [
         MachineAlternativeFamily::PackedInterleave4U8x8RegsToMem,
         399,
     ),
+    (MachineAlternativeFamily::PackedDot1F32x8, 400),
+    (MachineAlternativeFamily::PackedDot1F32x64, 401),
+    (MachineAlternativeFamily::PackedDot4F32x1024x2048, 402),
+    (MachineAlternativeFamily::ScalarFloatBinaryReg, 403),
+    (MachineAlternativeFamily::ScalarFloatUnaryReg, 404),
+    (MachineAlternativeFamily::ScalarFloatCompareReg, 405),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

@@ -74,7 +74,12 @@ impl AssemblyScopeRouting<'_> {
                     prior_statements: prefix,
                     ..*machine
                 };
-                for expression in self.contracts.span_or_empty(block.requires) {
+                for expression in self
+                    .contracts
+                    .span_or_empty(block.requires)
+                    .iter()
+                    .chain(self.contracts.span_or_empty(block.ranking))
+                {
                     assign_statement_expression_symbols(
                         self.symbols,
                         &entry,

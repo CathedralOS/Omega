@@ -1,12 +1,12 @@
 use super::*;
 
 impl Program<'_> {
-    // Contract clauses: a comparison of formals, literals and Booleans, or a
-    // conjunction or disjunction of those. Terms name formal `i` as value `i + 1`.
+    // Contract clauses are comparisons of parameters, literals, and Booleans,
+    // combined with `&&` and `||`. Parameter `i` maps to value ID `i + 1`.
 
-    /// Source-free models have no authored operator to complete. An authored
-    /// data clause keeps its record declaration; callable clauses keep the
-    /// exact contract owner, independently of the reserved result identity.
+    /// Resolves built-in operators in an authored contract clause. Source-free
+    /// models skip this; data clauses use their record declaration, and callable
+    /// clauses use their contract owner regardless of the reserved result ID.
     pub(in crate::read) fn complete_contract_operator(
         &mut self,
         id: MachineId,
@@ -50,12 +50,10 @@ impl Program<'_> {
         )
     }
 
-    /// A named proposition applied in a clause of a mathematical machine is
-    /// the formula it is declared as, with each parameter standing for the
-    /// argument written for it. Nothing of the name reaches the signature:
-    /// `int_pair_equivalent(a, b)` and the Identity it abbreviates are one
-    /// clause. A proposition declared without a formula, or with a binder,
-    /// has no such reading and is refused.
+    /// Expands a named proposition in a mathematical machine clause to its
+    /// declared formula with arguments substituted for parameters. The name does
+    /// not appear in the signature (`int_pair_equivalent(a, b)` expands inline).
+    /// Rejects propositions with binders or without a formula.
     pub(in crate::read) fn named_proposition_call(
         &mut self,
         id: MachineId,
@@ -123,7 +121,7 @@ impl Program<'_> {
         }
         let read = match &definition.body {
             PropositionBody::Transparent { proposition } => {
-                // A proposition's formula may apply another, never itself.
+                // A proposition formula may call another proposition, but not itself.
                 if self
                     .applied_propositions
                     .iter()
@@ -251,8 +249,8 @@ impl Program<'_> {
         Ok((read?, text))
     }
 
-    /// The argument a clause being read through a named proposition has for
-    /// one of that proposition's parameters.
+    /// Returns the argument expression bound to `parameter` inside an active
+    /// named-proposition expansion.
     pub(in crate::read) fn proposition_argument(
         &self,
         parameter: SymbolHandle,
@@ -264,9 +262,8 @@ impl Program<'_> {
             .map(|(_, argument)| *argument)
     }
 
-    /// A contract fact that is an expression. Memberships are outside the
-    /// subset, and so is a named proposition outside a mathematical machine
-    /// (`named_proposition` reads it there).
+    /// Extracts an expression fact. Rejects domain memberships and named
+    /// propositions (mathematical machines read those via `named_proposition`).
     pub(in crate::read) fn fact(
         &self,
         id: MachineId,
@@ -281,9 +278,9 @@ impl Program<'_> {
         }
     }
 
-    /// A field membership in a data requirement contributes the selected
-    /// domain's predicates at that field. A domain with no predicates contributes
-    /// truth only after the reader rules out any separate nominal evidence.
+    /// Reads a data requirement fact. A field membership contributes its
+    /// domain's predicates, or `Truth` when the domain has neither predicates
+    /// nor nominal restrictions.
     pub(in crate::read) fn data_requirement(
         &mut self,
         id: MachineId,
@@ -298,7 +295,7 @@ impl Program<'_> {
         self.clause(id, scope, self.fact(id, fact)?)
     }
 
-    /// The operands of one connective chain, in authored order.
+    /// Flattens a binary connective chain into its operands in source order.
     pub(super) fn connective_parts(
         &self,
         expression: ExpressionHandle,
@@ -317,9 +314,8 @@ impl Program<'_> {
         }
     }
 
-    /// Read every remaining alternative before simplifying. Otherwise `true`
-    /// could hide arithmetic that still needs a safety proof. Reuse the
-    /// existing representation for `!=`.
+    /// Reads all disjuncts before simplifying so `true` cannot skip arithmetic
+    /// that needs a safety check. Reuses the canonical representation for `!=`.
     pub(super) fn disjunctive_clause(
         &mut self,
         id: MachineId,
@@ -331,7 +327,7 @@ impl Program<'_> {
             let mut disjuncts = Vec::new();
             for &operand in operands {
                 let mut clause = self.clause(id, scope, operand)?;
-                // Only a false left operand reaches the next alternative.
+                // The next alternative runs only when the left operand is false.
                 self.enclosing_requires.push(negated(clause.clone()));
                 match &mut clause {
                     Proposition::Disjunction(inner) => disjuncts.extend(std::mem::take(inner)),
@@ -344,8 +340,8 @@ impl Program<'_> {
         read
     }
 
-    /// Reading a helper can discard an argument's value, but must still form
-    /// that argument. Keep this work in the enclosing clause's own scope.
+    /// Collects helper arguments that still need well-formedness checks inside
+    /// the enclosing clause's scope, even if the helper discards their values.
     pub(in crate::read) fn with_clause_arguments<T>(
         &mut self,
         id: MachineId,
@@ -367,8 +363,8 @@ impl Program<'_> {
         id: MachineId,
         terms: impl IntoIterator<Item = ScalarTerm>,
     ) -> Checked<()> {
-        // Declared scalar inputs and validated literals are already formed.
-        // Projections and computations still need their own formation check.
+        // Scalar inputs and checked literals are already well-formed; keep
+        // projections and computations so they are checked too.
         let mut pending = terms
             .into_iter()
             .filter(needs_call_argument_formation)
@@ -386,9 +382,8 @@ impl Program<'_> {
         Ok(())
     }
 
-    /// Reflexivity keeps each argument in ordinary formation. Keep the result
-    /// in the same clause: a false result must not become an independent
-    /// premise that excuses its own argument's partial computations.
+    /// Wraps `clause` in reflexive `arg == arg` premises so every argument is
+    /// checked for well-formedness before any consequence of `clause` is used.
     pub(in crate::read) fn form_call_arguments(
         &self,
         id: MachineId,
@@ -402,16 +397,15 @@ impl Program<'_> {
         for argument in arguments {
             formed.push(canonical::equal(argument.clone(), argument, id)?);
         }
-        // Once its terms form, the reflexive premise is true, so this retains
-        // exactly the helper's result. Formation visits the whole implication
-        // before publishing any consequence of the result.
+        // Once all terms are well-formed, the reflexive premise is true, leaving
+        // only `clause`. Checking visits the full implication first.
         Ok(Proposition::Implication {
             premise: Box::new(canonical::conjunction(formed, id)?),
             conclusion: Box::new(clause),
         })
     }
 
-    /// A short-circuit connective or case test denotes a proposition in a clause.
+    /// Returns true if `expression` is a short-circuit connective or case test.
     pub(super) fn is_clause_predicate(&self, expression: ExpressionHandle) -> bool {
         if !expression.is_valid() {
             return false;
@@ -522,8 +516,7 @@ impl Program<'_> {
                 if let Some(predicate) = self.numeric_comparison_clause(id, scope, call)? {
                     return Ok(predicate);
                 }
-                // A call of a declared machine states what its body computes
-                // for the arguments (`clause_calls`).
+                // A machine call in a clause evaluates to its body's proposition (`clause_calls`).
                 return match self.clause_term(id, scope, expression, ClauseUse::Proposition)? {
                     ClauseTerm::Proposition(proposition) => Ok(proposition),
                     ClauseTerm::Scalar(..)
@@ -557,9 +550,8 @@ impl Program<'_> {
                     })?;
                 return self.foundation_type_clause(id, scope, member);
             }
-            // A clause that is one Boolean value reads it as an operand is
-            // read: `requires $flag` over `flag: @bool` reads the referent,
-            // and `clause_term` refuses a bare `flag`.
+            // Read a standalone Boolean clause like any operand: `requires $flag`
+            // on `flag: @bool` reads the referent, and `clause_term` rejects bare `flag`.
             node @ (ExpressionNode::Name(_)
             | ExpressionNode::Member(_)
             | ExpressionNode::Indexed(_)
@@ -603,9 +595,8 @@ impl Program<'_> {
             self.complete_type_equation(id, owner, expression)?;
             return Ok(equation);
         }
-        // `T == i32` in `data Value<T> requires ...` is decided by each
-        // application. The template is formed for every `T`, so there the
-        // equation is a Boolean input whose value nothing states.
+        // `T == i32` in `data Value<T> requires ...` depends on each application;
+        // in the template it becomes an unconstrained Boolean input.
         if operator == BinaryOperator::Equal
             && let (ExpressionNode::TypeExpression(_), ExpressionNode::TypeExpression(_)) = (
                 typed.expression_table.expression(binary.left),
@@ -626,18 +617,14 @@ impl Program<'_> {
         if matches!(operator, BinaryOperator::And | BinaryOperator::Or) {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
         }
-        // A machine clause over a type equation the machine being read
-        // decides: a conjunct decided true states nothing and the rest is
-        // the clause, and a disjunct decided false contributes nothing and
-        // is not read (`guarded_false`). What is left must still be a clause
-        // this reader serves; a clause decided false outright is refused.
+        // Simplify clauses guarded by known type equations: drop true conjuncts
+        // and unread false disjuncts (`guarded_false`); refuse clauses forced false.
         if operator == BinaryOperator::And {
             if scope.subject.is_none() && self.guarded_false(expression) {
                 return unserved("conjunction that type equations decide false");
             }
             let owner = self.contract_operator_owner(id, scope)?;
-            // A folded type guard still owns the operator answers produced
-            // while evaluating it. Keep them before retaining its sibling.
+            // Record operator selections produced while evaluating the folded guard.
             if self.read_static_truth(
                 id,
                 owner,
@@ -676,16 +663,30 @@ impl Program<'_> {
                 };
             }
         }
-        // `x in S::C`: in a data clause `x` is the value the clause is about
-        // or a part of it, and in a machine clause a formal or the result,
-        // wherever `projected` can name its place. `self == S::C` is the
-        // same test only on a payload-free sum
-        // (`require_intrinsic_tag_equality`).
+        // `x in S::C` tests a projected place's case. `self == S::C` is allowed
+        // only on payload-free sums (`require_intrinsic_tag_equality`).
         if matches!(
             operator,
             BinaryOperator::CaseMembership | BinaryOperator::Equal
         ) && let Some(case) = self.named_case(binary.right)
         {
+            // `zero_value::<S>() in S::C` has no place; per data_and_literals.md
+            // ("The ordinary zero representation of a sum selects the first declared
+            // case"), the first declared case decides it.
+            if operator == BinaryOperator::CaseMembership
+                && let ExpressionNode::ZeroValue(zero_type) =
+                    self.typed.expression_table.expression(binary.left)
+            {
+                let zero_type = self.value_type(id, *zero_type)?;
+                let Some(sum) = self.opened(id, Some(zero_type), Access::Read)? else {
+                    return unserved("case test of something that is not a sum");
+                };
+                return Ok(if self.case_position(id, sum, case)? == 0 {
+                    Proposition::Truth
+                } else {
+                    Proposition::Falsehood
+                });
+            }
             let Some((root, path, tested)) = self.projected(id, scope, binary.left)? else {
                 return unserved("case test of something that is not a sum");
             };
@@ -702,10 +703,9 @@ impl Program<'_> {
                 case,
             });
         }
-        // Reading each operand as a clause keeps the same short-circuit
-        // guards and case tests it has as a standalone predicate.
-        // A static Boolean operand (such as `carrier::<u8>().integer && carrier::<u8>().signed`)
-        // evaluates directly to its truth value instead of being refused as a false guard.
+        // Read predicate operands as clauses so short-circuit guards and case
+        // tests work identically. Fold static Booleans (like
+        // `carrier::<u8>().integer && carrier::<u8>().signed`) directly to truth values.
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && (self.is_clause_predicate(binary.left) || self.is_clause_predicate(binary.right))
         {
@@ -732,10 +732,8 @@ impl Program<'_> {
         }
         let comparison = match operator {
             BinaryOperator::And => {
-                // `a && f(x)` reads `f(x)` only where `a` holds, so a
-                // precondition of a called machine on the right may be
-                // taken from the left, as from an earlier `requires` clause.
-                // The left side is read first and never relies on the right.
+                // In `a && f(x)`, `f(x)` is evaluated only when `a` holds, so
+                // left conjuncts are added as premises before reading the right.
                 let mut conjuncts = Vec::new();
                 let mut left = self.clause(id, scope, binary.left)?;
                 match &mut left {
@@ -751,11 +749,8 @@ impl Program<'_> {
                     Proposition::Conjunction(inner) => conjuncts.extend(std::mem::take(inner)),
                     _ => conjuncts.push(right),
                 }
-                // A data clause is published with its type, so it takes the
-                // canonical order too. A conjunct that tests the case still
-                // guards the conjuncts that project its payload wherever it
-                // stands: substitution decides a connective by any one part
-                // (`substitute_clause`).
+                // Canonical order is safe for data clauses too: `substitute_clause`
+                // still lets a case-test conjunct guard payload projections anywhere.
                 return canonical::conjunction(conjuncts, id);
             }
             BinaryOperator::Or => {
@@ -779,9 +774,8 @@ impl Program<'_> {
             | BinaryOperator::BitwiseXor => return unserved("arithmetic clause"),
             BinaryOperator::CaseMembership => return unserved("case membership"),
         };
-        // A comparison with an `embed` or mathematical integer/rational
-        // operation on either side (or two wholly anonymous exact rationals)
-        // is between mathematical values, which no carrier bounds.
+        // Comparisons with `embed`, mathematical integer/rational operations,
+        // or two anonymous exact rationals operate on unbounded mathematical values.
         if self.mathematical(binary.left)
             || self.mathematical(binary.right)
             || (self.wholly_anonymous(binary.left) && self.wholly_anonymous(binary.right))
@@ -789,11 +783,8 @@ impl Program<'_> {
             *operands = self.mathematical_operator_operands();
             return self.mathematical_comparison(id, scope, comparison, binary.left, binary.right);
         }
-        // `a != b` over data whose selected comparison is a user row is
-        // `equals(@a, @b) == false`: the applied comparison over records
-        // has no scalar term, so state its result as the Boolean the
-        // comparison with a literal asks for, as a lone `a == b` states
-        // `true`.
+        // For records with user-defined equality, `a != b` lowers to
+        // `equals(@a, @b) == false` and `a == b` to `true`.
         if matches!(comparison, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && let Some(proposition) =
                 self.applied_boolean_comparison(id, scope, comparison, binary.left, binary.right)?
@@ -801,10 +792,8 @@ impl Program<'_> {
             *operands = [self.operator_operand_reference(ValueType::plain(ScalarType::Boolean)); 2];
             return Ok(proposition);
         }
-        // A wholly anonymous operand lands in its partner's type; an
-        // operand that already has a type keeps it (numeric_values.md,
-        // "Integer equality and order": "Already-typed operands retain their
-        // types").
+        // An untyped literal adopts its partner's type; already-typed operands
+        // keep theirs (numeric_values.md, "Already-typed operands retain their types").
         let ((left, left_type), (right, right_type)) = if self.wholly_anonymous(binary.left) {
             let right = self
                 .clause_term(id, scope, binary.right, ClauseUse::Scalar(None))?
@@ -870,9 +859,8 @@ impl Program<'_> {
             (left, right)
         };
         *operands = [left_type, right_type].map(|operand| self.operator_operand_reference(operand));
-        // Core policy comparisons have the same exact declared signatures
-        // as executable comparisons. Plain cross-carrier comparisons keep
-        // their separately specified mathematical-value relation below.
+        // Policy-qualified comparisons follow executable operator rules; plain
+        // mixed-type integer comparisons use exact mathematical values below.
         let policy_qualified = |value_type| {
             matches!(value_type,
             ValueType::Scalar(_, qualification) if qualification.policy.is_some())
@@ -896,10 +884,8 @@ impl Program<'_> {
         }
         let left_type = self.clause_operand_type(id, left_type)?;
         let right_type = self.clause_operand_type(id, right_type)?;
-        // Integers of different types compare by their exact values ("The
-        // operands may differ in width, signedness, or both"), which is the
-        // comparison of their embeddings: `characters <= 4096u64` with an
-        // `i32` formal is `embed(characters) <= 4096`.
+        // Integers of different widths or signs compare by exact value via
+        // `embed` (e.g., `i32 <= 4096u64` becomes `embed(x) <= 4096`).
         if left_type != right_type
             && let (Some(_), Some(_)) = (left_type.as_integer(), right_type.as_integer())
         {
@@ -925,8 +911,7 @@ impl Program<'_> {
         let ordered = matches!(left_type, ScalarType::Integer(_));
         match comparison {
             BinaryOperator::Equal => canonical::equal(left, right, id),
-            // Booleans have no order to split a disequality on. `a != b` is
-            // the clause `!(a == b)`, read as the negation above reads it.
+            // Encode Boolean `a != b` as `!(a == b)` since Booleans have no `<` order.
             BinaryOperator::NotEqual if !ordered => Ok(Proposition::Implication {
                 premise: Box::new(canonical::equal(left, right, id)?),
                 conclusion: Box::new(Proposition::Falsehood),
@@ -936,10 +921,8 @@ impl Program<'_> {
             BinaryOperator::LessOrEqual => Ok(Proposition::LessOrEqual(left, right)),
             BinaryOperator::Greater => Ok(Proposition::LessThan(right, left)),
             BinaryOperator::GreaterOrEqual => Ok(Proposition::LessOrEqual(right, left)),
-            // There is no negated proposition. An integer `a != b` is the
-            // disjunction the kernel denotes a false integer equality by
-            // (`predicate_denotation`: `a < b or b < a`), so a requirement
-            // and a guard of the same disequality state the same fact.
+            // Encode integer `a != b` as `a < b || b < a` (`predicate_denotation`)
+            // so requirements and guards produce the same fact.
             BinaryOperator::NotEqual => canonical::disjunction(
                 vec![
                     Proposition::LessThan(left.clone(), right.clone()),

@@ -293,7 +293,7 @@ impl TerminalExecution<'_> {
             return Err("provider entry storage must be bound before the first resume".into());
         }
         if input.extent.provider_issuance().is_none() {
-            return Err("provider byte storage requires an admitted provider-issued extent".into());
+            return Err("provider byte storage requires a valid provider-allocated extent".into());
         }
         if usize::try_from(input.extent.length()).ok() != Some(input.bytes.len()) {
             return Err("provider byte storage must cover the exact complete extent".into());
@@ -354,7 +354,7 @@ impl TerminalExecution<'_> {
             || other.granted != storage.granted
             || matches!((other.vacant, storage.vacant), (Some(left), Some(right)) if left != right)
     }) {
-        return Err("provider storage has conflicting retained extent roles".into());
+        return Err("internal compiler error: provider storage has conflicting size roles".into());
     }
         let (declared, _) = terminal_psi::StructuralPathQualification::select(
             &parameter.qualifications,
