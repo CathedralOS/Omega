@@ -96,6 +96,57 @@ impl Program<'_> {
             .then_some(realization))
     }
 
+    /// The member a clause's unqualified call of a sibling row selects,
+    /// read for a member of the same closed implementation: sibling
+    /// operation selections substitute verbatim (mathematical_bindings.md),
+    /// so `represents(frame, left)` in `FirstModel::unique` names
+    /// `FirstModel::represents`, whose body is the computation the clause
+    /// names when its requirement vouches for it. The requirement's own
+    /// clause, read for that member, names the same selection. `None` for
+    /// any other call.
+    pub(in crate::read) fn sibling_realized_member(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        call: &crate::source_state::expression::TableCallExpression,
+    ) -> Checked<Option<SymbolHandle>> {
+        if call.receiver.is_valid() || call.static_requirement_dispatch.is_some() {
+            return Ok(None);
+        }
+        let Some((requirement, conformance)) = self
+            .contract_operator_owner(id, scope)
+            .ok()
+            .and_then(|owner| {
+                self.sibling_row(owner, call.target_symbol, call.authored_call_selection)
+            })
+            .or_else(|| self.witness_conformance_row(call.target_symbol))
+        else {
+            return Ok(None);
+        };
+        let typed = self.typed;
+        let Some(conformance) = typed.conformance_by_symbol(conformance) else {
+            return Ok(None);
+        };
+        let Some(row) = conformance
+            .rows
+            .iter()
+            .find(|row| row.requirement == requirement && row.source.owns_realization())
+        else {
+            return Ok(None);
+        };
+        let member = row.realization_machine;
+        if row.source == crate::source_state::trait_definition::ConformanceRowSource::Synthesized
+            || !conformance.type_parameters.is_empty()
+            || !conformance.lifetime_parameters.is_empty()
+            || !typed
+                .machine_by_symbol(member)
+                .is_some_and(|machine| machine.body_is_present)
+        {
+            return Ok(None);
+        }
+        Ok(self.requirement_vouches(id, requirement)?.then_some(member))
+    }
+
     /// Record, for the machine `id` whose clause unfolded the vouched member
     /// `member`, what a call of that member returns: its Boolean result is
     /// true exactly when its body holds of its own formals. A copy that
