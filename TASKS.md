@@ -41,9 +41,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Make the lowered-form checker reject root-forming content casts with a verdict (`fresh content needs an authorized introduction`) instead of an internal checker defect.
   - Update the five facts families (`address_count_partition`, `borrowed_content_partition`, `content_interval_adjacency`, `content_reunion`, `finite_family_owned_field`) to obtain their content root from an admitted provider or installed entry parameter rather than casting a bare local record.
 
-- **PROPOSITION-SURFACE-RETIREMENT.** Enforce the ratified retirement of formula-less and `evidence`-carrying `proposition` declarations in [mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#scope).
-  - Reject formula-less `proposition` declarations and `proposition ... evidence ...` declarations with named evidence outputs in the parser, and keep assembly effects (`port_written`, etc.) as compiler-known `core` declarations with no authored `proposition` syntax for other packages.
-  - Rewrite `named_proposition_roster`, `plural_named_witnesses`, `proposition_surface`, and `assembly_proposition_labels` onto `let` formulas, ordinary constrained records/domains, and generic theorem parameters.
+- **GENERIC-LET-CONTRACTS.** Read a parameterized `let` predicate with type or const parameters inside a contract ([mathematical bindings](wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions)).
+  - Stage 05 refuses `requires terminal_relation_alias::<i32, 7>(7i32)` over `let terminal_relation_alias<T, const Limit: u32>(value: T)` ("non-builtin mathematical formal" for `T`, and "a static scalar requires its canonical closed value" when the alias forwards `Limit`). The `proposition_surface` probe uses value parameters until this works.
 
 - **BUILD-SERVICE-PRODUCT-OPERAND.** Implement the ratified [product-reference selection](wiki/spec/build/scoped_execution.md#selecting-product-declarations-without-executing-them) and [dependency reach](wiki/spec/packages/staged_inputs.md#dependency-reach) rule giving `Build::service` a designated product operand.
   - Carry `Build::service::<S>(builder)` unresolved until product dependencies are admitted (alongside `select_representation`, `exclude_service`, and `audit_service`) in `language-core` and Build evaluation so one Build can register a dependency and list that dependency's own boundary service in `max_reach`.
@@ -198,7 +197,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **SAMPLE-SECTOR-PROPOSITIONS.** 6 failing samples. A session claimed this sector (propositions / dynamic selection) on 2026-12-04.
   - 3 samples: "not supported yet: contract dynamic selection used as a static structural subject". Families: `partitioned_match_records` 1, `partitioned_scan_output` 1, `reborrowed_partition_output` 1.
-  - 3 samples: "not supported yet: declaration proposition". Families: `named_proposition_roster` 1, `plural_named_witnesses` 1, `proposition_surface` 1.
 
 - **SAMPLE-SECTOR-UNCLAIMED.** 718 failing samples that no session has claimed. When you take a bullet, move it into its own sector item.
   - 18 samples: "storage is changed while a conflicting reference remains live (conflicting loans)". Families: `match_loan_last_use` 14, `reference_arrival_handoff` 2, `case_match_payload_loan` 1, `stamped_message_dispatch` 1.
