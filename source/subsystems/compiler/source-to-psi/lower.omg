@@ -1475,7 +1475,7 @@ machine lower_contract_cmp(
         && ctok_kind(ts, i + 5) == |lex|::TOK_LPAREN;
     transition {
         k0 == |lex|::TOK_BANG && i < 4094 -> do_bang(src, prog, ts, i + 1, pos0, base, subst_did, subst_ca, res_vid, ir),
-        is_in_var -> do_in_variant(src, prog, ts, i, pos0, base, subst_did, subst_ca, ir),
+        is_in_var -> do_in_variant(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, ir),
         is_in_dom -> do_in_domain(src, prog, ts, i, pos0, base, ir),
         is_qual_pred -> do_qual_pred(ts, i + 6, pos0, ir),
         _ -> do_arith_cmp(src, prog, ts, i, base, subst_did, subst_ca, res_vid, ir)
@@ -1524,16 +1524,73 @@ machine lower_contract_cmp(
             }
         }
     }
-    machine do_in_variant(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos0: u64, base: u64, subst_did: u64, subst_ca: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+    machine do_in_variant(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos0: u64, base: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
     requires i < 4090 terminates? {
-        let kw_self: [u8; 4] = "self";
-        let is_self: bool = span_eq(src, pos0, ctok_len(ts, i), @kw_self[..]) && subst_did > 0 && subst_did < 512 && prog.decls[subst_did].kind == |arena|::DECL_DATA;
-        let pid: u64 = match is_self { true -> subst_ca, _ -> lookup_place(src, ir, pos0, ctok_len(ts, i)) };
         let did: u64 = lookup_data_decl(src, prog, ctok_abs_start(ts, i + 2, base), ctok_len(ts, i + 2));
-        let is_sum_d: bool = did > 0 && did < 512 && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0;
-        transition is_sum_d {
-            true -> do_sum_tag(src, prog, ts, i, pos0, base, pid, did, ir),
+        transition did > 0 && did < 512 && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 {
+            true -> resolve_sum(src, prog, ts, i, pos0, base, did, subst_did, subst_ca, res_vid, ir),
             _ -> do_qual_dom_in(src, prog, ts, i, pos0, base, ir)
+        }
+        machine resolve_sum(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos: u64, base: u64, did: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
+        requires i < 4090, did < 512 terminates? {
+            let len: u64 = ctok_len(ts, i);
+            let kw_result: [u8; 6] = "result";
+            let kw_self: [u8; 4] = "self";
+            let is_data: bool = subst_did > 0 && subst_did < 512 && prog.decls[subst_did].kind == |arena|::DECL_DATA;
+            let pid: u64 = match {
+                res_vid > 0 && span_eq(src, pos, len, @kw_result[..]) -> case_value_place(prog, did, res_vid, pos, ir),
+                is_data && span_eq(src, pos, len, @kw_self[..]) -> subst_ca,
+                subst_did > 0 && !is_data -> {
+                    let actual: u64 = lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len);
+                    case_value_place(prog, did, actual, pos, ir)
+                },
+                _ -> lookup_place(src, ir, pos, len)
+            };
+            do_sum_tag(src, prog, ts, i, pos, base, pid, did, ir)
+        }
+        // GET_TAG observes a place. Snapshot a copyable argument in erased storage
+        // so a later store to its source cannot change the call's evidence.
+        machine case_value_place(prog: @|arena|::ProgramArena, did: u64, value: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
+        requires did < 512 terminates? {
+            transition {
+                value > 0 && value <= ir.val_count && value < 1024 && ir.vals[value].type_id == |fir|::TY_BORROW
+                    -> shared_root(prog, ir, did, value),
+                value > 0 && value <= ir.val_count && value < 1024 -> spill(prog, did, value, pos, ir),
+                _ -> 0
+            }
+            machine shared_root(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, value: u64) -> u64
+            requires value < 1024 terminates? {
+                let di: u64 = ir.vals[value].def_inst;
+                transition di > 0 && di <= ir.inst_count && di < 1024 {
+                    true -> borrowed_sum(prog, ir, did, value, ir.insts[di]),
+                    false -> 0
+                }
+            }
+            machine borrowed_sum(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, did: u64, value: u64, borrow: |fir|::Inst) -> u64 terminates? {
+                let pid: u64 = borrow.arg0;
+                // The shared loan keeps its original whole sum stable through the call.
+                transition borrow.op == |fir|::OP_BORROW && borrow.imm == 0 && borrow.dst == value
+                    && pid > 0 && pid <= ir.place_count && pid < 128
+                    && |fir|::data_decl_id(|fir|::strip_domains(prog, ir.places[pid].type_id)) == did {
+                    true -> pid,
+                    false -> 0
+                }
+            }
+            machine spill(prog: @|arena|::ProgramArena, did: u64, value: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
+            requires did < 512, value < 1024 terminates? {
+                let ty: u16 = ir.vals[value].type_id;
+                let base_ty: u16 = |fir|::strip_domains(prog, ty);
+                let copyable: bool = |fir|::data_decl_id(base_ty) == did && prog.decls[did].copy_kind == |arena|::COPY_COPY && |fir|::type_cleanup_decl(prog, ty) == 0;
+                let pid: u64 = match copyable {
+                    true -> |fir|::push_place_erased(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, type_id: ty, copy_kind: |arena|::COPY_COPY, field_count: 1, .. }, pos),
+                    false -> 0
+                };
+                let stored: u64 = match pid > 0 {
+                    true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: pid, arg0: value, src_tok: pos, .. }, pos),
+                    false -> 0
+                };
+                match stored > 0 { true -> pid, false -> 0 }
+            }
         }
         machine do_qual_dom_in(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, pos0: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires i < 4090 terminates? {
