@@ -529,9 +529,8 @@ impl Prover<'_> {
                     || self.has_constant_nonzero_sign(right, *scalar_type)
             }
             ScalarTerm::ExactIntegerRemainder { right, .. } => self.is_fixed_operand(right, axiom),
-            ScalarTerm::ExactIntegerShiftRight { count, .. } => self.is_fixed_operand(count, axiom),
             // Add, subtract, multiply, saturating add/sub/mul, a cast and a
-            // left shift map their operands' intervals exactly; a copy, a read,
+            // shifts map their operands' intervals; a copy, a read,
             // a literal or a Boolean is read through its own equation. A
             // failure on these is a failure of the program's facts.
             _ => true,
