@@ -97,6 +97,10 @@ integers. A mathematical endpoint may exceed the operation's carrier. When
 a proof carries the bound onto the operation's stored result, the checker
 requires that endpoint to fit the result's carrier.
 
+Direct saturating addition and subtraction select the same operand endpoints
+as exact arithmetic. The kernel clamps the result to the declared carrier's
+minimum and maximum, including when either endpoint exceeds 128 bits.
+
 A direct exact shift witness names the shifted value as its root and the shift
 expression as its target. Its child proves one literal endpoint of the value
 and fixes the count or bounds it within `0 <= count < width`. The kernel
