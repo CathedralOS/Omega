@@ -81,8 +81,8 @@ pub use structural_storage::structural_type_catalog::StructuralTypeCatalog;
 pub mod atomic;
 pub use atomic::{
     AbstractAtomicEvent, AbstractAtomicFenceOrdering, AbstractAtomicReadModifyWrite,
-    AtomicCoherenceViolation, AtomicResidencyEdge, AtomicResidencySource,
-    happens_before_atomic_coherence_violation,
+    AtomicCoherenceViolation, AtomicResidencyEdge, AtomicResidencySource, PublicationTraceEvent,
+    happens_before_atomic_coherence_violation, publication_synchronizes_with,
 };
 pub mod calls;
 pub use calls::{

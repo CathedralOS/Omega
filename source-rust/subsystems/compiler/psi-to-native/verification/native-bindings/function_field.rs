@@ -124,7 +124,10 @@ fn selected_table<'module>(
 
 /// Trace the table's protection to an external supplier in this Product. An
 /// arbitrary source record can contain exactly the same `address` bits.
-/// A checked helper may preserve an issued domain while forwarding its table.
+/// A checked helper may preserve an issued domain while forwarding its table,
+/// and `|access|::view_extent` may project a checked `@T` view from an
+/// `Extent in Granted` whose own provenance traces back to an admitted
+/// external, entry, or firmware table supplier.
 pub(super) fn check_table_issuers(
     module: &TerminalModule,
     boundary: &BoundaryMachineDeclaration,
@@ -139,47 +142,72 @@ pub(super) fn check_table_issuers(
         .filter(|q| q.path.is_empty())
         .map(|q| q.domain);
     for id in table.qualifications.iter().copied().chain(required) {
-        let Some(domain) = module.structural_domain(id) else {
-            continue;
-        };
-        if domain.carrier != table.structural_type {
-            continue;
-        }
-        let Some(routes) = &domain.establishment_routes else {
-            continue;
-        };
-        if routes.is_empty() {
-            // An unrun access policy leaves an empty issuer placeholder. Only a
-            // checked, explicitly empty issuance plan prevents every Omega body
-            // from forging the domain, leaving external entry, handoff, or
-            // foreign-export arrival as its sole supplier.
-            let explicitly_closed = domain
-                .access_policy
-                .as_ref()
-                .is_some_and(|plan| plan.issuance.as_ref().is_some_and(Vec::is_empty));
-            if explicitly_closed
-                && admits_external_entry_table_supplier(module, retained, profile, id)
-            {
-                return Ok(());
-            }
-            continue;
-        }
-        let all_external = routes
-            .iter()
-            .all(|route| admits_table_issuer(module, retained, profile, id, route));
-        if all_external {
+        let mut visited = Vec::new();
+        if admits_table_domain(
+            module,
+            retained,
+            profile,
+            table.structural_type,
+            id,
+            &mut visited,
+        ) {
             return Ok(());
         }
     }
+    if admits_access_view_table(module, retained, profile, table.structural_type) {
+        return Ok(());
+    }
     Err("native function table needs provenance from an admitted foreign issuer; a readable record alone cannot establish its function address".into())
+}
+
+fn admits_table_domain(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    carrier: semantic_vocabulary::StructuralTypeId,
+    id: semantic_vocabulary::StructuralDomainId,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+) -> bool {
+    if visited.contains(&id) {
+        return false;
+    }
+    let Some(domain) = module.structural_domain(id) else {
+        return false;
+    };
+    if domain.carrier != carrier {
+        return false;
+    }
+    let Some(routes) = &domain.establishment_routes else {
+        return false;
+    };
+    visited.push(id);
+    let admitted = if routes.is_empty() {
+        // An unrun access policy leaves an empty issuer placeholder. Only a
+        // checked, explicitly empty issuance plan prevents every Omega body
+        // from forging the domain, leaving external entry, handoff, or
+        // foreign-export arrival as its sole supplier.
+        let explicitly_closed = domain
+            .access_policy
+            .as_ref()
+            .is_some_and(|plan| plan.issuance.as_ref().is_some_and(Vec::is_empty));
+        explicitly_closed && admits_external_entry_table_supplier(module, retained, profile, id)
+    } else {
+        routes.iter().all(|route| {
+            admits_table_issuer(module, retained, profile, carrier, id, route, visited)
+        })
+    };
+    visited.pop();
+    admitted
 }
 
 fn admits_table_issuer(
     module: &TerminalModule,
     retained: &super::RetainedNativeBindings,
     profile: target::TargetProfile,
+    carrier: semantic_vocabulary::StructuralTypeId,
     domain: semantic_vocabulary::StructuralDomainId,
     route: &terminal_psi::StructuralEstablishmentRoute,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
 ) -> bool {
     let terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
         declaration,
@@ -188,7 +216,46 @@ fn admits_table_issuer(
     else {
         return false;
     };
-    let admitted_binding = retained.rows.iter().any(|row| {
+    if admits_native_binding_route(
+        module,
+        retained,
+        profile,
+        domain,
+        declaration,
+        *requirement_identity,
+    ) {
+        return true;
+    }
+    if admits_handoff_entry_route(
+        module,
+        retained,
+        profile,
+        domain,
+        declaration,
+        *requirement_identity,
+    ) {
+        return true;
+    }
+    admits_view_extent_route(
+        module,
+        retained,
+        profile,
+        carrier,
+        declaration,
+        *requirement_identity,
+        visited,
+    )
+}
+
+fn admits_native_binding_route(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    domain: semantic_vocabulary::StructuralDomainId,
+    declaration: &terminal_psi::NominalDeclarationIdentity,
+    requirement_identity: terminal_psi::TerminalIdentityIndex,
+) -> bool {
+    retained.rows.iter().any(|row| {
         if !matches!(
             row.binding,
             build_providers::plans::EvaluatedNativeBinding::Import(_)
@@ -199,7 +266,7 @@ fn admits_table_issuer(
         let Some(issuer) = module.boundary_machine(row.boundary) else {
             return false;
         };
-        if issuer.identity != *requirement_identity
+        if issuer.identity != requirement_identity
             || issuer
                 .declaration
                 .as_ref()
@@ -207,20 +274,7 @@ fn admits_table_issuer(
         {
             return false;
         }
-        let returns_table = matches!(
-            &issuer.result,
-            terminal_psi::BoundaryMachineResult::Structural(output)
-                if output.qualifications.contains(&domain)
-                    || output
-                        .projected_qualifications
-                        .iter()
-                        .any(|q| q.domain == domain)
-        );
-        (returns_table
-            || issuer
-                .normal_qualifications
-                .iter()
-                .any(|q| q.domain == domain))
+        boundary_returns_or_qualifies_domain(issuer, domain)
             && super::CheckedNativeBinding::admit_requirement(
                 row,
                 &retained.identities,
@@ -228,18 +282,337 @@ fn admits_table_issuer(
                 profile,
             )
             .is_ok()
+    })
+}
+
+fn boundary_returns_or_qualifies_domain(
+    issuer: &BoundaryMachineDeclaration,
+    domain: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    let returns_domain = matches!(
+        &issuer.result,
+        terminal_psi::BoundaryMachineResult::Structural(output)
+            if output.qualifications.contains(&domain)
+                || output
+                    .projected_qualifications
+                    .iter()
+                    .any(|q| q.domain == domain)
+    );
+    returns_domain
+        || issuer
+            .normal_qualifications
+            .iter()
+            .any(|q| q.domain == domain)
+}
+
+/// An `AccessView` record cannot be constructed by ordinary source literals.
+/// Admit it as a function table only when every `TerminalAccessLifecyclePlan`
+/// targeting this profile that produces it is a compiler-primitive `View` over
+/// an admitted `Extent in Granted`, and no machine establishes a local
+/// `AccessReference` to it.
+fn admits_access_view_table(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    carrier: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    let is_access_view = module.structural_type(carrier).is_some_and(|record| {
+        matches!(
+            record.shape,
+            StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::AccessView(_),
+                ..
+            }
+        )
     });
-    if admitted_binding {
-        return true;
+    if !is_access_view {
+        return false;
     }
-    admits_handoff_entry_route(
-        module,
-        retained,
-        profile,
-        domain,
-        declaration,
-        *requirement_identity,
-    )
+    let has_local_establishment = module.machines.iter().any(|machine| {
+        machine.blocks.iter().any(|block| {
+            block.operations.iter().any(|op| {
+                matches!(
+                    op.kind,
+                    terminal_psi::OperationKind::EstablishAccessReference { .. }
+                ) && op.result.structural().is_some_and(|result| {
+                    module
+                        .structural_type(result.structural_type)
+                        .is_some_and(|ty| {
+                            matches!(
+                                ty.shape,
+                                StructuralTypeShape::Reference { referent, .. }
+                                    if referent == carrier
+                            )
+                        })
+                })
+            })
+        })
+    });
+    if has_local_establishment {
+        return false;
+    }
+    let mut matching_plans = module
+        .access
+        .access_lifecycle_plans
+        .iter()
+        .filter(|plan| {
+            plan.target
+                .as_ref()
+                .is_none_or(|target| target.target == profile.target_name())
+                && view_lifecycle_produces_carrier(module, plan, carrier)
+        })
+        .peekable();
+    if matching_plans.peek().is_none() {
+        return false;
+    }
+    matching_plans.all(|plan| {
+        let Some(issuer) = module.boundary_machine(plan.boundary) else {
+            return false;
+        };
+        let mut visited = Vec::new();
+        admits_view_extent_plan(module, retained, profile, issuer, plan, &mut visited)
+    })
+}
+
+fn view_lifecycle_produces_carrier(
+    module: &TerminalModule,
+    plan: &terminal_psi::TerminalAccessLifecyclePlan,
+    carrier: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    plan.schema == carrier
+        || module.access.access_view_plans.iter().any(|view| {
+            view.carrier == carrier && terminal_semantics::access_view_matches_lifecycle(view, plan)
+        })
+}
+
+/// Admit a `BoundaryRequirement` route when it names a compiler-primitive
+/// `|access|::view_extent` (`view_from_profile` / `view_mut_from_profile`)
+/// lifecycle over an `Extent in Granted` with admitted provenance.
+fn admits_view_extent_route(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    carrier: semantic_vocabulary::StructuralTypeId,
+    declaration: &terminal_psi::NominalDeclarationIdentity,
+    requirement_identity: terminal_psi::TerminalIdentityIndex,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+) -> bool {
+    if route_authorizes_any_checked_body(module, declaration, requirement_identity) {
+        return false;
+    }
+    let Some(issuer) = module.interfaces.boundary_machines.iter().find(|boundary| {
+        boundary.identity == requirement_identity
+            && boundary
+                .declaration
+                .as_ref()
+                .is_some_and(|contract| contract.source.state == *declaration)
+    }) else {
+        return false;
+    };
+    module.access.access_lifecycle_plans.iter().any(|plan| {
+        plan.boundary == issuer.id
+            && plan
+                .target
+                .as_ref()
+                .is_none_or(|target| target.target == profile.target_name())
+            && view_lifecycle_produces_carrier(module, plan, carrier)
+            && admits_view_extent_plan(module, retained, profile, issuer, plan, visited)
+    })
+}
+
+fn admits_view_extent_plan(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    issuer: &BoundaryMachineDeclaration,
+    plan: &terminal_psi::TerminalAccessLifecyclePlan,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+) -> bool {
+    if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::View
+        || !matches!(
+            plan.execution,
+            terminal_psi::TerminalAccessLifecycleExecution::CompilerPrimitive { .. }
+        )
+        || plan.storage.owner != terminal_psi::TerminalAccessOwner::Extent
+    {
+        return false;
+    }
+    let Some(storage) = issuer.structural_parameters.first() else {
+        return false;
+    };
+    if storage.structural_type != plan.storage.carrier
+        || !matches!(storage.access, terminal_psi::reading_borrow_pair_pattern!())
+    {
+        return false;
+    }
+    let storage_domains: Vec<_> = storage
+        .qualifications
+        .iter()
+        .copied()
+        .chain(
+            storage
+                .additional_input_qualifications
+                .iter()
+                .filter(|q| q.path.is_empty())
+                .map(|q| q.domain),
+        )
+        .collect();
+    if !storage_domains.contains(&plan.storage.granted) {
+        return false;
+    }
+    storage_domains.iter().any(|&extent_domain| {
+        admits_extent_domain(
+            module,
+            retained,
+            profile,
+            plan.storage.carrier,
+            extent_domain,
+            visited,
+        )
+    })
+}
+
+/// Verify that an `Extent` domain (either `Extent::Granted` itself or a
+/// narrower sealing domain required alongside `Granted`) can only be issued by
+/// an admitted external binding, entry supplier, or firmware table supplier.
+fn admits_extent_domain(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    extent_carrier: semantic_vocabulary::StructuralTypeId,
+    id: semantic_vocabulary::StructuralDomainId,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+) -> bool {
+    if visited.contains(&id) {
+        return false;
+    }
+    let Some(domain) = module.structural_domain(id) else {
+        return false;
+    };
+    if domain.carrier != extent_carrier {
+        return false;
+    }
+    let Some(routes) = &domain.establishment_routes else {
+        return false;
+    };
+    visited.push(id);
+    let admitted = if routes.is_empty() {
+        let explicitly_closed = domain
+            .access_policy
+            .as_ref()
+            .is_some_and(|plan| plan.issuance.as_ref().is_some_and(Vec::is_empty));
+        explicitly_closed && admits_external_entry_table_supplier(module, retained, profile, id)
+    } else {
+        routes
+            .iter()
+            .all(|route| admits_extent_issuer(module, retained, profile, id, route, visited))
+    };
+    visited.pop();
+    admitted
+}
+
+fn admits_extent_issuer(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    domain: semantic_vocabulary::StructuralDomainId,
+    route: &terminal_psi::StructuralEstablishmentRoute,
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+) -> bool {
+    match route {
+        terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
+            declaration,
+            requirement_identity,
+        } => {
+            if admits_native_binding_route(
+                module,
+                retained,
+                profile,
+                domain,
+                declaration,
+                *requirement_identity,
+            ) || admits_handoff_entry_route(
+                module,
+                retained,
+                profile,
+                domain,
+                declaration,
+                *requirement_identity,
+            ) {
+                return true;
+            }
+            // A boundary requirement that projects an extent from an already
+            // admitted firmware table (such as a table-owned pointer field).
+            module.interfaces.boundary_machines.iter().any(|issuer| {
+                issuer.identity == *requirement_identity
+                    && issuer
+                        .declaration
+                        .as_ref()
+                        .is_some_and(|contract| contract.source.state == *declaration)
+                    && boundary_returns_or_qualifies_domain(issuer, domain)
+                    && parameters_require_admitted_table(
+                        module,
+                        retained,
+                        profile,
+                        &issuer.structural_parameters,
+                        visited,
+                    )
+            })
+        }
+        terminal_psi::StructuralEstablishmentRoute::ExactMachine {
+            declaration,
+            machine_identity,
+        } => module.machines.iter().any(|issuer| {
+            issuer.declaration.as_ref().is_some_and(|contract| {
+                contract.state == *declaration && contract.callable == *machine_identity
+            }) && parameters_require_admitted_table(
+                module,
+                retained,
+                profile,
+                &issuer.structural_parameters,
+                visited,
+            )
+        }),
+        terminal_psi::StructuralEstablishmentRoute::CheckedRequirement { .. } => false,
+    }
+}
+
+fn parameters_require_admitted_table(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    parameters: &[terminal_psi::StructuralParameterDeclaration],
+    visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
+) -> bool {
+    parameters.iter().any(|parameter| {
+        let readable = matches!(
+            parameter.access,
+            terminal_psi::StructuralAccess::Owned | terminal_psi::reading_borrow_pair_pattern!()
+        );
+        if !readable {
+            return false;
+        }
+        let required = parameter
+            .additional_input_qualifications
+            .iter()
+            .filter(|q| q.path.is_empty())
+            .map(|q| q.domain);
+        parameter
+            .qualifications
+            .iter()
+            .copied()
+            .chain(required)
+            .any(|parent_domain| {
+                admits_table_domain(
+                    module,
+                    retained,
+                    profile,
+                    parameter.structural_type,
+                    parent_domain,
+                    visited,
+                )
+            })
+    })
 }
 
 /// A bodyless handoff or physical-entry boundary requirement (such as

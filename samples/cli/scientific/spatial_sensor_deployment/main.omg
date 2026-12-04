@@ -1,6 +1,6 @@
 use data/fixtures/fixtures.omg;
-use domain/search/search.omg;
 use domain/model/model.omg;
+use domain/search/search.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
@@ -8,7 +8,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: placement mask=0005 cost=0004 score=0012
 data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition input {
         |console|::ByteRead::Error -> invalid(main),
@@ -43,7 +43,7 @@ machine number(main: @mutable Main, value: u64 in |numeric_policy|::Wrapping) re
     |console|::Console::write_byte((((value / 10) % 10) as - |numeric_policy|::Wrapping as i32) + 48);
     |console|::Console::write_byte(((value % 10) as - |numeric_policy|::Wrapping as i32) + 48);
 }
-machine report(main: @mutable Main, search: @|model|::Search, problem: @|model|::Problem) reaches |process_authority|::StandardOutput terminates? {
+machine report(main: @mutable Main, search: @|model|::Search, problem: @|model|::Problem) terminates? reaches |process_authority|::StandardOutput {
     transition { _ -> row(main, search, problem, 0 as + |numeric_policy|::Wrapping) }
     machine row(main: @mutable Main, search: @|model|::Search, problem: @|model|::Problem, mask: u64 in |numeric_policy|::Wrapping) terminates? {
         transition mask < 8 {
@@ -91,7 +91,7 @@ machine report(main: @mutable Main, search: @|model|::Search, problem: @|model|:
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

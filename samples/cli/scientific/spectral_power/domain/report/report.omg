@@ -7,8 +7,8 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Decimal byte output avoids imposing a text-domain proof on dynamic numbers.
 public machine integer(reader: @mutable |input|::Reader, value: i64)
-reaches |process_authority|::StandardOutput
-invokes |console|::Console terminates?
+terminates? reaches |process_authority|::StandardOutput
+invokes |console|::Console
 {
     let widened: i64 = value;
     transition widened < 0 {
@@ -36,7 +36,7 @@ invokes |console|::Console terminates?
         }
     }
     machine emit(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping)
-    requires divisor > 0 terminates?
+    terminates? requires divisor > 0
     {
         let byte: i64 in |numeric_policy|::Wrapping = (value / divisor) % 10 + 48;
         |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_wrapping(byte as - |numeric_policy|::Wrapping));
@@ -47,8 +47,8 @@ invokes |console|::Console terminates?
     }
 }
 public machine field(reader: @mutable |input|::Reader, name: @[u8], value: f64)
-reaches |process_authority|::StandardOutput
-invokes |console|::Console terminates?
+terminates? reaches |process_authority|::StandardOutput
+invokes |console|::Console
 {
     |console|::Console::write(name);
     let narrowed: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value);

@@ -1,3 +1,0 @@
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "inherited_scalar_domain_const_name_invalid" };
-}

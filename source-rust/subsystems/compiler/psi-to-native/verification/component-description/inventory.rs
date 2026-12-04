@@ -191,6 +191,7 @@ pub fn derive_component_inventory(
                     | OperationKind::ReleaseReference { .. }
                     | OperationKind::PackedIntegerUnary { .. }
                     | OperationKind::PackedIntegerBinary { .. }
+                    | OperationKind::PackedFloatUnary { .. }
                     | OperationKind::PackedFloatBinary { .. }
                     | OperationKind::PackedFloatTernary { .. }
                     | OperationKind::EstablishScalarArray { .. }

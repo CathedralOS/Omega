@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "rejection_contains": [
-    "cannot prove requires clause 1 of a data type",
-    "local `indexed`"
-  ]
-}

@@ -14,6 +14,7 @@ use crate::calls::call_contracts;
 use crate::control_flow::rankings;
 use crate::obligations::{formation, minted};
 use crate::proofs::{equality, laws, membership_tests, theorems};
+use crate::prove;
 use crate::reports::branch_warnings;
 use crate::storage::{owned_cleanup, places};
 use crate::{Carried, ProofSearchActivity};
@@ -37,6 +38,7 @@ pub(super) fn machine(
     id: MachineId,
     tables: &mut MachineTables,
     unreached: &[ValueId],
+    call_witnesses: &[prove::CallResultWitness],
     carried: Option<&Carried<'_>>,
     branches: &[terminal_check_tables::program::Branch],
     law_instances: equality::LawScope<'_>,
@@ -70,6 +72,7 @@ pub(super) fn machine(
                 inhabitation,
                 tables,
                 unreached,
+                call_witnesses,
                 carried,
                 law_instances,
                 proved,
@@ -94,6 +97,7 @@ fn check_prepared_machine(
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     tables: &mut MachineTables,
     unreached: &[ValueId],
+    call_witnesses: &[prove::CallResultWitness],
     carried: Option<&Carried<'_>>,
     law_instances: equality::LawScope<'_>,
     proved: &[(MachineId, &laws::LawJudgment)],
@@ -347,6 +351,7 @@ fn check_prepared_machine(
                     discharge_point,
                     goal,
                     unreached,
+                    call_witnesses,
                     activity,
                     Some(&mut counterexamples),
                 )
@@ -641,6 +646,7 @@ fn check_prepared_machine(
                     created_at,
                     goal,
                     unreached,
+                    call_witnesses,
                     &mut local_activity,
                     Some(&mut local_counterexamples),
                 )
@@ -668,6 +674,7 @@ fn check_prepared_machine(
                 created_at,
                 goal,
                 unreached,
+                call_witnesses,
                 activity,
                 Some(&mut counterexamples),
             )
@@ -690,6 +697,7 @@ fn check_prepared_machine(
                 ProgramPoint::Edge(edge),
                 goal,
                 unreached,
+                call_witnesses,
                 activity,
                 Some(&mut counterexamples),
             )
@@ -734,6 +742,7 @@ fn check_prepared_machine(
                 row.created_at,
                 goal,
                 unreached,
+                call_witnesses,
                 activity,
                 Some(&mut counterexamples),
             )
@@ -954,6 +963,7 @@ fn check_prepared_machine(
                 consumption.point,
                 goal,
                 unreached,
+                call_witnesses,
                 activity,
                 None,
             )

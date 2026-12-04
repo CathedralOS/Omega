@@ -170,7 +170,20 @@ fn subtracts_call(callee: u64) -> Machine {
 
 #[test]
 fn an_unreached_result_of_a_private_helper_is_unreached_in_its_caller() {
-    incomplete(private(vec![subtracts_call(2), mixed()], &[], &[2]));
+    // With `value` in 48..=63, `value ^ 15` stays in 48..=63 so `63 - mixed(value)`
+    // is safe and undecided (`Incomplete`) even with witnessed call results.
+    let bounded_caller = Machine {
+        requires: vec![at_most(1, 63), at_least(1, 48)],
+        ..subtracts_call(2)
+    };
+    let bounded_helper = Machine {
+        requires: vec![at_most(1, 63), at_least(1, 48)],
+        ..mixed()
+    };
+    incomplete(private(vec![bounded_caller, bounded_helper], &[], &[2]));
+    // Without the input bound, `mixed(u32::MAX) == 0xFFFF_FFF0` violates
+    // `63 - mixed(value)` and is refuted through the helper's witnessed execution.
+    no_derivation(private(vec![subtracts_call(2), mixed()], &[], &[2]));
     // A helper that is not a private subject body is known by its written
     // contract alone, and the caller needs more than it states.
     no_derivation(private(vec![subtracts_call(2), mixed()], &[], &[]));
@@ -515,5 +528,107 @@ machine build_entry() {{
             );
         }
         verdict => panic!("Saturating add negative expected Rejected, got {verdict:?}"),
+    }
+}
+
+#[test]
+fn witnessed_helper_call_refutes_false_caller_obligation_and_accepts_valid_twin() {
+    use crate::tests::build_purpose::judge_build;
+
+    // Non-contiguous mask helper: `x & 32u64` achieves 32, so `31 - truncated`
+    // rejects with NoDerivation while `32 - truncated` is accepted.
+    let mask_program = |limit: u64| {
+        format!(
+            r#"
+machine truncate_byte(x: u64) -> u64
+ensures result <= 32u64
+{{
+    (x & 32u64) as u8 as u64
+}}
+
+machine exercise(x: u64) -> u64
+requires true
+{{
+    let truncated: u64 = truncate_byte(x);
+    {limit}u64 - truncated
+}}
+
+machine build_entry() {{
+    let _diff: u64 = exercise(466u64);
+}}
+"#
+        )
+    };
+    assert!(matches!(
+        judge_build(&mask_program(32)).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    match judge_build(&mask_program(31)).unwrap() {
+        RouteVerdict::Rejected { unproved, .. } => {
+            assert!(
+                unproved
+                    .iter()
+                    .any(|row| row.cause == UnprovedCause::NoDerivation && safety(&row.kind)),
+                "{unproved:?}"
+            );
+        }
+        verdict => panic!("expected rejection with NoDerivation, got {verdict:?}"),
+    }
+
+    // Match-join helper: `choose_raw(false)` returns 64 so `64 & 63 == 0 < 40`
+    // rejects with NoDerivation when `flag` is unconstrained; guarding with
+    // `flag == true` excludes the `(flag = false) -> 64` witness so it stays
+    // Incomplete (never falsely rejected); returning 112 on the false arm
+    // (`112..=116 & 63` in `48..=63`) accepts.
+    let join_program = |false_branch: i64, guard: &str| {
+        format!(
+            r#"
+machine choose_raw(flag: bool) -> i64
+ensures result >= {false_branch} && result <= 127
+{{
+    match flag {{
+        true -> 116i64,
+        false -> {false_branch}i64,
+    }}
+}}
+
+machine verify_masked(masked: i64) -> i64
+requires masked >= 40 && masked <= 63
+{{
+    masked
+}}
+
+machine bitwise_and_join(flag: bool) -> i64
+requires {guard}
+{{
+    let raw: i64 = choose_raw(flag);
+    let masked: i64 = raw & 63i64;
+    verify_masked(masked)
+}}
+
+machine build_entry() {{
+    let _v: i64 = bitwise_and_join(true);
+}}
+"#
+        )
+    };
+    assert!(matches!(
+        judge_build(&join_program(112, "true")).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+    assert!(matches!(
+        judge_build(&join_program(64, "flag == true")).unwrap(),
+        RouteVerdict::Incomplete(_)
+    ));
+    match judge_build(&join_program(64, "true")).unwrap() {
+        RouteVerdict::Rejected { unproved, .. } => {
+            assert!(
+                unproved
+                    .iter()
+                    .any(|row| row.cause == UnprovedCause::NoDerivation),
+                "{unproved:?}"
+            );
+        }
+        verdict => panic!("expected rejection with NoDerivation, got {verdict:?}"),
     }
 }

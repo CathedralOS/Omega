@@ -20,13 +20,13 @@ public machine number(value: i32) reaches |process_authority|::StandardOutput in
 
 machine digits(value: i32) reaches |process_authority|::StandardOutput invokes |console|::Console {
     let magnitude: i32 in |numeric_policy|::Wrapping = value as i32 + |numeric_policy|::Wrapping;
-    |console|::Console::write_byte(((magnitude / 10000000) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
-    |console|::Console::write_byte(((magnitude / 1000000) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
-    |console|::Console::write_byte(((magnitude / 100000) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
-    |console|::Console::write_byte(((magnitude / 10000) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
-    |console|::Console::write_byte(((magnitude / 1000) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
-    |console|::Console::write_byte(((magnitude / 100) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
-    |console|::Console::write_byte(((magnitude / 10) % 10 + 48) as - |numeric_policy|::Wrapping as i32);
+    |console|::Console::write_byte(((magnitude / 10000000) % 10 + 48) as - |numeric_policy|::Wrapping);
+    |console|::Console::write_byte(((magnitude / 1000000) % 10 + 48) as - |numeric_policy|::Wrapping);
+    |console|::Console::write_byte(((magnitude / 100000) % 10 + 48) as - |numeric_policy|::Wrapping);
+    |console|::Console::write_byte(((magnitude / 10000) % 10 + 48) as - |numeric_policy|::Wrapping);
+    |console|::Console::write_byte(((magnitude / 1000) % 10 + 48) as - |numeric_policy|::Wrapping);
+    |console|::Console::write_byte(((magnitude / 100) % 10 + 48) as - |numeric_policy|::Wrapping);
+    |console|::Console::write_byte(((magnitude / 10) % 10 + 48) as - |numeric_policy|::Wrapping);
     |console|::Console::write_byte((magnitude % 10 + 48) as - |numeric_policy|::Wrapping);
 }
 

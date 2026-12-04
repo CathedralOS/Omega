@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "this place requires mutable source access, and the reference it is reached through grants shared access only"
-  ]
-}

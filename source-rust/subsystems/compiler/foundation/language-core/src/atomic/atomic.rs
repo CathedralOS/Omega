@@ -429,6 +429,38 @@ impl MemoryOrdering {
             }
         }
     }
+
+    /// True for orderings that head a publication sequence (`Publish`,
+    /// `ReceivePublish`, `GlobalOrder`).
+    pub const fn publishes(self) -> bool {
+        matches!(
+            self,
+            Self::Publish | Self::ReceivePublish | Self::GlobalOrder
+        )
+    }
+
+    /// True for orderings that receive a publication sequence (`Receive`,
+    /// `ReceivePublish`, `GlobalOrder`).
+    pub const fn receives(self) -> bool {
+        matches!(
+            self,
+            Self::Receive | Self::ReceivePublish | Self::GlobalOrder
+        )
+    }
+}
+
+impl FenceOrdering {
+    /// True for fence orderings that can head a publication sequence together
+    /// with a following `NoOrdering` store (`Publish`, `ReceivePublish`).
+    pub const fn publishes(self) -> bool {
+        matches!(self, Self::Publish | Self::ReceivePublish)
+    }
+
+    /// True for fence orderings that can receive a publication sequence
+    /// together with a preceding `NoOrdering` load (`Receive`, `ReceivePublish`).
+    pub const fn receives(self) -> bool {
+        matches!(self, Self::Receive | Self::ReceivePublish)
+    }
 }
 
 pub const ATOMIC_FENCE_NAMESPACE: &str = "Atomic";

@@ -877,6 +877,10 @@ fn weaken_closed_proof(
                 left_equals_middle: first,
                 middle_equals_right: second,
             }
+            | R::IntegerMultiplyOrder {
+                nonnegative: first,
+                relation: second,
+            }
             | R::IntegerOrderAntisymmetry {
                 forward: first,
                 backward: second,

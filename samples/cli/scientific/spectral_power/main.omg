@@ -16,7 +16,7 @@ data Application {
     index: i32 in |numeric_policy|::Wrapping; start: i32 in |numeric_policy|::Wrapping; segments: i32 in |numeric_policy|::Wrapping;
     energy: f64; width: i32 in |numeric_policy|::Wrapping; group: i32 in |numeric_policy|::Wrapping; butterfly: i32 in |numeric_policy|::Wrapping;
 }
-machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
+machine main(application: @mutable Application) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let sampling: |input|::Number = blocks? |input|::number(@mutable application.reader);
     let gain: |input|::Number = blocks? |input|::number(@mutable application.reader);
     let offset: |input|::Number = blocks? |input|::number(@mutable application.reader);
@@ -29,13 +29,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         _ -> invalid(application)
     }
     machine invalid(application: @mutable Application) { |console|::Console::write_line("ERROR input or options"); |process_exit|::ProcessExit::exit_process(10); }
-    machine options(application: @mutable Application, sampling: f64, gain: f64, offset: f64, size: f64, overlap: f64, window: f64, length: f64) blocks? terminates? {
+    machine options(application: @mutable Application, sampling: f64, gain: f64, offset: f64, size: f64, overlap: f64, window: f64, length: f64) crashes? Trap terminates? blocks? {
         transition sampling > 0.0 && gain > 0.0 && gain <= 10000.0 && (size == 8.0 || size == 16.0 || size == 32.0 || size == 64.0) && overlap >= 0.0 && overlap < size && (window == 0.0 || window == 1.0) && length >= size && length <= 64.0 {
             true -> blocks? configure(application, sampling, gain, offset, size, overlap, window, length),
             _ -> invalid(application)
         }
     }
-    machine configure(application: @mutable Application, sampling: f64, gain: f64, offset: f64, size: f64, overlap: f64, window: f64, length: f64) blocks? terminates? {
+    machine configure(application: @mutable Application, sampling: f64, gain: f64, offset: f64, size: f64, overlap: f64, window: f64, length: f64) crashes? Trap terminates? blocks? {
         application.sampling = sampling; application.gain = gain * 0.001; application.offset = offset * 0.001;
         // The preceding options state rejects every value outside these ranges.
         // Explicit conversion domains also make this state's standalone contract clear.
@@ -50,19 +50,19 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.index = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? read(application) }
     }
-    machine read(application: @mutable Application) blocks? terminates? {
+    machine read(application: @mutable Application) crashes? Trap terminates? blocks? {
         transition application.index < application.length && application.index >= 0 && application.index < 64 { true -> blocks? sample(application), _ -> blocks? finish(application) }
     }
-    machine sample(application: @mutable Application) blocks? terminates? {
+    machine sample(application: @mutable Application) crashes? Trap terminates? blocks? {
         let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid { true -> blocks? store(application, value.value), _ -> invalid(application) }
     }
-    machine store(application: @mutable Application, value: f64) blocks? terminates? {
+    machine store(application: @mutable Application, value: f64) crashes? Trap terminates? blocks? {
         application.samples[application.index as - |numeric_policy|::Wrapping] = value * 0.001 * application.gain + application.offset;
         application.index = application.index + 1;
         transition { _ -> blocks? read(application) }
     }
-    machine finish(application: @mutable Application) blocks? terminates? {
+    machine finish(application: @mutable Application) crashes? Trap terminates? blocks? {
         let complete: bool = blocks? |input|::ended(@mutable application.reader);
         transition complete { true -> initialize(application), _ -> invalid(application) }
     }
@@ -85,12 +85,15 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine window(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.size && application.index < 64 { true -> weight(application), _ -> transform(application) }
     }
-    machine weight(application: @mutable Application) terminates? {
+    machine weight(application: @mutable Application) terminates?
+    requires application.index >= 0 && application.index < 64
+    {
         let source: i32 in |numeric_policy|::Wrapping = application.start + application.index;
         transition source >= 0 && source < 64 { true -> weighted(application, source), _ -> invalid(application) }
     }
     machine weighted(application: @mutable Application, source: i32 in |numeric_policy|::Wrapping)
-    requires source >= 0 && source < 64 terminates?
+    terminates? requires source >= 0 && source < 64
+    requires application.index >= 0 && application.index < 64
     {
         let position: f64 = |float_operations|::F64::from_i32(application.index as - |numeric_policy|::Wrapping);
         let size: f64 = |float_operations|::F64::from_i32(application.size as - |numeric_policy|::Wrapping);
@@ -108,12 +111,15 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine reverse(application: @mutable Application) terminates? {
         transition application.index >= 0 && application.index < application.size && application.index < 64 { true -> permutation(application), _ -> stages(application) }
     }
-    machine permutation(application: @mutable Application) terminates? {
+    machine permutation(application: @mutable Application) terminates?
+    requires application.index >= 0 && application.index < 64
+    {
         let reversed: i32 in |numeric_policy|::Wrapping = reverse_bits(application.index, application.size);
         transition reversed >= 0 && reversed > application.index && reversed < 64 { true -> swap(application, reversed), _ -> next_reverse(application) }
     }
     machine swap(application: @mutable Application, reversed: i32 in |numeric_policy|::Wrapping)
-    requires reversed >= 0 && reversed < 64 terminates?
+    terminates? requires reversed >= 0 && reversed < 64
+    requires application.index >= 0 && application.index < 64
     {
         // Real-valued input resets every imaginary entry to zero each segment.
         // Bit reversal therefore needs to permute only the real entries.
@@ -143,7 +149,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         }
     }
     machine combine(application: @mutable Application, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping)
-    requires first >= 0 && first < 64 && second >= 0 && second < 64 terminates?
+    terminates? requires first >= 0 && first < 64 && second >= 0 && second < 64
     {
         let angle: f64 = -6.283185307179586 * |float_operations|::F64::from_i32(application.butterfly as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32(application.width as - |numeric_policy|::Wrapping);
         let cosine: f64 = |math|::cos(angle); let sine: f64 = |math|::sin(angle);
@@ -197,7 +203,7 @@ machine reverse_bits(value: i32 in |numeric_policy|::Wrapping, size: i32 in |num
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap blocks? terminates? {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Application;
     blocks? main(@mutable entry_storage);
 }

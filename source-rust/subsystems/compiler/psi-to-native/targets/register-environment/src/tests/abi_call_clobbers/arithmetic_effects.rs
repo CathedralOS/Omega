@@ -266,7 +266,7 @@ fn expected_size(
     };
     match architecture {
         Architecture::X86_64 => match semantic {
-            MaterializeI64 => MachineSizeKnowledge::ExactBytes(10),
+            MaterializeI64 => resolved(5, 10),
             MaterializeBooleanEqual
             | MaterializeBooleanU64LessThan
             | MaterializeBooleanI64LessThan

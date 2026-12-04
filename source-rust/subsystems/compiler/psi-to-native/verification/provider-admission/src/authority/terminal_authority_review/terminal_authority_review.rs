@@ -209,6 +209,7 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
         | AbstractOperation::StructuralLeafCopy { .. }
         | AbstractOperation::PackedIntegerUnary { .. }
         | AbstractOperation::PackedIntegerBinary { .. }
+        | AbstractOperation::PackedFloatUnary { .. }
         | AbstractOperation::PackedFloatBinary { .. }
         | AbstractOperation::PackedFloatTernary { .. }
         | AbstractOperation::MoveStructuralValue { .. }

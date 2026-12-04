@@ -112,7 +112,7 @@ public machine advance(model: @mutable Model) terminates? {
     machine decrease_y(model: @mutable Model, delay: f64) {
         model.y = model.y - 1; model.channel = 4; transition { _ -> accepted(model, delay) }
     }
-    machine accepted(model: @mutable Model, delay: f64) {
+    machine accepted(model: @mutable Model, delay: f64) requires model.events < model.budget {
         model.time = model.time + delay; model.events = model.events + 1;
     }
     machine finish(model: @mutable Model) { model.time = 2.0; model.status = 1; }

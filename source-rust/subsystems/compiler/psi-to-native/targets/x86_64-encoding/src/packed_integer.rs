@@ -383,6 +383,59 @@ pub enum Instruction {
         c_xmm: u8,
         b_xmm: u8,
     },
+    Vzeroupper,
+    VmovupsYmmLoad {
+        destination_ymm: u8,
+        base: u8,
+        disp: i32,
+    },
+    VmovupsYmmStore {
+        base: u8,
+        disp: i32,
+        source_ymm: u8,
+    },
+    VmovapsYmmReg {
+        destination_ymm: u8,
+        source_ymm: u8,
+    },
+    VbroadcastssYmm {
+        destination_ymm: u8,
+        source_xmm: u8,
+    },
+    VaddpsYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VsubpsYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VmulpsYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    Vfmadd231psYmm {
+        destination_ymm: u8,
+        a_ymm: u8,
+        b_ymm: u8,
+    },
+    Vfmadd132psYmm {
+        destination_ymm: u8,
+        c_ymm: u8,
+        b_ymm: u8,
+    },
+    Vextractf128Hi {
+        destination_xmm: u8,
+        source_ymm: u8,
+    },
+    Vhaddps {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -824,11 +877,119 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::VmovupsYmmLoad {
+                destination_ymm,
+                base,
+                disp,
+            } => mem(0, 0x10, destination_ymm, base, disp),
+            Self::VmovupsYmmStore {
+                base,
+                disp,
+                source_ymm,
+            } => mem(0, 0x11, source_ymm, base, disp),
+            Self::VmovapsYmmReg {
+                destination_ymm,
+                source_ymm,
+            } => reg_bin(0, 0x28, destination_ymm, 0, source_ymm),
+            Self::VbroadcastssYmm {
+                destination_ymm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x18,
+                reg: destination_ymm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VaddpsYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(0, 0x58, destination_ymm, left_ymm, right_ymm),
+            Self::VsubpsYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(0, 0x5c, destination_ymm, left_ymm, right_ymm),
+            Self::VmulpsYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(0, 0x59, destination_ymm, left_ymm, right_ymm),
+            Self::Vfmadd231psYmm {
+                destination_ymm,
+                a_ymm,
+                b_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: a_ymm,
+                opcode: 0xb8,
+                reg: destination_ymm,
+                rm: b_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vfmadd132psYmm {
+                destination_ymm,
+                c_ymm,
+                b_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: c_ymm,
+                opcode: 0x98,
+                reg: destination_ymm,
+                rm: b_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vextractf128Hi {
+                destination_xmm,
+                source_ymm,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x19,
+                reg: source_ymm,
+                rm: destination_xmm,
+                mem_disp: None,
+                imm8: Some(1),
+            }),
+            Self::Vhaddps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(3, 0x7c, destination_xmm, left_xmm, right_xmm),
             _ => None,
         }
     }
 
-    fn encode_vex(spec: VexSpec, output: &mut Vec<u8>) -> Option<()> {
+    fn is_vex256(self) -> bool {
+        matches!(
+            self,
+            Self::VmovupsYmmLoad { .. }
+                | Self::VmovupsYmmStore { .. }
+                | Self::VmovapsYmmReg { .. }
+                | Self::VbroadcastssYmm { .. }
+                | Self::VaddpsYmm { .. }
+                | Self::VsubpsYmm { .. }
+                | Self::VmulpsYmm { .. }
+                | Self::Vfmadd231psYmm { .. }
+                | Self::Vfmadd132psYmm { .. }
+                | Self::Vextractf128Hi { .. }
+        )
+    }
+
+    fn encode_vex(spec: VexSpec, is_256: bool, output: &mut Vec<u8>) -> Option<()> {
         if spec.reg >= 16 || spec.rm >= 16 || spec.vvvv >= 16 {
             return None;
         }
@@ -840,12 +1001,13 @@ impl Instruction {
         }
         let inv_r = ((spec.reg >> 3) ^ 1) << 7;
         let inv_vvvv = ((!spec.vvvv) & 0x0f) << 3;
+        let l_bit = u8::from(is_256) << 2;
         if spec.map == 1 && !spec.w && spec.rm < 8 {
-            output.extend([0xc5, inv_r | inv_vvvv | spec.pp]);
+            output.extend([0xc5, inv_r | inv_vvvv | l_bit | spec.pp]);
         } else {
             let inv_b = ((spec.rm >> 3) ^ 1) << 5;
             let b1 = inv_r | 0x40 | inv_b | spec.map;
-            let b2 = (u8::from(spec.w) << 7) | inv_vvvv | spec.pp;
+            let b2 = (u8::from(spec.w) << 7) | inv_vvvv | l_bit | spec.pp;
             output.extend([0xc4, b1, b2]);
         }
         output.push(spec.opcode);
@@ -881,33 +1043,35 @@ impl Instruction {
     }
 
     fn decode_vex(bytes: &[u8]) -> Option<(Self, &[u8])> {
+        if bytes.starts_with(&[0xc5, 0xf8, 0x77]) {
+            return Some((Self::Vzeroupper, &bytes[3..]));
+        }
         let (&lead, rest) = bytes.split_first()?;
-        let (map, r_high, b_high, w, vvvv, pp, after_vex) = match lead {
+        let (map, r_high, b_high, w, is_256, vvvv, pp, after_vex) = match lead {
             0xc5 => {
                 let (&b1, tail) = rest.split_first()?;
-                if (b1 & 0x04) != 0 {
-                    return None; // L must be 0
-                }
+                let is_256 = (b1 & 0x04) != 0;
                 let r_high = ((b1 >> 7) ^ 1) << 3;
                 let vvvv = (!(b1 >> 3)) & 0x0f;
-                (1_u8, r_high, 0_u8, false, vvvv, b1 & 3, tail)
+                (1_u8, r_high, 0_u8, false, is_256, vvvv, b1 & 3, tail)
             }
             0xc4 => {
                 let (&b1, tail) = rest.split_first()?;
                 let (&b2, tail) = tail.split_first()?;
-                if (b1 & 0x40) == 0 || (b2 & 0x04) != 0 {
-                    return None; // X=0 (~X=1) and L=0 required
+                if (b1 & 0x40) == 0 {
+                    return None; // X=0 (~X=1) required
                 }
                 let map = b1 & 0x1f;
                 let r_high = ((b1 >> 7) ^ 1) << 3;
                 let b_high = (((b1 >> 5) & 1) ^ 1) << 3;
                 let w = (b2 >> 7) != 0;
+                let is_256 = (b2 & 0x04) != 0;
                 let vvvv = (!(b2 >> 3)) & 0x0f;
                 let pp = b2 & 3;
                 if map == 1 && !w && b_high == 0 {
                     return None; // Non-canonical 3-byte VEX when 2-byte applies
                 }
-                (map, r_high, b_high, w, vvvv, pp, tail)
+                (map, r_high, b_high, w, is_256, vvvv, pp, tail)
             }
             _ => return None,
         };
@@ -918,6 +1082,79 @@ impl Instruction {
         let rm = b_high | (modrm & 7);
         let low_rm = rm & 7;
         if mode == 3 {
+            if is_256 {
+                let (instruction, tail) = match (map, pp, w, opcode) {
+                    (1, 0, false, 0x58) => (
+                        Self::VaddpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0x5c) => (
+                        Self::VsubpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0x59) => (
+                        Self::VmulpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0x28) if vvvv == 0 => (
+                        Self::VmovapsYmmReg {
+                            destination_ymm: reg,
+                            source_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x18) if vvvv == 0 => (
+                        Self::VbroadcastssYmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0xb8) => (
+                        Self::Vfmadd231psYmm {
+                            destination_ymm: reg,
+                            a_ymm: vvvv,
+                            b_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x98) => (
+                        Self::Vfmadd132psYmm {
+                            destination_ymm: reg,
+                            c_ymm: vvvv,
+                            b_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (3, 1, false, 0x19) if vvvv == 0 => {
+                        let (&imm, tail) = after_modrm.split_first()?;
+                        if imm != 1 {
+                            return None;
+                        }
+                        (
+                            Self::Vextractf128Hi {
+                                destination_xmm: rm,
+                                source_ymm: reg,
+                            },
+                            tail,
+                        )
+                    }
+                    _ => return None,
+                };
+                return Some((instruction, tail));
+            }
             let (instruction, tail) = match (map, pp, w, opcode) {
                 (3, 1, false, 0x44) => {
                     let (&halves, tail) = after_modrm.split_first()?;
@@ -1174,6 +1411,14 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 3, false, 0x7c) => (
+                    Self::Vhaddps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (2, 1, false, 0x02) => (
                     Self::Vphaddd {
                         destination_xmm: reg,
@@ -1327,33 +1572,43 @@ impl Instruction {
             }
             _ => return None,
         };
-        let instruction = match (map, pp, opcode) {
-            (1, 2, 0x6f) => Self::VmovdquLoad {
+        let instruction = match (is_256, map, pp, opcode) {
+            (true, 1, 0, 0x10) => Self::VmovupsYmmLoad {
+                destination_ymm: reg,
+                base: rm,
+                disp,
+            },
+            (true, 1, 0, 0x11) => Self::VmovupsYmmStore {
+                base: rm,
+                disp,
+                source_ymm: reg,
+            },
+            (false, 1, 2, 0x6f) => Self::VmovdquLoad {
                 destination_xmm: reg,
                 base: rm,
                 disp,
             },
-            (1, 2, 0x7f) => Self::VmovdquStore {
+            (false, 1, 2, 0x7f) => Self::VmovdquStore {
                 base: rm,
                 disp,
                 source_xmm: reg,
             },
-            (1, 2, 0x7e) => Self::VmovqLoad {
+            (false, 1, 2, 0x7e) => Self::VmovqLoad {
                 destination_xmm: reg,
                 base: rm,
                 disp,
             },
-            (1, 1, 0xd6) => Self::VmovqStore {
+            (false, 1, 1, 0xd6) => Self::VmovqStore {
                 base: rm,
                 disp,
                 source_xmm: reg,
             },
-            (1, 1, 0x6e) => Self::VmovdLoad {
+            (false, 1, 1, 0x6e) => Self::VmovdLoad {
                 destination_xmm: reg,
                 base: rm,
                 disp,
             },
-            (1, 1, 0x7e) => Self::VmovdStore {
+            (false, 1, 1, 0x7e) => Self::VmovdStore {
                 base: rm,
                 disp,
                 source_xmm: reg,
@@ -1367,8 +1622,12 @@ impl Instruction {
 impl Instruction {
     /// Append one instruction. Invalid register numbers or immediates leave the output intact.
     pub fn encode(self, output: &mut Vec<u8>) -> Option<()> {
+        if matches!(self, Self::Vzeroupper) {
+            output.extend([0xc5, 0xf8, 0x77]);
+            return Some(());
+        }
         if let Some(vex) = self.vex_spec() {
-            return Self::encode_vex(vex, output);
+            return Self::encode_vex(vex, self.is_vex256(), output);
         }
         if let Self::StoreDwordFromGpr { base, source_gpr } = self {
             if base >= 16 || source_gpr >= 16 {
@@ -2623,6 +2882,131 @@ mod tests {
                     ] {
                         let mut bytes = Vec::new();
                         instruction.encode(&mut bytes).unwrap();
+                        bytes.push(0xcc);
+                        assert_eq!(
+                            Instruction::decode(&bytes),
+                            Some((instruction, &[0xcc][..])),
+                            "{instruction:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vex256_and_vzeroupper_round_trip() {
+        use Instruction::*;
+        assert_eq!(encode_check(Vzeroupper), [0xc5, 0xf8, 0x77]);
+        assert_eq!(
+            encode_check(VaddpsYmm {
+                destination_ymm: 0,
+                left_ymm: 1,
+                right_ymm: 2,
+            }),
+            [0xc5, 0xf4, 0x58, 0xc2]
+        );
+        assert_eq!(
+            encode_check(Vfmadd231psYmm {
+                destination_ymm: 0,
+                a_ymm: 1,
+                b_ymm: 2,
+            }),
+            [0xc4, 0xe2, 0x75, 0xb8, 0xc2]
+        );
+        assert_eq!(
+            encode_check(Vextractf128Hi {
+                destination_xmm: 1,
+                source_ymm: 0,
+            }),
+            [0xc4, 0xe3, 0x7d, 0x19, 0xc1, 0x01]
+        );
+        assert_eq!(
+            encode_check(VbroadcastssYmm {
+                destination_ymm: 0,
+                source_xmm: 1,
+            }),
+            [0xc4, 0xe2, 0x7d, 0x18, 0xc1]
+        );
+        assert_eq!(
+            encode_check(Vhaddps {
+                destination_xmm: 0,
+                left_xmm: 0,
+                right_xmm: 0,
+            }),
+            [0xc5, 0xfb, 0x7c, 0xc0]
+        );
+        for r0 in [0u8, 1, 7, 8, 12, 15] {
+            for r1 in [0u8, 4, 5, 7, 8, 12, 13, 15] {
+                let r2 = (r0 + 5) & 15;
+                for instruction in [
+                    VmovapsYmmReg {
+                        destination_ymm: r0,
+                        source_ymm: r1,
+                    },
+                    VbroadcastssYmm {
+                        destination_ymm: r0,
+                        source_xmm: r1,
+                    },
+                    VaddpsYmm {
+                        destination_ymm: r0,
+                        left_ymm: r1,
+                        right_ymm: r2,
+                    },
+                    VsubpsYmm {
+                        destination_ymm: r0,
+                        left_ymm: r1,
+                        right_ymm: r2,
+                    },
+                    VmulpsYmm {
+                        destination_ymm: r0,
+                        left_ymm: r1,
+                        right_ymm: r2,
+                    },
+                    Vfmadd231psYmm {
+                        destination_ymm: r0,
+                        a_ymm: r1,
+                        b_ymm: r2,
+                    },
+                    Vextractf128Hi {
+                        destination_xmm: r0,
+                        source_ymm: r1,
+                    },
+                    Vhaddps {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: r2,
+                    },
+                ] {
+                    let mut bytes = Vec::new();
+                    instruction.encode(&mut bytes).unwrap();
+                    bytes.push(0xcc);
+                    assert_eq!(
+                        Instruction::decode(&bytes),
+                        Some((instruction, &[0xcc][..])),
+                        "{instruction:?}"
+                    );
+                }
+                for disp in [0i32, 32, -128, 127, 128, 1024, -4096] {
+                    for instruction in [
+                        VmovupsYmmLoad {
+                            destination_ymm: r0,
+                            base: r1,
+                            disp,
+                        },
+                        VmovupsYmmStore {
+                            base: r1,
+                            disp,
+                            source_ymm: r0,
+                        },
+                    ] {
+                        let mut bytes = Vec::new();
+                        instruction.encode(&mut bytes).unwrap();
+                        assert!(
+                            (4..=10).contains(&bytes.len()),
+                            "len {} for {instruction:?}",
+                            bytes.len()
+                        );
                         bytes.push(0xcc);
                         assert_eq!(
                             Instruction::decode(&bytes),

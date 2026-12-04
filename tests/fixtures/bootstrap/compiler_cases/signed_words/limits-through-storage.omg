@@ -1,0 +1,11 @@
+const LOW: i64 = -9223372036854775808i64;
+const HIGH: i64 = 9223372036854775807i64;
+data Bounds [copy] { low: i64; high: i64; }
+machine intact(bounds: Bounds) -> bool {
+    bounds.low < 0 && bounds.high > 0 && bounds.low == -0x8000000000000000i64 &&
+        bounds.high == 0x7fffffffffffffffi64 && bounds.high > bounds.low
+}
+machine main() -> u8 {
+    let bounds: Bounds = Bounds { low: LOW, high: HIGH };
+    match intact(bounds) { true -> 42, _ -> 7 }
+}

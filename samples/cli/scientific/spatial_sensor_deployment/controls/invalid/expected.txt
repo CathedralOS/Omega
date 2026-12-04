@@ -1,1 +1,1 @@
-a borrow uses one place as mutable more than once while local borrow `loans` is still active (conflicting loans)
+a borrow uses one place as mutable more than once while local borrow `loans` is still active

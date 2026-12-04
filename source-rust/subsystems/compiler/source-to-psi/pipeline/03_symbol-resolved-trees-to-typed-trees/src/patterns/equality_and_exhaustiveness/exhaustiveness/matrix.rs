@@ -110,10 +110,124 @@ pub(super) fn possible_case_indexes(
         })
         .enumerate()
         .filter_map(|(variant_index, variant)| {
-            (!variant_is_impossible(program, variant, &bindings, &mut Vec::new()))
-                .then_some(variant_index)
+            (!variant_is_impossible(program, variant, &bindings, &mut Vec::new())
+                && !default_domain_excludes(program, definition, variant, &bindings))
+            .then_some(variant_index)
         })
         .collect()
+}
+
+/// Whether the data's default domain refutes `variant` at the subject's
+/// closed type arguments. data_and_literals.md, "Case constraints": a
+/// `requires` clause may tie case membership to a type equation, so on
+/// `Value<bool>` the clause `((self in Value::Integer) && T == i32) ||
+/// ((self in Value::Boolean) && T == bool)` leaves `Integer` impossible
+/// and a dispatch need not name it. Only literal case tests on `self` and
+/// equations between two closed named types are decided; any other term is
+/// unknown, so the case stays possible.
+fn default_domain_excludes(
+    program: &SymbolResolvedTrees,
+    definition: &DataDefinition,
+    variant: &DataVariant,
+    bindings: &[(SymbolHandle, TypeReference)],
+) -> bool {
+    program
+        .proof_facts(definition.requires_facts)
+        .iter()
+        .any(|fact| match fact {
+            resolved::domain::ProofFact::Expression(clause) => {
+                clause_value(program, definition, variant, bindings, *clause) == Some(false)
+            }
+            resolved::domain::ProofFact::Membership(_) => false,
+        })
+}
+
+/// The clause's truth for a value in `variant`, when the clause decides it.
+fn clause_value(
+    program: &SymbolResolvedTrees,
+    definition: &DataDefinition,
+    variant: &DataVariant,
+    bindings: &[(SymbolHandle, TypeReference)],
+    clause: ExpressionHandle,
+) -> Option<bool> {
+    use resolved::expression::BinaryOperator;
+    let expressions = &program.tables.bodies.expressions;
+    match expressions.expression(clause) {
+        ExpressionNode::Boolean(value) => Some(*value),
+        ExpressionNode::Binary(binary) => match binary.operator {
+            BinaryOperator::And => {
+                let left = clause_value(program, definition, variant, bindings, binary.left);
+                let right = clause_value(program, definition, variant, bindings, binary.right);
+                match (left, right) {
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (Some(true), Some(true)) => Some(true),
+                    _ => None,
+                }
+            }
+            BinaryOperator::Or => {
+                let left = clause_value(program, definition, variant, bindings, binary.left);
+                let right = clause_value(program, definition, variant, bindings, binary.right);
+                match (left, right) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                }
+            }
+            BinaryOperator::Equal | BinaryOperator::NotEqual => {
+                let left = closed_type_symbol(program, bindings, binary.left)?;
+                let right = closed_type_symbol(program, bindings, binary.right)?;
+                Some((left == right) == (binary.operator == BinaryOperator::Equal))
+            }
+            _ => None,
+        },
+        ExpressionNode::Membership(membership) => {
+            let ExpressionNode::Name(path) = expressions.expression(membership.value) else {
+                return None;
+            };
+            let is_self = matches!(
+                expressions.name_path_members(path.members),
+                [name] if name.as_str() == "self"
+            );
+            let case = membership.case_symbol;
+            (is_self
+                && case.is_valid()
+                && program.symbols.get(case).kind == symbols::SymbolKind::Variant
+                && program.symbols.get(case).parent == definition.symbol)
+                .then_some(case == variant.symbol)
+        }
+        _ => None,
+    }
+}
+
+/// The declaration a type operand of an equation names once the subject's
+/// type arguments are substituted, when it is a closed builtin or data type
+/// without arguments.
+fn closed_type_symbol(
+    program: &SymbolResolvedTrees,
+    bindings: &[(SymbolHandle, TypeReference)],
+    operand: ExpressionHandle,
+) -> Option<SymbolHandle> {
+    let named = |reference: &TypeReference| match reference {
+        TypeReference::Named { symbol, .. } => Some(*symbol),
+        _ => None,
+    };
+    let symbol = match program.tables.bodies.expressions.expression(operand) {
+        ExpressionNode::TypeExpression(reference) => {
+            named(program.child_type_reference(*reference))?
+        }
+        ExpressionNode::Name(path) => path.symbol,
+        _ => return None,
+    };
+    let symbol = match bindings.iter().find(|(parameter, _)| *parameter == symbol) {
+        Some((_, bound)) => named(bound)?,
+        None => symbol,
+    };
+    (symbol.is_valid()
+        && matches!(
+            program.symbols.get(symbol).kind,
+            symbols::SymbolKind::BuiltinType | symbols::SymbolKind::Data
+        ))
+    .then_some(symbol)
 }
 
 fn subject_type_bindings(

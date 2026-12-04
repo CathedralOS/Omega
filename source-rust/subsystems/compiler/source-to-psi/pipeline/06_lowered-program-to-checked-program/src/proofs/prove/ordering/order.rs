@@ -393,6 +393,140 @@ impl<'a> Prover<'a> {
         }
         None
     }
+
+    /// Prove a mathematical product inequality `a * b <= c * d` (including
+    /// unit-factor forms `a <= a * d` and `a * b <= a`, and cross-oriented
+    /// shared factors `b * a <= a * c`) via `IntegerMultiplyOrder`.
+    pub(in crate::proofs::prove) fn bounded_product_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let Proposition::IntegerMathLessOrEqual(left, right) = goal else {
+            return None;
+        };
+        let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+        let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+        let prove_nonneg = |this: &mut Self, factor: &IntegerMathTerm| -> Option<ProofNode> {
+            this.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                zero.clone(),
+                factor.clone(),
+            ))
+            .ok()
+        };
+        let prove_le = |this: &mut Self,
+                        a: &IntegerMathTerm,
+                        b: &IntegerMathTerm|
+         -> Option<ProofNode> {
+            this.prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(a.clone(), b.clone()))
+                .ok()
+        };
+        let mul_step =
+            |nonneg: ProofNode, rel: ProofNode, l: IntegerMathTerm, r: IntegerMathTerm| {
+                node(
+                    Proposition::IntegerMathLessOrEqual(l, r),
+                    ProofRule::IntegerMultiplyOrder {
+                        nonnegative: Box::new(nonneg),
+                        relation: Box::new(rel),
+                    },
+                )
+            };
+        match (left, right) {
+            (IntegerMathTerm::Multiply(a, b), IntegerMathTerm::Multiply(c, d)) => {
+                if a == c
+                    && let Some(nonneg) = prove_nonneg(self, a)
+                    && let Some(rel) = prove_le(self, b, d)
+                {
+                    return Some(mul_step(nonneg, rel, left.clone(), right.clone()));
+                }
+                if b == d
+                    && let Some(nonneg) = prove_nonneg(self, b)
+                    && let Some(rel) = prove_le(self, a, c)
+                {
+                    return Some(mul_step(nonneg, rel, left.clone(), right.clone()));
+                }
+                if a == d
+                    && let Some(nonneg) = prove_nonneg(self, a)
+                    && let Some(rel) = prove_le(self, b, c)
+                {
+                    let mid = IntegerMathTerm::Multiply(a.clone(), c.clone());
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+                if b == c
+                    && let Some(nonneg) = prove_nonneg(self, b)
+                    && let Some(rel) = prove_le(self, a, d)
+                {
+                    let mid = IntegerMathTerm::Multiply(d.clone(), b.clone());
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+                if let Some(nonneg_a) = prove_nonneg(self, a)
+                    && let Some(rel_bd) = prove_le(self, b, d)
+                    && let Some(nonneg_d) = prove_nonneg(self, d)
+                    && let Some(rel_ac) = prove_le(self, a, c)
+                {
+                    let mid = IntegerMathTerm::Multiply(a.clone(), d.clone());
+                    let first = mul_step(nonneg_a, rel_bd, left.clone(), mid.clone());
+                    let second = mul_step(nonneg_d, rel_ac, mid, right.clone());
+                    return chain_math(first, second);
+                }
+            }
+            (x, IntegerMathTerm::Multiply(c, d)) => {
+                if x == c.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, c)
+                    && let Some(rel) = prove_le(self, &one, d)
+                {
+                    let mid = IntegerMathTerm::Multiply(c.clone(), Box::new(one.clone()));
+                    let open = self.closed(Proposition::IntegerMathLessOrEqual(
+                        left.clone(),
+                        mid.clone(),
+                    ))?;
+                    let step = mul_step(nonneg, rel, mid, right.clone());
+                    return chain_math(open, step);
+                }
+                if x == d.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, d)
+                    && let Some(rel) = prove_le(self, &one, c)
+                {
+                    let mid = IntegerMathTerm::Multiply(Box::new(one.clone()), d.clone());
+                    let open = self.closed(Proposition::IntegerMathLessOrEqual(
+                        left.clone(),
+                        mid.clone(),
+                    ))?;
+                    let step = mul_step(nonneg, rel, mid, right.clone());
+                    return chain_math(open, step);
+                }
+            }
+            (IntegerMathTerm::Multiply(a, b), y) => {
+                if y == a.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, a)
+                    && let Some(rel) = prove_le(self, b, &one)
+                {
+                    let mid = IntegerMathTerm::Multiply(a.clone(), Box::new(one.clone()));
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+                if y == b.as_ref()
+                    && let Some(nonneg) = prove_nonneg(self, b)
+                    && let Some(rel) = prove_le(self, a, &one)
+                {
+                    let mid = IntegerMathTerm::Multiply(Box::new(one.clone()), b.clone());
+                    let step = mul_step(nonneg, rel, left.clone(), mid.clone());
+                    let close =
+                        self.closed(Proposition::IntegerMathLessOrEqual(mid, right.clone()))?;
+                    return chain_math(step, close);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
     /// Preserve a strict remaining-capacity relation that separate literal
     /// operand ranges lose. Search only existing order edges and equations;
     /// the requested sum is never a premise of that search.

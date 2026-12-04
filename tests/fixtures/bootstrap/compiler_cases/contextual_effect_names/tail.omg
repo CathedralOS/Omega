@@ -1,0 +1,2 @@
+machine go(suspend:u8)->u8 {suspend}
+machine main()->u8 {go(42)}

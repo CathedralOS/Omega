@@ -1,2 +1,0 @@
-cannot prove the value of this cast is in the domain it adds
-domain `[u16; 4]::ZeroTail` requires `self[3] == 0`

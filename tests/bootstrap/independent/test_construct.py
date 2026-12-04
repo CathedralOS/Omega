@@ -1,5 +1,8 @@
 """Check the packet from the public whole-source adapter against actual files."""
 import hashlib
+from pathlib import Path
+import subprocess
+import tempfile
 import struct
 import unittest
 
@@ -42,3 +45,48 @@ class ConstructionInputTests(unittest.TestCase):
                         (construct.ROOT / supplier['root'] / path).read_bytes()).hexdigest())
                     self.assertTrue((row['supplier'] == requester and path == 'build.omg') or
                                     (supplier['role'] == 1 and path == 'defaults/build.omg'))
+
+    def test_deployment_uses_immutable_package_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            def git(*args, data=None):
+                return subprocess.check_output(['git', '-C', str(repo), *args], input=data)
+
+            git('init', '-q')
+            for _, root, role in construct.CONSTRUCTION_PACKAGES:
+                package = repo / root
+                package.mkdir(parents=True)
+                (package / 'main.omg').write_bytes(b'machine entry_start() {}')
+                build = package / ('defaults/build.omg' if role == 1 else 'build.omg')
+                build.parent.mkdir(exist_ok=True)
+                build.write_bytes(b'machine build() {}')
+
+            root = repo / construct.CONSTRUCTION_PACKAGES[0][1]
+            for subdir in ('independent', 'build'):
+                nested = root / subdir
+                nested.mkdir()
+                (nested / 'main.omg').write_bytes(b'not an input')
+            (root / 'independent/build.omg').write_bytes(b'')
+            git('add', '.')
+            git('-c', 'user.name=Bootstrap', '-c', 'user.email=bootstrap@example.invalid',
+                'commit', '-qm', 'frozen source')
+            revision = git('rev-parse', 'HEAD').decode().strip()
+            canonical, manifest = construct.compiler_input(True, snapshot=repo, revision=revision)
+            self.assertEqual(canonical, construct.compiler_input(True, snapshot=repo)[0])
+            self.assertEqual(len(manifest['units']), 4)
+            self.assertEqual(len(manifest['build_units']), 4)
+            self.assertNotIn(b'not an input', canonical)
+
+            (root / 'main.omg').write_bytes(b'changed after approval')
+            (root / 'extra.omg').touch()
+            self.assertEqual(canonical, construct.compiler_input(True, snapshot=repo, revision=revision)[0])
+            self.assertNotEqual(canonical, construct.compiler_input(True, snapshot=repo)[0])
+            with self.assertRaises(ValueError):
+                construct.compiler_input(True, snapshot=repo, revision='HEAD')
+
+            blob = git('hash-object', '-w', '--stdin', data=b'../outside').decode().strip()
+            git('update-index', '--add', '--cacheinfo', f'120000,{blob},{construct.CONSTRUCTION_PACKAGES[0][1]}/link.omg')
+            git('-c', 'user.name=Bootstrap', '-c', 'user.email=bootstrap@example.invalid',
+                'commit', '-qm', 'linked file')
+            with self.assertRaisesRegex(ValueError, 'unsupported package entry mode'):
+                construct.compiler_input(True, snapshot=repo, revision=git('rev-parse', 'HEAD').decode().strip())
