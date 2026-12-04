@@ -218,6 +218,9 @@ struct Flow {
     // Held records this body opened. Their content must reappear in the
     // records it builds.
     consumed: Vec<Record>,
+    // The pieces each conserving call returned together. The callee's law
+    // already proves them separate from one another.
+    separated: Vec<Vec<Key>>,
     // Locals declared without a value. A whole-value store fills one once.
     vacant: arena::IdSet<PlaceId>,
     // Exact arrivals of constructed children, including the destination of a
@@ -342,6 +345,7 @@ impl Flow {
             if supplied != law.inputs.len() {
                 return Err("conserving call receives content this partition does not hold");
             }
+            let mut pieces = Vec::with_capacity(law.outputs.len());
             for output in &law.outputs {
                 let path = (output.root == declared.place)
                     .then(|| {
@@ -357,10 +361,14 @@ impl Flow {
                 let Slot::Record(piece) = returned.select(module, &path)? else {
                     return Err("conserving call returns a scalar piece");
                 };
-                if !piece.key().is_some_and(|key| self.held.insert(key)) {
-                    return Err("conserving call returns the same piece more than once");
-                }
+                let key = piece
+                    .key()
+                    .filter(|key| self.held.insert(key.clone()))
+                    .ok_or("conserving call returns the same piece more than once")?;
+                pieces.push(key);
             }
+            pieces.sort();
+            self.separated.push(pieces);
         }
         if let (Some(result), Some(returned)) = (result, returned) {
             self.storage.insert(result.place, returned)?;
@@ -461,8 +469,10 @@ impl Flow {
             ),
             Op::BooleanConstant { value } => boolean(self, Boolean::Literal(*value)),
             Op::BooleanEqual { left, right } => {
+                // A boolean this proof knows nothing about, such as a `bool`
+                // parameter, decides no geometry: both branches are checked.
                 let (Some(a), Some(b)) = (self.booleans.get(left), self.booleans.get(right)) else {
-                    return Err("partition branch compares unknown booleans");
+                    return Ok(());
                 };
                 let predicate = match (a, b) {
                     (Boolean::Literal(true), x) | (x, Boolean::Literal(true)) => x.clone(),
@@ -470,7 +480,7 @@ impl Flow {
                         Boolean::Not(inner) => (**inner).clone(),
                         other => Boolean::Not(Box::new(other.clone())),
                     },
-                    _ => return Err("partition branch needs an established comparison"),
+                    _ => return Ok(()),
                 };
                 boolean(self, predicate)
             }
@@ -834,6 +844,7 @@ pub(super) fn check(
                 let mut pieces = Measurements::new(projection);
                 let mut origins = BTreeSet::new();
                 let mut leaving = flow.consumed.clone();
+                let mut forwarded = Vec::new();
                 for path in paths {
                     if crate::exactly_one::exactly_one(returned_claims.iter(), |r| r.path == *path)
                         .is_none()
@@ -859,6 +870,7 @@ pub(super) fn check(
                                         .into(),
                                 );
                             }
+                            forwarded.push((*root, stored.clone()));
                             leaving.push(record.clone());
                         }
                     }
@@ -869,9 +881,19 @@ pub(super) fn check(
                         "content partition did not consume its promised original input".into(),
                     );
                 }
+                // Returning exactly the pieces one conserving call produced
+                // restates that call's law: the same records stand on both
+                // sides, and the callee proved them separate.
+                forwarded.sort();
+                let restated = flow.consumed.is_empty()
+                    && origins.is_empty()
+                    && flow.separated.contains(&forwarded);
                 let mut originals = Measurements::new(projection);
-                for record in &leaving {
+                for record in leaving.iter().filter(|_| !restated) {
                     originals.observe(&mut flow, module, record, &mut remaining)?;
+                }
+                if restated {
+                    pieces = Measurements::new(projection);
                 }
                 originals.conserve(&pieces, &flow.bounds)?;
                 for (arrival, origin) in &flow.arrivals {
@@ -944,10 +966,12 @@ pub(super) fn check(
                         }
                     }
                     for (formal, actual) in dest.parameters.iter().zip(scalars) {
+                        // An unknown scalar stays unknown at its destination;
+                        // arithmetic that needs it is refused where it is used.
                         if let Some(value) = flow.booleans.get(actual) {
                             next.booleans.insert(formal.id, value.clone())?;
-                        } else {
-                            next.values.insert(formal.id, flow.number(*actual)?)?;
+                        } else if let Some(value) = flow.values.get(actual) {
+                            next.values.insert(formal.id, value.clone())?;
                         }
                     }
                     for (formal, actual) in dest.structural_parameters.iter().zip(records) {

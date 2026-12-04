@@ -463,6 +463,23 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
     let pair: Parts = Parts { left: left, right: right };
     pair
 }
+machine choose(left: Region in Owned, right: Region in Owned, selected: bool) -> Parts
+requires embed(left.base) + embed(left.length) == embed(right.base)
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    separate(Owned::content(old(@left)), Owned::content(old(@right))),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{
+    match selected {
+        true -> Parts { left: left, right: right },
+        false -> Parts { left: left, right: right },
+    }
+}
+machine relay(left: Region in Owned, right: Region in Owned) -> Parts
+requires embed(left.base) + embed(left.length) == embed(right.base)
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    separate(Owned::content(old(@left)), Owned::content(old(@right))),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{ forward(left, right) }
 machine rebuild(region: Region in Owned) -> Region in Owned
 ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
     Owned::content(old(@region)), Owned::content(@result))
@@ -515,8 +532,11 @@ fn a_split_may_bind_its_pieces_and_drop_the_consumed_input() {
 
 #[test]
 fn inputs_returned_whole_conserve_content_only_when_they_are_separate() {
-    let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, "forward");
-    assert!(accepted, "{report}");
+    // Directly, in both arms of a match, and through a call with the same law.
+    for machine in ["forward", "choose", "relay"] {
+        let (accepted, report) = check_authored_law(AUTHORED_INTERVAL_LAWS, machine);
+        assert!(accepted, "{machine}: {report}");
+    }
 
     let overlapping = AUTHORED_INTERVAL_LAWS.replace(
         "embed(left.base) + embed(left.length) == embed(right.base)",
