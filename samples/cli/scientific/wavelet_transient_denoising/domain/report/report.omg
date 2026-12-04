@@ -7,7 +7,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Decimal byte output avoids imposing a text-domain proof on dynamic numbers.
 public machine integer(reader: @mutable |input|::Reader, value: i64)
-terminates? reaches |process_authority|::StandardOutput
+reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     let widened: i64 = value;
@@ -15,28 +15,28 @@ invokes |console|::Console
         true -> negative(reader, widened),
         _ -> digits(reader, widened)
     }
-    machine negative(reader: @mutable |input|::Reader, value: i64) terminates? {
+    machine negative(reader: @mutable |input|::Reader, value: i64) {
         |console|::Console::write_byte(45);
         let absolute: i64 in |numeric_policy|::Wrapping = 0 - (value as i64 + |numeric_policy|::Wrapping);
         transition { _ -> digits(reader, absolute as - |numeric_policy|::Wrapping) }
     }
-    machine digits(reader: @mutable |input|::Reader, value: i64) terminates? {
-        transition { _ -> seek(reader, value as i64 + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping) }
+    machine digits(reader: @mutable |input|::Reader, value: i64) {
+        transition { _ -> seek(reader, value as i64 + |numeric_policy|::Wrapping, 1) }
     }
-    machine seek(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine seek(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) {
         transition divisor > 0 && divisor <= value / 10 {
             true -> seek(reader, value, divisor * 10),
             _ -> ready(reader, value, divisor)
         }
     }
-    machine ready(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) terminates? {
+    machine ready(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) {
         transition divisor > 0 {
             true -> emit(reader, value, divisor),
             _ -> {}
         }
     }
     machine emit(reader: @mutable |input|::Reader, value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping)
-    terminates? requires divisor > 0
+    requires divisor > 0
     {
         let byte: i64 in |numeric_policy|::Wrapping = (value / divisor) % 10 + 48;
         |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_wrapping(byte as - |numeric_policy|::Wrapping));
@@ -47,7 +47,7 @@ invokes |console|::Console
     }
 }
 public machine field(reader: @mutable |input|::Reader, name: @[u8], value: f64)
-terminates? reaches |process_authority|::StandardOutput
+reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     |console|::Console::write(name);
