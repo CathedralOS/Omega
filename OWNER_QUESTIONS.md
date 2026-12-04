@@ -91,26 +91,9 @@ it instantiates. A reviewer verifies those citations before the framing.
   3. **Element recasts only to same-size targets:** a single element may be recast only to a type of the element's own size, and wider views must start from a whole array or slice borrow (`@a as @[u8]` first).
 - **Status:** Raised from the `reference_recast_backing_footprint` sample failures and the `descriptor_walk` probe (2026-12-04); awaiting Zac + Jarod ruling.
 
-<a id="samples-missing-crash-ceiling"></a>
-
-### 3. May four samples whose crashing machine omits `crashes? Trap` be corrected by adding the clause, or must the checker accept them as written?
-
-- **Customer:** The sample corpus that release gate `representative programs` runs. Four programs fail with "call from … to … has an uncovered Trap crash route" because a machine that can crash declares no crash clause:
-  - `checked_asm_fence_contracts/match_join`: `joined` calls `marked_ordered` and `SelectedOrdered::ordered`, which both write `crashes? Trap`. In `call_result`, the matching machine `produce` writes `crashes? Trap`.
-  - `opaque_closed_carrier_exchange/independent_copy/other_state`: the nested state `arrived` enters `failed()` when the opaque `receive(first)` returns false. Every sibling place makes that transition in `main`, which writes `crashes? Trap`.
-  - `target_layout_derived_constant/invalid_other_state`: `verify` enters `bad()` on a runtime comparison. Its positive twin `other_state` writes `verify(...) crashes? Trap`. Without the clause, the checker reports the crash route instead of the pinned rejection "constant checking: scalar range condition", so the twin differs from its positive in two inputs.
-  - `probes/trapping_probe`: `exercise` performs a Trapping `i32` addition that always overflows. That trap is the feature under test, and the README expects the interpreter to report the crash.
-- **Contracts checked:** [effects.md](wiki/spec/language/effects.md) ("Omission always means never suspends, never blocks, never crashes, and terminates"; "omitted means never suspends, never blocks, never crashes"), [guarded crashes](wiki/spec/language/effects.md#guarded-crashes) ("For every derived site guard `D`, same-cause published guards `C_i` must prove `D implies OR_i(C_i)`"; "Only a body in the same fingerprinted verification unit may supply a local summary"), [numeric_values.md, overflow policies](wiki/spec/language/numeric_values.md) (a Trapping operation is its own `Trap` site), and AGENTS.md "The sample loop" ("Do not make a test pass by changing the program"). Since #8668, the checker gives callers the route a nested state's body proves, and none of these four bodies can rule its crash out.
-- **Ambiguity:** The spec settles the language question: each of these machines can crash and publishes no route, so the checker must refuse it. What is open is which side is wrong. AGENTS.md forbids changing a program to make it pass, but these programs contradict the spec they claim to exercise, and their sibling places already write the clause.
-- **Options:**
-  1. **Add the clause (recommended):** add `crashes? Trap` to `joined`, `arrived`, the negative twin's `verify` and `exercise`, matching the sibling places. The positives then pass, and the negative twin reaches its pinned constant error. The fact each sample tests does not change.
-  2. **Infer a ceiling for these machines:** change effects.md so that an omitted clause on a private machine or nested state publishes the crash routes its body reaches. That reverses "Omission always means … never crashes" for those machines.
-  3. **Retire the four programs:** remove them from the gate as defective, and keep their siblings as the coverage.
-- **Status:** Raised from the row 40 sample failures after #8668 (2026-12-04); awaiting Zac + Jarod ruling. Evidence for option 1: with the clause added to `arrived`, `independent_copy/other_state` runs at native 0 and Psi unit on `linux_x86_64`, and its twin `invalid_other_state` still rejects with "consumed".
-
 <a id="float-results-decide-comparisons"></a>
 
-### 4. May the proof kernel decide an IEEE comparison from the value a float operation computes from constants?
+### 3. May the proof kernel decide an IEEE comparison from the value a float operation computes from constants?
 
 - **Customer:** Programs that compute a float from constants and then branch on it, such as `let nan: f32 = 0.0f32 / 0.0f32;` followed by `nan == nan`, or that read an `i32` known to hold `1065353216` through an `@f32` view and compare the result with `0.0`. Three row 40 samples fail this way: `crash_entry_nan_equality/other_state`, `crash_entry_nan_equality/parameter` and `crash_entry_ieee_view/other_state`. The checker cannot prove `nan != nan` or `observed != 0.0`, so a crash route it should rule out stays live.
 - **Contracts checked:** [numeric_values.md, meaning, comparisons and representation](wiki/spec/language/numeric_values.md) ("Under IEEE comparison, ordered comparisons on NaN are false, `==` is false, `!=` is true, and `-0.0` equals `+0.0`"), [mathematical_values.md, float equality and source identity](wiki/spec/terminal-psi/mathematical_values.md) (IEEE `==`, raw identity and `FloatMeaning` identity are three separate relations), [classicality.md](wiki/spec/proofs/classicality.md) (`FloatMeaningNormalization` "Adds no IEEE equality or raw-bit identity") and [kernel_metatheory.md](wiki/spec/proofs/kernel_metatheory.md) ("the four float rules"). The bundled library already states the link: `Float::equal` ensures `result == FloatSemantics::equal(Float::meaning32(left), Float::meaning32(right))`, and `Float::divide` ensures the meaning of its result.
@@ -123,7 +106,7 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 <a id="written-requires-byte-view-sample"></a>
 
-### 5. May `stored_exclusive_byte_view/other_state` write the byte its nested state relies on into that state's `requires`?
+### 4. May `stored_exclusive_byte_view/other_state` write the byte its nested state relies on into that state's `requires`?
 
 - **Customer:** The sample corpus that release gate `representative programs` runs. In `samples/cli/facts/core/stored_exclusive_byte_view/other_state`, the nested state `inspect` writes `requires windows[0].length == 1`, omits a crash clause, and enters `bad()` (which crashes) unless `windows[0][0] == 19`. The checker refuses it with "call from `inspect` to `bad` has an uncovered Trap crash route".
 - **Contracts checked:** [state_contracts.md, private entry inference](wiki/spec/language/state_contracts.md#private-entry-inference) ("Any authored `requires` clause is complete, even on a private helper: inference never conjoins extra entry conditions to make the body pass"), [assembly.md](wiki/spec/language/assembly.md) ("written ones never silently gain conditions") and [effects.md](wiki/spec/language/effects.md) ("Omission always means no crash routes").
