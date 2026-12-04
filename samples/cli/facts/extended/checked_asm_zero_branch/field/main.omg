@@ -7,12 +7,12 @@ machine main() crashes? Trap {
  asm {
      mov eax, seed.value;
      jmp loop;
-     asm machine loop requires eax > 0 {
+     asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending {
          sub eax, 1;
          jz done;
          transition -> repeat;
      }
-     asm machine repeat requires eax > 0 {
+     asm machine repeat requires eax > 0 terminates by eax -> |nat|::Nat::Descending {
          jmp loop;
      }
      asm machine done requires eax == 0 {

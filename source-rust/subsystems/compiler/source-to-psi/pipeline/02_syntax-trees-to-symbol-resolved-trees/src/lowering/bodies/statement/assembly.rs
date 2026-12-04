@@ -42,11 +42,18 @@ pub(super) fn lower(
             .iter()
             .map(|expression| lower_statement_expression(lowerer, syntax_trees, *expression))
             .collect::<Result<Vec<_>, _>>()?;
+        let ranking = syntax_trees
+            .statements
+            .assembly_expressions(block.ranking)
+            .iter()
+            .map(|expression| lower_statement_expression(lowerer, syntax_trees, *expression))
+            .collect::<Result<Vec<_>, _>>()?;
         let declarations = &mut lowerer.symbol_resolved_trees.tables.declarations;
         blocks.push(AssemblyBlock {
             label: crate::lowering::name::lower_name(syntax_trees, &block.label),
             requires: declarations.assembly_expressions.insert_many(requires),
             ensures: declarations.assembly_expressions.insert_many(ensures),
+            ranking: declarations.assembly_expressions.insert_many(ranking),
             instructions: declarations.state_statements.insert_many(instructions),
             statement_nodes: HandleSpan::empty(),
             exit: match block.exit {

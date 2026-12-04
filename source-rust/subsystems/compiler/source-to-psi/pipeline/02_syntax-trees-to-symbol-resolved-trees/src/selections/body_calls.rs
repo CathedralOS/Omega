@@ -177,6 +177,11 @@ fn retarget_statement_span(
                             .assembly_expressions
                             .span_or_empty(block.ensures),
                     );
+                    expressions.extend_from_slice(
+                        resolved_declarations(program)
+                            .assembly_expressions
+                            .span_or_empty(block.ranking),
+                    );
                     retarget_statement_span(program, block.statement_nodes, decide);
                 }
             }

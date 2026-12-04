@@ -1,14 +1,14 @@
 // Expected exit: 0.
 // sub records the decreased register, and the backedge reads that record.
-// The seed-2 mov/sub/jnz countdown is unchanged; this machine only adds the
+// The seed-2 mov/sub/jnz countdown is unchanged; its loop block only adds the
 // ranked-decrease witness the enclosing termination promise requires.
-machine main() terminates by eax -> Nat::Descending crashes? Trap {
+machine main() crashes? Trap {
  let seed: u32 = 2;
  let mutable output: u32 = 99;
  asm {
      mov eax, seed;
      jmp loop;
-     asm machine loop requires eax > 0 {
+     asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending {
          sub eax, 1;
          jnz loop;
          transition -> done;
