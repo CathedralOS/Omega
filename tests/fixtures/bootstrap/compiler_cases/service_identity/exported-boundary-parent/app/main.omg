@@ -1,0 +1,4 @@
+use {dep}/read.omg;
+boundary trait LocalDevice: |read|::Device {}
+machine read()->u8 reaches |read|::Device {42}
+machine main()->u8 reaches LocalDevice {read()}

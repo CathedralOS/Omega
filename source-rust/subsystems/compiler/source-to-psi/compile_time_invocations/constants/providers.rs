@@ -58,7 +58,7 @@ fn choices(
             {
                 return Err(vec![
                     Diagnostic::error(format!(
-                        "{subject} requires an admitted checked implementation; provider `{}` on `{target}` requires independent component admission",
+                        "{subject} requires a checked implementation; provider `{}` on `{target}` requires separate component approval",
                         provider.provider_type.authored_path,
                     ))
                     .with_refusal_kind(DriverRefusalKind::ConstantProviderInvalid),

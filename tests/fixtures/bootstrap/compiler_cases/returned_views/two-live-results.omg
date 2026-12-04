@@ -1,0 +1,1 @@
+machine main()->u8{let mutable words:[u8;2]=[42,43];let other:[u8;2]=[71,72];both(take(@words),take(@other))}machine first(s:@[u8])->u8{transition s.length>0{true->read(s),_->0}machine read(s:@[u8])->u8 requires s.length>0{s[0]}}machine take(words:@[u8;2])->@[u8]{@words[..]}machine both(a:@[u8],b:@[u8])->u8{match first(a)==42 && first(b)==71{true->42,_->7}}

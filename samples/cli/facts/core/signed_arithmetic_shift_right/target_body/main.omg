@@ -56,7 +56,7 @@ ArmShiftRight satisfies SelectedShiftRight {
 }
 
 machine probe(val: i64, shift: u32) -> i64
-    requires val >= 400i64 && val <= 400i64 && shift >= 2u32 && shift <= 2u32
+    crashes? Trap requires val >= 400i64 && val <= 400i64 && shift >= 2u32 && shift <= 2u32
 {
     SelectedShiftRight::shift_right(val, shift)
 }

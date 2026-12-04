@@ -18,49 +18,49 @@ machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) re
         transition value >= 10000 { true -> ten_thousands(main, value), _ -> check_thousands(main, value) }
     }
     machine ten_thousands(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 10000 + 48) as i32);
+        |console|::Console::write_byte((value / 10000 + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> thousands(main, value) }
     }
     machine check_thousands(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
         transition value >= 1000 { true -> thousands(main, value), _ -> check_hundreds(main, value) }
     }
     machine thousands(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 1000 % 10 + 48) as i32);
+        |console|::Console::write_byte((value / 1000 % 10 + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> hundreds(main, value) }
     }
     machine check_hundreds(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
         transition value >= 100 { true -> hundreds(main, value), _ -> check_tens(main, value) }
     }
     machine hundreds(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 100 % 10 + 48) as i32);
+        |console|::Console::write_byte((value / 100 % 10 + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> tens(main, value) }
     }
     machine check_tens(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
         transition value >= 10 { true -> tens(main, value), _ -> ones(main, value) }
     }
     machine tens(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value / 10 % 10 + 48) as i32);
+        |console|::Console::write_byte((value / 10 % 10 + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> ones(main, value) }
     }
     machine ones(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((value % 10 + 48) as i32);
+        |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_line("");
     }
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("crossed_gauge_study: exact crossed random-effects sample; all numbers /32");
     transition { _ -> blocks? header(main) }
-    machine header(main: @mutable Main) blocks? {
+    machine header(main: @mutable Main) blocks? terminates? {
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition byte {
             |console|::ByteRead::Byte { value } -> blocks? header_byte(main, value),
             _ -> invalid(main)
         }
     }
-    machine header_byte(main: @mutable Main, value: i32) blocks? {
+    machine header_byte(main: @mutable Main, value: i32) blocks? terminates? {
         transition value {
-            50 -> blocks? read(main, 0 as + |numeric_policy|::Wrapping),
+            50 -> blocks? read(main, 0),
             49 -> insufficient(main),
             32 -> blocks? header(main),
             10 -> blocks? header(main),
@@ -68,7 +68,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> invalid(main)
         }
     }
-    machine read(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine read(main: @mutable Main, index: i32) blocks? terminates? {
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition byte {
             |console|::ByteRead::Error -> invalid(main),
@@ -76,41 +76,49 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             |console|::ByteRead::Eof -> finish(main, index)
         }
     }
-    machine token(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: i32) blocks? {
+    machine token(main: @mutable Main, index: i32, value: i32) blocks? terminates? {
         transition value == 32 || value == 10 || value == 13 {
             true -> blocks? read(main, index),
             _ -> blocks? extent(main, index, value)
         }
     }
-    machine extent(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: i32) blocks? {
+    machine extent(main: @mutable Main, index: i32, value: i32) blocks? terminates? {
         transition index >= 0 && index < 8 {
             true -> blocks? measurement(main, index, value),
             _ -> invalid(main)
         }
     }
-    machine measurement(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: i32) blocks? {
+    machine measurement(main: @mutable Main, index: i32, value: i32) blocks? terminates?
+    requires index >= 0 && index < 8
+    {
         transition value >= 48 && value <= 57 {
             true -> blocks? store(main, index, value),
             _ -> blocks? missing(main, index, value)
         }
     }
-    machine store(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: i32) blocks? {
-        main.study.values[index] = (value as i32 + |numeric_policy|::Wrapping) - 48;
+    machine store(main: @mutable Main, index: i32, value: i32) blocks? terminates?
+    requires index >= 0 && index < 8
+    {
+        main.study.values[index] = (value as + |numeric_policy|::Wrapping) - 48;
         main.study.present[index] = 1 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? read(main, index + 1) }
     }
-    machine missing(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping, value: i32) blocks? {
+    machine missing(main: @mutable Main, index: i32, value: i32) blocks? terminates?
+    requires index >= 0 && index < 8
+    {
         transition value == 109 {
             true -> blocks? absent(main, index),
             _ -> invalid(main)
         }
     }
-    machine absent(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) blocks? {
+    machine absent(main: @mutable Main, index: i32) blocks? terminates?
+    requires index >= 0 && index < 8
+    {
         main.study.values[index] = 0 as + |numeric_policy|::Wrapping;
         main.study.present[index] = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? read(main, index + 1) }
     }
-    machine finish(main: @mutable Main, index: i32 in |numeric_policy|::Wrapping) {
+    machine finish(main: @mutable Main, index: i32) {
         transition index == 8 { true -> analyze(main), _ -> invalid(main) }
     }
     machine analyze(main: @mutable Main) {
@@ -159,7 +167,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let clamped_interaction_component: i32 in |numeric_policy|::Wrapping = |model|::nonnegative(main.study.interaction_variance);
         number(main, clamped_interaction_component);
         |console|::Console::write("gauge_variance=");
-        let gauge_component: i32 in |numeric_policy|::Wrapping = main.study.repeatability + |model|::nonnegative(main.study.operator_variance) + |model|::nonnegative(main.study.interaction_variance);
+        let gauge_component: i32 in |numeric_policy|::Wrapping = main.study.repeatability + clamped_operator_component + clamped_interaction_component;
         number(main, gauge_component);
         |console|::Console::write_line("interaction: retained; negative components clamped individually; no pooling");
         |process_exit|::ProcessExit::exit_process(0);
@@ -183,7 +191,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

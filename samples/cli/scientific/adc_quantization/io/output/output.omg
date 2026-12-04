@@ -5,14 +5,15 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Every emitted quantity is below 10^12 in magnitude by the input envelope.
 public machine integer(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console
+terminates?
 crashes? Trap
 {
-    transition value < 0 { true -> negative(value), _ -> digits(value, 1000000000000, false) }
-    machine negative(value: i64 in |numeric_policy|::Wrapping) {
+    transition value < 0 { true -> negative(value), _ -> digits(value, 1000000000000 as + |numeric_policy|::Wrapping, false) }
+    machine negative(value: i64 in |numeric_policy|::Wrapping) terminates? crashes? Trap {
         |console|::Console::write("-");
-        transition { _ -> digits(0 - value, 1000000000000, false) }
+        transition { _ -> digits(0 - value, 1000000000000 as + |numeric_policy|::Wrapping, false) }
     }
-    machine digits(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
+    machine digits(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) terminates? crashes? Trap
     requires divisor > 0
     {
         let digit: i64 in |numeric_policy|::Wrapping = value / divisor;
@@ -21,19 +22,20 @@ crashes? Trap
             _ -> advance(value, divisor, false)
         }
     }
-    machine emit(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, digit: i64 in |numeric_policy|::Wrapping)
+    machine emit(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, digit: i64 in |numeric_policy|::Wrapping) terminates? crashes? Trap
     requires divisor > 0
     {
         |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_trapping((digit + 48) as - |numeric_policy|::Wrapping));
         transition { _ -> advance(value % divisor, divisor, true) }
     }
-    machine advance(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) {
+    machine advance(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) terminates? crashes? Trap {
         transition divisor >= 10 { true -> next(value, divisor, started), _ -> done() }
     }
-    machine next(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool)
+    machine next(value: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping, started: bool) terminates? crashes? Trap
     requires divisor >= 10
     {
-        transition { _ -> digits(value, divisor / 10, started) }
+        let next_divisor: i64 in |numeric_policy|::Wrapping = divisor / 10;
+        transition next_divisor > 0 { true -> digits(value, next_divisor, started), _ -> done() }
     }
     machine done() { }
 }

@@ -43,7 +43,7 @@ pub fn executable_installation_evidence_digest(
     container_digest: ExecutableContainerDigest,
 ) -> ExecutableInstallationEvidenceDigest {
     let mut digest =
-        DomainDigestEncoder::new(b"omega.installed-executable-publication-evidence.sha256.v1\0");
+        DomainDigestEncoder::new(b"omega.installed-executable-publication-evidence.blake3.v1\0");
     digest.raw(publication_evidence_digest.as_bytes());
     digest.raw(&callback_placement_identity_report_fingerprint.to_le_bytes());
     digest.byte(0);
@@ -65,7 +65,7 @@ pub(crate) fn native_publication_inputs_digest(
     inventory_report_fingerprint: u64,
 ) -> NativePublicationInputsDigest {
     // Replay reports are deliberately excluded from the v2 input commitment.
-    let mut digest = DomainDigestEncoder::new(b"omega.native-publication-inputs.sha256.v2\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.native-publication-inputs.blake3.v2\0");
     digest.raw(native_artifact_identity);
     digest.u64(semantic_bytes.len() as u64);
     digest.raw(semantic_bytes);
@@ -91,7 +91,7 @@ pub(crate) fn native_publication_evidence_digest(
     container_byte_count: usize,
     container_digest: ExecutableContainerDigest,
 ) -> NativePublicationEvidenceDigest {
-    let mut digest = DomainDigestEncoder::new(b"omega.native-publication-evidence.sha256.v2\0");
+    let mut digest = DomainDigestEncoder::new(b"omega.native-publication-evidence.blake3.v2\0");
     digest.raw(native_artifact_identity);
     digest.raw(publication_inputs_digest.as_bytes());
     digest.raw(inventory_digest.as_bytes());
@@ -108,7 +108,7 @@ pub(crate) fn native_publication_evidence_digest(
 
 pub fn executable_container_digest(bytes: &[u8]) -> ExecutableContainerDigest {
     ExecutableContainerDigest::from_digest(DomainDigestEncoder::content(
-        b"omega.published-executable-container.sha256.v1\0",
+        b"omega.published-executable-container.blake3.v1\0",
         bytes,
     ))
 }
@@ -373,7 +373,7 @@ fn dynamic_elf_installation_evidence_digest(
     container_digest: ExecutableContainerDigest,
 ) -> [u8; 32] {
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.installed-dynamic-elf-publication-evidence.sha256.v2\0",
+        b"omega.installed-dynamic-elf-publication-evidence.blake3.v2\0",
     );
     digest.raw(dynamic_elf_artifact_identity);
     let path = output_path.as_os_str().as_encoded_bytes();

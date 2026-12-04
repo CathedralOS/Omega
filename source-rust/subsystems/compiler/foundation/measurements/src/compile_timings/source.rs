@@ -3,7 +3,8 @@ use super::StageMeta;
 
 pub const LOAD_FILES: StageMeta =
     StageMeta::new("Source acquisition", "SourcePaths", "SourceFiles");
-pub const PARSE_FILES: StageMeta = StageMeta::new("Source ingress", "SourceFiles", "SyntaxTrees");
+pub const LEX_FILES: StageMeta = StageMeta::new("Psi 00", "SourceFiles", "TokenStreams");
+pub const PARSE_FILES: StageMeta = StageMeta::new("Psi 01", "TokenStreams", "SyntaxTrees");
 pub const RESOLVE: StageMeta = StageMeta::new("Psi 02", "SyntaxTrees", "SymbolResolvedTrees");
 pub const TYPE: StageMeta = StageMeta::new("Psi 03", "SymbolResolvedTrees", "TypedTrees");
 pub const PREPARE: StageMeta = StageMeta::new(

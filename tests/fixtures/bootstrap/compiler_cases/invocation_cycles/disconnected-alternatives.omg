@@ -1,0 +1,2 @@
+machine main()->u8 {left()
+        machine left()->u8 {7} machine right()->u8 {left()}}

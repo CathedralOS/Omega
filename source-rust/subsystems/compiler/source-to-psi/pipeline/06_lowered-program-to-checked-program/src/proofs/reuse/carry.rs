@@ -1,7 +1,6 @@
 use super::*;
 
-/// The proofs a specialization takes from its generic body and from each
-/// selected implementation's conformance witness.
+/// Proofs reused by a specialization from its generic body and selected conformance proofs.
 pub(crate) struct Carry<'a> {
     pub(super) specialization: MachineId,
     pub(super) instantiation: Instantiation,
@@ -15,23 +14,21 @@ pub(crate) struct Carry<'a> {
     pub(super) selections: &'a [Selection<'a>],
 }
 
-/// The conformance witness's one call, read from its tables.
+/// The single call inside a conformance proof, read from its tables.
 pub(super) struct Witness<'a> {
     pub(super) tables: &'a MachineTables,
     pub(super) verdicts: &'a IdTable<ObligationId, Checked<Discharged>>,
     pub(super) invocation: InvocationId,
-    /// How many scalar formals the witness forwards, in order.
+    /// Number of scalar parameters forwarded in order.
     pub(super) formals: usize,
-    /// The value its call defines, when the member returns a scalar.
+    /// Scalar value returned by the call, if any.
     pub(super) result: Option<ValueId>,
 }
 
 impl<'a> Carry<'a> {
-    /// The carrier of `generic`'s certificates for its machine `template`
-    /// into `specialization`, whose tables and lowered form are given.
-    /// Refused as `Unsupported` when `specialization` is not that body
-    /// (`corresponds`) or its contract is not the body's at any value of the
-    /// body's parameters (`Instantiation::of`).
+    /// Builds proof reuse for `generic`'s `template` into `specialization`. Refuses
+    /// as `Unsupported` if `specialization` has a different body (`corresponds`) or
+    /// contract instantiation (`Instantiation::of`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         generic: &'a Elaboration,
@@ -81,10 +78,8 @@ impl<'a> Carry<'a> {
         Ok(carry)
     }
 
-    /// Decides one obligation of the specialization from the carried
-    /// proof: the goal is the specialization's own, the hypotheses are
-    /// those its graph makes available at `point`, and the kernel decides
-    /// the moved certificate against them. No search runs.
+    /// Checks one proof requirement of the specialization by moving a generic
+    /// certificate to `point` and verifying it in the kernel without search.
     pub(crate) fn certify(
         &self,
         context: &PropositionContext,
@@ -129,10 +124,8 @@ impl Carry<'_> {
         refusal(reason, self.specialization, concerns, detail)
     }
 
-    /// Whether the specialization's value row `mine` is the generic body's
-    /// row `theirs`. A value of a type parameter there is, here, a value of
-    /// the one concrete type the specialization has for that parameter
-    /// (`Instantiation::types`); every other row is the same row.
+    /// Checks whether the specialization's value row `mine` matches `theirs`,
+    /// mapping rigid type parameters through `Instantiation::types`.
     pub(super) fn same_value(
         &self,
         theirs: &terminal_check_tables::values::ValueRow,
@@ -157,16 +150,10 @@ impl Carry<'_> {
         }
     }
 
-    /// The specialization has the generic body's values and calls, except
-    /// the value parameters it has bound. A concrete type may let the checker
-    /// name additional storage observations after the original values.
-    /// Those observations cannot become executable operands. Selecting a machine
-    /// parameter changes only which machine a call names, and binding a
-    /// value parameter only removes its formal, so anything else means
-    /// `specialization` is not that body. A body that reads a value
-    /// parameter as an operand differs here: the specialization evaluates a
-    /// constant where the generic body reads its formal, so it has a value
-    /// the generic body does not, and is refused.
+    /// Verifies `specialization` has the generic body's values and calls, minus
+    /// bound value parameters. Extra storage observations from a concrete type are
+    /// allowed because they cannot become executable operands. Anything else (such
+    /// as a constant replacing a value parameter operand) is refused.
     pub(super) fn corresponds(&self) -> Checked<()> {
         let same_values =
             self.template
@@ -186,8 +173,7 @@ impl Carry<'_> {
                             .values
                             .get(mine)
                             .is_some_and(|mine| self.same_value(theirs, mine)),
-                        // A value parameter is a formal there, whether or not
-                        // the contract mentions it.
+                        // Value parameters appear as formals in the generic body even if unused.
                         Some(Moved::Literal(_)) | None => matches!(
                             theirs.origin,
                             terminal_check_tables::values::ValueOrigin::MachineParameter { .. }
@@ -229,8 +215,7 @@ impl Carry<'_> {
         }
     }
 
-    /// The selection for the machine parameter `invocation` calls in the
-    /// generic body; `None` when that call names an ordinary machine.
+    /// Returns the selected implementation for `invocation`, or `None` for ordinary calls.
     pub(super) fn selection(&self, invocation: InvocationId) -> Checked<Option<&Selection<'_>>> {
         let concerns = Construct::Invocation(invocation);
         let row = terminal_check_tables::row(
@@ -244,11 +229,8 @@ impl Carry<'_> {
         else {
             return Ok(None);
         };
-        // A generic machine applied at this body's type parameters is held
-        // to its own contract, which is the contract of the machine the
-        // specialization calls: nothing is selected for it, and what a
-        // proof cites of it is found in the specialization like any
-        // callee's.
+        // Applied generic machines keep their own contracts, so no implementation is
+        // selected; proofs cite their facts directly from the specialization.
         if !self.generic.requirements.contains(&callee)
             || self.generic.applications.contains(&callee)
         {
@@ -279,18 +261,22 @@ impl Carry<'_> {
             .tables
             .machines
             .get(entry)
-            .ok_or_else(|| unsupported("the conformance witness has no machine"))?;
+            .ok_or_else(|| {
+                unsupported("internal compiler error: conformance proof has no machine")
+            })?;
         let verdicts = &selection
             .refinement
             .machines
             .get(entry)
-            .ok_or_else(|| unsupported("the conformance witness was not discharged"))?
+            .ok_or_else(|| {
+                unsupported("internal compiler error: conformance proof was not checked")
+            })?
             .verdicts;
         let lowered = crate::terminal_machine(&selection.witness.module.machines, entry, entry)?;
         let mut invocations = tables.invocations.iter();
         let (Some((invocation, row)), None) = (invocations.next(), invocations.next()) else {
             return Err(unsupported(
-                "the conformance witness is not one call of the implementation",
+                "internal compiler error: conformance proof is not a single call to the implementation",
             ));
         };
         let actuals = crate::scalar_actuals(&row.actuals);
@@ -301,7 +287,7 @@ impl Carry<'_> {
             && actuals.len() == lowered.parameters.len();
         if !forwards {
             return Err(unsupported(
-                "the conformance witness does not pass its formals on in order",
+                "internal compiler error: conformance proof does not forward parameters in order",
             ));
         }
         let result = match row.site {
@@ -319,8 +305,7 @@ impl Carry<'_> {
         })
     }
 
-    /// The certificate found for the first obligation of `tables` that
-    /// `select` picks.
+    /// Returns the certificate for the unique proof check in `tables` matching `select`.
     pub(super) fn certificate<'t>(
         &self,
         tables: &MachineTables,
@@ -337,13 +322,12 @@ impl Carry<'_> {
             return Err(self.refuse(
                 RefusalReason::Unsupported,
                 concerns,
-                "no single obligation to take a proof from",
+                "internal compiler error: expected a single proof check to reuse",
             ));
         };
         match verdicts.get(obligation) {
             Some(Ok(Discharged::Certificate(evidence))) => Ok(evidence),
-            // Nothing was proved once, so there is nothing to carry: the
-            // obligation stays unproved here and nothing searches for it.
+            // Nothing was proved for the generic body, so leave this unproved without searching.
             _ => Err(self.refuse(
                 RefusalReason::Unproved(UnprovedCause::NoDerivation),
                 concerns,
@@ -352,9 +336,8 @@ impl Carry<'_> {
         }
     }
 
-    /// Carries an already-judged `DeclarationIdentity` proof (such as an
-    /// algebraic `RecordIndexCompatibility` obligation proved on the generic
-    /// check form) into its specialization without re-searching.
+    /// Reuses an existing `DeclarationIdentity` proof (such as `RecordIndexCompatibility`)
+    /// from the generic form without re-searching.
     pub(crate) fn carry_identity(
         &self,
         obligation: ObligationId,
@@ -366,7 +349,7 @@ impl Carry<'_> {
             return Err(self.refuse(
                 RefusalReason::Unsupported,
                 concerns,
-                "identity obligation kind outside carry route",
+                "internal compiler error: unexpected identity proof check in proof reuse",
             ));
         };
         let target_kind = *kind;
@@ -380,7 +363,7 @@ impl Carry<'_> {
             return Err(self.refuse(
                 RefusalReason::Unsupported,
                 concerns,
-                "no single generic identity obligation to carry from",
+                "internal compiler error: expected a single generic identity proof check to reuse",
             ));
         };
         match self.found.get(generic_obligation) {
@@ -398,7 +381,7 @@ impl Carry<'_> {
         }
     }
 
-    /// The proof to offer for one obligation of the specialization.
+    /// Builds the reused proof for one specialization proof check.
     pub(super) fn proof(
         &self,
         obligation: ObligationId,
@@ -411,8 +394,7 @@ impl Carry<'_> {
             ObligationKind::CallRequirement { invocation, .. } => {
                 return self.call_requirement(invocation, goal, target, concerns);
             }
-            // The published identity is this machine's own; the exit and
-            // the clause say which guarantee it is.
+            // Match normal guarantees by exit and clause because each machine has its own ID.
             ObligationKind::NormalGuarantee { exit, clause, .. } => Box::new(move |other| {
                 matches!(other, ObligationKind::NormalGuarantee { exit: e, clause: c, .. }
                     if *e == exit && *c == clause)
@@ -428,7 +410,7 @@ impl Carry<'_> {
                 return Err(self.refuse(
                     RefusalReason::Unsupported,
                     concerns,
-                    "obligation kind outside this route",
+                    "internal compiler error: unexpected proof requirement kind for this route",
                 ));
             }
         };
@@ -436,11 +418,9 @@ impl Carry<'_> {
         self.carried(evidence, target, concerns)
     }
 
-    /// A certificate of the generic body, moved into the specialization for
-    /// an obligation whose hypotheses are `target`. Values keep their
-    /// identities; each cited hypothesis becomes the specialization's row
-    /// with the same judgment. An absent public call fact must instead be
-    /// derived by its selected member's existing refinement proof.
+    /// Moves a generic certificate into the specialization under `target`. Values keep
+    /// their IDs and hypotheses map to matching specialization rows; missing public
+    /// call facts must come from the selected implementation's refinement proof.
     pub(super) fn carried(
         &self,
         evidence: &Evidence,
@@ -485,10 +465,8 @@ impl Carry<'_> {
                         "the call does not retain the guarantee this proof cites",
                     ));
                 }
-                // An entry `requires` clause is found by what it says once
-                // moved, not by its position: the clauses are in canonical
-                // order, which a literal in place of a value parameter can
-                // change.
+                // Match entry `requires` clauses by moved proposition, not position, because
+                // substituting a literal for a value parameter can change canonical order.
                 if let Some(Justification::EntryRequirement { .. }) = justification {
                     return self.entry_requirement(concluded, target, concerns);
                 }
@@ -515,8 +493,7 @@ impl Carry<'_> {
         })
     }
 
-    /// Where the specialization assumes the entry `requires` clause that
-    /// says `concluded`.
+    /// Finds the specialization's entry `requires` assumption matching `concluded`.
     pub(super) fn entry_requirement(
         &self,
         concluded: &Proposition,
@@ -544,9 +521,8 @@ impl Carry<'_> {
             })
     }
 
-    /// Where, among `rows`, the specialization holds the hypothesis that the
-    /// generic body's knowledge row `row` is: the row with the same
-    /// justification, and the same place among the rows that share it.
+    /// Finds the index in `rows` matching generic knowledge row `row` by justification
+    /// and ordinal within that justification.
     pub(super) fn position(
         &self,
         row: KnowledgeId,
@@ -566,8 +542,7 @@ impl Carry<'_> {
             .get(row)
             .ok_or_else(unavailable)?
             .justification;
-        // ponytail: two scans of the knowledge tables per citation; a
-        // per-justification column if machines grow.
+        // ponytail: scans both knowledge tables per citation; index by justification if needed.
         let nth = self
             .template
             .knowledge
@@ -588,8 +563,7 @@ impl Carry<'_> {
             .ok_or_else(unavailable)
     }
 
-    /// The specialization's call of `invocation`: its scalar actuals and the
-    /// value it defines.
+    /// Returns `invocation`'s scalar arguments and result value in the specialization.
     pub(super) fn call(
         &self,
         invocation: InvocationId,
@@ -609,9 +583,8 @@ impl Carry<'_> {
         Ok((crate::scalar_actuals(&row.actuals), result))
     }
 
-    /// A public call may already expose the generic requirement's judgment.
-    /// Otherwise its refinement proof must derive the actual input judgment.
-    /// Clause positions in the public and implementing contracts need not agree.
+    /// Proves a call requirement from the generic proof, or from the selected
+    /// refinement proof if public and implementing clause positions differ.
     pub(super) fn call_requirement(
         &self,
         invocation: InvocationId,
@@ -657,8 +630,7 @@ impl Carry<'_> {
         }
     }
 
-    // Only a fact on this invocation with this exact moved proposition can
-    // replace a cited call fact. An equal clause ordinal is not correspondence.
+    // Match cited call facts by exact moved proposition on this call, not clause index.
     pub(super) fn call_assumption(
         &self,
         invocation: InvocationId,
@@ -679,8 +651,7 @@ impl Carry<'_> {
             })
     }
 
-    // Match an already-found certificate to the consumer's own judgment.
-    // This reconstructs known proofs; it never starts a prover or changes a goal.
+    // Finds an existing certificate matching `goal` without starting a prover.
     pub(super) fn matching_proof(
         &self,
         verdicts: &IdTable<ObligationId, Checked<Discharged>>,
@@ -780,8 +751,7 @@ impl Carry<'_> {
                     .get(row)
                     .map(|row| row.justification)
                 {
-                    // The requirement's `requires`, which the generic body
-                    // proved of these actuals before this call.
+                    // The requirement's `requires`, already proved for these arguments.
                     Some(Justification::EntryRequirement { .. }) => {
                         let called = terminal_check_tables::row(
                             &self.template.invocations,
@@ -798,9 +768,8 @@ impl Carry<'_> {
                         )
                         .map(Cited::Proof)
                     }
-                    // This witness premise must actually be available at
-                    // the consumer's call. A same-numbered public clause
-                    // cannot replace a stronger implementation premise.
+                    // Require the exact implementation guarantee at the caller; a same-numbered
+                    // public clause cannot stand in for a stronger premise.
                     Some(Justification::CalleeGuarantee {
                         invocation: called, ..
                     }) if called == witness.invocation => self
@@ -818,8 +787,7 @@ impl Carry<'_> {
                     )),
                 }
             },
-            // The witness has one operation, its call, which has no result
-            // equation; a proof that cites one is not a refinement proof.
+            // Refinement proofs contain only one call with no result equation.
             axiom: &|_| Err(unsupported("the refinement proof cites an operation")),
         }
         .certificate(&evidence.certificate.proof)
@@ -831,13 +799,9 @@ impl Carry<'_> {
     }
 }
 
-/// A call's actuals standing for the callee's formals: the callee's `k`-th
-/// scalar formal (callee value `k + 1`) is the caller's `k`-th scalar
-/// actual. In a guarantee, the callee's result pseudo-value (the value after
-/// its scalar formals) is `result`, the value the call defines
-/// (calls_and_outcomes.md: "Normal guarantees refer to the actual result and
-/// appropriate parameter versions."). A `requires` has no result, and a
-/// clause naming one where none is given is refused.
+/// Maps callee parameters to caller arguments (`k`-th formal -> `k`-th actual)
+/// and the post-formal result slot to `result` in guarantees (calls_and_outcomes.md).
+/// Refuses any `requires` clause that references a result.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) struct ScalarActuals<'a> {
     pub(super) actuals: &'a [ValueId],

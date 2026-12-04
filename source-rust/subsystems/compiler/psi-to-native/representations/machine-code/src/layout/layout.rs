@@ -22,7 +22,7 @@ pub use relaxation_record::{X86BranchRelaxationAudit, X86BranchRelaxationRecord}
 
 use std::sync::Arc;
 
-use post_allocation_machine::PostAllocationMachinePlan;
+use post_allocation_machine::PostAllocationMachinePlanHandle;
 use selected_instructions::{
     MachineAlternativeKey, MachineEncodedEffects, SelectedBlockId, SelectedInstructionId,
 };
@@ -59,7 +59,7 @@ pub use text_section::{
 /// Retains the exact input joins for a layout without retaining its earlier rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedLayoutRoots {
-    pub machine: Arc<PostAllocationMachinePlan>,
+    pub machine: PostAllocationMachinePlanHandle,
     pub pre_layout: SelectedFormEncodingHandle,
 }
 
@@ -89,7 +89,9 @@ impl ResolvedBranchEvidence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedJumpEvidence {
     pub source_block: SelectedBlockId,
+    /// The original Psi edge, including when layout bypasses a jump-only block.
     pub target_edge: Option<EdgeId>,
+    /// The physical block the emitted branch reaches.
     pub target_block: SelectedBlockId,
     pub target_offset: u64,
     pub byte_displacement: i64,
@@ -117,7 +119,9 @@ impl ResolvedConditionalBranchPredicate {
 pub struct ResolvedConditionalBranchEvidence {
     pub predicate: ResolvedConditionalBranchPredicate,
     pub source_block: SelectedBlockId,
+    /// The original Psi edge taken when the predicate holds.
     pub when_taken_edge: Option<EdgeId>,
+    /// The physical destination after any jump threading.
     pub when_taken_block: SelectedBlockId,
     pub when_taken_offset: u64,
     pub when_fallthrough_edge: Option<EdgeId>,
@@ -171,7 +175,8 @@ pub struct ResolvedSelectedFunctionLayout {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedMachineLayout {
-    pub machine: Arc<PostAllocationMachinePlan>,
+    pub machine: PostAllocationMachinePlanHandle,
+    pub selected: selected_instructions::SelectedInstructionPlanHandle,
     pub pre_layout: SelectedFormEncodingHandle,
     pub target: NativeTarget,
     pub policy: SelectedFunctionLayoutPolicy,
@@ -181,12 +186,12 @@ pub struct ResolvedMachineLayout {
 impl ResolvedMachineLayout {
     pub fn roots(&self) -> ResolvedLayoutRoots {
         ResolvedLayoutRoots {
-            machine: Arc::clone(&self.machine),
+            machine: self.machine.clone(),
             pre_layout: self.pre_layout.clone(),
         }
     }
 
-    pub fn machine(&self) -> &Arc<PostAllocationMachinePlan> {
+    pub fn machine(&self) -> &PostAllocationMachinePlanHandle {
         &self.machine
     }
 
@@ -274,11 +279,81 @@ pub struct OptimizedMachineLayout {
     pub program: ResolvedMachineProgram,
     pub selections: optimization_core::OptimizationPhaseSelections,
     pub budget: optimization_core::OptimizationWorkBudget,
-    pub relaxation: Option<Arc<X86BranchRelaxationRecord>>,
+    pub threading: Option<optimization_core::OptimizationWorkUsage>,
+    pub relaxation: Option<X86BranchRelaxationRun>,
+    pub elision: Option<optimization_core::OptimizationWorkUsage>,
+    /// Replay needs these intermediate rows only when another rule follows threading.
+    pub threaded_for_replay: Option<Arc<ResolvedMachineLayout>>,
+}
+
+/// Elision can consume the relaxed rows in place when replay is off. When
+/// relaxation is last, placement shares its output and checks that exact layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum X86BranchRelaxationRun {
+    Retained(Arc<X86BranchRelaxationRecord>),
+    ConsumedByElision(optimization_core::OptimizationWorkUsage),
 }
 
 impl OptimizedMachineLayout {
-    /// The active layout: the baseline, or the relaxed layout when relaxation ran.
+    pub fn executed_rules(&self) -> relaxation_policy::SelectedLayoutRules {
+        relaxation_policy::SelectedLayoutRules {
+            thread_direct_branches: self.threading.is_some(),
+            relax_conditional_branches: self.relaxation.is_some(),
+            elide_fallthrough_jumps: self.elision.is_some(),
+        }
+    }
+
+    /// Check the receipts used by placement without repeating layout or replaying rows.
+    pub fn validate_receipts(
+        &self,
+    ) -> Result<(), relaxation_policy::ResolvedLayoutOptimizationError> {
+        use relaxation_policy::{ResolvedLayoutOptimizationError as Error, selected_layout_rules};
+
+        let facts = &self.program.context.publication;
+        let phase = facts
+            .selections()
+            .project_phase(optimization_core::OptimizationExecutionPhase::FunctionRelativeLayout);
+        let selected = selected_layout_rules(&phase, self.program.context.target.architecture)
+            .map_err(Error::Catalog)?;
+        if phase != self.selections || selected != self.executed_rules() {
+            return Err(Error::SelectionMismatch);
+        }
+        if self.budget != facts.budget()
+            || self.baseline.machine != self.program.context.plan
+            || !self.baseline.pre_layout.names(&self.program.encoding)
+            || self.layout().roots() != self.baseline
+            || self.layout().target() != self.program.context.target
+            || [self.elision, self.threading]
+                .into_iter()
+                .flatten()
+                .any(|usage| !usage.within(self.budget))
+        {
+            return Err(Error::CurrentProgramMismatch);
+        }
+        match &self.relaxation {
+            Some(X86BranchRelaxationRun::Retained(record))
+                if *record.machine() != self.baseline.machine
+                    || *record.pre_layout() != self.baseline.pre_layout
+                    || record.target() != self.program.context.target
+                    || record.layout().roots() != self.baseline
+                    || record.budget() != self.budget
+                    || !record.usage().within(self.budget)
+                    || (self.elision.is_none()
+                        && !Arc::ptr_eq(&record.layout, &self.program.layout)) =>
+            {
+                return Err(Error::CurrentProgramMismatch);
+            }
+            Some(X86BranchRelaxationRun::ConsumedByElision(usage))
+                if self.elision.is_none() || !usage.within(self.budget) =>
+            {
+                return Err(Error::CurrentProgramMismatch);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The active function layout after all selected rewrites.
     pub fn layout(&self) -> &ResolvedMachineLayout {
         &self.program.layout
     }
@@ -416,7 +491,7 @@ impl<Contracts> EncodedBodyPublication<Contracts> {
     ) -> Result<Self, &'static str> {
         if physical.as_ref().is_some_and(|original| {
             original.identity != program.context.identity
-                || original.machine != program.context.plan
+                || !program.context.plan.names(&original.machine)
         }) {
             return Err("original physical instructions differ from the encoded program");
         }

@@ -1,0 +1,7 @@
+boundary trait Port {}
+boundary trait Device {
+    machine send(value: u8) reaches Port;
+    machine status() -> u32 reaches none ensures result <= 17;
+}
+
+machine main() -> u8 { 42 }

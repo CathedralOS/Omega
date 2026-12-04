@@ -24,6 +24,32 @@ pub fn lift_fixed_integer_relation(proposition: &Proposition) -> Option<Proposit
     })
 }
 
+/// Spell a mathematical literal in an integer carrier, checking that it fits.
+/// Wide literals are embedded scalar terms, while compact ones have a math atom.
+pub fn lower_integer_math_literal(
+    term: &IntegerMathTerm,
+    integer: IntegerType,
+) -> Option<ScalarTerm> {
+    let value = match term {
+        IntegerMathTerm::IntegerLiteral(literal) => {
+            if let Some(compact) = literal.as_integer_value(integer) {
+                return ScalarTerm::integer(integer, compact).ok();
+            }
+            crate::big_integer_literal(*literal)
+        }
+        IntegerMathTerm::Embed(term)
+            if matches!(
+                term.as_ref(),
+                semantic_vocabulary::scalar_integer_literal!()
+            ) =>
+        {
+            term.integer_big()?.1
+        }
+        _ => return None,
+    };
+    ScalarTerm::integer_literal(integer, value).ok()
+}
+
 pub fn lower_integer_math_relation(proposition: &Proposition) -> Option<Proposition> {
     let (kind, left, right) = match proposition {
         Proposition::IntegerMathEqual(left, right) => (0, left, right),
@@ -67,12 +93,20 @@ pub fn lower_integer_math_relation(proposition: &Proposition) -> Option<Proposit
     })
 }
 
+/// Whether a cited premise and the relation a proof step claims from it are
+/// the same integer relation, spelled once over fixed carriers and once over
+/// mathematical integers. Lifting a fixed relation is exact, so it decides
+/// both directions. Lowering the cited math relation is not enough on its own:
+/// a relation between two bare literals, such as `160 <= 0` derived under the
+/// impossible case `224 == 0`, names no carrier to lower into, and only the
+/// claimed `u8` relation does.
 pub(crate) fn propositions_match_under_integer_math_normalization(
     retained: &Proposition,
     requested: &Proposition,
 ) -> bool {
     retained == requested
         || lift_fixed_integer_relation(retained).as_ref() == Some(requested)
+        || lift_fixed_integer_relation(requested).as_ref() == Some(retained)
         || lower_integer_math_relation(retained).as_ref() == Some(requested)
 }
 
@@ -84,6 +118,12 @@ fn lift_fixed_integer_term(term: &ScalarTerm) -> Option<IntegerMathTerm> {
 
 fn exact_ring_carrier(scalar_type: &IntegerType) -> bool {
     scalar_type.is_computational()
+}
+
+/// The carriers an exact cast converts between: a computational integer, or
+/// an address. `can_exact_cast_to` then decides which pairs convert.
+fn exact_cast_carrier(scalar_type: &IntegerType) -> bool {
+    scalar_type.is_computational() || scalar_type.is_address()
 }
 
 pub(crate) fn lift_exact_integer_relation(
@@ -132,12 +172,14 @@ fn lift_exact_integer_term_inner(
         // `target_type` (Terminal semantics owes that range check at the
         // operation or clause formation site), so when it completes it
         // preserves the mathematical integer, just as exact arithmetic does.
+        // That holds between a count and an address too: the conversion
+        // changes the carrier and never the integer.
         ScalarTerm::IntegerExactCast {
             source_type,
             target_type,
             operand,
-        } if exact_ring_carrier(source_type)
-            && exact_ring_carrier(target_type)
+        } if exact_cast_carrier(source_type)
+            && exact_cast_carrier(target_type)
             && source_type != target_type
             && source_type.can_exact_cast_to(*target_type)
             && operand.scalar_type() == ScalarType::Integer(*source_type) =>

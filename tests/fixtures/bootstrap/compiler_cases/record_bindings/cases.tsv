@@ -1,0 +1,13 @@
+inferred-head	exit	42
+named-head	exit	42
+waived-field	exit	40
+explicit-rest	exit	2
+per-file-fields	exit	43
+evaluate-once	exit	42
+missing-field	refuse	1
+repeated-member	refuse	1
+unknown-member	refuse	1
+repeated-binding	refuse	1
+tested-field	refuse	1
+after-rest	refuse	1
+unproved-move	refuse	2

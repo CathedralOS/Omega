@@ -1,12 +1,9 @@
-//! Evaluate const arguments written as expressions (`Buffer<capacity()>`)
-//! the way a constant's initializer is evaluated, then give each argument
-//! the canonical value typing gives a literal.
+//! Evaluates expression const arguments (`Buffer<capacity()>`) the same way
+//! as constant initializers, assigning each the canonical value typing gives a literal.
 //!
-//! The declared carrier and canonical value identify the closed application.
-//! Each expression becomes a zero-argument source machine. Ordinary checking
-//! judges that machine with the parameter's carrier before execution. The
-//! materialized value updates the original type argument through
-//! [`constant_arguments::settle_const_argument`].
+//! Each expression is wrapped in a zero-argument machine, checked against its
+//! parameter type, and executed; [`constant_arguments::settle_const_argument`]
+//! writes the resulting value back onto the type argument.
 
 use prepared_source::{PreparedValue, TargetInputs, ValueInputs};
 use std::sync::Arc;
@@ -31,8 +28,8 @@ use crate::compile_time_invocations::{
     InvocationTarget, PreparedBuildMachineProgram, SourceCompletionAccounting,
 };
 
-/// One static argument bound to an earlier parameter of the same application,
-/// used to resolve a dependent const parameter's carrier (`<T, const N: T>` or
+/// Static argument bound to an earlier parameter of the same application, used
+/// to resolve dependent const parameter types (`<T, const N: T>` or
 /// `<const M: u8, const N: u8 in At<M>>`).
 #[derive(Clone, Copy)]
 enum CarrierBinding {
@@ -40,26 +37,22 @@ enum CarrierBinding {
     NamedSymbol(SymbolHandle),
 }
 
-/// One value required by a type or machine application and still written as an
-/// expression.
+/// Const argument expression waiting to be evaluated for a type or machine application.
 struct Job {
     argument: TypeReferenceHandle,
     expression: ExpressionHandle,
-    /// The parameter's declared carrier (before substituting other parameters
-    /// of the same application).
+    /// Declared parameter type before substituting sibling parameters.
     carrier: TypeReferenceHandle,
-    /// Parameter bindings of the enclosing application for resolving `carrier`.
+    /// Parameter bindings of the enclosing application used to resolve `carrier`.
     substitutions: Vec<(SymbolHandle, CarrierBinding)>,
-    /// The demanded declaration the application is written in. The
-    /// evaluation runs as its request.
+    /// Demanded declaration containing the application; owns this evaluation.
     owner: SymbolHandle,
-    /// Every declaration the application is written in, sorted. Each one
-    /// carries the request's row and is refused where it is read until the
-    /// argument has its value.
+    /// Sorted declarations holding this application; each stays blocked until
+    /// this argument evaluates.
     holders: Vec<SymbolHandle>,
-    /// The symbols the expression names, with the machines it calls.
+    /// Symbols named by the expression, including called machines.
     roots: Vec<SymbolHandle>,
-    /// The application and parameter that ask for the value, if any.
+    /// Enclosing application and parameter name, if not an array extent.
     application: Option<(SymbolHandle, String)>,
 }
 
@@ -77,9 +70,8 @@ impl Job {
     }
 }
 
-/// Whether a closed data or fixed-array carrier carries data/case `requires`
-/// predicates or nested declared domain qualifications that require ordinary
-/// checked evaluation.
+/// Returns true if a closed data or fixed-array type has data/case `requires`
+/// clauses or nested declared domains that need ordinary checked evaluation.
 fn carrier_requires_predicate_check(
     program: &TypedTrees,
     reference: TypeReferenceHandle,
@@ -136,14 +128,13 @@ fn carrier_requires_predicate_check(
     }
 }
 
-/// Checks whether `carrier` (after unwrapping declared domains and substituting
-/// parameters from `substitutions`) names an eligible closed const carrier:
-/// a builtin integer, `bool` (when `allow_aggregate` is true), a closed fixed
-/// array of eligible elements, or a closed copyable structural `data` type.
+/// Checks whether `carrier` (after unwrapping domains and applying
+/// `substitutions`) is a supported closed const type: builtin integer, `bool`
+/// (when `allow_aggregate`), closed fixed array of eligible elements, or closed
+/// copyable `data` type.
 ///
-/// Returns `Some(requires_checked_evaluation)` where `true` means even a bare
-/// literal written for this carrier must be judged through ordinary checked
-/// evaluation (for declared domain membership or data/case/nested predicates).
+/// Returns `Some(true)` if even bare literals require checked evaluation (for
+/// declared domain membership or data/case/nested predicates).
 fn resolved_const_carrier(
     program: &TypedTrees,
     carrier: TypeReferenceHandle,
@@ -331,12 +322,9 @@ fn callable_parameters(
     None
 }
 
-/// The const arguments of type and machine applications that are closed
-/// expressions and not literals (or bare literals for domain-qualified
-/// parameters), each with the parameter it answers. A carrier that resolves to
-/// a builtin integer or `bool` (directly, through a domain qualification, or
-/// through another parameter of the same header) is evaluated through ordinary
-/// checking.
+/// Collects closed non-literal const argument expressions (plus bare literals
+/// for domain-qualified or predicate-bearing parameters) whose resolved type
+/// is eligible for checked evaluation.
 fn pending(program: &TypedTrees) -> Vec<Job> {
     let mut found = Vec::new();
     let mut array_arguments = Vec::new();
@@ -625,8 +613,8 @@ fn pending(program: &TypedTrees) -> Vec<Job> {
             }
         }
     }
-    // Array extents derived from a generic argument keep that parameter's
-    // declared carrier. Only written array expressions supply their own.
+    // Array extents from a generic argument keep that parameter's declared
+    // type; only written array expressions supply their own.
     let coordinate =
         |argument: TypeReferenceHandle| (argument.arena_index(), argument.generation());
     generic_arguments.sort_unstable_by_key(|&argument| coordinate(argument));
@@ -918,7 +906,7 @@ impl<'input> Arguments<'input> {
         };
         let literal = program
             .materialize_canonical_const_value(base_carrier, &value)
-            .ok_or("the evaluated argument does not have its declared carrier")?;
+            .ok_or("evaluated argument does not match its declared type")?;
         constant_arguments::settle_const_argument(program, job.argument, literal)?;
         if let TypeReferenceNode::ConstExpression(settled) =
             *program.type_reference_table.type_reference(job.argument)

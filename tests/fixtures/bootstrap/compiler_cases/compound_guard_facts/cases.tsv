@@ -1,0 +1,10 @@
+argument	exit	42
+false-disjunction	exit	42
+ambiguous-true	refuse	2
+ambiguous-false	refuse	2
+multiple	exit	42
+match-result	exit	42
+stale-mutable	refuse	2
+escape-arm	refuse	2
+stale-boolean	refuse	2
+after-match	refuse	2

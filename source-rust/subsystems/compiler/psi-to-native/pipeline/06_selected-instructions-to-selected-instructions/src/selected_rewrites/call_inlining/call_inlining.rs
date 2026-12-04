@@ -31,9 +31,13 @@ use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, Operatio
 use std::collections::{BTreeSet, HashMap};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
 
-const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 16384;
-const MAX_INLINED_CALLEE_BLOCKS: usize = 1024;
-const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 65536;
+const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 512;
+const MAX_INLINED_CALLEE_BLOCKS: usize = 32;
+const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 4096;
+// Cap inlined frame size so large-frame callees (e.g. struct zero-initializers)
+// do not stack up non-overlapping `LocalStorageSlotId::Inlined` slots on 512 KiB stacks.
+const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 4096;
+const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 16384;
 
 struct InlineEnv<'a> {
     copy_row: &'a RegisterInstructionConstraint,
@@ -99,12 +103,15 @@ pub(crate) fn inline_and_simplify(
             .filter(|row| validate_from_bits_row(row, copy_class)),
     };
 
-    // Inlining rewrites caller bodies but never a function's `machine`, so one
-    // index built here answers every call site's callee lookup.
+    // Inlining never changes any function's `machine`, so one index serves all lookups.
     let machines = MachineIndex::new(functions);
     let (order, in_cycle) = compute_bottom_up_order(functions, &machines);
 
     for caller_idx in order {
+        // Skip callers with normalized foreign calls to preserve Stage 09 return-transport spans.
+        if !functions[caller_idx].normalized_foreign_calls.is_empty() {
+            continue;
+        }
         let mut next_call_site: u32 = functions[caller_idx]
             .local_storage_slots
             .iter()
@@ -127,7 +134,7 @@ pub(crate) fn inline_and_simplify(
                 let Some(callee_idx) = machines.function(callee_machine) else {
                     continue;
                 };
-                // An authored return observes the real exit plan. Inlining replaces it with an edge.
+                // Keep callees with assembly returns un-inlined; they observe the real exit ABI.
                 if callee_idx == caller_idx
                     || in_cycle[callee_idx]
                     || has_assembly_return(callee_machine)
@@ -153,6 +160,8 @@ pub(crate) fn inline_and_simplify(
         }
         fold_edge_transfer_chains(&mut functions[caller_idx], copy_row)?;
         merge_single_predecessor_blocks(&mut functions[caller_idx]);
+        cancel_float_bit_roundtrips(&mut functions[caller_idx]);
+        selected_instructions::compaction::prune_dead_metadata(&mut functions[caller_idx]);
         renumber_function(&mut functions[caller_idx]);
     }
     Ok(())
@@ -352,9 +361,7 @@ fn borrow_caller_and_callee(
     }
 }
 
-/// Finds a function's position by its `MachineId` with a binary search over
-/// `(machine, position)` pairs sorted once. When two functions share a machine,
-/// the lookup returns the first position, as a linear scan would.
+/// Looks up a function's index by `MachineId` via binary search (returning the first match).
 struct MachineIndex(Vec<(MachineId, usize)>);
 
 impl MachineIndex {
@@ -377,8 +384,7 @@ impl MachineIndex {
     }
 }
 
-/// Computes a bottom-up topological order of SCCs (callees before callers) via
-/// Tarjan's algorithm and marks every function belonging to a cycle or self-loop.
+/// Orders functions bottom-up (callees before callers) via Tarjan SCCs and marks cyclic ones.
 fn compute_bottom_up_order(
     functions: &[SelectedFunction],
     machines: &MachineIndex,
@@ -469,7 +475,7 @@ fn compute_bottom_up_order(
         }
     }
 
-    // Tarjan produces SCCs in reverse topological order: leaves (callees) come first.
+    // Tarjan emits SCCs in reverse topological order: callees come first.
     let mut order = Vec::with_capacity(n);
     let mut in_cycle = vec![false; n];
     for scc in state.sccs {
@@ -525,8 +531,7 @@ struct InlinedPlan {
     outgoing_map: HashMap<OutgoingArgumentSlotId, LocalStorageSlotId>,
     reg_map: HashMap<VirtualRegisterId, VirtualRegisterId>,
     arg_copies: Vec<ParamCopySpec>,
-    /// For each callee return block, by position, the copies from its
-    /// returned registers into the call's results.
+    /// Copies from each callee return block's return registers into the call's result registers.
     ret_copies: HashMap<usize, Vec<(VirtualRegisterId, VirtualRegisterId)>>,
     multi_pred_joins: Vec<MultiPredJoinSpec>,
     multi_pred_param_slots: HashMap<VirtualRegisterId, LocalStorageSlotId>,
@@ -685,9 +690,20 @@ fn check_inline_eligibility(
     env: &InlineEnv<'_>,
 ) -> Option<InlinedPlan> {
     let callee_inst_count = total_instructions(callee);
+    let callee_local_bytes: u64 = callee
+        .local_storage_slots
+        .iter()
+        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
+    let caller_local_bytes: u64 = caller
+        .local_storage_slots
+        .iter()
+        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
     if callee_inst_count > MAX_INLINED_CALLEE_INSTRUCTIONS
         || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
         || total_instructions(caller) + callee_inst_count > MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
+        || callee_local_bytes > MAX_INLINED_CALLEE_LOCAL_BYTES
+        || caller_local_bytes.saturating_add(callee_local_bytes)
+            > MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
     {
         return None;
     }
@@ -722,11 +738,8 @@ fn check_inline_eligibility(
         .calls
         .iter()
         .find(|contract| contract.instruction == call_inst.id)?;
-    // A call to a selected provider or the program entry realizes a Terminal
-    // boundary call. Physical evidence rejoins that boundary occurrence to this
-    // exact call, its stack custody and its callee, so the call stays a call,
-    // as boundary settlements and normalized foreign calls do above.
-    // Inlining a suspension would erase the call at which the parent resumes.
+    // Keep provider, entry, and suspension calls un-inlined: physical evidence matches boundary
+    // calls by exact call site, and inlining a suspension would erase its parent resume point.
     if !matches!(contract.call.source, NativeCallOrigin::Authored)
         || contract.call.suspension_crossing.is_some()
     {
@@ -736,8 +749,7 @@ fn check_inline_eligibility(
         return None;
     };
 
-    // Collect stack-passed outgoing arguments for this call site and verify all
-    // caller references to those outgoing slots are accounted for.
+    // Collect stack-passed outgoing arguments for this call and check all caller uses.
     let call_site = semantic_vocabulary::InvocationSite::Operation(call_op);
     let outgoing_slots: Vec<SelectedOutgoingArgumentSlot> = caller
         .outgoing_arguments
@@ -797,10 +809,8 @@ fn check_inline_eligibility(
     if !caller_inst_outgoing_ok || !caller_mem_outgoing_ok {
         return None;
     }
-    // Foreign calls that consume this call's scalar result via a durable home
-    // verify in Stage 09 (`scalar_call_result_producer`) that `call_op` still
-    // owns a call contract in `caller.calls`. Keep the call un-inlined so
-    // foreign-call argument custody stays intact.
+    // Keep calls un-inlined when a foreign call reads their scalar result via a durable home;
+    // Stage 09 (`scalar_call_result_producer`) checks that `call_op` stays in `caller.calls`.
     if caller.normalized_foreign_calls.iter().any(|record| {
         record.call.scalar_arguments.iter().any(|argument| {
             matches!(
@@ -813,8 +823,7 @@ fn check_inline_eligibility(
         return None;
     }
 
-    // Preserve any work settled on the call instruction only when edges are empty
-    // and all settled sites belong to `call_op`.
+    // Carry call-site work metadata only when edges are empty and all sites belong to `call_op`.
     let call_work_provenance =
         if call_inst.provenance.work.is_empty() && call_inst.provenance.obligations.is_empty() {
             None
@@ -822,19 +831,21 @@ fn check_inline_eligibility(
             if !call_inst.provenance.edges.is_empty() {
                 return None;
             }
-            let candidate = SelectedInstructionProvenance {
-                operations: vec![call_op],
-                obligations: call_inst.provenance.obligations.clone(),
-                work: call_inst.provenance.work.clone(),
-                ..Default::default()
-            };
+            let candidate = SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![call_op],
+                    obligations: call_inst.provenance.obligations.clone(),
+                    work: call_inst.provenance.work.clone(),
+                    ..Default::default()
+                },
+            );
             if !candidate.work_settles_only_claimed_sites() {
                 return None;
             }
             Some(candidate)
         };
 
-    // Index call operands by fixed_view.
+    // Index call operands by `fixed_view`.
     let mut call_use_by_view: HashMap<RegisterViewId, &SelectedOperand> = HashMap::new();
     let mut call_defs: Vec<&SelectedOperand> = Vec::new();
     let mut seen_def_views = BTreeSet::new();
@@ -856,13 +867,13 @@ fn check_inline_eligibility(
         }
     }
 
-    // Callee entry block must be Source(_) (though it will be rewritten to Operation { .. }).
+    // Callee entry block must be `Source(_)` (rewritten to `Operation` after inlining).
     let callee_entry = callee.block(callee.entry_block)?;
     if !matches!(callee_entry.origin, SelectedBlockOrigin::Source(_)) {
         return None;
     }
 
-    // Validate all blocks/instructions/terminators/edges in callee.
+    // Check that all callee blocks, instructions, terminators, and edges can be inlined.
     let mut return_block_indices = Vec::new();
     let slot_map: HashMap<LocalStorageSlotId, LocalStorageSlotId> = callee
         .local_storage_slots
@@ -1069,9 +1080,7 @@ fn check_inline_eligibility(
     if return_block_indices.is_empty() {
         return None;
     }
-    // Match return values by fixed_view. Each return block copies its own
-    // returned registers into the call's results before joining the
-    // continuation, so a result register is defined once per return block.
+    // Match return registers by `fixed_view`; each return block copies into the call results.
     let mut ret_copies = HashMap::with_capacity(return_block_indices.len());
     if !call_defs.is_empty() {
         for &return_block in &return_block_indices {
@@ -1180,11 +1189,11 @@ fn instruction_is_inline_safe(
     match inst.kind {
         SelectedInstructionKind::SaveFloatingControl { .. }
         | SelectedInstructionKind::RestoreFloatingControl { .. }
+        | SelectedInstructionKind::NormalizedForeignCall { .. }
         | SelectedInstructionKind::HostedReadByte { .. }
         | SelectedInstructionKind::HostedWriteByteI32 { .. }
-        // Stage 14 resolves `ImageAddress` byte literals against the owning
-        // function's publication facts and requires `row.operation == literal.operation`,
-        // so a callee that references a byte literal cannot be inlined into a caller.
+        // Stage 14 matches `ImageAddress` byte literals to the owning function's `row.operation`,
+        // so callees referencing byte literals cannot be inlined.
         | SelectedInstructionKind::ImageAddress { .. } => false,
         SelectedInstructionKind::FrameAddress { slot, byte_offset } => match slot {
             FrameStorageSlotId::Local(local) => slot_map.contains_key(&local),
@@ -1354,9 +1363,13 @@ fn apply_inline(
     };
     let call_inst = tail_instructions.remove(0);
 
-    let op_provenance = || SelectedInstructionProvenance {
-        operations: vec![call_op],
-        ..Default::default()
+    let op_provenance = || {
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![call_op],
+                ..Default::default()
+            },
+        )
     };
     let mut work_provenance = plan.call_work_provenance.take();
 
@@ -1398,8 +1411,7 @@ fn apply_inline(
         .instructions
         .extend(arg_copy_insts);
 
-    // Never attach `work` to an OperationContinuation Jump; `liveness.rs:1770`
-    // requires empty `work` on OperationContinuation terminators.
+    // Leave `work` empty on `OperationContinuation` jumps (`liveness.rs:1770`).
     let entry_jump_inst = instruction_from_row(
         alloc_inst_id(),
         SelectedInstructionKind::Jump,
@@ -1465,8 +1477,7 @@ fn apply_inline(
                             &mut alloc_inst_id,
                             &mut instructions,
                         )?;
-                        // The first return block's copy stands as the origin;
-                        // later return blocks define the same register again.
+                        // Record the first return block's copy as the register origin.
                         if !result_defined {
                             remap_origin_instruction(
                                 &mut caller.virtual_registers[caller_def_dst.0 as usize].origin,
@@ -1916,13 +1927,10 @@ fn remap_callee_instruction(
     cloned
 }
 
-/// Folds `A -> E -> B` into `A` when `A` ends in a plain jump to the edge
-/// transfer block `E`, `E` is `A`'s only successor and `B`'s only predecessor
-/// chain, and `B` is entered only through `E`. The source compiler gives every
-/// sub-expression its own block, so straight-line code otherwise reaches native
-/// code as a chain of jumps through out-of-line edge blocks. `B`'s parameters
-/// become results of explicit copies, which allocation usually coalesces into
-/// nothing, and the edges' work settlements move to those copies.
+/// Folds `A -> E -> B` into `A` when `A` jumps unconditionally to edge-transfer block `E`,
+/// `E` has single predecessor `A`, and `B` is entered only from `E`. Turns `B`'s block
+/// parameters into explicit copies (usually coalesced during allocation) and moves edge work
+/// onto those copies.
 fn fold_edge_transfer_chains(
     function: &mut SelectedFunction,
     copy_row: &RegisterInstructionConstraint,
@@ -1957,8 +1965,7 @@ fn fold_edge_transfer_chains(
             else {
                 continue;
             };
-            // The jump into an edge transfer block only names the bindings;
-            // the edge block's own successor carries their registers.
+            // The jump to `E` only names bindings; `E`'s successor carries their registers.
             if !a_jump.provenance.work.is_empty()
                 || a_succ.bindings.iter().any(|binding| {
                     binding.transport != selected_instructions::SelectedValueTransport::Unused
@@ -1985,8 +1992,7 @@ fn fold_edge_transfer_chains(
             else {
                 continue;
             };
-            // The jump's work settles on the first parameter copy, so an
-            // edge with work and no bound parameter has nowhere to put it.
+            // Edge work attaches to the first parameter copy, so work needs at least one binding.
             if (!a_succ.work.is_empty() && e_succ.bindings.is_empty())
                 || !e_jump.provenance.work.is_empty()
                 || !e_succ.structural_bindings.is_empty()
@@ -2018,8 +2024,7 @@ fn fold_edge_transfer_chains(
                     SelectedTerminator::OperationTrap { .. }
                         | SelectedTerminator::OperationInvokeNoNormal { .. }
                 )
-                // An operation's continuation edge names the source block
-                // that owns it, which must stay the merged block's own.
+                // Keep `OperationContinuation` edges in the same source block that owns them.
                 || (b.source_block() != a.source_block()
                     && terminator_successors(&b.terminator).iter().any(|next| {
                         matches!(next.role, SelectedSuccessorRole::OperationContinuation { .. })
@@ -2027,7 +2032,7 @@ fn fold_edge_transfer_chains(
             {
                 continue;
             }
-            // Every parameter of `B` must be one the edge binds.
+            // Require the edge to bind every parameter of `B`.
             let bound: BTreeSet<VirtualRegisterId> = e_succ
                 .bindings
                 .iter()
@@ -2092,10 +2097,12 @@ fn fold_edge_transfer_chains(
                 unreachable!("checked above");
             };
             let id = SelectedInstructionId(id);
-            let mut provenance = SelectedInstructionProvenance {
-                values: vec![binding.semantic.parameter],
-                ..Default::default()
-            };
+            let mut provenance = SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    values: vec![binding.semantic.parameter],
+                    ..Default::default()
+                },
+            );
             if let Some(work) = pending_work.take().filter(|work| !work.is_empty()) {
                 provenance.edges.extend(a_edge);
                 provenance.work = work;
@@ -2142,9 +2149,7 @@ fn fold_edge_transfer_chains(
     }
 }
 
-/// Drops the blocks `removed` marks and keeps the rest in order. Survivors
-/// move down in place, so contracting a block no longer clones every other
-/// block of the function into a new list.
+/// Removes blocks marked in `removed` in place while keeping the rest in order.
 fn remove_blocks(blocks: &mut SelectedBlocks, removed: &[bool]) {
     let mut rows: Vec<&mut SelectedBlock> = blocks.iter_mut().collect();
     let mut kept = 0;
@@ -2161,16 +2166,10 @@ fn remove_blocks(blocks: &mut SelectedBlocks, removed: &[bool]) {
     blocks.truncate(kept);
 }
 
-/// Contracts each block into its single predecessor when the jump between them
-/// carries nothing.
-///
-/// One forward scan suffices. Merging `b2` into `b1` hands `b2`'s outgoing
-/// edges to `b1` and deletes the edge `b1 -> b2`, `b2`'s only predecessor, so
-/// every other block keeps its predecessor count. A block before `b1` that did
-/// not merge cannot start to: its own terminator is unchanged, and if it jumps
-/// to `b1` then `b1`'s new terminator can only add a reason to refuse. After a
-/// merge the scan therefore re-examines `b1` against its new successor and then
-/// moves on, giving the same merges as restarting from the first block.
+/// Merges each single-predecessor block into its predecessor when the jump carries no work
+/// or bindings. One forward pass suffices: merging `b2` into `b1` preserves all other
+/// predecessor counts and cannot unlock merges for earlier blocks, so re-checking `b1` in
+/// place reaches the same fixpoint.
 fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
     if function.blocks.len() <= 1 {
         return;
@@ -2280,6 +2279,293 @@ fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
 
     if removed.iter().any(|&r| r) {
         remove_blocks(&mut function.blocks, &removed);
+    }
+}
+
+/// Cancels redundant intra-block `Float32ToBits(BitsToFloat32(g))` /
+/// `BitsToFloat32(Float32ToBits(f))` (and f64) roundtrips from nested float inlining.
+fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
+    if !function.normalized_foreign_calls.is_empty() {
+        return;
+    }
+    for _ in 0..16 {
+        let mut def_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
+        let mut reg_class: HashMap<VirtualRegisterId, RegisterClassId> = HashMap::new();
+        for reg in &function.virtual_registers {
+            reg_class.insert(reg.id, reg.class);
+            if matches!(
+                reg.origin,
+                VirtualRegisterOrigin::EntryParameter { .. }
+                    | VirtualRegisterOrigin::StructuralParameter { .. }
+                    | VirtualRegisterOrigin::BlockParameter { .. }
+            ) {
+                *def_counts.entry(reg.id).or_default() += 1;
+            }
+        }
+        for block in &function.blocks {
+            for inst in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                for op in &inst.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        *def_counts.entry(op.virtual_register).or_default() += 1;
+                    }
+                }
+            }
+        }
+
+        let mut aliases: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+        for block in &function.blocks {
+            let mut f32_to_bits: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            let mut bits_to_f32: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            let mut f64_to_bits: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            let mut bits_to_f64: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            for inst in &block.instructions {
+                if inst.operands.len() != 2
+                    || inst.operands[0].access != RegisterOperandAccess::Use
+                    || inst.operands[1].access != RegisterOperandAccess::Def
+                    || inst.operands[0].fixed_view.is_some()
+                    || inst.operands[1].fixed_view.is_some()
+                    || inst.operands[1].early_clobber
+                {
+                    continue;
+                }
+                let src = inst.operands[0].virtual_register;
+                let dst = inst.operands[1].virtual_register;
+                if def_counts.get(&src).copied().unwrap_or(0) != 1
+                    || def_counts.get(&dst).copied().unwrap_or(0) != 1
+                {
+                    continue;
+                }
+                match inst.kind {
+                    SelectedInstructionKind::CopyI64 => {
+                        if let Some(&f) = f32_to_bits.get(&src) {
+                            f32_to_bits.insert(dst, f);
+                        }
+                        if let Some(&f) = f64_to_bits.get(&src) {
+                            f64_to_bits.insert(dst, f);
+                        }
+                    }
+                    SelectedInstructionKind::Float32ToBits => {
+                        if let Some(&g_orig) = bits_to_f32.get(&src)
+                            && reg_class.get(&g_orig) == reg_class.get(&dst)
+                        {
+                            aliases.insert(dst, g_orig);
+                        } else {
+                            f32_to_bits.insert(dst, src);
+                        }
+                    }
+                    SelectedInstructionKind::BitsToFloat32 => {
+                        if let Some(&f_orig) = f32_to_bits.get(&src)
+                            && reg_class.get(&f_orig) == reg_class.get(&dst)
+                        {
+                            aliases.insert(dst, f_orig);
+                        } else {
+                            bits_to_f32.insert(dst, src);
+                        }
+                    }
+                    SelectedInstructionKind::Float64ToBits => {
+                        if let Some(&g_orig) = bits_to_f64.get(&src)
+                            && reg_class.get(&g_orig) == reg_class.get(&dst)
+                        {
+                            aliases.insert(dst, g_orig);
+                        } else {
+                            f64_to_bits.insert(dst, src);
+                        }
+                    }
+                    SelectedInstructionKind::BitsToFloat64 => {
+                        if let Some(&f_orig) = f64_to_bits.get(&src)
+                            && reg_class.get(&f_orig) == reg_class.get(&dst)
+                        {
+                            aliases.insert(dst, f_orig);
+                        } else {
+                            bits_to_f64.insert(dst, src);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if aliases.is_empty() {
+            break;
+        }
+
+        let resolve = |mut v: VirtualRegisterId| -> VirtualRegisterId {
+            for _ in 0..32 {
+                if let Some(&next) = aliases.get(&v) {
+                    if next == v {
+                        break;
+                    }
+                    v = next;
+                } else {
+                    break;
+                }
+            }
+            v
+        };
+
+        let mut changed = false;
+        for block in &mut function.blocks {
+            for inst in &mut block.instructions {
+                for op in &mut inst.operands {
+                    if op.access == RegisterOperandAccess::Use {
+                        let r = resolve(op.virtual_register);
+                        if r != op.virtual_register {
+                            op.virtual_register = r;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            for op in &mut terminator_instruction_mut(&mut block.terminator).operands {
+                if op.access == RegisterOperandAccess::Use {
+                    let r = resolve(op.virtual_register);
+                    if r != op.virtual_register {
+                        op.virtual_register = r;
+                        changed = true;
+                    }
+                }
+            }
+            for succ in terminator_successors_mut(&mut block.terminator) {
+                for binding in &mut succ.bindings {
+                    if let SelectedValueTransport::Registers { argument, .. } =
+                        &mut binding.transport
+                    {
+                        let r = resolve(*argument);
+                        if r != *argument {
+                            *argument = r;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut used: std::collections::HashSet<VirtualRegisterId> =
+            std::collections::HashSet::new();
+        for block in &function.blocks {
+            for inst in block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+            {
+                for op in &inst.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                    ) {
+                        used.insert(op.virtual_register);
+                    }
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                for binding in &succ.bindings {
+                    if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
+                        used.insert(argument);
+                    }
+                }
+            }
+        }
+
+        let mut origin_refs: HashMap<SelectedInstructionId, Vec<VirtualRegisterId>> =
+            HashMap::new();
+        for reg in &function.virtual_registers {
+            if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = reg.origin {
+                origin_refs.entry(instruction).or_default().push(reg.id);
+            }
+        }
+        let settlement_blocks: std::collections::HashSet<SelectedBlockId> = function
+            .boundary_settlements
+            .iter()
+            .map(|s| s.block)
+            .collect();
+        let mut deleted_insts: std::collections::HashSet<SelectedInstructionId> =
+            std::collections::HashSet::new();
+        for block in &mut function.blocks {
+            if settlement_blocks.contains(&block.id) {
+                continue;
+            }
+            let mut new_insts = Vec::with_capacity(block.instructions.len());
+            for inst in block.instructions.drain(..) {
+                let dst = inst.operands.get(1).map(|o| o.virtual_register);
+                let origin_ok = dst.is_some_and(|d| {
+                    origin_refs
+                        .get(&inst.id)
+                        .is_none_or(|vs| vs.iter().all(|&v| v == d))
+                });
+                let is_dead_xfer = matches!(
+                    inst.kind,
+                    SelectedInstructionKind::Float32ToBits
+                        | SelectedInstructionKind::BitsToFloat32
+                        | SelectedInstructionKind::Float64ToBits
+                        | SelectedInstructionKind::BitsToFloat64
+                ) && inst.operands.len() == 2
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[1].fixed_view.is_none()
+                    && origin_ok
+                    && def_counts
+                        .get(&inst.operands[1].virtual_register)
+                        .copied()
+                        .unwrap_or(0)
+                        == 1
+                    && !used.contains(&inst.operands[1].virtual_register);
+                if is_dead_xfer {
+                    deleted_insts.insert(inst.id);
+                    changed = true;
+                } else {
+                    new_insts.push(inst);
+                }
+            }
+            block.instructions = new_insts;
+        }
+
+        if !deleted_insts.is_empty() {
+            let mut referenced_vregs: std::collections::HashSet<VirtualRegisterId> =
+                std::collections::HashSet::new();
+            for block in &function.blocks {
+                for inst in block
+                    .instructions
+                    .iter()
+                    .chain(std::iter::once(terminator_instruction(&block.terminator)))
+                {
+                    for op in &inst.operands {
+                        referenced_vregs.insert(op.virtual_register);
+                    }
+                }
+                for succ in terminator_successors(&block.terminator) {
+                    for binding in &succ.bindings {
+                        if let SelectedValueTransport::Registers {
+                            argument,
+                            parameter,
+                        } = binding.transport
+                        {
+                            referenced_vregs.insert(argument);
+                            referenced_vregs.insert(parameter);
+                        }
+                    }
+                }
+            }
+            function.virtual_registers.retain(|r| {
+                if referenced_vregs.contains(&r.id) {
+                    return true;
+                }
+                !matches!(
+                    r.origin,
+                    VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+                        if deleted_insts.contains(&instruction)
+                )
+            });
+        }
+
+        if !changed {
+            break;
+        }
     }
 }
 

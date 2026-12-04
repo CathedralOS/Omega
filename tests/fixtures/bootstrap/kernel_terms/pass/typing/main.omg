@@ -1,0 +1,26 @@
+use {kernel}/levels.omg;
+use {kernel}/term.omg;
+use {kernel}/whnf.omg;
+use {kernel}/subst.omg;
+use {kernel}/typing.omg;
+machine main()->u8 terminates? {
+    let mutable levels: |levels|::LevelArena;
+    let mutable terms: |term|::TermArena;
+    let mutable signature: |term|::SignatureArena;
+    let mutable remap: |subst|::RemapScratch;
+    let mutable scratch: |whnf|::WhnfScratch;
+    let mutable context: |typing|::TypingScratch;
+    let mutable inferred: |typing|::InferredTypes;
+    |levels|::level_arena_reset(@mutable levels);
+    |term|::term_arena_reset(@mutable terms);
+    |term|::sig_arena_reset(@mutable signature);
+    |subst|::remap_scratch_reset(@mutable remap);
+    |typing|::ctx_reset(@mutable context,0);
+    let mutable steps: |levels|::Budget = |levels|::budget_new(256);
+    let ty: u32 = |term|::term_two(@mutable terms);
+    let one: u32 = |term|::term_two_one(@mutable terms);
+    let var: u32 = |term|::term_var(@mutable terms,0);
+    let ok: u8 = |typing|::check_type(@mutable levels,@mutable terms,@signature,@mutable remap,@mutable scratch,@mutable context,@mutable inferred,one,ty,@mutable steps);
+    let missing: |subst|::TermRes = |typing|::infer_type(@mutable levels,@mutable terms,@signature,@mutable remap,@mutable scratch,@mutable context,@mutable inferred,var,@mutable steps);
+    match ok==|levels|::ERR_OK && missing.err==|levels|::ERR_UNBOUND_VARIABLE {true->42,_->7}
+}

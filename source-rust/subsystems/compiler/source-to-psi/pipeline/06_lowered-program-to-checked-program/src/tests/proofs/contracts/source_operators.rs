@@ -401,6 +401,21 @@ machine entry() -> bool {{
 }
 
 #[test]
+fn a_qualified_collection_selects_its_exact_borrowed_operator() {
+    let supplied =
+        include_str!("../../../../tests/fixtures/operators/pass/qualified_collection/main.omg");
+    let unrelated =
+        include_str!("../../../../tests/fixtures/operators/fail/qualified_collection/main.omg");
+    let evaluate = |source| operator_program(&crate::tests::boundary_calls::typed(source));
+    assert_operator_value(evaluate(supplied), true);
+    let missing = evaluate(unrelated).expect_err("another collection domain cannot supply []");
+    assert!(
+        missing.contains("no `[]` declaration accepts collection") && missing.contains("Ready"),
+        "{missing}"
+    );
+}
+
+#[test]
 fn declared_index_lends_the_collection_and_returns_the_selected_value() {
     let declarations = "data Cell [copy] { value: u32; }\n\
         machine [] at(buffer: @[Cell; 4], index: u64) -> Cell { Cell { value: 99u32 } }";
@@ -829,7 +844,7 @@ fn core_policy_selection_cannot_remove_an_additional_domain() {
     )
     .unwrap_err();
     assert!(
-        refused.contains("takes unqualified operands only") && refused.contains("Distance"),
+        refused.contains("requires unqualified operands") && refused.contains("Distance"),
         "{refused}"
     );
 }
@@ -844,8 +859,8 @@ fn core_policy_selection_cannot_combine_different_operand_policies() {
     )
     .unwrap_err();
     assert!(
-        refused.contains("takes unqualified operands only")
-            && refused.contains("no operator `>=` is declared for it"),
+        refused.contains("requires unqualified operands")
+            && refused.contains("with no declared `>=`"),
         "{refused}"
     );
 }

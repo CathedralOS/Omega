@@ -189,10 +189,12 @@ pub(crate) fn caller_and_callee(
                     implicit_uses: Vec::new(),
                     implicit_defs: Vec::new(),
                     clobbers: Vec::new(),
-                    provenance: SelectedInstructionProvenance {
-                        operations: vec![caller_op],
-                        ..Default::default()
-                    },
+                    provenance: SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            operations: vec![caller_op],
+                            ..Default::default()
+                        },
+                    ),
                 }],
                 terminator: SelectedTerminator::Jump {
                     instruction: SelectedInstruction {
@@ -321,10 +323,12 @@ pub(crate) fn caller_and_callee(
                     implicit_uses: Vec::new(),
                     implicit_defs: Vec::new(),
                     clobbers: Vec::new(),
-                    provenance: SelectedInstructionProvenance {
-                        operations: vec![callee_op],
-                        ..Default::default()
-                    },
+                    provenance: SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            operations: vec![callee_op],
+                            ..Default::default()
+                        },
+                    ),
                 }],
                 terminator: SelectedTerminator::Jump {
                     instruction: SelectedInstruction {
@@ -335,10 +339,12 @@ pub(crate) fn caller_and_callee(
                         implicit_uses: Vec::new(),
                         implicit_defs: Vec::new(),
                         clobbers: Vec::new(),
-                        provenance: SelectedInstructionProvenance {
-                            edges: vec![EdgeId::new(201).unwrap()],
-                            ..Default::default()
-                        },
+                        provenance: SelectedInstructionProvenance::from_data(
+                            selected_instructions::SelectedInstructionProvenanceData {
+                                edges: vec![EdgeId::new(201).unwrap()],
+                                ..Default::default()
+                            },
+                        ),
                     },
                     successor: SelectedSuccessor {
                         role: SelectedSuccessorRole::Semantic,
@@ -945,10 +951,12 @@ fn inlines_multi_level_bottom_up_chain_with_internal_branches() {
     mid.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
         target: SelectedCallTarget::Machine(leaf_machine),
     };
-    mid.blocks[0].instructions[0].provenance = SelectedInstructionProvenance {
-        operations: vec![mid_op],
-        ..Default::default()
-    };
+    mid.blocks[0].instructions[0].provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: vec![mid_op],
+            ..Default::default()
+        },
+    );
 
     {
         let caller_c = Arc::make_mut(&mut caller.contracts);

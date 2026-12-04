@@ -82,7 +82,9 @@ pub(super) fn infer(
                 .cloned()
             {
                 let parameters = program.data_type_parameters(&data).to_vec();
-                if parameters.is_empty() {
+                // Lifetime-bearing data needs its regions from the use; a
+                // bare name would drop the declaration's lifetime tuple.
+                if parameters.is_empty() && data.lifetime_parameters.is_empty() {
                     Some(
                         program
                             .type_reference_table

@@ -240,7 +240,7 @@ machine OmegaScalarCompiler::check_case_subject(
         }
     }
     machine place() {
-        transition self.check_place(source, state_index, before, subject) {
+        transition self.check_place(source, state_index, before, subject, 0) {
             1 -> local()
             _ -> return 0
         }

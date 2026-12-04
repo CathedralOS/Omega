@@ -1,5 +1,5 @@
-// Compiler-known late-native query result. These are ordinary runtime
-// carriers, not semantic constants or a grant of authority over code storage.
+// Runtime offsets and sizes of the compiled code image returned by a
+// compiler query. Reading these numbers grants no access to code memory.
 public data CodeRegion [copy] {
     base: address;
     length: u64;

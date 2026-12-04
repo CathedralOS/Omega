@@ -112,7 +112,7 @@ impl PackagePolicySelectedProviders {
                         || !row.requirement_lifetime_partition.is_empty()
                     {
                         return Err(
-                            "native Build row mixes authored realization or binder origins",
+                            "internal compiler error: native Build row mixes declaration or binder origins",
                         );
                     }
                     match &row.binding {
@@ -134,7 +134,7 @@ impl PackagePolicySelectedProviders {
                 if row.requirement_lifetime_partition
                     != normalize_requirement_lifetime_partition(&row.requirement_lifetime_partition)
                 {
-                    return Err("provider lifetime partition is not canonical");
+                    return Err("provider lifetime partition is not normalized");
                 }
                 if let Some(reach) = &row.installation_reach {
                     for declarations in [&reach.upper_bound, &reach.resolved] {
@@ -175,7 +175,9 @@ impl PackagePolicySelectedProviders {
             family.family_identity.validate_resolved()?;
             family.provider_type_declaration.validate_resolved()?;
             if family.target != self.target || family.coordinates.is_empty() {
-                return Err("provider family has an invalid target or coordinate order");
+                return Err(
+                    "internal compiler error: provider family has an invalid target or ID order",
+                );
             }
             ordered_by(&family.coordinates, |a, b| {
                 (&a.requirement_identity, &a.operator_declaration)
@@ -184,7 +186,7 @@ impl PackagePolicySelectedProviders {
             for coordinate in &family.coordinates {
                 coordinate.operator_declaration.validate_resolved()?;
                 let Some(plan) = self.plans.get(coordinate.plan_index as usize) else {
-                    return Err("provider family references a missing canonical plan");
+                    return Err("provider family references a missing plan");
                 };
                 if coordinate.requirement_identity.is_empty()
                     || plan.provider_type_declaration.as_ref()
@@ -196,7 +198,9 @@ impl PackagePolicySelectedProviders {
                     })
                     || coordinate.operator_declaration != family.family_identity
                 {
-                    return Err("provider family coordinate is detached from its selected plan");
+                    return Err(
+                        "internal compiler error: provider family ID is not linked to its selected plan",
+                    );
                 }
             }
             for (index, plan) in self.plans.iter().enumerate().filter(|(_, plan)| {
@@ -209,7 +213,9 @@ impl PackagePolicySelectedProviders {
                         coordinate.plan_index as usize == index
                             && coordinate.requirement_identity == row.requirement.path
                     }) {
-                        return Err("provider family omits a selected declaration coordinate");
+                        return Err(
+                            "internal compiler error: provider family is missing a selected declaration ID",
+                        );
                     }
                 }
             }

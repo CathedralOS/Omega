@@ -1,7 +1,7 @@
 //! Reaching-definition equations, supply lattice, and query descriptors for
 //! storage place observation walks.
 
-use super::{Backing, Lineage, Logged, Stored, overlap, reads};
+use super::{Backing, Lineage, Logged, Storage, Stored, reads};
 use semantic_vocabulary::{
     BlockId, OperationId, PlaceId, ScalarTerm, ScalarType, StructuralCaseId, StructuralTypeId,
     ValueId,
@@ -490,11 +490,17 @@ impl<'q> Asked<'q> {
     /// the new contents arrived as an established value) and a restoring
     /// store; any other store beneath the place only changes the contents
     /// of a window that stays open.
-    pub(super) fn ended_by(self, watched: &Backing, row: &Logged, crossed: &[bool]) -> bool {
+    pub(super) fn ended_by(
+        self,
+        storage: &Storage,
+        watched: &Backing,
+        row: &Logged,
+        crossed: &[bool],
+    ) -> bool {
         if matches!(row.stored, Stored::ViewPayload) {
             let view = &row.backing.place;
             return watched.possible_regions().any(|place| {
-                overlap(view, place)
+                crate::places::overlap(&storage.field_overlaps, view, place)
                     && matches!(
                         place.segments.get(view.segments.len()),
                         Some(Segment::FixedIndex(_) | Segment::RuntimeIndex { .. })
@@ -511,15 +517,15 @@ impl<'q> Asked<'q> {
             // possible aliases still lose facts through this pending effect.
             return !receiving.definitely_contains(watched)
                 && !receiving.current_subject_contains(watched, crossed)
-                && overlap(&row.backing, watched);
+                && crate::places::overlap(&storage.field_overlaps, &row.backing, watched);
         }
-        if !overlap(&row.backing, watched) {
+        if !crate::places::overlap(&storage.field_overlaps, &row.backing, watched) {
             return false;
         }
         // Moving or vacating a reference carrier slot changes that slot, not
         // the remote referent reached across `Segment::Referent` from it.
         if matches!(row.stored, Stored::Vacated | Stored::Moved(_))
-            && row.backing.only_carrier_above_referent(watched)
+            && row.backing.only_carrier_above_referent(storage, watched)
         {
             return false;
         }

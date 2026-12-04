@@ -187,13 +187,29 @@ pub(super) fn describe(
     binding_scope: Option<&Graph>,
     arguments: &[ValueId],
     snapshot_bindings: Vec<Proposition>,
+    entry_reads: &[ValueId],
     bounds: Vec<Proposition>,
 ) -> Checked<Proposition> {
     let entry = ProgramPoint::BlockEntry(join.id);
-    let in_binding_scope =
-        |proposition: &Proposition| in_scope(lowered, tables, binding_scope, join.id, proposition);
+    let in_binding_scope = |proposition: &Proposition| {
+        in_scope(
+            lowered,
+            tables,
+            binding_scope,
+            join.id,
+            entry_reads,
+            proposition,
+        )
+    };
     let in_scope = |proposition: &Proposition| {
-        in_scope(lowered, tables, dominating_bindings, join.id, proposition)
+        in_scope(
+            lowered,
+            tables,
+            dominating_bindings,
+            join.id,
+            entry_reads,
+            proposition,
+        )
     };
     dom_index.dominating_rows(graph, at_edge, entry, dominating_rows)?;
     let mut available = Vec::with_capacity(dominating_rows.len());
@@ -236,14 +252,37 @@ pub(super) fn describe(
                     Proposition::Equal(_, ScalarTerm::StructuralRead { .. })
                 ))
     };
+    // A callee's guarantee `result == expression` defines the call's result
+    // just as an operation's equation defines its own. `a >= 0 && a < 200`
+    // over a domain's comparison machines lowers to calls in different
+    // blocks, and the join can only restate their results through these
+    // equations. A result the join can still name stays under its own name,
+    // so later proofs keep citing the facts already stated about it. Every
+    // arrival still proves the predicate built from them.
+    let call_result_equation = |justification: &Justification, proposition: &Proposition| {
+        matches!(justification, Justification::CalleeGuarantee { .. })
+            && matches!(proposition, Proposition::Equal(ScalarTerm::Value { id, .. }, _)
+                if matches!(
+                    tables.values.get(*id).map(|row| row.origin),
+                    Some(ValueOrigin::Operation(_))
+                ) && !available_value(lowered, tables, dominating_bindings, join.id, *id))
+    };
     let mut equations: Vec<&Proposition> = available
         .iter()
         .filter(|(justification, proposition, _)| {
-            matches!(justification, Justification::OperationSemantics(_))
+            (matches!(justification, Justification::OperationSemantics(_))
+                || call_result_equation(justification, proposition))
                 && matches!(
                     proposition,
                     Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition)
                         if (matches!(subject.scalar_type(), ScalarType::Boolean | ScalarType::Integer(_))
+                            || matches!(definition, ScalarTerm::IeeeFloatLiteral(_))
+                            // A float read back from storage is the stored
+                            // value's exact bits, so it may take that name.
+                            || matches!(
+                                (subject.scalar_type(), definition),
+                                (ScalarType::IeeeFloat(_), ScalarTerm::Value { .. })
+                            )
                             || entry_content(definition))
                             && !visible_as_itself(subject, proposition)
                 )
@@ -296,7 +335,7 @@ pub(super) fn describe(
         .collect();
     while let Some(proposition) = pending.pop() {
         match proposition {
-            Proposition::Conjunction(parts) => pending.extend(parts),
+            Proposition::Conjunction(parts) => pending.extend(parts.iter().rev()),
             Proposition::Equal(subject @ ScalarTerm::Value { id: value, .. }, definition)
                 if (dominating_bindings.is_none()
                     || !available_value(lowered, tables, dominating_bindings, join.id, *value))
@@ -448,10 +487,64 @@ pub(super) fn describe(
             in_scope(atom).then(|| atom.clone())
         }));
     }
-    // A part outside the scope, or one this route does not state (a
-    // contradiction, which would make the disjunct unprovable here), is left
-    // out: that weakens the disjunct, never strengthens it.
-    parts.retain(|part| *part != Proposition::Falsehood);
+    // A branch this edge follows decides a Boolean that a callee returned.
+    // The callee's guarantee states what that result implies, so the edge
+    // also knows the conclusion. The result itself may not cross the join,
+    // but the conclusion can once its operands are restated in scope.
+    for (justification, proposition, path) in &available {
+        if !*path || in_scope(proposition) {
+            continue;
+        }
+        let conclusion = match proposition {
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } if available
+                .iter()
+                .any(|(_, known, _)| known == premise.as_ref()) =>
+            {
+                (**conclusion).clone()
+            }
+            // A guarantee may instead equate the result with a comparison.
+            // The decided literal then states that comparison's outcome.
+            Proposition::Equal(result @ ScalarTerm::Value { .. }, meaning)
+                if matches!(justification, Justification::CalleeGuarantee { .. })
+                    && result.scalar_type() == ScalarType::Boolean =>
+            {
+                let decided = available.iter().find_map(|(_, known, _)| match known {
+                    Proposition::Equal(subject, literal @ ScalarTerm::Boolean(_))
+                        if subject == result =>
+                    {
+                        Some(literal)
+                    }
+                    _ => None,
+                });
+                let Some(decided) = decided else {
+                    continue;
+                };
+                Proposition::Equal(meaning.clone(), decided.clone())
+            }
+            _ => continue,
+        };
+        let denotation = definitions
+            .as_ref()
+            .and_then(|definitions| definitions.denotation(&conclusion).ok())
+            .unwrap_or(conclusion);
+        let denotation = rename(&denotation, &renaming);
+        parts.push(project(&denotation, &mut |atom| {
+            in_scope(atom).then(|| atom.clone())
+        }));
+    }
+    // A part outside the scope is left out: that weakens the disjunct, never
+    // strengthens it. A fact of this edge that denotes `Falsehood` says the
+    // arrival is impossible (state_contracts.md, "Unreachable branches"), so
+    // the join describes the other arrivals alone: after
+    // `false && bump(@mutable counter)` it is the arrival that skipped `bump`.
+    // This edge's own arrival obligation must then prove that description
+    // from the same contradiction, or the whole predicate is discarded.
+    if parts.contains(&Proposition::Falsehood) {
+        return Ok(Proposition::Falsehood);
+    }
     Ok(super::inference::fit_inferred_predicate(
         None,
         connective(parts, true),

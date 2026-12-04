@@ -2,17 +2,19 @@
 
 use super::super::{
     RuntimeSpillError, SpillWidth, StorageDefinition, StoragePosition, StructuralArgumentUse,
-    VictimLineage, case_payload_address, control, slot, stored_transport_size,
+    VictimLineage, case_payload_address, control, resident_whole_value, slot,
+    stored_transport_size,
 };
 use operation_evidence::provenance::ValueDefinitionSite;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    LocalStorageSlotId, SelectedBlockOrigin, SelectedCasePayloadTransport, SelectedFunction,
-    SelectedInstructionId, SelectedInstructionKind, SelectedMemoryAccessOrigin,
+    FrameStorageSlotId, LocalStorageSlotId, SelectedBlockOrigin, SelectedCasePayloadTransport,
+    SelectedFunction, SelectedInstructionId, SelectedInstructionKind, SelectedMemoryAccessOrigin,
     SelectedMemoryAccessRole, SelectedStructuralTransport, SelectedSuccessorRole,
-    SelectedValueTransport, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    SelectedTerminator, SelectedValueTransport, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin,
 };
-use semantic_vocabulary::{OperationId, PlaceId, ScalarType, ValueId};
+use semantic_vocabulary::{EdgeId, OperationId, PlaceId, ScalarType, ValueId};
 use std::collections::BTreeSet;
 
 pub(super) struct VictimUses<'source> {
@@ -28,6 +30,7 @@ pub(super) struct VictimUses<'source> {
     pub flexible_uses: Vec<bool>,
     pub use_positions: Vec<slot::BlockUsePositions>,
     pub structural_uses: Vec<StructuralArgumentUse>,
+    pub resident_bindings: BTreeSet<(EdgeId, usize)>,
     pub retained_uses: BTreeSet<(SelectedInstructionId, u16)>,
 }
 
@@ -238,14 +241,30 @@ pub(super) fn collect_victim_uses<'source>(
         .map(|_| slot::BlockUsePositions::default())
         .collect();
     let mut structural_uses: Vec<StructuralArgumentUse> = Vec::new();
-    let is_frame_address = definition.is_some_and(|def_id| {
+    let mut resident_bindings = BTreeSet::new();
+    let definition_kind = definition.and_then(|def_id| {
         function
             .blocks
             .instruction_index_in_block(block_index, def_id)
             .and_then(|idx| function.blocks[block_index].instructions.get(idx))
-            .is_some_and(|inst| matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }))
+            .map(|inst| inst.kind)
     });
-    let establishing: BTreeSet<(OperationId, PlaceId)> = if is_frame_address {
+    let block_parameter_address = definition_kind.filter(|kind| {
+        matches!(
+            kind,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(
+                    LocalStorageSlotId::StructuralBlockParameter { .. }
+                ),
+                ..
+            }
+        )
+    });
+    let frame_address = matches!(
+        definition_kind,
+        Some(SelectedInstructionKind::FrameAddress { .. })
+    );
+    let establishing: BTreeSet<(OperationId, PlaceId)> = if frame_address {
         definition
             .into_iter()
             .flat_map(|definition| {
@@ -351,7 +370,7 @@ pub(super) fn collect_victim_uses<'source>(
                     .checked_add(1)
                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
             }
-            for binding in &successor.structural_bindings {
+            for (binding_index, binding) in successor.structural_bindings.iter().enumerate() {
                 if matches!(binding.transport,
                     SelectedStructuralTransport::ScalarReference {
                         base: selected_instructions::SelectedAddressBase::Register(argument),
@@ -395,11 +414,29 @@ pub(super) fn collect_victim_uses<'source>(
                 {
                     return Err(RuntimeSpillError::UnsupportedUse);
                 }
+                let edge = successor
+                    .psi_edge
+                    .ok_or(RuntimeSpillError::UnsupportedControlFlow)?;
+                // A back edge can retain an unchanged descriptor even while a
+                // different edge copies it. This binding records the resident
+                // bytes and has no physical address operands to reload.
+                if matches!(block.terminator, SelectedTerminator::Jump { .. })
+                    && binding.source_indices.is_empty()
+                    && block_parameter_address
+                        .is_some_and(|kind| resident_whole_value(kind, binding.transport))
+                    && block
+                        .instructions
+                        .iter()
+                        .chain(std::iter::once(terminal))
+                        .flat_map(|instruction| &instruction.operands)
+                        .all(|operand| operand.virtual_register != register)
+                {
+                    resident_bindings.insert((edge, binding_index));
+                    continue;
+                }
                 structural_uses.push(StructuralArgumentUse {
                     block: current_block_index,
-                    edge: successor
-                        .psi_edge
-                        .ok_or(RuntimeSpillError::UnsupportedControlFlow)?,
+                    edge,
                     place: binding.semantic.argument.place,
                     source_byte_offset,
                     byte_size,
@@ -627,6 +664,7 @@ pub(super) fn collect_victim_uses<'source>(
         flexible_uses,
         use_positions,
         structural_uses,
+        resident_bindings,
         retained_uses,
     })
 }

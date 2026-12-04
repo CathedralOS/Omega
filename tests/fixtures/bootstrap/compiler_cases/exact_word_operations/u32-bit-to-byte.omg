@@ -1,0 +1,1 @@
+machine bit(h:u32)->u8 { ((1 as u32) << (h & 7)) as u8 } machine main()->u8 { bit(15) }

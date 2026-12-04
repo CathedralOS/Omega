@@ -1,0 +1,118 @@
+// The enclosing state or arm owns sequencing. Only a final state statement
+// can transfer control to a no-return callee or the selected process terminal.
+data OmegaStatementCallFlow { case Returns; case Terminates; case Refused; }
+
+machine OmegaScalarCompiler::check_statement_call(@mutable self, source: @[u8],
+    owner: i32, state: i32, statement: i32, terminal: i32) -> OmegaStatementCallFlow {
+    let local: i32 = self.local_state_row(state);
+    let before: i32 = statement - self.parser.machine_states[local].first_statement;
+    let call: OmegaCallStatementSyntax = self.parser.call_statements[self.parser.statements[statement].item_index];
+    return self.check_statement_destination(source, owner, state, before, statement, terminal, call);
+}
+
+machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: @[u8], owner: i32,
+    state: i32, before: i32, statement: i32, terminal: i32, call: OmegaCallStatementSyntax) -> OmegaStatementCallFlow {
+    transition (call.owner_type < 0) && (call.receiver_member_count + 1 == call.name_member_count) &&
+        (call.receiver_starts_at_self == 0) && (call.machine_argument_count == 0) {
+        true -> name(self.parser.members[call.target_member])
+        _ -> unsupported(call.start)
+    }
+    machine name(member: OmegaRelativeSpan) {
+        transition call.receiver_member_count == 0 {
+            true -> lexical(member, self.resolve_state(source, state, member.start, member.end))
+            _ -> global(member)
+        }
+    }
+    machine lexical(member: OmegaRelativeSpan, target: i32) {
+        transition target >= 0 { true -> visible(member, target) _ -> global(member) }
+    }
+    machine visible(member: OmegaRelativeSpan, target: i32) {
+        transition self.check_helper_name(source, state, before, member) {
+            1 -> ordinary(target)
+            _ -> return OmegaStatementCallFlow::Refused
+        }
+    }
+    machine global(member: OmegaRelativeSpan) {
+        let callee: i32 = self.resolve_machine(source, self.parser.members[call.first_receiver_member].start, member.end);
+        transition callee >= 0 {
+            true -> ordinary(self.parser.machine_items[callee].first_state)
+            _ -> intrinsic(member)
+        }
+    }
+    machine ordinary(target: i32) {
+        transition (self.state_types[target] == 2) || (self.uninhabited_type(self.state_types[target]) == 1) {
+            true -> check(target)
+            _ -> rejected()
+        }
+    }
+    machine check(target: i32) {
+        transition self.check_ordinary_call(source, state, before, target, call.first_argument,
+            call.argument_count, call.start, call.acknowledgements) {
+            1 -> destination(target)
+            _ -> return OmegaStatementCallFlow::Refused
+        }
+    }
+    machine destination(target: i32) {
+        transition self.uninhabited_type(self.state_types[target]) {
+            1 -> no_return(target)
+            _ -> returns(target)
+        }
+    }
+    machine no_return(target: i32) {
+        transition terminal { 1 -> transfer(target) _ -> unsupported(call.start) }
+    }
+    machine transfer(target: i32) {
+        self.call_targets[statement] = target;
+        self.state_terminal_kind[self.local_state_row(state)] = 8;
+        return OmegaStatementCallFlow::Terminates;
+    }
+    machine intrinsic(member: OmegaRelativeSpan) {
+        transition (call.receiver_member_count == 0) && (self.io_intrinsic_id(source, member.start, member.end) == 5) &&
+            (call.argument_count == 2) {
+            true -> output()
+            _ -> service(member)
+        }
+    }
+    machine output() {
+        transition (self.check_value(source, owner, state, before, self.parser.call_arguments[call.first_argument], 64) == 1) &&
+            (self.check_value(source, owner, state, before, self.parser.call_arguments[call.first_argument + 1], 8) == 1) {
+            true -> returns(-100)
+            _ -> return OmegaStatementCallFlow::Refused
+        }
+    }
+    machine service(member: OmegaRelativeSpan) {
+        transition self.console_call_kind(source, call.first_receiver_member, call.receiver_member_count, member) {
+            2 -> console()
+            3 -> unsupported(self.service_boundary_start(self.console_service))
+            _ -> process_call(member)
+        }
+    }
+    machine console() {
+        transition self.check_console_write(source, owner, state, before, call) {
+            1 -> returns(-101)
+            _ -> return OmegaStatementCallFlow::Refused
+        }
+    }
+    machine process_call(member: OmegaRelativeSpan) {
+        transition self.check_terminal_invocation(source, owner, state, before, call.first_argument, call.argument_count,
+            self.terminal_declaration_coordinate(source, call.first_receiver_member, call.receiver_member_count, member),
+            call.start, member) {
+            1 -> placement()
+            _ -> return OmegaStatementCallFlow::Refused
+        }
+    }
+    machine placement() {
+        transition (call.acknowledgements == 0) && (terminal == 1) { true -> exit_process() _ -> unsupported(call.start) }
+    }
+    machine exit_process() {
+        self.state_terminal_kind[self.local_state_row(state)] = 9;
+        self.state_targets[self.local_state_row(state)] = self.parser.call_arguments[call.first_argument];
+        return OmegaStatementCallFlow::Terminates;
+    }
+    machine returns(target: i32) {
+        self.call_targets[statement] = target;
+        return OmegaStatementCallFlow::Returns;
+    }
+    machine rejected() { self.record_reject(-1, 4, call.start); return OmegaStatementCallFlow::Refused; }
+    machine unsupported(at: i32) { self.record_incomplete(4, at); return OmegaStatementCallFlow::Refused; }
+}

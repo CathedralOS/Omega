@@ -1,4 +1,4 @@
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public machine unguarded(values: @[i64; 6], ordinal: i32 in |numeric_policy|::Wrapping) -> i64 {
-    values[ordinal]
+    values[ordinal as - |numeric_policy|::Wrapping]
 }

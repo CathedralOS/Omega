@@ -1,1 +1,1 @@
-public machine value() -> u64 { 7 }
+public machine value() -> u64 ensures result == 7 { 7 }

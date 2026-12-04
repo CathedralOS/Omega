@@ -61,9 +61,8 @@ impl AddressValues {
         application: [u8; 32],
         multiplicity: StructuralMultiplicity,
     ) -> Result<HostInternetAddress, TerminalEffectRejection> {
-        let invalid = super::super::refusal(
-            "inet owned occurrence differs from the admitted application or multiplicity",
-        );
+        let invalid =
+            super::super::refusal("inet argument does not match the expected type or count");
         let slot = self.values.get_mut(ordinal).ok_or_else(invalid)?;
         let owned = slot.as_ref().ok_or_else(invalid)?;
         if owned.application != application || owned.multiplicity != multiplicity {
@@ -283,9 +282,7 @@ impl TerminalEffectHandler for NetworkAddressImport {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let invalid = super::super::refusal(
-            "inet operands or owned occurrence differ from the admitted contract",
-        );
+        let invalid = super::super::refusal("inet arguments do not match the expected signature");
         let call = super::super::call_operands(effect, invalid)?;
         let word = IntegerType::new(IntegerSign::Unsigned, 32).map_err(|_| invalid())?;
         let mut values = self.values.lock().map_err(|_| {

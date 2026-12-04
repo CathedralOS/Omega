@@ -238,10 +238,12 @@ pub(crate) fn copy_instruction(
         row,
         victim,
         fresh,
-        SelectedInstructionProvenance {
-            values: vec![source_value],
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                values: vec![source_value],
+                ..Default::default()
+            },
+        ),
     )
 }
 

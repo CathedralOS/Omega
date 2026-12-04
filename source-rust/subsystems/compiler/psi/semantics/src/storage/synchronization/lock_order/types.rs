@@ -8,6 +8,38 @@ pub struct LockSubject {
 }
 
 impl LockSubject {
+    /// Resolve an actual returned borrow against the formal whose storage it
+    /// designates. A lifetime region alone cannot identify a lock.
+    pub(in crate::storage::synchronization) fn from_returned_source(
+        module: &TerminalModule,
+        machine: &TerminalMachine,
+        source: &terminal_psi::ReferenceOriginSource,
+    ) -> Option<Self> {
+        if source.extent != semantic_vocabulary::ReferenceOriginExtent::Projected {
+            return None;
+        }
+        let (parameter, formal) = machine
+            .structural_parameters
+            .iter()
+            .enumerate()
+            .find(|(_, formal)| formal.place == source.place)?;
+        let mut path = source
+            .path
+            .iter()
+            .map(|projection| match projection {
+                terminal_psi::ReferenceOriginProjection::Exact(segment) => Some(segment.clone()),
+                terminal_psi::ReferenceOriginProjection::Element => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let storage = crate::reference_source_storage_path(
+            module.types.structural_types.iter(),
+            formal.structural_type,
+            &path,
+        );
+        path.truncate(storage.len());
+        Some(Self { parameter, path })
+    }
+
     pub(in crate::storage::synchronization) fn from_spin_subject(
         subject: &super::super::spin::Subject,
     ) -> Option<Self> {
@@ -48,6 +80,14 @@ impl LockSubject {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LockResource {
     Formal(LockSubject),
+    /// Before provider installation a returned reference has a symbolic subject.
+    /// Composition checks the same operations again with the selected body's origins.
+    ProviderResult {
+        machine: MachineId,
+        operation: OperationId,
+        path: Vec<StructuralPathSegment>,
+        input_regions: std::sync::Arc<[LockResource]>,
+    },
     Local {
         allocation: usize,
         path: Vec<StructuralPathSegment>,
@@ -63,6 +103,46 @@ impl LockResource {
         Self::Local { allocation, path }
     }
 
+    /// Lifetimes bound where an installed provider may borrow. They cannot
+    /// establish that writing one of its inputs writes the returned field.
+    pub(super) fn input_regions(&self) -> &[Self] {
+        match self {
+            Self::ProviderResult { input_regions, .. } => input_regions,
+            _ => std::slice::from_ref(self),
+        }
+    }
+
+    fn shares_region(&self, other: &Self) -> bool {
+        let (left, right) = match (self, other) {
+            (Self::Formal(left), Self::Formal(right)) if left.parameter == right.parameter => {
+                (&left.path, &right.path)
+            }
+            (
+                Self::Local {
+                    allocation: a,
+                    path: left,
+                },
+                Self::Local {
+                    allocation: b,
+                    path: right,
+                },
+            ) if a == b => (left, right),
+            _ => return false,
+        };
+        left.starts_with(right) || right.starts_with(left)
+    }
+
+    pub(super) fn alias_needs_provider(&self, other: &Self) -> bool {
+        (matches!(self, Self::ProviderResult { .. })
+            || matches!(other, Self::ProviderResult { .. }))
+            && self.input_regions().iter().any(|left| {
+                other
+                    .input_regions()
+                    .iter()
+                    .any(|right| left.shares_region(right))
+            })
+    }
+
     pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
         if !suffix.iter().all(|seg| {
             matches!(
@@ -74,24 +154,187 @@ impl LockResource {
         }) {
             return None;
         }
-        Some(match self {
-            Self::Formal(subject) => Self::Formal(subject.extended(suffix)?),
-            Self::Local { allocation, path } => {
-                let mut extended = path.clone();
-                extended.extend_from_slice(suffix);
-                Self::Local {
-                    allocation: *allocation,
-                    path: extended,
-                }
+        let mut extended = self.clone();
+        match &mut extended {
+            Self::Formal(subject) => subject.path.extend_from_slice(suffix),
+            Self::Local { path, .. } | Self::ProviderResult { path, .. } => {
+                path.extend_from_slice(suffix);
             }
-        })
+        }
+        Some(extended)
     }
 
     pub(super) fn as_formal(&self) -> Option<&LockSubject> {
         match self {
             Self::Formal(subject) => Some(subject),
-            Self::Local { .. } => None,
+            Self::Local { .. } | Self::ProviderResult { .. } => None,
         }
+    }
+}
+
+/// Predecessor block and successor position distinguish two edges from the same block.
+pub(super) type IncomingEdge = (usize, usize);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct BranchTargets {
+    join: (MachineId, BlockId),
+    targets: Vec<LockResource>,
+    arms: Vec<(IncomingEdge, Vec<LockResource>)>,
+}
+
+impl BranchTargets {
+    fn add(&mut self, edge: IncomingEdge, locks: &[LockResource]) -> bool {
+        let arm = match self.arms.binary_search_by_key(&edge, |arm| arm.0) {
+            Ok(i) => &mut self.arms[i].1,
+            Err(i) => {
+                self.arms.insert(i, (edge, Vec::new()));
+                &mut self.arms[i].1
+            }
+        };
+        let mut changed = false;
+        for lock in locks {
+            if let Err(i) = arm.binary_search(lock) {
+                arm.insert(i, lock.clone());
+                changed = true;
+            }
+            if let Err(i) = self.targets.binary_search(lock) {
+                self.targets.insert(i, lock.clone());
+            }
+        }
+        changed
+    }
+}
+
+/// Preserve the selected incoming edge when two lock subjects share a choice.
+/// Only the most recent differing join is retained, so nested branches never
+/// require a table of paths through the body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum LockTargets {
+    One(LockResource),
+    Several(Vec<LockResource>),
+    ByEdge(Box<BranchTargets>),
+}
+
+impl LockTargets {
+    pub(super) fn resources(&self) -> &[LockResource] {
+        match self {
+            Self::One(lock) => std::slice::from_ref(lock),
+            Self::Several(locks) => locks,
+            Self::ByEdge(branches) => &branches.targets,
+        }
+    }
+
+    pub(super) fn exact(&self) -> Option<&LockResource> {
+        match self.resources() {
+            [lock] => Some(lock),
+            _ => None,
+        }
+    }
+
+    pub(super) fn forget_edges(&mut self) -> bool {
+        if let Self::ByEdge(branches) = self {
+            *self = Self::Several(std::mem::take(&mut branches.targets));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn join_edge(
+        &mut self,
+        other: &Self,
+        join: (MachineId, BlockId),
+        previous: &[IncomingEdge],
+        edge: IncomingEdge,
+    ) -> bool {
+        if let Self::ByEdge(branches) = self
+            && branches.join == join
+        {
+            return branches.add(edge, other.resources());
+        }
+        if self == other {
+            return false;
+        }
+        let mut branches = BranchTargets {
+            join,
+            targets: Vec::new(),
+            arms: Vec::new(),
+        };
+        for &prior in previous {
+            branches.add(prior, self.resources());
+        }
+        branches.add(edge, other.resources());
+        *self = Self::ByEdge(Box::new(branches));
+        true
+    }
+
+    pub(super) fn can_pair(&self, left: &LockResource, other: &Self, right: &LockResource) -> bool {
+        if let (Self::ByEdge(a), Self::ByEdge(b)) = (self, other)
+            && a.join == b.join
+        {
+            return a.arms.iter().any(|(edge, targets)| {
+                targets.binary_search(left).is_ok()
+                    && b.arms
+                        .binary_search_by_key(edge, |arm| arm.0)
+                        .is_ok_and(|i| b.arms[i].1.binary_search(right).is_ok())
+            });
+        }
+        true
+    }
+
+    pub(super) fn include(&mut self, incoming: &Self) -> bool {
+        if self == incoming {
+            return false;
+        }
+        let mut changed = self.forget_edges();
+        for lock in incoming.resources() {
+            match self {
+                Self::One(old) if old != lock => {
+                    let mut targets = vec![old.clone(), lock.clone()];
+                    targets.sort_unstable();
+                    *self = Self::Several(targets);
+                    changed = true;
+                }
+                Self::Several(targets) => {
+                    if let Err(index) = targets.binary_search(lock) {
+                        targets.insert(index, lock.clone());
+                        changed = true;
+                    }
+                }
+                Self::One(_) => {}
+                Self::ByEdge(_) => unreachable!(),
+            }
+        }
+        changed
+    }
+
+    pub(super) fn remap(&self, resolve: impl Fn(&LockResource) -> Option<Self>) -> Option<Self> {
+        if let Self::ByEdge(branches) = self {
+            let mut mapped = BranchTargets {
+                join: branches.join,
+                targets: Vec::new(),
+                arms: Vec::with_capacity(branches.arms.len()),
+            };
+            for (edge, targets) in &branches.arms {
+                for target in targets {
+                    mapped.add(*edge, resolve(target)?.resources());
+                }
+            }
+            return Some(Self::ByEdge(Box::new(mapped)));
+        }
+        let (first, rest) = self.resources().split_first()?;
+        let mut mapped = resolve(first)?;
+        for target in rest {
+            mapped.include(&resolve(target)?);
+        }
+        Some(mapped)
+    }
+
+    pub(super) fn extended(&self, suffix: &[StructuralPathSegment]) -> Option<Self> {
+        if suffix.is_empty() {
+            return Some(self.clone());
+        }
+        self.remap(|target| target.extended(suffix).map(Self::One))
     }
 }
 
@@ -135,18 +378,82 @@ pub(in crate::storage::synchronization) enum ProtocolEvent<R = LockSubject> {
     MayResetSignal { subject: R },
 }
 
+impl<R> ProtocolEvent<R> {
+    /// An acquisition or wait may reach any candidate. A write can promise a
+    /// release to one particular lock only when its target is established.
+    pub(super) fn bind_targets(
+        &self,
+        resolve: impl Fn(&R) -> Option<LockTargets>,
+        held_before: &[LockResource],
+        events: &mut Vec<ProtocolEvent<LockResource>>,
+    ) -> Option<()> {
+        let subject = match self {
+            Self::AcquireLock { subject, .. }
+            | Self::WaitSignal { subject, .. }
+            | Self::WriteSignal { subject, .. }
+            | Self::MayResetSignal { subject } => subject,
+        };
+        let targets = resolve(subject)?;
+        let mut held = Vec::new();
+        if let Self::WaitSignal { held_locks, .. } = self {
+            held.extend_from_slice(held_before);
+            for lock in held_locks {
+                held.extend_from_slice(resolve(lock)?.resources());
+            }
+            held.sort_unstable();
+            held.dedup();
+        }
+        for target in targets.resources() {
+            let subject = target.clone();
+            events.push(match self {
+                Self::AcquireLock {
+                    while_value,
+                    machine,
+                    operation,
+                    ..
+                } => ProtocolEvent::AcquireLock {
+                    subject,
+                    while_value: *while_value,
+                    machine: *machine,
+                    operation: *operation,
+                },
+                Self::WaitSignal {
+                    while_value,
+                    machine,
+                    operation,
+                    ..
+                } => ProtocolEvent::WaitSignal {
+                    subject,
+                    while_value: *while_value,
+                    machine: *machine,
+                    operation: *operation,
+                    held_locks: held.clone(),
+                },
+                Self::WriteSignal {
+                    value, guaranteed, ..
+                } => ProtocolEvent::WriteSignal {
+                    subject,
+                    value: *value,
+                    guaranteed: *guaranteed && targets.exact().is_some(),
+                },
+                Self::MayResetSignal { .. } => ProtocolEvent::MayResetSignal { subject },
+            });
+        }
+        Some(())
+    }
+}
+
 /// Returned owned guard whose cleanup releases one or more formal locks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::storage::synchronization) struct ReturnedGuardLock {
     pub(in crate::storage::synchronization) cleanup: MachineId,
-    pub(in crate::storage::synchronization) references: Vec<ReturnedGuardReference>,
     pub(in crate::storage::synchronization) cleanup_stores: Vec<(LockSubject, Scalar)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReturnedGuardReference {
-    pub field: Vec<StructuralPathSegment>,
-    pub source: LockSubject,
+pub(in crate::storage::synchronization) struct ReturnedLockReference {
+    pub(in crate::storage::synchronization) field: Vec<StructuralPathSegment>,
+    pub(in crate::storage::synchronization) sources: Vec<LockSubject>,
 }
 
 /// Compact, normalized lock-order summary for one machine body.
@@ -168,10 +475,15 @@ pub struct LockOrderSummary {
     pub enables_interrupts: bool,
     /// Whether this machine definitely leaves maskable interrupts disabled on normal return.
     pub masks_on_return: bool,
+    /// Actual parameter origins of each returned reference. An empty source
+    /// list means that this field has no complete fixed-path correspondence.
+    pub(in crate::storage::synchronization) returned_references: Vec<ReturnedLockReference>,
     /// If this machine returns an owned guard, the locks its cleanup releases.
     pub(in crate::storage::synchronization) returned_guard: Option<ReturnedGuardLock>,
     /// Ordered read-only signal waits and literal atomic signal publications.
     pub(in crate::storage::synchronization) protocol_events: Vec<ProtocolEvent<LockSubject>>,
+    /// A helper used a lock or signal whose identity could not be established at the call.
+    pub(in crate::storage::synchronization) unresolved_binding: Option<PrivateWaitFailure>,
     /// First unresolved call encountered while a lock may be held.
     pub unknown_while_holding: Option<(MachineId, OperationId)>,
     /// First unresolved runtime callback encountered anywhere in this machine
@@ -182,7 +494,8 @@ pub struct LockOrderSummary {
 impl LockOrderSummary {
     /// Whether this summary acquires, waits on, or constrains any formal lock or signal.
     pub fn has_lock_behavior(&self) -> bool {
-        !self.acquires.is_empty()
+        self.unresolved_binding.is_some()
+            || !self.acquires.is_empty()
             || !self.holds_on_return.is_empty()
             || !self.constraints.is_empty()
             || !self.held_while_unmasked.is_empty()

@@ -29,10 +29,9 @@ use super::substitution::{
 };
 use super::{Generated, symbol_order};
 
-/// A declaration tree is copied as one unit: every child keeps its lexical
-/// owner, and calls between siblings resolve only after all fresh symbols
-/// exist. Runtime values remain explicit parameters; this supplies only the
-/// enclosing declaration's already selected static context.
+/// Validates a declaration tree as one unit so sibling calls resolve only after
+/// all fresh symbols exist. Runtime values stay explicit parameters; only the
+/// enclosing static context is supplied here.
 pub(super) fn template(
     program: &TypedTrees,
     symbol: SymbolHandle,
@@ -40,9 +39,8 @@ pub(super) fn template(
     let root = program
         .machine_by_symbol(symbol)
         .ok_or_else(|| unserved("a declaration template has no exact machine"))?;
-    // Cloning a signature can give a captured binder's carrier or contract
-    // fresh type-reference handles. Its declaration symbol still identifies
-    // the same enclosing binder, whose application was checked at the owner.
+    // Cloned signatures may create fresh type-reference handles, but the
+    // declaration symbol still identifies the same enclosing parameter.
     let mut parameters = program
         .machine_callable_parameters(root)
         .into_iter()
@@ -58,9 +56,9 @@ pub(super) fn template(
     while position < pending.len() {
         let declaration = pending[position];
         let (machine, state, types) = copied_parts(program, declaration)?;
-        // Enclosing binders use this application. Independent type binders
-        // remain on the copied child and receive their own later application.
-        // Other independent binder kinds need their full interface copied.
+        // Enclosing parameters bind here. A nested child's own type parameters
+        // stay on the child for later specialization; other child parameter kinds
+        // are not yet supported.
         if position != 0
             && program
                 .machine_callable_parameters(&machine)
@@ -100,8 +98,8 @@ pub(super) fn template(
     Ok(parts)
 }
 
-/// The machine and its state, with every type the copy will have to copy:
-/// the signature's and the ones the contract and body expressions hold.
+/// Returns the machine, its entry state, and all type references in its
+/// signature, contracts, and body that the copier must clone.
 fn copied_parts(
     program: &TypedTrees,
     symbol: SymbolHandle,
@@ -113,10 +111,8 @@ fn copied_parts(
         return Err(unserved("a copied declaration needs exactly one entry"));
     };
     let plan = &machine.termination_plan;
-    // Lifetimes remain binders of each copied declaration. The shared type
-    // copier preserves their supplying owners, and the specialization receipt
-    // identifies the original declaration; invocation regions do not select a
-    // separate executable body.
+    // Lifetimes stay as parameters on each copied declaration; invocation
+    // lifetimes do not generate separate bodies.
     let sealed_header = machine.has_bodyless_signature()
         && matches!(
             machine.supply_mode,
@@ -225,7 +221,19 @@ fn copied_parts(
     for handle in state.statement_nodes.handles() {
         let statement = program.statement_table.statement(handle);
         let copied = match statement {
-            StatementNode::Assembly(_) | StatementNode::AssemblyFact(_) => false,
+            // Copy assembly graphs and include their operands in `roots` so
+            // substitution updates them like any other expression.
+            StatementNode::Assembly(point) => {
+                if let crate::source_state::statement::AssemblyControlPoint::Entry(graph) = point {
+                    let graph = program.statement_table.assembly(*graph);
+                    roots.extend_from_slice(
+                        program.statement_table.expression_handles(graph.primitives),
+                    );
+                    roots.extend(graph.scratch);
+                }
+                true
+            }
+            StatementNode::AssemblyFact(_) => true,
             StatementNode::Call(call) => call.reflected_field_origin.is_none(),
             StatementNode::LocalData(local) => local.reflected_query_origin.is_none(),
             StatementNode::Assignment(_)
@@ -269,10 +277,8 @@ fn copied_parts(
         program.subtree_for_each(root, SubtreeEdges::default(), |_handle, node| {
             copied &= match node {
                 ExpressionNode::Call(call) => {
-                    // The shared expression copier retains layout queries and
-                    // installed interrupt requests; specialization substitutes
-                    // their static operands and clears prepared registrations
-                    // so the copied machine prepares its own closed registrar.
+                    // Keep layout queries and interrupt requests; specialization
+                    // substitutes their operands and clears prepared registrations.
                     call.quotient_operation.is_none() && call.private_layout_operation.is_none()
                 }
                 ExpressionNode::Cast(cast) => cast_indices_can_be_copied(program, cast),
@@ -288,8 +294,8 @@ fn copied_parts(
     Ok((machine.clone(), state.clone(), types))
 }
 
-/// The copier substitutes both the written indices and the retained domain
-/// instance. They must describe the same application before substitution.
+/// Checks that written cast domain arguments match the stored domain instance
+/// before substitution updates both.
 fn cast_indices_can_be_copied(
     program: &TypedTrees,
     cast: &crate::source_state::expression::TableCastExpression,
@@ -324,9 +330,8 @@ fn cast_indices_can_be_copied(
     .is_ok_and(|name| program.semantic_domains.name(cast.semantic_domain_id) == Some(name.as_str()))
 }
 
-/// Copies `expression` into fresh rows of the same program and renames the
-/// declarations it mentions. The copy passes through a table of its own
-/// because the expression table copies only from another table.
+/// Clones `expression` into fresh rows of `program` via a staging table and
+/// remaps its symbols.
 fn copy_expression(
     program: &mut TypedTrees,
     expression: ExpressionHandle,
@@ -342,9 +347,8 @@ fn copy_expression(
     copied
 }
 
-/// Canonical value operands are carried by the shared type copier, not
-/// evaluated again here. Tagged contract/callee graphs keep their copied
-/// owners and ordinary checks; only constant type roots need this evaluator.
+/// Returns true if any non-contract embedded type expression lacks a valid
+/// static operand for the copier to carry over.
 fn has_unserved_type_expression(program: &TypedTrees, references: &[TypeReferenceHandle]) -> bool {
     let mut staging = TypedTreeTables::default();
     let mut embedded = Vec::new();
@@ -359,8 +363,7 @@ fn has_unserved_type_expression(program: &TypedTrees, references: &[TypeReferenc
     })
 }
 
-/// Structural result of the one declaration copier. This mapping names
-/// actual fresh declarations; it grants no conformance or execution receipt.
+/// Fresh symbols and originals produced by copying a declaration tree.
 pub(super) struct CopiedDeclarations {
     pub(super) machine: SymbolHandle,
     pub(super) state: SymbolHandle,
@@ -368,9 +371,8 @@ pub(super) struct CopiedDeclarations {
     pub(super) originals: Vec<(Machine, State)>,
 }
 
-/// A copied body must prove the same progress promise using its own formals.
-/// Copy the original witness expressions with the body; rendered witness names
-/// cannot identify the fresh parameters, and no checked summary is inherited.
+/// Copies termination premises and ranking expressions using the fresh
+/// parameter symbols; checked termination summaries are never inherited.
 fn copy_progress(
     program: &mut TypedTrees,
     source: &Machine,
@@ -408,8 +410,8 @@ fn copy_progress(
     Ok(())
 }
 
-/// Copies one validated declaration tree at the supplied static bindings.
-/// The caller retains its actual application/selection association separately.
+/// Copies a validated declaration tree with the given static bindings; the
+/// caller records any application or selection link separately.
 pub(super) fn copy_declarations(
     program: &mut TypedTrees,
     template_symbol: SymbolHandle,
@@ -418,11 +420,69 @@ pub(super) fn copy_declarations(
     copy_declarations_with_region_binders(program, template_symbol, operands, None)
 }
 
+// If a type equation supplies a lifetime omitted from a reference argument,
+// attach that lifetime to the specialized signature while keeping access and
+// referent unchanged for later equality checking.
+fn reference_with_declared_lifetime(
+    program: &mut TypedTrees,
+    template: &Machine,
+    parameter: SymbolHandle,
+    actual: TypeReferenceHandle,
+) -> Served<TypeReferenceHandle> {
+    let table = &program.type_reference_table;
+    let TypeReferenceNode::Reference {
+        lifetime: None,
+        access,
+        referee,
+    } = *table.type_reference(actual)
+    else {
+        return Ok(actual);
+    };
+    for equation in program
+        .declared_type_equations
+        .span_or_empty(template.declared_type_equations)
+    {
+        if !matches!(table.type_reference(equation.parameter), TypeReferenceNode::Named {symbol, ..} if *symbol == parameter)
+        {
+            continue;
+        }
+        let TypeReferenceNode::Reference {
+            lifetime: Some(name),
+            ..
+        } = table.type_reference(equation.definition)
+        else {
+            continue;
+        };
+        let region = crate::source_state::type_identity::lifetime_parameter_identity(
+            program,
+            template.symbol,
+            name.as_str(),
+        )
+        .ok_or_else(|| unserved("reference equation has no declared lifetime"))?;
+        let node = TypeReferenceNode::Reference {
+            referee,
+            access,
+            lifetime: Some(name.clone()),
+        };
+        let table = &mut program.type_reference_table;
+        let result = table.fresh_occurrence(actual);
+        table.replace_type_reference(result, node);
+        table
+            .retain_operand_lifetime_owner(result, template.symbol)
+            .map_err(unserved)?;
+        table
+            .retain_operand_lifetimes(result, [region])
+            .map_err(unserved)?;
+        return Ok(result);
+    }
+    Ok(actual)
+}
+
 fn copy_declarations_with_region_binders(
     program: &mut TypedTrees,
     template_symbol: SymbolHandle,
     operands: &[Operand],
-    region_supplier: Option<SymbolHandle>,
+    specialization_application: Option<StaticMachineApplicationHandle>,
 ) -> Served<CopiedDeclarations> {
     let parts = template(program, template_symbol)?;
     let mut bound_parameters = operands
@@ -457,8 +517,7 @@ fn copy_declarations_with_region_binders(
             "a copied body has an embedded type expression without a retained static operand",
         ));
     }
-    // Type-row iteration takes a storage offset; expression iteration takes
-    // an arena identity. Keep the first copied type in the prepared range.
+    // Type iteration starts at a 0-based count; expression iteration starts at 1-based ID.
     let type_start = program.type_reference_table.type_reference_count();
     let expression_start = program.expression_table.expression_count() + 1;
     let spelled = operands
@@ -487,8 +546,7 @@ fn copy_declarations_with_region_binders(
         .collect::<Vec<_>>();
     let mut renamed = PreparedSymbolRebinding::default();
     record_symbol(&mut renamed, template_symbol, machine_symbol, false)?;
-    // Allocate the complete declaration graph before rebinding any body.
-    // Forward sibling calls and recursive calls then use the same exact map.
+    // Allocate all copied symbols before rebinding bodies so sibling and recursive calls resolve.
     for (source, source_state) in &parts {
         let owner = renamed.execution_symbol(source.symbol).ok_or(Stop::Defect(
             "a copied nested declaration lost its lexical owner",
@@ -534,9 +592,8 @@ fn copy_declarations_with_region_binders(
                     )
                 }),
         );
-        // Runtime-value generic binders become leading ordinary parameters of
-        // the shared specialized body so later parameter and return types can
-        // reference them directly.
+        // Promote runtime-value generic parameters to leading ordinary parameters
+        // so later parameter and return types can reference them.
         let mut state_children = Vec::new();
         if source.symbol == template_symbol {
             for &(parameter, _) in &runtime_value_operands {
@@ -578,20 +635,67 @@ fn copy_declarations_with_region_binders(
     let symbols = renamed.rebinding();
     let mut substitutions = Vec::with_capacity(operands.len());
     let mut lifetimes = parts[0].0.lifetime_parameters.clone();
+    let (generalized_refs, operand_region_formals) =
+        if let Some(application) = specialization_application {
+            let supplier = program
+                .expression_table
+                .static_machine_application(application)
+                .lexical_owner;
+            let region_operands = operands
+                .iter()
+                .filter_map(|operand| match &operand.value {
+                    StaticMachineBindingValue::Type(actual) => {
+                        Some((operand.parameter, *actual, false))
+                    }
+                    StaticMachineBindingValue::Const(actual)
+                        if program.is_applied_conformance_reference(*actual) =>
+                    {
+                        Some((operand.parameter, *actual, true))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            program
+                .generalize_specialization_operands(
+                    template_symbol,
+                    supplier,
+                    machine_symbol,
+                    &mut lifetimes,
+                    &region_operands,
+                )
+                .map_err(unserved)?
+        } else {
+            (Vec::new(), Vec::new())
+        };
+    let mut generalized_iter = generalized_refs.into_iter();
     for operand in operands {
         let reference = match &operand.value {
-            StaticMachineBindingValue::Type(actual) => match region_supplier {
-                Some(supplier) => program
-                    .generalize_static_type_regions(
-                        *actual,
-                        supplier,
-                        machine_symbol,
-                        &mut lifetimes,
-                    )
-                    .map_err(unserved)?,
-                None => *actual,
-            },
-            StaticMachineBindingValue::Const(actual) => *actual,
+            StaticMachineBindingValue::Type(actual) => {
+                let reference = if specialization_application.is_some() {
+                    generalized_iter.next().ok_or(Stop::Defect(
+                        "generalized specialization lost a type operand",
+                    ))?
+                } else {
+                    *actual
+                };
+                reference_with_declared_lifetime(
+                    program,
+                    &parts[0].0,
+                    operand.parameter,
+                    reference,
+                )?
+            }
+            StaticMachineBindingValue::Const(actual) => {
+                if specialization_application.is_some()
+                    && program.is_applied_conformance_reference(*actual)
+                {
+                    generalized_iter.next().ok_or(Stop::Defect(
+                        "generalized specialization lost a conformance operand",
+                    ))?
+                } else {
+                    *actual
+                }
+            }
             StaticMachineBindingValue::RuntimeValue { .. } => {
                 let fresh = copied_symbol(&renamed, operand.parameter)?;
                 let name = Identifier::generated(program.symbols.name(fresh));
@@ -612,9 +716,8 @@ fn copy_declarations_with_region_binders(
                     .map_err(Stop::Defect)?
             }
             StaticMachineBindingValue::Machine(selection) => {
-                // Calls enter a state, but the same machine in a data type
-                // names its declaration. Keep the caller's selected machine at
-                // both positions without changing the call's binder provenance.
+                // Calls target a state, while data types reference the machine
+                // declaration; normalize to the machine symbol without altering call bindings.
                 let declaration = program
                     .unique_machine_by_entry_state_symbol(selection.symbol)
                     .map_or(selection.symbol, |(machine, _)| machine.symbol);
@@ -710,34 +813,84 @@ fn copy_declarations_with_region_binders(
         };
         copied.push((machine, state, body));
     }
-    let record_receivers =
-        copied_record_receivers(program, copied.iter().map(|(_, _, body)| body), operands);
-    // Forward the complete operand while the call still names its binder. Applying
-    // a machine as a type keeps its declaration, while a call also needs the
-    // selected entry and the source occurrence that authorized it.
+    let record_receivers = copied_record_receivers(
+        program,
+        copied
+            .iter()
+            .map(|(machine, _, body)| (machine.symbol, body)),
+        operands,
+        &substitutions,
+    );
+    // Substitute requirement dispatches and forwarded operands while calls still
+    // name their original parameters.
     for (machine, _, body) in &copied {
         select_requirements(program, body, &selections);
         substitute_arguments(program, body, machine.symbol, operands, &substitutions)?;
     }
-    let entries = copied
+    let header_entries = copied
         .iter_mut()
         .zip(&parts)
-        .map(|((machine, state, body), (source, _))| (source.symbol, machine, state, &*body));
+        .map(|((machine, state, _), (source, _))| (source.symbol, machine, state));
     program
-        .apply_copied_callable_interface(entries, symbols, &substitutions)
+        .apply_copied_callable_headers(header_entries, symbols, &substitutions)
+        .map_err(Stop::Defect)?;
+    let mut bodies = Vec::with_capacity(copied.len());
+    for ((mut machine, state, body), (source, _)) in copied.into_iter().zip(&parts) {
+        let copied_machine = machine.symbol;
+        program.push_machine_state(&mut machine, state);
+        program.push_machine(machine);
+        bodies.push((source.symbol, copied_machine, body));
+    }
+    if let Some(application) = specialization_application {
+        // Record the enclosing application's specialization entry for each nested child.
+        let bound_count = parts[0].0.type_parameters.count();
+        for (source, state) in &parts {
+            // Keep the child's own prefix of enclosing parameter handles so
+            // downstream correspondence checks see the child's signature references.
+            if source.type_parameters.count() < bound_count {
+                return Err(Stop::Defect("a copied child lost its enclosing binders"));
+            }
+            let template_parameters =
+                HandleSpan::from_parts_or_empty(source.type_parameters.start(), bound_count);
+            program.machine_specializations.push(MachineSpecialization {
+                template: source.symbol,
+                instance: copied_symbol(&renamed, source.symbol)?,
+                template_parameters,
+                binding_application: application,
+                states: program.captured_machine_states.insert_many([
+                    crate::source_state::CapturedMachineState {
+                        template: state.symbol,
+                        instance: copied_symbol(&renamed, state.symbol)?,
+                    },
+                ]),
+                conformance_arguments: operands
+                    .iter()
+                    .filter(|operand| {
+                        matches!(operand.value, StaticMachineBindingValue::Conformance(_))
+                    })
+                    .filter_map(Operand::declaration)
+                    .collect(),
+                operand_region_formals: if source.symbol == template_symbol {
+                    operand_region_formals.clone()
+                } else {
+                    Vec::new()
+                },
+                ..MachineSpecialization::default()
+            });
+        }
+    }
+    let body_entries = bodies
+        .iter()
+        .map(|(source, copied_machine, body)| (*source, *copied_machine, body));
+    program
+        .apply_copied_callable_bodies(body_entries, symbols, &substitutions)
         .map_err(Stop::Defect)?;
     substitute_record_receivers(program, &record_receivers)?;
     substitute_widths(program, type_start, operands)?;
     substitute_values(program, expression_start, operands)?;
     settle_const_expressions(program, type_start, operands)?;
-    for (mut machine, state, _) in copied {
-        program.push_machine_state(&mut machine, state);
-        program.push_machine(machine);
-    }
-    // Copied references are new receiving occurrences, even when their
-    // canonical identity equals an existing application. Retain their own
-    // substituted data views before a later reader asks about their fields or
-    // type identity. Open child applications keep their unresolved binders.
+    // Prepare substituted data views for copied type references before later
+    // stages query their fields or identities; open child applications stay open.
     data_applications::prepare_from(program, type_start).map_err(Stop::Rejected)?;
     Ok(CopiedDeclarations {
         machine: machine_symbol,
@@ -747,9 +900,8 @@ fn copy_declarations_with_region_binders(
     })
 }
 
-/// Retains the genuine enclosing application for every declaration copied
-/// from it. Other structural callers use the same copier and retain their
-/// own source associations, without manufacturing this specialization row.
+/// Validates callable operand shapes, copies the template tree, and records
+/// `application` on every generated `MachineSpecialization`.
 pub(super) fn generate(
     program: &mut TypedTrees,
     template_symbol: SymbolHandle,
@@ -794,53 +946,20 @@ pub(super) fn generate(
             None,
         )?;
     }
-    let supplier = program
-        .expression_table
-        .static_machine_application(application)
-        .lexical_owner;
-    let copied =
-        copy_declarations_with_region_binders(program, template_symbol, operands, Some(supplier))?;
-    // Each nested declaration is specialized by the actual enclosing
-    // application's bindings, not by an invented call or runtime capture.
-    for (source, state) in &copied.originals {
-        // The application consumes the same declaring binders, but a child's
-        // copied signature owns its carrier references. Retain that exact
-        // prefix so receiving source correspondence can check it strictly.
-        let bound_count = copied.originals[0].0.type_parameters.count();
-        if source.type_parameters.count() < bound_count {
-            return Err(Stop::Defect("a copied child lost its enclosing binders"));
-        }
-        let template_parameters =
-            HandleSpan::from_parts_or_empty(source.type_parameters.start(), bound_count);
-        program.machine_specializations.push(MachineSpecialization {
-            template: source.symbol,
-            instance: copied_symbol(&copied.symbols, source.symbol)?,
-            template_parameters,
-            binding_application: application,
-            states: program.captured_machine_states.insert_many([
-                crate::source_state::CapturedMachineState {
-                    template: state.symbol,
-                    instance: copied_symbol(&copied.symbols, state.symbol)?,
-                },
-            ]),
-            conformance_arguments: operands
-                .iter()
-                .filter(|operand| {
-                    matches!(operand.value, StaticMachineBindingValue::Conformance(_))
-                })
-                .filter_map(Operand::declaration)
-                .collect(),
-            ..MachineSpecialization::default()
-        });
-    }
+    let copied = copy_declarations_with_region_binders(
+        program,
+        template_symbol,
+        operands,
+        Some(application),
+    )?;
     Ok(Generated {
         machine: copied.machine,
         state: copied.state,
     })
 }
 
-/// Allocate the owner's entire child roster before recording the fresh identities.
-/// Formals and locals also need fresh authored references inside the copied body.
+/// Allocates fresh child symbols under `owner` and records their old-to-new map
+/// (including authored mappings for parameters, type parameters, and locals).
 fn copy_child_symbols(
     program: &mut TypedTrees,
     owner: SymbolHandle,

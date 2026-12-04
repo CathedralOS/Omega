@@ -1,0 +1,2 @@
+machine f(a:u32,b:u32)->u32 requires a<=0-b {a+b}
+        machine main()->u8 {match f(0,0)==0u32 {true->42,_->7}}

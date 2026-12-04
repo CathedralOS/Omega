@@ -1,13 +1,13 @@
 // Expected exit: 0.
 // sub records the decreased register, and the backedge reads that record.
 data Seed { value: u32; }
-machine main() terminates by eax -> Nat::Descending crashes? Trap {
+machine main() crashes? Trap {
  let seed: Seed = Seed { value: 2 };
  let mutable output: u32 = 99;
  asm {
      mov eax, seed.value;
      jmp loop;
-     asm machine loop requires eax > 0 {
+     asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending {
          sub eax, 1;
          jnz loop;
          transition -> done;

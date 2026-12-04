@@ -2,24 +2,17 @@ use {omega}/language/core/foundation.omg as proof;
 use algebra.omg;
 use nat.omg;
 
-// Core IntPair -- the DIFFERENCE-PAIR construction (no kernel change): an
-// integer is a pair of Nats read as `pos - neg`; equality is the
-// cross-sum equivalence (a.pos + b.neg == b.pos + a.neg), and the ring
-// operations are componentwise Nat arithmetic. The N-ladder's Int
-// introduction rule holds: ORDER HAS NO FLOOR here, so measures stay
-// Nat-valued (IntPair never ranks a termination witness).
+// Proof-only constructed integers (`IntPair`) represented as a difference of
+// two `Nat` values (`pos - neg`), with equivalence defined by cross-addition
+// (`a.pos + b.neg == b.pos + a.neg`) and componentwise `Nat` arithmetic.
+// Unlike `Nat`, integers have no lower bound, so termination measures stay in
+// `Nat` rather than `IntPair`.
 //
-// NOT named `Int`: that is a BUILTIN type name (the polynomial engine's
-// unbounded proof integer), and a data definition shadowing a builtin is
-// fenced -- references would bind to the builtin and orphan the definition.
-// IntPair is the CONSTRUCTED integer (Nat -> Z, the ladder exercise);
-// builtin `Int` is the ambient one.
+// Named `IntPair` rather than `Int` because `Int` is the built-in unbounded
+// proof integer type.
 //
-// Proof shape: every lemma discharges by RECORD-FIELD CONGRUENCE over
-// cited Nat lemmas -- add_int_comm is two add_comm citations, add_int_assoc
-// is two add_assoc citations; the judge unfolds add_int to its record
-// literal, decomposes field-by-field, and the citations (or Nat's earned
-// ring license) settle each Nat component.
+// Lemmas below prove each field equation using `Nat` lemmas and `Nat`'s
+// `CommutativeSemiring` conformance.
 
 
 public data IntPair {
@@ -27,8 +20,7 @@ public data IntPair {
     pos: |nat|::Nat;
 }
 
-// The quotient relation is a named proof family. Applications state the
-// relation; the declaration itself proves no instance.
+// Cross-sum equivalence relation on `IntPair`.
 proposition int_pair_equivalent(left: IntPair, right: IntPair) =
     |proof|::Identity::<|nat|::Nat>(|nat|::add(left.pos, right.neg), |nat|::add(right.pos, left.neg));
 
@@ -104,9 +96,8 @@ satisfies |algebra|::CommutativeSemiring<IntPair>::mul
     }) }
 }
 
-// Commutativity: mul_comm rewrites each product; the pos field then matches
-// outright, and the neg field's swapped ADDEND order settles under Nat's
-// earned add ring license (multiset flattening).
+// Commutativity of `mul_int`: `mul_comm` rewrites each product, and `Nat`'s
+// `CommutativeSemiring` rearrangement closes the swapped `neg` addends.
 machine mul_int_comm(a: IntPair, b: IntPair)
 satisfies |algebra|::CommutativeSemiring<IntPair>::mul_comm
 ensures
@@ -118,10 +109,9 @@ ensures
     |nat|::mul_comm(a.neg, b.neg);
 }
 
-// Associativity: both sides unfold to two-level products of the six Nat
-// components; each field equation is a polynomial identity the SEMIRING
-// license (Nat's conformed add+mul with distributivity) normalizes
-// citation-free -- the tier-2 monomial multiset settles it.
+// Associativity of `mul_int`: both sides expand to polynomials over the six
+// `Nat` fields, which `Nat`'s `CommutativeSemiring` normalization closes
+// without extra citations.
 machine mul_int_assoc(a: IntPair, b: IntPair, c: IntPair)
 satisfies |algebra|::CommutativeSemiring<IntPair>::mul_assoc
 ensures
@@ -129,8 +119,8 @@ ensures
 {
 }
 
-// Distributivity over add_int: componentwise polynomial identity, same
-// citation-free tier-2 discharge.
+// Distributivity of `mul_int` over `add_int`, closed by `Nat`'s
+// `CommutativeSemiring` normalization.
 machine mul_int_distributes(a: IntPair, b: IntPair, c: IntPair)
 satisfies |algebra|::CommutativeSemiring<IntPair>::mul_distributes
 ensures
@@ -138,12 +128,9 @@ ensures
 {
 }
 
-// THE QUOTIENT (cross-sum equivalence): a ~ a2 iff a.pos + a2.neg ==
-// a2.pos + a.neg. add_int RESPECTS it -- if a ~ a2 then a + b ~ a2 + b.
-// The result relation is stated over the operation calls themselves, so the
-// theorem no longer repeats add_int's componentwise implementation. The
-// requires hypothesis exchanges inside the goal's addend multiset under
-// the add ring license (hypothesis-exchange tier).
+// Congruence of `add_int` under cross-sum equivalence: if `a ~ a2`, then
+// `a + b ~ a2 + b`. Closed by substituting the premise under `Nat` semiring
+// rearrangement.
 machine add_int_respects_eq(a: IntPair, a2: IntPair, b: IntPair)
 requires
     int_pair_equivalent(a, a2)
@@ -162,11 +149,9 @@ ensures
     transition { _ -> (add_int(a, b)) }
 }
 
-// mul_int RESPECTS ~ (the multiplicative congruence): if a ~ a2 then
-// mul_int(a, b) ~ mul_int(a2, b), spelled over the product components.
-// The cross-sum hypothesis SCALED by b.pos and by b.neg equalizes the
-// monomial multisets in two exchanges (tier-2 scaled-hypothesis exchange;
-// distributivity is Nat's conformed license).
+// Congruence of `mul_int` under cross-sum equivalence: if `a ~ a2`, then
+// `mul_int(a, b) ~ mul_int(a2, b)`. Scaling the premise by `b.pos` and
+// `b.neg` closes both polynomial sides under `Nat`'s `CommutativeSemiring`.
 machine mul_int_respects_eq(a: IntPair, a2: IntPair, b: IntPair) -> IntPair
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, a2.neg), |nat|::add(a2.pos, a.neg))
@@ -179,11 +164,9 @@ ensures
     transition { _ -> (mul_int(a, b)) }
 }
 
-// ~ is transitive -- THE CANCELLATION STEP: from a ~ b and b ~ c, the
-// padded sums (b.neg + b.pos) + (a.pos + c.neg) and (b.neg + b.pos) +
-// (c.pos + a.neg) equalize by TWO hypothesis exchanges, and citing
-// add_cancel (requires-bearing induction) strips the pad. The citation's
-// own requires discharges at the site through the depth-2 exchange.
+// Transitivity of cross-sum equivalence: from `a ~ b` and `b ~ c`, pad both
+// sides by `b.neg + b.pos`, apply both premises, and cancel the pad with
+// `|nat|::add_cancel`.
 machine int_eq_transitive(a: IntPair, b: IntPair, c: IntPair) -> IntPair
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, b.neg), |nat|::add(b.pos, a.neg)),
@@ -195,9 +178,8 @@ ensures
     transition { _ -> (add_int(a, c)) }
 }
 
-// The identity laws: componentwise Nat identities under record ETA (the
-// rebuilt record IS the variable). zero folds via add_zero_right /
-// add_zero_left; one folds via mul_one_right / mul_zero_right.
+// Additive and multiplicative identity laws, proved componentwise from `Nat`
+// identities (`add_zero_*`, `mul_one_right`, `mul_zero_right`).
 machine add_int_identity(a: IntPair)
 satisfies |algebra|::CommutativeSemiring<IntPair>::add_identity
 ensures
@@ -220,8 +202,8 @@ ensures
     |nat|::add_zero_right(a.pos);
 }
 
-// Negation is an involution: two pair swaps rebuild every field of `a`
-// from `a` itself -- pure unfolding closed by record ETA, no citations.
+// Double negation is the identity (`neg_int(neg_int(a)) == a`), proved by
+// unfolding.
 machine neg_int_involution(a: IntPair) -> IntPair
 ensures
     |proof|::Identity::<IntPair>(neg_int(neg_int(a)), a)
@@ -230,8 +212,7 @@ ensures
     transition { _ -> (neg_int(flipped)) }
 }
 
-// neg_int RESPECTS ~: swapping both pairs mirrors the cross-sum equation
-// -- the hypothesis read through one addend exchange.
+// Congruence of `neg_int` under cross-sum equivalence.
 machine neg_int_respects_eq(a: IntPair, a2: IntPair) -> IntPair
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, a2.neg), |nat|::add(a2.pos, a.neg))

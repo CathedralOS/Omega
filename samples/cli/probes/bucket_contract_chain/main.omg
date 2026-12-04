@@ -26,55 +26,55 @@ data Bucket {
 // strict `<` is justified by this concrete capacity (3 > 0).
 machine clear(bucket: @mutable Bucket)
 ensures
-    bucket.length < bucket.items.length
+    (bucket.length as - |numeric_policy|::Wrapping) < bucket.items.length
 {
-    bucket.length = 0;
+    bucket.length = 0u64 as + |numeric_policy|::Wrapping;
 }
 
 // Append: requires provable spare room, guarantees non-emptiness plus the
 // popped slot's bound for the call after it.
 machine push(bucket: @mutable Bucket, value: u8 in |numeric_policy|::Wrapping)
 requires
-    bucket.length < bucket.items.length
+    (bucket.length as - |numeric_policy|::Wrapping) < bucket.items.length
 ensures
-    bucket.length > 0,
-    bucket.length - 1 < bucket.items.length
+    (bucket.length as - |numeric_policy|::Wrapping) > 0,
+    (bucket.length as - |numeric_policy|::Wrapping) - 1 < bucket.items.length
 {
     let slots: @mutable [u8] = @mutable bucket.items[..];
     let index: u64 in |numeric_policy|::Wrapping = bucket.length;
-    slots[index] = value as - |numeric_policy|::Wrapping;
-    bucket.length = bucket.length + 1;
+    slots[index as - |numeric_policy|::Wrapping] = value as - |numeric_policy|::Wrapping;
+    bucket.length = bucket.length + (1u64 as + |numeric_policy|::Wrapping);
 }
 
 // Read within the live length through the slice view.
 machine get(bucket: @Bucket, index: u64 in |numeric_policy|::Wrapping) -> u8
 requires
-    bucket.length > index,
-    index < bucket.items.length
+    (bucket.length as - |numeric_policy|::Wrapping) > (index as - |numeric_policy|::Wrapping),
+    (index as - |numeric_policy|::Wrapping) < bucket.items.length
 {
     let slots: @[u8] = @bucket.items[..];
-    slots[index]
+    slots[index as - |numeric_policy|::Wrapping]
 }
 
 // Pop the top: capture the value BEFORE the length write (the trailing
 // local return spelling).
 machine pop(bucket: @mutable Bucket) -> u8
 requires
-    bucket.length > 0,
-    bucket.length - 1 < bucket.items.length
+    (bucket.length as - |numeric_policy|::Wrapping) > 0,
+    (bucket.length as - |numeric_policy|::Wrapping) - 1 < bucket.items.length
 {
     let slots: @[u8] = @bucket.items[..];
-    let index: u64 in |numeric_policy|::Wrapping = bucket.length - 1;
-    let value: u8 = slots[index];
+    let index: u64 in |numeric_policy|::Wrapping = bucket.length - (1u64 as + |numeric_policy|::Wrapping);
+    let value: u8 = slots[index as - |numeric_policy|::Wrapping];
     bucket.length = index;
     value
 }
 
 machine bucket_contract_chain() {
-    let mutable bucket: Bucket = Bucket { items: [0, 0, 0], length: 0 };
+    let mutable bucket: Bucket = Bucket { items: [0, 0, 0], length: 0u64 as + |numeric_policy|::Wrapping };
     clear(@mutable bucket);
-    push(@mutable bucket, 7);
-    let first: u8 = get(@bucket, 0);
+    push(@mutable bucket, 7u8 as + |numeric_policy|::Wrapping);
+    let first: u8 = get(@bucket, 0u64 as + |numeric_policy|::Wrapping);
     let popped: u8 = pop(@mutable bucket);
     transition first == 7 {
         true -> judge(popped),

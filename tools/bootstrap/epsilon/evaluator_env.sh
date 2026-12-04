@@ -18,17 +18,17 @@
 # not a proof that the evaluator implements Epsilon. Changing a member or the
 # manifest invalidates the dependent evidence and must update every record.
 EPSILON_EVALUATOR_MANIFEST_SIZE=16780
-EPSILON_EVALUATOR_MANIFEST_SHA256=f4e0ea78d101d24d626241f9b1475a35d259712a44e2d27a6cdcf06be42da6a6
-EPSILON_EVALUATOR_PACKED_SIZE=620203
-EPSILON_EVALUATOR_PACKED_SHA256=22361da56e31d6169df6af5136c81d7dae2dd8cd9d7e78aa4a3400bc5350e2b4
+EPSILON_EVALUATOR_MANIFEST_SHA256=f99a4552727b91c99a3e6294538a0208435b09532cd6c2cdc3321e0eca1a3065
+EPSILON_EVALUATOR_PACKED_SIZE=622547
+EPSILON_EVALUATOR_PACKED_SHA256=ea40be3725182119158e0a8ecd72ff72dcba5aa42be2488cd6cb0503b7f55639
 
 # The interpreted Omega executable gate appends its private driver to the
 # evaluator closure. These pins bind that diagnostic entry and its reconstructed
 # Gamma receipt. The canonical EEREQ entry below has a different contract.
 EPSILON_EXECUTION_DRIVER_SIZE=2150
 EPSILON_EXECUTION_DRIVER_SHA256=ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa
-EPSILON_EVALUATOR_RECEIPT_SIZE=699009
-EPSILON_EVALUATOR_RECEIPT_SHA256=abf23cd691c61ee49872c21a51696799a4a37bbe5af3a0e23dc6f0b954e968ee
+EPSILON_EVALUATOR_RECEIPT_SIZE=701880
+EPSILON_EVALUATOR_RECEIPT_SHA256=f1388f3008bb1a13ae1b6e726508f9d491dcee4f1dfbc4ec95be2489f0b71e91
 
 # Append bootstrap/epsilon/interpreter.delta to the packed interpreter source
 # and compile through Delta with its bound support. The resulting evaluator
@@ -37,9 +37,9 @@ EPSILON_EVALUATOR_RECEIPT_SHA256=abf23cd691c61ee49872c21a51696799a4a37bbe5af3a0e
 # interpreter manifest can each be checked independently.
 # See bootstrap/epsilon/interpreter/EVALUATOR_ENTRY.md.
 EPSILON_EVALUATOR_ENTRY_SIZE=6359
-EPSILON_EVALUATOR_ENTRY_SHA256=60ad932b037cf144dc82d73159e0a5b641b330637aa88c3a19d9f6d5609a8149
-EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE=706415
-EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256=1bb45f38093c83e25547ecd86a0f04470cd3c1d0eacc4c7174fccfb69bee928f
+EPSILON_EVALUATOR_ENTRY_SHA256=0e4af9526a664766689283e7f3beaa1b720e5c760a0c328eaa5aeeed25ad096f
+EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE=709282
+EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256=f32f34b45b3feae12683bcbb54e2160eb1d22c07c70e159d0226468b9e65664d
 
 # Bound gate-local driver entries packed on top of the bound Epsilon member
 # closure. checking's checking_driver.delta and array-storage's
@@ -118,7 +118,7 @@ require_epsilon_evaluator_entry_identity() {
   require_bound_identity "interpreter.delta" \
     "${OMEGA_PATH_EPSILON_EVALUATOR_ENTRY:-$OMEGA_REPO_ROOT/bootstrap/epsilon/interpreter.delta}" \
     "$EPSILON_EVALUATOR_ENTRY_SIZE" "$EPSILON_EVALUATOR_ENTRY_SHA256" \
-    "_recycling/tests/epsilon/evaluator-entry/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md"
 }
 
 # require_epsilon_evaluator_entry_receipt_identity RECEIPT : the canonical
@@ -130,7 +130,7 @@ require_epsilon_evaluator_entry_receipt_identity() {
   require_bound_identity "Epsilon evaluator canonical receipt" "$1" \
     "$EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE" \
     "$EPSILON_EVALUATOR_ENTRY_RECEIPT_SHA256" \
-    "_recycling/tests/epsilon/evaluator-entry/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/evaluator-entry/README.md"
 }
 
 # require_epsilon_checking_driver_identity : the checking gate's
@@ -140,7 +140,7 @@ require_epsilon_checking_driver_identity() {
   require_bound_identity "checking_driver.delta" \
     "$OMEGA_PATH_EPSILON_CHECKING_DRIVER" \
     "$EPSILON_CHECKING_DRIVER_SIZE" "$EPSILON_CHECKING_DRIVER_SHA256" \
-    "_recycling/tests/epsilon/checking/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/checking/README.md"
 }
 
 # require_epsilon_array_storage_driver_identity : the array-storage gate's
@@ -151,7 +151,7 @@ require_epsilon_array_storage_driver_identity() {
     "$OMEGA_PATH_EPSILON_ARRAY_STORAGE_DRIVER" \
     "$EPSILON_ARRAY_STORAGE_DRIVER_SIZE" \
     "$EPSILON_ARRAY_STORAGE_DRIVER_SHA256" \
-    "_recycling/tests/epsilon/array-storage/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/array-storage/README.md"
 }
 
 # require_epsilon_controls_identity LABEL SOURCES MANIFEST_SIZE
@@ -187,7 +187,7 @@ require_epsilon_checking_invariants_controls_identity() {
     "$EPSILON_CHECKING_INVARIANTS_CONTROLS_MANIFEST_SHA256" \
     "$EPSILON_CHECKING_INVARIANTS_CONTROLS_PACKED_SIZE" \
     "$EPSILON_CHECKING_INVARIANTS_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/epsilon/checking-invariants/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/checking-invariants/README.md"
 }
 
 # require_epsilon_runtime_invariants_controls_identity : the
@@ -199,7 +199,7 @@ require_epsilon_runtime_invariants_controls_identity() {
     "$EPSILON_RUNTIME_INVARIANTS_CONTROLS_MANIFEST_SHA256" \
     "$EPSILON_RUNTIME_INVARIANTS_CONTROLS_PACKED_SIZE" \
     "$EPSILON_RUNTIME_INVARIANTS_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/epsilon/runtime-invariants/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/runtime-invariants/README.md"
 }
 
 # require_epsilon_runtime_references_controls_identity : the
@@ -211,7 +211,7 @@ require_epsilon_runtime_references_controls_identity() {
     "$EPSILON_RUNTIME_REFERENCES_CONTROLS_MANIFEST_SHA256" \
     "$EPSILON_RUNTIME_REFERENCES_CONTROLS_PACKED_SIZE" \
     "$EPSILON_RUNTIME_REFERENCES_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/epsilon/runtime-references/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/runtime-references/README.md"
 }
 
 # require_epsilon_source_views_controls_identity : the source-views gate's
@@ -223,7 +223,7 @@ require_epsilon_source_views_controls_identity() {
     "$EPSILON_SOURCE_VIEWS_CONTROLS_MANIFEST_SHA256" \
     "$EPSILON_SOURCE_VIEWS_CONTROLS_PACKED_SIZE" \
     "$EPSILON_SOURCE_VIEWS_CONTROLS_PACKED_SHA256" \
-    "_recycling/tests/epsilon/source-views/README.md"
+    "https://github.com/CathedralOS/Omega/blob/86090d7aadaf54c24d3470dfe259b52a5ba85e68/_recycling/tests/epsilon/source-views/README.md"
 }
 
 # materialize_epsilon_evaluator DEST : write the canonical packed evaluator

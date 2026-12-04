@@ -17,7 +17,7 @@ machine main() crashes? Trap {
     let flag: bool = choose(@mutable visits);
     transition { _ -> pick(@mutable chosen, @mutable other, flag, visits) }
 
-    machine pick(chosen: @mutable Slot, other: @mutable Slot, flag: bool, visits: u64) {
+    machine pick(chosen: @mutable Slot, other: @mutable Slot, flag: bool, visits: u64) crashes? Trap {
         let selected: @mutable [i64] = match flag {
             true -> @mutable chosen.value[0..2],
             false -> @mutable other.value[2..4]

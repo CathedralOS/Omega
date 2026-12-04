@@ -851,6 +851,18 @@ fn a_resident_descriptor_edge_keeps_its_original_address_evidence() {
     assert_eq!(recovered.selected_plan().functions[0].blocks[1], transfer);
     assign(&environment, &recovered).unwrap();
 
+    let spilled = spill_selected_runtime_value(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .unwrap();
+    assert_eq!(spilled.selected_plan().functions[0].blocks[1], transfer);
+    assign(&environment, &spilled).unwrap();
+
     let mut term = transfer.terminator.clone();
     let SelectedTerminator::Jump { successor, .. } = &mut term else {
         unreachable!()
@@ -876,6 +888,18 @@ fn a_resident_descriptor_edge_keeps_its_original_address_evidence() {
         )
         .err(),
         Some(RuntimeRematerializationError::UnsupportedUse)
+    );
+    assert_eq!(
+        spill_selected_runtime_value(
+            &selected,
+            0,
+            victim,
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .err(),
+        Some(RuntimeSpillError::UnsupportedUse)
     );
 }
 

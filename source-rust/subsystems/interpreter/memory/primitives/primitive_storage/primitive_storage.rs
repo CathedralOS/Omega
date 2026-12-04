@@ -162,6 +162,11 @@ impl PrimitiveStorageHome {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum PrimitiveStorageEndpoint {
+    CaseTagByte {
+        home: StructuralRuntimePlace,
+        owner: StructuralTypeId,
+        index: u8,
+    },
     RepresentationByte(RepresentationByte),
     Projection {
         fragments: Vec<PrimitiveStorageFragment>,
@@ -412,6 +417,7 @@ impl PrimitiveStorageWrites {
             }
             PrimitiveStorageEndpoint::RepresentationByte(_)
             | PrimitiveStorageEndpoint::ViewByte { .. }
+            | PrimitiveStorageEndpoint::CaseTagByte { .. }
             | PrimitiveStorageEndpoint::Projection { .. } => return Err(malformed()),
         }
         let write = PreparedPrimitiveWrite {

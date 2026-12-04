@@ -47,7 +47,7 @@ ArmShiftTarget satisfies SelectedShiftTarget {
     }
 }
 
-machine probe() -> u64 {
+machine probe() -> u64 crashes? Trap {
     SelectedShiftTarget::shift_target(25u64, 2)
 }
 

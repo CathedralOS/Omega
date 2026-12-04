@@ -4,7 +4,7 @@
 
 use crate::driver::observations::{NativePipelineObservation, NativePipelineStage};
 use artifact_lowering::VerifiedNativeArtifactInput;
-use artifacts::compile_timings::StageMeta;
+use artifacts::compile_timings::{BoundaryCounts, StageMeta};
 use function_layout::FunctionRelativeOptimizationRealizationError;
 use instruction_selection::OptimizedSelectionPipelineError;
 use machine::OptimizedPostAllocationMachinePipelineError;
@@ -27,7 +27,11 @@ pub fn plan_native_body(
     retain_original: bool,
 ) -> Result<TargetLoweringOutput, NativeBodyPlanningError> {
     observation.enter(NativePipelineStage::AbstractToTarget);
-    observation.timings.measure(
+    let abstract_ops = observation
+        .timings
+        .is_enabled()
+        .then(|| input.optimization_input().plan().operation_count());
+    observation.timings.measure_counted(
         StageMeta::new("Native 04", "AbstractOperations", "TargetOperations"),
         || {
             target_lowering::lower_abstract_body(
@@ -37,6 +41,18 @@ pub fn plan_native_body(
                 target,
                 retain_original,
             )
+        },
+        |result| {
+            let input = abstract_ops.unwrap_or(0);
+            match result {
+                Ok(output) => BoundaryCounts::new(
+                    input,
+                    "abstract_ops",
+                    output.plan.execution_plan().target_operation_count(),
+                    "target_ops",
+                ),
+                Err(_) => BoundaryCounts::input(input, "abstract_ops"),
+            }
         },
     )
 }
@@ -175,9 +191,13 @@ pub(crate) fn prepare_physical_body(
         ));
     }
     observation.enter(NativePipelineStage::InstructionSelection);
+    let target_ops = observation
+        .timings
+        .is_enabled()
+        .then(|| plan.execution_plan().target_operation_count());
     let selected = observation
         .timings
-        .measure(
+        .measure_counted(
             StageMeta::new("Native 05", "TargetOperations", "SelectedInstructions"),
             || {
                 instruction_selection::select_instructions(instruction_selection::SelectionInput {
@@ -185,6 +205,18 @@ pub(crate) fn prepare_physical_body(
                     entry_execution,
                     stack: requirements,
                 })
+            },
+            |result| {
+                let input = target_ops.unwrap_or(0);
+                match result {
+                    Ok(selected) => BoundaryCounts::new(
+                        input,
+                        "target_ops",
+                        selected.instruction_count(),
+                        "machine_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "target_ops"),
+                }
             },
         )
         .map_err(|error| match error {
@@ -198,31 +230,82 @@ pub(crate) fn prepare_physical_body(
             other => OptimizedVerifiedPhysicalPipelineError::Selection(other).into(),
         })?;
     observation.enter(NativePipelineStage::SelectedOptimization);
+    let selected_instructions = observation
+        .timings
+        .is_enabled()
+        .then(|| selected.instruction_count());
     let optimized = observation
         .timings
-        .measure(
+        .measure_counted(
             StageMeta::new("Native 06", "SelectedInstructions", "OptimizedInstructions"),
             || selected_rewrites::optimize_selected_instructions(selected),
+            |result| {
+                let input = selected_instructions.unwrap_or(0);
+                match result {
+                    Ok(optimized) => BoundaryCounts::new(
+                        input,
+                        "machine_instructions",
+                        optimized.program.instruction_count(),
+                        "machine_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
+                }
+            },
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
     observation.enter(NativePipelineStage::RegisterAllocation);
     let selected_optimization = optimized.replay;
+    let optimized_instructions = observation
+        .timings
+        .is_enabled()
+        .then(|| optimized.program.instruction_count());
     let allocation = observation
         .timings
-        .measure(
+        .measure_counted(
             StageMeta::new("Native 07", "OptimizedInstructions", "RegisterHomes"),
             || allocation::stage_register_allocation(optimized.program),
+            |result| {
+                let input = optimized_instructions.unwrap_or(0);
+                match result {
+                    Ok(allocation) => BoundaryCounts::new(
+                        input,
+                        "machine_instructions",
+                        allocation.program.facts().selected.plan.instruction_count(),
+                        "machine_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
+                }
+            },
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::RegisterAllocation)?;
     observation.enter(NativePipelineStage::PostAllocationMachine);
+    let allocated_instructions = observation
+        .timings
+        .is_enabled()
+        .then(|| allocation.program.facts().selected.plan.instruction_count());
     let machine = observation
         .timings
-        .measure(
+        .measure_counted(
             StageMeta::new("Native 08", "RegisterHomes", "PostAllocationMachine"),
             || machine::stage_optimized_post_allocation_machine_plan(&allocation.program),
+            |result| {
+                let input = allocated_instructions.unwrap_or(0);
+                match result {
+                    Ok(machine) => BoundaryCounts::new(
+                        input,
+                        "machine_instructions",
+                        machine.program.current().instruction_count(),
+                        "machine_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
+                }
+            },
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::PostAllocationMachine)?;
-    let originals = match (target_operations, machine.replay, allocation.replay) {
+    // Release liveness, live ranges, legality, and register homes before frame planning.
+    let allocation_replay = allocation.replay;
+    drop(allocation.program);
+    let originals = match (target_operations, machine.replay, allocation_replay) {
         (Some(target_operations), Some(machine), Some(allocation)) => {
             Some(PhysicalPlanningOriginals {
                 target_operations,
@@ -241,11 +324,27 @@ pub(crate) fn prepare_physical_body(
             ]));
         }
     };
+    let machine_instructions = observation
+        .timings
+        .is_enabled()
+        .then(|| machine.program.current().instruction_count());
     let stage = observation
         .timings
-        .measure(
+        .measure_counted(
             StageMeta::new("Native 09", "PostAllocationMachine", "PreparedBody"),
             || entry_planning::plan(entry_planning::FunctionBodyPlanning(machine.program)),
+            |result| {
+                let input = machine_instructions.unwrap_or(0);
+                match result {
+                    Ok(stage) => BoundaryCounts::new(
+                        input,
+                        "machine_instructions",
+                        stage.program().frame.instructions.instruction_count(),
+                        "machine_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
+                }
+            },
         )
         .map_err(|error| match error {
             entry_planning::BodyPreparationError::Frame(error) => match error {
@@ -287,17 +386,39 @@ pub(crate) struct LaidOutBody {
     >,
 }
 
+impl LaidOutBody {
+    pub(crate) fn text_byte_count(&self) -> u64 {
+        self.placed.text_byte_count()
+    }
+}
+
 pub(crate) fn encode_physical_body(
     prepared: BoundPhysicalBody,
     observation: &NativePipelineObservation,
 ) -> Result<EncodedBody, BodyEmissionError> {
     let BoundPhysicalBody { stage, originals } = prepared;
     observation.enter(NativePipelineStage::SelectedFormEncoding);
+    let bound_instructions = observation
+        .timings
+        .is_enabled()
+        .then(|| stage.program().frame.instructions.instruction_count());
     let program = observation
         .timings
-        .measure(
+        .measure_counted(
             StageMeta::new("Native 11", "BoundBody", "EncodedBody"),
             || native_encoding::encode(stage),
+            |result| {
+                let input = bound_instructions.unwrap_or(0);
+                match result {
+                    Ok(encoded) => BoundaryCounts::new(
+                        input,
+                        "machine_instructions",
+                        encoded.current().encoding.rows().len() as u64,
+                        "machine_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
+                }
+            },
         )
         .map_err(|error| match error {
             native_encoding::FunctionBodyEncodingError::Encoding(error) => {
@@ -334,14 +455,36 @@ pub(crate) fn layout_encoded_body(
     let EncodedBody { program, originals } = encoded;
     observation.enter(NativePipelineStage::ResolvedLayout);
     let originals = originals.map(|earlier| (earlier, program.current().clone()));
+    let encoded_instructions = observation
+        .timings
+        .is_enabled()
+        .then(|| program.current().encoding.rows().len() as u64);
     let placement::LayoutResolution {
         layout: output,
         baseline_for_audit,
     } = observation
         .timings
-        .measure(
+        .measure_counted(
             StageMeta::new("Native 12", "EncodedBody", "ResolvedLayout"),
             || placement::resolve(program),
+            |result| {
+                let input = encoded_instructions.unwrap_or(0);
+                match result {
+                    Ok(resolution) => BoundaryCounts::new(
+                        input,
+                        "machine_instructions",
+                        resolution
+                            .layout
+                            .layout_for_audit()
+                            .program
+                            .encoding
+                            .rows()
+                            .len() as u64,
+                        "machine_instructions",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
+                }
+            },
         )
         .map_err(OptimizedVerifiedPhysicalPipelineError::Layout)?;
     let retained = match (originals, baseline_for_audit) {
@@ -376,15 +519,31 @@ pub(crate) fn layout_encoded_body(
             .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
         ]));
     }
+    let resolved_instructions = observation
+        .timings
+        .is_enabled()
+        .then(|| output.layout_for_audit().program.encoding.rows().len() as u64);
     let placed = observation
         .timings
-        .measure(
+        .measure_counted(
             StageMeta::new("Native 13", "ResolvedLayout", "PlacedFunctions"),
             || {
                 function_layout::place_function_text(
                     output,
                     observation.counter(NativePipelineStage::FragmentEmission),
                 )
+            },
+            |result| {
+                let input = resolved_instructions.unwrap_or(0);
+                match result {
+                    Ok(placed) => BoundaryCounts::new(
+                        input,
+                        "machine_instructions",
+                        placed.text_byte_count(),
+                        "emitted_bytes",
+                    ),
+                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
+                }
             },
         )
         .map_err(|error| match error {

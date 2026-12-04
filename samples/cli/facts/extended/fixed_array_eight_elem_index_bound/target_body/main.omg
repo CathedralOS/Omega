@@ -46,6 +46,7 @@ ArmReadElement satisfies SelectedReadElement {
 
 
 machine probe(values: [u64; 8], index: u64) -> u64
+crashes? Trap
 requires index < 8
 {
     SelectedReadElement::read_element(values, index)

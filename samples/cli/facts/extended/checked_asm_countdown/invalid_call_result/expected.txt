@@ -1,3 +1,2 @@
-cannot prove requires contract for call done
-== 1
-in state `loop`
+cannot prove the entry requirement of assembly block `done`
+from the incoming register state

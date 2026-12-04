@@ -81,3 +81,67 @@ machine main() crashes? Trap {
     }
     program::assert_silent_return(source);
 }
+
+/// Each guard tests a float the machine computed: a local difference, and the
+/// same difference read back from a field for every test and for the call.
+const COMPUTED_FLOAT: &str = r"data Gap { difference: f64; }
+
+machine admit(start: f64, difference: f64) -> f64
+requires start >= 0.0 && start <= 4.0 && difference >= 0.5 && difference <= 8.0
+{ start / difference }
+
+machine through_local(start: f64, end: f64) -> f64
+requires start >= 0.0 && start <= 4.0 && end >= -4.0 && end <= 4.0
+{
+    let difference: f64 = start - end;
+    match difference >= 0.5 && difference <= 8.0 {
+        true -> admit(start, difference), false -> 0.0,
+    }
+}
+
+machine through_field(start: f64, end: f64) -> f64
+requires start >= 0.0 && start <= 4.0 && end >= -4.0 && end <= 4.0
+{
+    let mutable gap: Gap;
+    gap.difference = start - end;
+    match gap.difference >= 0.5 && gap.difference <= 8.0 {
+        true -> admit(start, gap.difference), false -> 0.0,
+    }
+}
+
+machine main() crashes? Trap {
+    match through_local(1.0, -1.0) == 0.5 && through_field(1.0, -1.0) == 0.5
+        && through_local(1.0, 1.0) == 0.0 && through_field(1.0, 1.0) == 0.0 {
+        true -> {}, false -> { crash Trap; },
+    }
+}";
+
+#[test]
+fn a_guard_chain_on_a_computed_float_proves_the_selected_arm() {
+    program::assert_silent_return(COMPUTED_FLOAT);
+}
+
+#[test]
+fn a_computed_float_guard_without_its_lower_bound_is_refused() {
+    for (machine, guard, weak) in [
+        (
+            "through_local",
+            "match difference >= 0.5 && difference <= 8.0",
+            "match difference <= 8.0 && difference <= 8.0",
+        ),
+        (
+            "through_field",
+            "match gap.difference >= 0.5 && gap.difference <= 8.0",
+            "match gap.difference <= 8.0 && gap.difference <= 8.0",
+        ),
+    ] {
+        let unchecked = COMPUTED_FLOAT.replace(guard, weak);
+        assert_ne!(unchecked, COMPUTED_FLOAT);
+        let (output, report) = program::invoke(&unchecked, &["--check"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains(&format!("call admit from {machine}")),
+            "{report}"
+        );
+    }
+}

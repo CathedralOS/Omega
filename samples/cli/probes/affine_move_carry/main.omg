@@ -11,6 +11,8 @@
 //   * `direct` reads a moved-into-call result (70) and `diverted` reads
 //     the untouched arm's fresh construction (71).
 //
+use {omega}/language/core/nat.omg;
+
 data Ticket { value: i32; }
 
 machine route(ticket: Ticket, selected: bool) -> i32 {
@@ -25,7 +27,9 @@ machine route(ticket: Ticket, selected: bool) -> i32 {
 machine loop_until(ticket: Ticket, n: u8) -> i32 {
     transition { _ -> spin(ticket, n) }
 
-    machine spin(ticket: Ticket, n: u8) -> i32 {
+    machine spin(ticket: Ticket, n: u8) -> i32
+    terminates by n -> |nat|::Nat::IncreasingTo(2)
+    {
         transition n < 2 {
             true -> spin(ticket, n + 1),
             _ -> finish(ticket)
@@ -45,5 +49,5 @@ machine affine_move_carry() crashes? Trap {
     }
 
     machine passed() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

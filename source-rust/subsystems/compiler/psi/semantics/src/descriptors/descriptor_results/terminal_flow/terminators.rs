@@ -314,7 +314,11 @@ impl FlowAdapter<'_> {
                     };
                 step.inputs.push((Some(source.observation()), None));
                 if parameter.access == StructuralAccess::Owned
-                    && parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                    && (parameter.multiplicity != StructuralMultiplicity::Unrestricted
+                        || terminal_psi::structural_type_contains_reference_by(
+                            |id| self.module.structural_type(id),
+                            parameter.structural_type,
+                        ))
                 {
                     definitions.push(source.observation());
                 }

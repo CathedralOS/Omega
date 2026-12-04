@@ -1,0 +1,6 @@
+return	refuse	2
+constant	refuse	2
+argument	refuse	2
+empty-exponent	refuse	1
+integer-suffix	refuse	1
+retired-suffix	refuse	1

@@ -24,11 +24,16 @@ struct Occurrence<'source> {
     in_machine_body: bool,
 }
 
+#[derive(Clone)]
 enum QualifierUse {
     Host,
     Product,
     RootOperand(Option<String>),
     Description(String),
+    /// `Build::service`'s operand: an ordinary Build reference when the Build
+    /// is supplied that file, otherwise a Product reference resolved once the
+    /// product's dependencies are admitted.
+    Service,
 }
 
 impl<'source> FileQualifiers<'source> {
@@ -72,19 +77,19 @@ impl<'source> FileQualifiers<'source> {
         }
     }
 
-    fn mark(&self, path: &[Identifier], role: QualifierUse) {
+    fn mark(&self, path: &[Identifier], role: &QualifierUse) {
         if let Some(head) = path.first()
             && let Some(usage) = self
                 .uses
                 .borrow_mut()
                 .get_mut(&head.source_span().span.start)
         {
-            usage.role = role;
+            usage.role = role.clone();
         }
     }
 
     pub(crate) fn mark_root_operand(&self, path: &[Identifier]) {
-        self.mark(path, QualifierUse::RootOperand(None));
+        self.mark(path, &QualifierUse::RootOperand(None));
     }
 
     /// After a machine body closes, its inner machines already recorded their own binders.
@@ -149,13 +154,14 @@ impl<'source> FileQualifiers<'source> {
             && let [argument] = trees.expressions.expression_handles(call.arguments)
             && let ExpressionNode::Name {
                 members,
-                application: None,
+                application,
             } = trees.expressions.expression(*argument)
         {
-            self.mark(
-                trees.expressions.identifier_path_members(*members),
-                QualifierUse::Description(alias.to_owned()),
-            );
+            let role = QualifierUse::Description(alias.to_owned());
+            self.mark(trees.expressions.identifier_path_members(*members), &role);
+            if let Some(application) = application {
+                self.mark_application(trees, application, &role);
+            }
             return;
         }
         if call.machine_arguments.is_empty() || !call.target_is_static || !call.receiver.is_valid()
@@ -181,32 +187,53 @@ impl<'source> FileQualifiers<'source> {
         if operation.uses_tests_facet() {
             return;
         }
+        if operation == BuildOperation::ServiceDescription {
+            if let Some(argument) = call.machine_arguments.first() {
+                self.mark_argument(trees, argument, &QualifierUse::Service);
+            }
+            return;
+        }
         for (position, argument) in call.machine_arguments.iter().enumerate() {
             if operation.product_operand_role(position).is_some() {
-                self.mark_product_argument(trees, argument);
+                self.mark_argument(trees, argument, &QualifierUse::Product);
             }
         }
     }
 
-    fn mark_product_argument(&self, trees: &SyntaxTrees, argument: &StaticMachineArgument) {
-        self.mark(&argument.path, QualifierUse::Product);
+    fn mark_application(
+        &self,
+        trees: &SyntaxTrees,
+        application: &syntax_trees::expression::StaticSymbolApplication,
+        role: &QualifierUse,
+    ) {
+        for argument in &application.arguments {
+            self.mark_argument(trees, argument, role);
+        }
+        if let Some(member) = trees.expressions.static_member(application.member) {
+            self.mark_argument(trees, member, role);
+        }
+    }
+
+    fn mark_argument(
+        &self,
+        trees: &SyntaxTrees,
+        argument: &StaticMachineArgument,
+        role: &QualifierUse,
+    ) {
+        self.mark(&argument.path, role);
         if let Some(application) = &argument.application {
-            for argument in &application.arguments {
-                self.mark_product_argument(trees, argument);
-            }
-            if let Some(member) = trees.expressions.static_member(application.member) {
-                self.mark_product_argument(trees, member);
-            }
+            self.mark_application(trees, application, role);
         }
         if argument.type_reference.is_valid() {
-            self.mark_product_type_reference(trees, argument.type_reference);
+            self.mark_type_reference(trees, argument.type_reference, role);
         }
     }
 
-    fn mark_product_type_reference(
+    fn mark_type_reference(
         &self,
         trees: &SyntaxTrees,
         reference: syntax_trees::types::TypeReferenceHandle,
+        role: &QualifierUse,
     ) {
         use syntax_trees::types::{FixedArrayLength, TypeConstraintNode};
         if !reference.is_valid() {
@@ -214,52 +241,52 @@ impl<'source> FileQualifiers<'source> {
         }
         match trees.type_references.type_reference(reference) {
             TypeReferenceNode::Named(name) | TypeReferenceNode::SomeOpening(name) => {
-                self.mark(std::slice::from_ref(name), QualifierUse::Product);
+                self.mark(std::slice::from_ref(name), role);
             }
             TypeReferenceNode::Generic {
                 base_name,
                 arguments,
                 ..
             } => {
-                self.mark(std::slice::from_ref(base_name), QualifierUse::Product);
+                self.mark(std::slice::from_ref(base_name), role);
                 for &argument in trees.type_references.type_reference_handles(*arguments) {
-                    self.mark_product_type_reference(trees, argument);
+                    self.mark_type_reference(trees, argument, role);
                 }
             }
             TypeReferenceNode::FixedArray {
                 element_type,
                 length,
             } => {
-                self.mark_product_type_reference(trees, *element_type);
+                self.mark_type_reference(trees, *element_type, role);
                 if let FixedArrayLength::ConstParameter(name) | FixedArrayLength::ConstCall(name) =
                     length
                 {
-                    self.mark(std::slice::from_ref(name), QualifierUse::Product);
+                    self.mark(std::slice::from_ref(name), role);
                 }
             }
             TypeReferenceNode::Slice { element_type } => {
-                self.mark_product_type_reference(trees, *element_type);
+                self.mark_type_reference(trees, *element_type, role);
             }
             TypeReferenceNode::Reference { referee, .. } => {
-                self.mark_product_type_reference(trees, *referee);
+                self.mark_type_reference(trees, *referee, role);
             }
             TypeReferenceNode::Constrained {
                 base_type,
                 constraints,
             } => {
-                self.mark_product_type_reference(trees, *base_type);
+                self.mark_type_reference(trees, *base_type, role);
                 for constraint in trees.type_references.constraints(*constraints) {
                     match constraint {
                         TypeConstraintNode::Named(name) => {
-                            self.mark(std::slice::from_ref(name), QualifierUse::Product);
+                            self.mark(std::slice::from_ref(name), role);
                         }
                         TypeConstraintNode::Domain(domain) => {
-                            self.mark(std::slice::from_ref(&domain.name), QualifierUse::Product);
+                            self.mark(std::slice::from_ref(&domain.name), role);
                             for &argument in trees
                                 .type_references
                                 .type_reference_handles(domain.arguments)
                             {
-                                self.mark_product_type_reference(trees, argument);
+                                self.mark_type_reference(trees, argument, role);
                             }
                         }
                         TypeConstraintNode::ArithmeticDomain(_) => {}
@@ -268,26 +295,26 @@ impl<'source> FileQualifiers<'source> {
             }
             TypeReferenceNode::StaticSelection(argument)
             | TypeReferenceNode::ConstructorCarrier(argument) => {
-                self.mark_product_argument(trees, argument);
+                self.mark_argument(trees, argument, role);
             }
             TypeReferenceNode::Callable { signature } => {
                 let signature = trees.items.state_signature(*signature);
                 for &parameter in trees.items.state_parameters(signature.parameters) {
                     let parameter = trees.items.state_parameter(parameter);
-                    self.mark_product_type_reference(trees, parameter.type_reference);
+                    self.mark_type_reference(trees, parameter.type_reference, role);
                 }
-                self.mark_product_type_reference(trees, signature.return_type);
+                self.mark_type_reference(trees, signature.return_type, role);
                 for &reach in trees
                     .type_references
                     .type_reference_handles(signature.service_reaches)
                 {
-                    self.mark_product_type_reference(trees, reach);
+                    self.mark_type_reference(trees, reach, role);
                 }
                 for &invoke in trees
                     .type_references
                     .type_reference_handles(signature.invokes)
                 {
-                    self.mark_product_type_reference(trees, invoke);
+                    self.mark_type_reference(trees, invoke, role);
                 }
             }
             TypeReferenceNode::ConstExpression(_) | TypeReferenceNode::Unit => {}
@@ -347,6 +374,7 @@ impl<'source> FileQualifiers<'source> {
                     FileQualifierRole::Description
                 }
                 QualifierUse::Description(_) => FileQualifierRole::Code,
+                QualifierUse::Service => FileQualifierRole::Description,
                 QualifierUse::RootOperand(schema) => {
                     if !named_record && !schema.as_deref().is_some_and(|name| traits.contains(name))
                     {

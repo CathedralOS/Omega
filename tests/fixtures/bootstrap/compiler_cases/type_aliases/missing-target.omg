@@ -1,0 +1,1 @@
+data Bad=;machine main()->u8{42}

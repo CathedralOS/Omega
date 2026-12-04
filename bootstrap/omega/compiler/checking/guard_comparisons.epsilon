@@ -2,8 +2,14 @@
 // that selected this arm. Each goal interprets the same directed comparison.
 data OmegaGuardGoal {
     case Interval(root: i32, offset: i32, minimum: i32, maximum: i32);
+    case IndexedCeiling(expression: i32, maximum: i32);
     case WordCeiling(root: i32, offset: i32, low: i32, high: i32);
-    case SumCeiling(left: i32, right: i32, maximum: i32);
+    case SumCeiling(left: i32, right: i32, low: i32, high: i32);
+    case TermCeiling(state: i32, term: i32, bindings: OmegaEquationBindings, maximum: i32);
+    case SliceTerm(state: i32, term: i32, slice: i32, bindings: OmegaEquationBindings, width: i32, strength: i32);
+    case VariableSum(state: i32, a: i32, b: i32, limit: i32, reverse: i32, strength: i32);
+    case OrderedCells(left: i32, right: i32, right_offset: i32, strength: i32);
+    case PlaceOrder(left: i32, left_offset: i32, left_field: i32, right: i32, right_offset: i32, right_field: i32, strictness: i32);
     case SumWithinCarrier(left: i32, right: i32, width: i32);
 }
 
@@ -19,7 +25,7 @@ machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, 
         }
     }
     machine next(count: i32) {
-        transition count > 0 { true -> fact(count - 1, self.operand_facts[count - 1]) _ -> return 0 }
+        transition count > self.first_operand_fact { true -> fact(count - 1, self.operand_facts[count - 1]) _ -> return 0 }
     }
     machine fact(index: i32, row: OmegaBranchFact) {
         transition self.predicate_implies(goal, row.condition, row.truth) { 1 -> return 1 _ -> next(index) }
@@ -33,9 +39,16 @@ machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGo
     }
     machine value() {
         transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> snapshot()
             OmegaCheckedValueKind::LogicalNot -> return self.predicate_implies(goal, self.value_payloads[expression], 1 - truth)
             OmegaCheckedValueKind::SignedComparison -> signed()
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> return 0
+        }
+    }
+    machine snapshot() {
+        transition self.cell_types[49152 + expression] == 1 {
+            true -> return self.predicate_implies(goal, self.stable_boolean_initializer(self.value_states[expression], expression), truth)
             _ -> return 0
         }
     }
@@ -105,12 +118,54 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
     transition goal {
         OmegaGuardGoal::Interval{root, offset, minimum, maximum} ->
             return self.guard_bound_pair(root, offset, minimum, maximum, subject, other, strict)
+        OmegaGuardGoal::IndexedCeiling{expression, maximum} ->
+            return (self.same_index_read(expression, subject) == 1) && (self.literal_below_ceiling(other, maximum, 0, strict) == 1)
         OmegaGuardGoal::WordCeiling{root, offset, low, high} ->
             return (self.guard_place(subject, root, offset) == 1) && (self.literal_below_ceiling(other, low, high, strict) == 1)
-        OmegaGuardGoal::SumCeiling{left, right, maximum} ->
-            return self.guard_sum_ceiling(left, right, maximum, subject, other, strict)
+        OmegaGuardGoal::SumCeiling{left, right, low, high} ->
+            return self.guard_sum_ceiling(left, right, low, high, subject, other, strict)
+        OmegaGuardGoal::TermCeiling{state, term, bindings, maximum} ->
+            return (self.literal_below_ceiling(other, maximum, 0, strict) == 1) &&
+                (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1)
+        OmegaGuardGoal::SliceTerm{state, term, slice, bindings, width, strength} ->
+            return (strict >= strength) && (self.guard_slice_term(state, term, slice, bindings, width, subject, other) == 1)
+        OmegaGuardGoal::VariableSum{state, a, b, limit, reverse, strength} ->
+            return (strict >= strength) && (self.guard_variable_sum(state, a, b, limit, reverse, subject, other) == 1)
+        OmegaGuardGoal::OrderedCells{left, right, right_offset, strength} ->
+            return (strict >= strength) && (self.ordered_cell_read(subject, left) == 1) &&
+                (self.ordered_right_read(other, right, right_offset) == 1)
+        OmegaGuardGoal::PlaceOrder{left, left_offset, left_field, right, right_offset, right_field, strictness} ->
+            return (strict >= strictness) && (self.guard_scalar_field(subject, left, left_offset, left_field) == 1) &&
+                (self.guard_scalar_field(other, right, right_offset, right_field) == 1)
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             return self.prove_sum_from_difference(left, right, width, subject, other)
+    }
+}
+
+// This comparison is between the values read from two checked scalar cells,
+// or between a scalar cell and a slice's length. Only value-preserving
+// unsigned widening and policy removal can retain the source cell identity.
+machine OmegaScalarCompiler::ordered_cell_read(@mutable self, expression: i32, root: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> return (self.place_roots[expression] == root) &&
+            (self.place_offsets[expression] == 0) && (self.place_fields[expression] < 0) &&
+            (self.place_indirect[expression] == 0) && (omega_unsigned_width(self.place_types[expression]) > 0)
+        OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
+        _ -> return 0
+    }
+    machine cast(value: i32) {
+        let width: i32 = omega_unsigned_width(self.cell_types[49152 + value]);
+        transition (width > 0) && (omega_unsigned_width(self.cell_types[49152 + expression]) >= width) {
+            true -> return self.ordered_cell_read(value, root)
+            _ -> return 0
+        }
+    }
+}
+machine OmegaScalarCompiler::ordered_right_read(@mutable self, expression: i32, root: i32, offset: i32) -> i32 {
+    transition offset {
+        0 -> return self.ordered_cell_read(expression, root)
+        8 -> return self.slice_length_operand(expression, root)
+        _ -> return 0
     }
 }
 
@@ -119,11 +174,20 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
 machine OmegaScalarCompiler::prove_sum_from_difference(
     @mutable self, left: i32, right: i32, width: i32, subject: i32, other: i32
 ) -> i32 {
-    transition self.value_kinds[other] {
-        OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[other]])
+    let value: i32 = self.immutable_value_source(other);
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::ExactSubtraction -> difference(value, self.parser.binary_expressions[self.value_payloads[value]])
         _ -> return 0
     }
-    machine difference(row: OmegaBinaryExpressionSyntax) {
+    machine difference(value: i32, row: OmegaBinaryExpressionSyntax) {
+        // A stored difference still bounds the original addend. Re-reading
+        // a mutable home after capture would compare a different value.
+        transition (value == other) || (self.sum_operand(self.value_states[other], row.right) >= 0) {
+            true -> word(row)
+            _ -> return 0
+        }
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
         let bits: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
         transition (bits > 0) && (bits <= width) {
             true -> return self.same_sum_places(left, right, subject, row.right)
@@ -141,5 +205,37 @@ machine OmegaScalarCompiler::same_scalar_place(@mutable self, left: i32, right: 
     transition self.value_kinds[left] {
         OmegaCheckedValueKind::Place -> return self.guard_place(right, self.place_roots[left], self.place_offsets[left])
         _ -> return 0
+    }
+}
+
+// Checked fixed-array reads can recur at distinct source positions on a pure
+// edge. Retain both the backing field and the selected element's identity.
+machine OmegaScalarCompiler::same_index_read(@mutable self, expression: i32, other: i32) -> i32 {
+    transition self.value_kinds[other] {
+        OmegaCheckedValueKind::IndexedRead -> plans(self.index_plans[expression], self.index_plans[other])
+        _ -> return 0
+    }
+    machine plans(a: OmegaIndexPlan, b: OmegaIndexPlan) {
+        transition (a.schema == 1) && (b.schema == 1) && (a.owner_state == b.owner_state) &&
+            (a.array_type == b.array_type) && (a.element_type == b.element_type) &&
+            (a.parent_root == b.parent_root) && (a.parent_offset == b.parent_offset) &&
+            (self.place_indirect[a.collection] == self.place_indirect[b.collection]) {
+            true -> selector(a.selector, b.selector)
+            _ -> return 0
+        }
+    }
+    machine selector(a: i32, b: i32) {
+        transition self.value_kinds[a] {
+            OmegaCheckedValueKind::Place -> return self.same_scalar_place(a, b)
+            OmegaCheckedValueKind::IndexedRead -> return self.same_index_read(a, b)
+            OmegaCheckedValueKind::Literal -> literal(a, b)
+            _ -> return 0
+        }
+    }
+    machine literal(a: i32, b: i32) {
+        transition self.value_kinds[b] {
+            OmegaCheckedValueKind::Literal -> return self.value_payloads[a] == self.value_payloads[b]
+            _ -> return 0
+        }
     }
 }

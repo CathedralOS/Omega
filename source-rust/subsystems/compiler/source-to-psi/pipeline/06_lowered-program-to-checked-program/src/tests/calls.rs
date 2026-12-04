@@ -23,6 +23,8 @@ pub(super) mod hosted_primitives;
 pub(super) mod machine_inputs;
 #[path = "calls/boundaries/provider_supplies.rs"]
 pub(super) mod provider_supplies;
+#[path = "calls/contracts/outcome_guarantees.rs"]
+pub(super) mod outcome_guarantees;
 #[path = "calls/contracts/published_no_return.rs"]
 pub(super) mod published_no_return;
 #[path = "calls/contracts/result_summaries.rs"]

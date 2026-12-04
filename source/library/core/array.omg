@@ -1,23 +1,16 @@
-// Core Array surface.
+// Core operations for fixed-size arrays `[T; N]`.
 //
-// Fixed-size arrays are owned contiguous storage with a compile-time length.
-// `ArrayAccess::Length` exposes that extent as a proof-facing measure, and the
-// `as_slice` / `as_mut_slice` requirements adapt an owned array into a
-// borrowed `Slice` view whose length matches the array. They are the
-// owned-array counterpart to `VecAccess::as_slice` and mirror the borrowed
-// `Slice` surface.
-//
-// The element layout is backend-owned and the borrowed-view descriptors are a
-// runtime concern; only the proof-facing length/view contracts and
-// provider-agnostic boundary requirements live in this module.
+// Fixed-size arrays own contiguous storage with a compile-time length `N`.
+// `ArrayAccess::Length` exposes that length in contracts, and `as_slice` /
+// `as_mut_slice` borrow the array as a slice of the same length (matching
+// `VecAccess::as_slice` and `Slice`). Element layout and slice descriptors
+// are handled by the backend and runtime.
 
-// One runtime realization supplies every array access, so the rows share one
-// boundary trait. The array is an ordinary explicit argument; `[T; N]` owns
-// no code.
+// Runtime boundary trait for array indexing, length, and slice borrowing.
+// Every operation takes `[T; N]` as an explicit argument.
 boundary trait ArrayAccess {
-    // Length in elements: the static extent of the array. Cheap O(1)
-    // measure. `N` stays in the semantic type; there is no length-erasing
-    // `Array<T>` carrier distinct from Omega's native `[T; N]` value.
+    // Number of elements (`N`), available in O(1) for contracts. `N` remains
+    // part of the `[T; N]` type rather than erasing into a separate wrapper.
     machine Length<T, const N: u64>(items: @[T; N]) -> u64 reaches none;
 
     machine index<T, const N: u64>(items: @[T; N], index: u64) -> T

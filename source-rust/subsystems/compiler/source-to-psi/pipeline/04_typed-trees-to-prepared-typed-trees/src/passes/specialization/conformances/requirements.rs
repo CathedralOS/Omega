@@ -141,6 +141,40 @@ pub(super) fn apply_requirement(
     arguments: &mut [StaticMachineArgument],
     generated: &mut super::GeneratedMachines,
 ) -> Served<()> {
+    if let Some(parameter) = selected_implementation_parameter(program, applied, arguments) {
+        // `Issuer::issue::<I>(value)` names the requirement and the provider
+        // parameter that implements it: the same call as `I::issue(value)`.
+        // Specialization closes `I` at each provider, as it closes that form.
+        if let Some(call) = site.static_fields_mut(program) {
+            *call.arguments = Box::new([]);
+        }
+        match site {
+            Site::Expression(handle) => {
+                let receiver = match program.expression_table.expression(handle) {
+                    crate::source_state::expression::ExpressionNode::Call(call) => call.receiver,
+                    _ => crate::source_state::expression::ExpressionHandle::invalid(),
+                };
+                if receiver.is_valid()
+                    && let crate::source_state::expression::ExpressionNode::Name(path) =
+                        program.expression_table.expression_mut(receiver)
+                {
+                    path.symbol = parameter;
+                }
+            }
+            Site::Statement(handle) => {
+                if let crate::source_state::statement::StatementNode::Call(call) =
+                    program.statement_table.statement_mut(handle)
+                {
+                    call.receiver_symbol = parameter;
+                }
+            }
+            Site::MachineValue(_) => {}
+        }
+        program
+            .expression_table
+            .set_static_machine_application_arguments(applied.application, &[]);
+        return Ok(());
+    }
     if let Some((owner, requirement)) = program.trait_machine_signature(applied.target)
         && !owner.is_boundary
         && owner.type_parameters.is_empty()
@@ -515,4 +549,56 @@ pub(super) fn selections(program: &TypedTrees, operands: &[Operand]) -> Served<V
         }
     }
     Ok(selected)
+}
+
+/// The one argument of a call to a requirement of a trait with no parameters
+/// that names a static parameter declared as an implementation of that trait
+/// (`const I: Issuer`).
+fn selected_implementation_parameter(
+    program: &TypedTrees,
+    applied: &Applied,
+    arguments: &[StaticMachineArgument],
+) -> Option<SymbolHandle> {
+    let (owner, requirement) = program.trait_machine_signature(applied.target)?;
+    if !owner.type_parameters.is_empty()
+        || !owner.lifetime_parameters.is_empty()
+        || !requirement.type_parameters.is_empty()
+        || !requirement.lifetime_parameters.is_empty()
+    {
+        return None;
+    }
+    let [selected] = arguments else {
+        return None;
+    };
+    if selected.application.is_some()
+        || selected.const_literal.is_some()
+        || selected.evidence_projection.is_some()
+    {
+        return None;
+    }
+    let symbol = match program
+        .type_reference_table
+        .type_reference(selected.type_reference)
+    {
+        crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => *symbol,
+        _ => selected.symbol,
+    };
+    if !symbol.is_valid() {
+        return None;
+    }
+    let parent = program.symbols.get(symbol).parent;
+    let parameter = program
+        .declaration_type_parameters(parent)
+        .iter()
+        .find(|parameter| parameter.symbol == symbol)?
+        .clone();
+    let TypeParameterKind::Const { type_reference } = parameter.kind else {
+        return None;
+    };
+    matches!(
+        program.type_reference_table.type_reference(type_reference),
+        crate::source_state::types::TypeReferenceNode::Named { symbol: declared, .. }
+            if *declared == owner.symbol
+    )
+    .then_some(symbol)
 }

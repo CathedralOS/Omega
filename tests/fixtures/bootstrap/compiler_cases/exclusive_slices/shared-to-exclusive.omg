@@ -1,0 +1,2 @@
+machine read(view:@[u8]) {put(@mutable view[..],0,42);}
+machine main()->u8 {42}machine put(view:@mutable [u8],i:u64,value:u8) requires i<view.length {view[i]=value;}

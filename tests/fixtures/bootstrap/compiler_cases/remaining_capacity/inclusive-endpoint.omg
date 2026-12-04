@@ -1,0 +1,9 @@
+data Table {items:[u8;43];}
+        machine read(table:@Table,start:u32,i:u32)->u8 requires i <= 42 - start {
+            table.items[start+i]
+        }
+        machine main()->u8 {
+            let mutable table:Table;
+            table.items[42]=42;
+            read(@table,30,12)
+        }

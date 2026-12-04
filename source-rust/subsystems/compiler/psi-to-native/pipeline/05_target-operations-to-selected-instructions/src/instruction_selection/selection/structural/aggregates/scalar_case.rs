@@ -1,12 +1,12 @@
 use super::super::{
-    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
-    SelectedInstructionProvenance, SelectedMemoryAccessRole, VirtualRegisterId, memory,
+    Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedMemoryAccessRole,
+    memory,
 };
 use crate::instruction_selection::SelectedInstructionError;
+use crate::instruction_selection::selection::construction::scalar_graph::IntegerValue;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
-use crate::instruction_selection::selection::construction::scalar_graph::{IntegerValue, ValueId};
 
 pub(crate) fn establish(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -29,13 +29,32 @@ pub(crate) fn establish(
         super::super::record::initialize_storage(row, builder, result.place, layout.shape)?;
     match layout.discriminant {
         calling_conventions::SumDiscriminantEncoding::Tagged => {
-            let tag = transport_register(builder, result.place, 0)?;
-            builder.emit_materialize_i64(
-                IntegerValue::Unsigned(ordinal as u128),
-                tag,
-                provenance(row),
-            )?;
-            store(builder, row, pointer, 0, 4, tag, Vec::new())?;
+            let selector = layout.case_selector(ordinal).ok_or_else(invalid)?;
+            for (start, width) in super::tag_storage::chunks(layout.tag_shape.byte_size)? {
+                let at = layout
+                    .tag_byte_offset
+                    .checked_add(start)
+                    .ok_or_else(invalid)?;
+                let tag = transport_register(builder, result.place, at)?;
+                let mask = u64::MAX >> (64 - width * 8);
+                let word = (selector >> (start * 8)) & mask;
+                builder.emit_materialize_i64(
+                    IntegerValue::Unsigned(u128::from(word)),
+                    tag,
+                    provenance(row),
+                )?;
+                let (base, displacement) =
+                    super::super::memory_pointer(builder, row, result.place, pointer, at, width)?;
+                memory(
+                    builder,
+                    row,
+                    result.place,
+                    at,
+                    width,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit_store(displacement, width as u8, base, tag, provenance(row))?;
+            }
         }
         calling_conventions::SumDiscriminantEncoding::ZeroSentinel => {
             // `initialize_storage` zero-fills the home. Case 0 is encoded as zero;
@@ -57,36 +76,4 @@ pub(crate) fn establish(
     )?;
     builder.transport.pointers.push((result.place, pointer));
     Ok(())
-}
-
-fn store(
-    builder: &mut Builder<'_>,
-    row: &LegalizedScalarInstruction,
-    pointer: VirtualRegisterId,
-    offset: u32,
-    width: u8,
-    value: VirtualRegisterId,
-    values: Vec<ValueId>,
-) -> Result<(), SelectedInstructionError> {
-    let LegalizedScalarInstructionKind::EstablishCase { result, .. } = &row.kind else {
-        return Err(invalid());
-    };
-    memory(
-        builder,
-        row,
-        result.place,
-        offset,
-        u32::from(width),
-        SelectedMemoryAccessRole::WritePlace,
-    )?;
-    builder.emit_store(
-        offset,
-        width,
-        pointer,
-        value,
-        SelectedInstructionProvenance {
-            values,
-            ..provenance(row)
-        },
-    )
 }

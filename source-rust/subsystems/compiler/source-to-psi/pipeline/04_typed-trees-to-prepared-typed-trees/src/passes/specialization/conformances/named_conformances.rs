@@ -14,6 +14,7 @@ pub(super) fn serve(
     holder: symbols::SymbolHandle,
     site: Site,
     captures: &mut NamedConformanceCaptureIndex,
+    generated: &mut super::GeneratedMachines,
 ) -> Served<bool> {
     let Some(call) = site.call(program) else {
         return Ok(false);
@@ -25,8 +26,19 @@ pub(super) fn serve(
         && program.conformance_by_symbol(receiver.symbol).is_some()
     {
         let qualifier = written.requirement_application;
+        let application = written.authored_machine_application;
+        if !program
+            .expression_table
+            .static_machine_application_is_valid(application)
+        {
+            return Err(unserved("named application lost its supplying call"));
+        }
+        let supplier = program
+            .expression_table
+            .static_machine_application(application)
+            .lexical_owner;
         program
-            .prepare_applied_callable_signatures_for_application(holder, qualifier)
+            .prepare_applied_callable_signatures_for_application(supplier, qualifier)
             .map_err(unserved)?;
         !crate::source_state::domain::index_argument_is_closed_with_substitutions(
             program,
@@ -68,7 +80,7 @@ pub(super) fn serve(
     let parameters = program
         .conformance_type_parameters(member.implementation)
         .to_vec();
-    if let Some(handle) = selected {
+    let handle = if let Some(handle) = selected {
         let group = program.captured_machine_applications.get(handle);
         if group.declaration(declared).map_err(Stop::Defect)?.is_none() {
             let declarations =
@@ -79,7 +91,8 @@ pub(super) fn serve(
                 .declarations
                 .extend(declarations);
         }
-    } else if let StaticArgumentCall::Expression(_, written) = call
+        handle
+    } else if let StaticArgumentCall::Expression(expression, written) = call
         && written.requirement_application.is_valid()
     {
         let call = written.clone();
@@ -100,13 +113,106 @@ pub(super) fn serve(
             .insert(CapturedMachineApplication {
                 declarations,
                 supplying_application: call.authored_machine_application,
+                supplying_call: expression,
                 conformance_application: application,
+                closed_members: Vec::new(),
             });
         captures.insert(program, handle).map_err(Stop::Defect)?;
+        handle
     } else {
         // The source body is read at its symbolic map scope until a caller supplies a tuple.
         return Ok(false);
+    };
+    if specialize_own_arguments(program, site, declared, handle, generated)? {
+        // The requirement's own parameters close at the same arguments, as
+        // for a call to a closed implementation's member.
+        super::serve(program, site, generated)?;
     }
+    Ok(true)
+}
+
+/// A member with its own static parameters (`forward<const Count: u64>`)
+/// keeps them in the implementation's copy. The call's own arguments
+/// (`::<17u64>`) then close that copy as they close any generic machine.
+fn specialize_own_arguments(
+    program: &mut TypedTrees,
+    site: Site,
+    declared: symbols::SymbolHandle,
+    handle: arena::Handle<CapturedMachineApplication>,
+    generated: &mut super::GeneratedMachines,
+) -> Served<bool> {
+    let instance = program
+        .captured_machine_applications
+        .get(handle)
+        .declaration(declared)
+        .map_err(Stop::Defect)?
+        .ok_or(Stop::Defect(
+            "selected implementation lost its copied member",
+        ))?
+        .instance;
+    let Some(machine) = program.machine_by_symbol(instance) else {
+        return Err(Stop::Defect("copied member has no machine"));
+    };
+    let parameters = program.machine_callable_parameters(machine);
+    if parameters.is_empty() {
+        return Ok(false);
+    }
+    let Some(applied) = site.applied(program) else {
+        return Err(unserved(
+            "copied generic member call has no static application",
+        ));
+    };
+    let mut arguments = program
+        .expression_table
+        .static_machine_application_arguments(applied.application)
+        .to_vec();
+    if arguments.len() != parameters.len() {
+        return Err(unserved(
+            "copied generic member call needs one argument for each own binder",
+        ));
+    }
+    if program
+        .captured_machine_applications
+        .get(handle)
+        .closed_member(applied.application, instance)
+        .is_some()
+    {
+        return Ok(true);
+    }
+    // Close a separate application so the authored call keeps its requirement,
+    // receiver and arguments for the named-call checks that read it.
+    let source = program
+        .expression_table
+        .static_machine_application(applied.application);
+    let (lexical_owner, target) = (source.lexical_owner, source.target.clone());
+    let closing = program
+        .expression_table
+        .retain_static_machine_application(instance, target, &arguments);
+    program
+        .expression_table
+        .static_machine_application_mut(closing)
+        .lexical_owner = lexical_owner;
+    let Some((closed, _)) = super::specialize_application(
+        program,
+        instance,
+        &parameters,
+        closing,
+        &mut arguments,
+        generated,
+    )?
+    else {
+        return Err(unserved("copied generic member call is still open"));
+    };
+    program
+        .captured_machine_applications
+        .get_mut(handle)
+        .closed_members
+        .push(crate::source_state::CapturedMemberClosure {
+            application: applied.application,
+            closing,
+            instance,
+            closed,
+        });
     Ok(true)
 }
 
@@ -325,7 +431,9 @@ fn prepare_conformance_capture_bodies(
             .insert(CapturedMachineApplication {
                 declarations: Vec::new(),
                 supplying_application: supplier,
+                supplying_call: Default::default(),
                 conformance_application: record,
+                closed_members: Vec::new(),
             })
     });
     let capture = program.captured_machine_applications.get(group);
@@ -365,13 +473,10 @@ fn copy_member(
     parameters: &[crate::source_state::data::TypeParameter],
     binding: crate::source_state::static_applications::StaticMachineApplicationHandle,
 ) -> Served<Vec<CapturedMachineDeclaration>> {
-    let root = program
-        .machine_by_symbol(declared)
-        .ok_or(Stop::Defect("selected implementation lost its machine"))?;
-    if !root.type_parameters.is_empty() {
-        return Err(unserved(
-            "selected implementation body still has its own static parameters",
-        ));
+    // A member's own static parameters stay on its copy; a call's own
+    // arguments close that copy (`specialize_own_arguments`).
+    if program.machine_by_symbol(declared).is_none() {
+        return Err(Stop::Defect("selected implementation lost its machine"));
     }
     let supplier = program
         .expression_table

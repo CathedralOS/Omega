@@ -1,0 +1,184 @@
+// A checked Boolean can supply a value or transfer control. The branch
+// consumer leaves no live result register. Both preserve operand evaluation order.
+data OmegaBooleanDestination {
+    case Value;
+    case Branch(truth: i32, label: i32);
+}
+
+machine OmegaScalarCompiler::emit_condition(@mutable self, expression: i32, truth: i32, label: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::BooleanBinary -> binary(0)
+        OmegaCheckedValueKind::SignedComparison -> binary(1)
+        OmegaCheckedValueKind::LogicalNot -> return self.emit_condition(self.value_payloads[expression], 1 - truth, label)
+        _ -> value()
+    }
+    machine binary(signed_order: i32) {
+        return self.emit_boolean_binary(expression, self.parser.binary_expressions[self.value_payloads[expression]],
+            signed_order, OmegaBooleanDestination::Branch(truth, label));
+    }
+    machine value() {
+        return (self.emit_value(expression) == 1) && (self.tape.emit_rx_label(13 + truth, 0, label) == 1);
+    }
+}
+
+// For AND, a false left operand finishes the condition. For OR, a true
+// left operand finishes it. Only the other path can evaluate the right.
+machine OmegaScalarCompiler::emit_logical_use(@mutable self, row: OmegaBinaryExpressionSyntax,
+    stop: i32, destination: OmegaBooleanDestination) -> i32 {
+    transition destination {
+        OmegaBooleanDestination::Value -> return self.emit_short_circuit(row, 13 + stop)
+        OmegaBooleanDestination::Branch{truth,label} -> branch(truth, label)
+    }
+    machine branch(truth: i32, label: i32) {
+        transition truth == stop {
+            true -> return (self.emit_condition(row.left, truth, label) == 1) &&
+                (self.emit_condition(row.right, truth, label) == 1)
+            _ -> skip_right(truth, label)
+        }
+    }
+    machine skip_right(truth: i32, label: i32) {
+        self.emission_resource = 14;
+        let skip: i32 = self.tape.new_label();
+        transition skip >= 0 { true -> after_left(truth, label, skip) _ -> return 0 }
+    }
+    machine after_left(truth: i32, label: i32, skip: i32) {
+        self.emission_resource = 12;
+        return (self.emit_condition(row.left, stop, skip) == 1) &&
+            (self.emit_condition(row.right, truth, label) == 1) && (self.tape.define_label(skip) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_comparison_use(@mutable self, opcode: i32, left: i32, right: i32,
+    taken_value: i32, destination: OmegaBooleanDestination) -> i32 {
+    transition destination {
+        OmegaBooleanDestination::Value -> return self.emit_comparison_result(opcode, left, right, taken_value)
+        OmegaBooleanDestination::Branch{truth,label} -> branch(truth, label)
+    }
+    machine branch(truth: i32, label: i32) {
+        transition truth == taken_value {
+            true -> return self.tape.emit_rrx_label(opcode, left, right, label)
+            _ -> inverse(label)
+        }
+    }
+    machine inverse(label: i32) {
+        transition opcode {
+            16 -> return (self.tape.emit_rr(4, left, right) == 1) && (self.tape.emit_rx_label(14, left, label) == 1)
+            _ -> skip_target(label)
+        }
+    }
+    machine skip_target(label: i32) {
+        self.emission_resource = 14;
+        let skip: i32 = self.tape.new_label();
+        transition skip >= 0 { true -> emit_inverse(label, skip) _ -> return 0 }
+    }
+    machine emit_inverse(label: i32, skip: i32) {
+        self.emission_resource = 12;
+        return (self.tape.emit_rrx_label(opcode, left, right, skip) == 1) &&
+            (self.tape.emit_jump_label(12, label) == 1) && (self.tape.define_label(skip) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_boolean_binary(
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax, signed_order: i32, destination: OmegaBooleanDestination
+) -> i32 {
+    transition row.operator {
+        OmegaBinaryOperatorKind::And -> return self.emit_logical_use(row, 0, destination)
+        OmegaBinaryOperatorKind::Or -> return self.emit_logical_use(row, 1, destination)
+        _ -> comparison_operands()
+    }
+    machine comparison_operands() {
+        transition self.emit_word_operands(expression, row) {
+            1 -> ordering()
+            _ -> return 0
+        }
+    }
+    machine ordering() {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> comparison()
+            OmegaBinaryOperatorKind::NotEqual -> comparison()
+            _ -> ordered()
+        }
+    }
+    machine ordered() {
+        transition signed_order { 1 -> comparison() _ -> unsigned_bias() }
+    }
+    // Alpha orders words as signed. Flipping the sign bit preserves unsigned order.
+    machine unsigned_bias() {
+        transition (self.tape.emit_imm(3, 0, -2147483648) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_rr(3, 2, 3) == 1) {
+            true -> comparison()
+            _ -> return 0
+        }
+    }
+    machine comparison() {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal ->
+                return self.emit_comparison_use(16, 0, 2, 1, destination)
+            OmegaBinaryOperatorKind::NotEqual ->
+                return self.emit_comparison_use(16, 0, 2, 0, destination)
+            OmegaBinaryOperatorKind::Less ->
+                return self.emit_comparison_use(15, 0, 2, 1, destination)
+            OmegaBinaryOperatorKind::LessEqual ->
+                return self.emit_comparison_use(15, 2, 0, 0, destination)
+            OmegaBinaryOperatorKind::Greater ->
+                return self.emit_comparison_use(15, 2, 0, 1, destination)
+            OmegaBinaryOperatorKind::GreaterEqual ->
+                return self.emit_comparison_use(15, 0, 2, 0, destination)
+            _ -> return self.tape.fail_internal(expression)
+        }
+    }
+}
+
+// The early branch leaves the already canonical Boolean left value in r0.
+// Otherwise the right operand executes once and supplies the whole result.
+machine OmegaScalarCompiler::emit_short_circuit(
+    @mutable self, row: OmegaBinaryExpressionSyntax, opcode: i32
+) -> i32 {
+    self.emission_resource = 14;
+    let end: i32 = self.tape.new_label();
+    transition end >= 0 {
+        true -> emit(end)
+        _ -> return 0
+    }
+    machine emit(end: i32) {
+        self.emission_resource = 12;
+        transition (self.emit_value(row.left) == 1) &&
+            (self.tape.emit_rx_label(opcode, 0, end) == 1) &&
+            (self.emit_value(row.right) == 1) &&
+            (self.tape.define_label(end) == 1) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_comparison_result(
+    @mutable self, opcode: i32, left: i32, right: i32, taken_value: i32
+) -> i32 {
+    self.emission_resource = 14;
+    let taken: i32 = self.tape.new_label();
+    transition taken >= 0 {
+        true -> end_label(taken)
+        _ -> return 0
+    }
+    machine end_label(taken: i32) {
+        let end: i32 = self.tape.new_label();
+        transition end >= 0 {
+            true -> emit(taken, end)
+            _ -> return 0
+        }
+    }
+    machine emit(taken: i32, end: i32) {
+        self.emission_resource = 12;
+        transition (self.tape.emit_rrx_label(opcode, left, right, taken) == 1) &&
+            (self.tape.emit_imm(0, 1 - taken_value, 0) == 1) &&
+            (self.tape.emit_jump_label(12, end) == 1) &&
+            (self.tape.define_label(taken) == 1) &&
+            (self.tape.emit_imm(0, taken_value, 0) == 1) &&
+            (self.tape.define_label(end) == 1) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+}

@@ -169,7 +169,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         let missing = self.unbound_imports().collect::<Vec<_>>();
         if self.pending.is_some() || !missing.is_empty() {
             return Err(format!(
-                "component closure is active or has unbound imports: {missing:?}"
+                "component is already active or has unbound imports: {missing:?}"
             ));
         }
         for component in self.components.values() {
@@ -249,13 +249,14 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         if instance.required_imports != self.required_imports {
             return Err("component invocation changed its preflighted import closure".into());
         }
+        let execution = instance
+            .execution
+            .as_mut()
+            .ok_or("new component lost its execution")?;
+        // A selected guest returns to this live call. Public host entries have no caller loans.
+        execution.entry_reference_backings = Some(Default::default());
         inputs
-            .establish_lent_inputs(
-                instance
-                    .execution
-                    .as_mut()
-                    .ok_or("new component lost its execution")?,
-            )
+            .establish_lent_inputs(execution)
             .map_err(|error| format!("component lent input custody: {error:?}"))?;
         instance.bindings = std::mem::take(&mut self.bindings);
         instance.storage_resolver = self.storage_resolver.clone();

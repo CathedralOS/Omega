@@ -1,0 +1,8 @@
+data Pair [copy] {first:u16;last:u16;}
+        machine last(left:Pair,right:Pair)->u8 {
+            match left.last==513u16 && right.last==7u16 {true->42,_->7}
+        }
+        machine route(right:Pair,left:Pair)->u8 {transition {_ -> last(left,right)}}
+        machine main()->u8 terminates? {
+            route(Pair {first:0,last:7},Pair {first:0,last:513})
+        }

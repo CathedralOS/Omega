@@ -1,0 +1,27 @@
+// `Lookup<T>` numbers its cases and its payload field and keeps the numbers
+// of removed members reserved. The numbers are schema metadata: `find` and
+// `read` construct and match the cases by name, at `T = u64`. The program
+// crashes unless a found key reads 41 and a missing key reads 0.
+
+data Lookup<T [copy]> [copy] {
+    #1 case Found(#1 value: T, retired #2);
+    #2 case Missing;
+    retired #3;
+}
+
+machine find(key: u64) -> Lookup<u64> {
+    match key == 7 { true -> Lookup::Found { value: 41 }, false -> Lookup::Missing {} }
+}
+
+machine read(found: Lookup<u64>) -> u64 {
+    transition found {
+        Lookup::Found { value } -> value,
+        Lookup::Missing -> 0
+    }
+}
+
+machine main() crashes? Trap {
+    transition read(find(7)) == 41 && read(find(8)) == 0 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}

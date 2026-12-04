@@ -7,48 +7,49 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public machine number() -> i64 in |numeric_policy|::Wrapping reaches |process_authority|::StandardInput
 invokes |console|::Console
+terminates?
 blocks?
 crashes? Trap
 {
-    transition { _ -> blocks? scan(0, false, false, false) }
-    machine scan(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, started: bool, digits: bool) -> i64 in |numeric_policy|::Wrapping blocks? {
+    transition { _ -> blocks? scan(0 as + |numeric_policy|::Wrapping, false, false, false) }
+    machine scan(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, started: bool, digits: bool) -> i64 in |numeric_policy|::Wrapping terminates? blocks? {
         let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition byte {
-            |console|::ByteRead::Error -> (2001),
+            |console|::ByteRead::Error -> (2001 as + |numeric_policy|::Wrapping),
             |console|::ByteRead::Eof -> finish(magnitude, negative, digits),
             |console|::ByteRead::Byte { value } -> blocks? classify(magnitude, negative, started, digits, value)
         }
     }
-    machine classify(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, started: bool, digits: bool, character: i32) -> i64 in |numeric_policy|::Wrapping blocks? {
+    machine classify(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, started: bool, digits: bool, character: i32) -> i64 in |numeric_policy|::Wrapping terminates? blocks? {
         transition character == 32 || character == 10 || character == 13 || character == 9 {
             true -> blocks? space(magnitude, negative, started, digits),
             _ -> blocks? symbol(magnitude, negative, started, digits, character)
         }
     }
-    machine space(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, started: bool, digits: bool) -> i64 in |numeric_policy|::Wrapping blocks? {
+    machine space(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, started: bool, digits: bool) -> i64 in |numeric_policy|::Wrapping terminates? blocks? {
         transition started { true -> finish(magnitude, negative, digits), _ -> blocks? scan(magnitude, negative, false, false) }
     }
-    machine symbol(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, started: bool, digits: bool, character: i32) -> i64 in |numeric_policy|::Wrapping blocks? {
+    machine symbol(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, started: bool, digits: bool, character: i32) -> i64 in |numeric_policy|::Wrapping terminates? blocks? {
         transition character == 45 && !started {
             true -> blocks? scan(magnitude, true, true, false),
             _ -> blocks? digit(magnitude, negative, character)
         }
     }
-    machine digit(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, character: i32) -> i64 in |numeric_policy|::Wrapping blocks? {
+    machine digit(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, character: i32) -> i64 in |numeric_policy|::Wrapping terminates? blocks? {
         transition character >= 48 && character <= 57 {
             true -> blocks? accumulate(magnitude, negative, character),
-            _ -> (2001)
+            _ -> (2001 as + |numeric_policy|::Wrapping)
         }
     }
-    machine accumulate(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, character: i32) -> i64 in |numeric_policy|::Wrapping blocks? {
+    machine accumulate(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, character: i32) -> i64 in |numeric_policy|::Wrapping terminates? blocks? {
         let next: i64 in |numeric_policy|::Wrapping = magnitude * 10 + (|numeric_conversion|::widen_i32_to_i64(character) as i64 + |numeric_policy|::Wrapping) - 48;
-        transition next <= 1000 { true -> blocks? scan(next, negative, true, true), _ -> (2001) }
+        transition next <= 1000 { true -> blocks? scan(next, negative, true, true), _ -> (2001 as + |numeric_policy|::Wrapping) }
     }
     machine finish(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool, digits: bool) -> i64 in |numeric_policy|::Wrapping {
         transition digits { true -> sign(magnitude, negative), _ -> empty(negative) }
     }
     machine empty(negative: bool) -> i64 in |numeric_policy|::Wrapping {
-        transition negative { true -> (2001), _ -> (2002) }
+        transition negative { true -> (2001 as + |numeric_policy|::Wrapping), _ -> (2002 as + |numeric_policy|::Wrapping) }
     }
     machine sign(magnitude: i64 in |numeric_policy|::Wrapping, negative: bool) -> i64 in |numeric_policy|::Wrapping {
         transition negative { true -> (0 - magnitude), _ -> (magnitude) }

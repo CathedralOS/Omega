@@ -392,6 +392,7 @@ impl Program<'_> {
                 declaration: source.declaration.clone(),
                 kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
                 accessor: None,
+                names: crate::MachineNames::default(),
             });
         let mut source = source;
         source.boundary = Some(boundary);

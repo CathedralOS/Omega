@@ -2,11 +2,10 @@
 
 Compile-scope probe. No standard-library dependency.
 
-- proposition_surface: user propositions — parameterized
-  `proposition ... <T, const Limit, machine Generator>(v)`,
-  proposition alias forwarding, proposition instances in
+- proposition_surface: user predicates — parameterized `let`
+  definitions, alias forwarding, predicate instances in
   requires/ensures, typed literal args, `127u64 as u8` literal
-  narrowing. Proposition facts are evidence-borne (decl surface).
+  narrowing.
 - trait_operator_crown: `trait Ranked<T> { machine < before }`
   crowned token, generic evidence binder `Order satisfies`,
   `Ascending::before` named call, concrete `machine <` crown.
@@ -22,3 +21,9 @@ mbx run -p omega -- packages update --project samples/cli/probes/proposition_sur
 ```
 
 Both green on Linux x86-64; `omega.lock` publishes locally, ignored.
+
+The probe used to declare `proposition` forms with generic, const and machine
+binders. The owner retired formula-less and `evidence`-carrying propositions
+([mathematical bindings](../../../../wiki/spec/proofs/mathematical_bindings.md#scope)),
+so it now names its predicates with `let`. The checker does not yet read a `let`
+with generic or const parameters inside a contract.

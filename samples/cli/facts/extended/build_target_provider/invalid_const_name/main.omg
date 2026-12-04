@@ -5,7 +5,7 @@ const SUBTRAHEND: u64 = 1000u64;
 machine journey(expected: u64) reaches |provider|::Reading<17u64> crashes? Trap {
     let difference: u64 = |provider|::Reading::<17u64>::total() - SUBTRAHEND;
     transition difference == expected { true -> done(), false -> bad() }
-    machine done() {} machine bad() { crash Trap; }
+    machine done() {} machine bad() crashes Trap { crash Trap; }
 }
 machine first_entry() reaches |provider|::Reading<17u64> crashes? Trap { journey(100u64); }
 machine second_entry() reaches |provider|::Reading<17u64> crashes? Trap { journey(1100u64); }

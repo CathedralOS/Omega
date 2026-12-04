@@ -1,0 +1,1 @@
+use {types}/items.omg;data Alias=|items|::Byte;machine main()->Alias{42}

@@ -306,10 +306,14 @@ impl<'a> ProductStage<'a> {
 
     /// Whether the Build binds a program entry for `profile`.
     fn binds_entry(&self, profile: TargetProfile) -> bool {
-        let contract = profile.program_entry_slot().source_contract();
-        self.entries
-            .iter()
-            .any(|entry| entry.slot.rsplit_once("::") == Some((contract.owner, contract.slot_name)))
+        let slots = profile.entry_slots();
+        self.entries.iter().any(|entry| {
+            entry.slot.rsplit_once("::").is_some_and(|(owner, name)| {
+                slots.iter().any(|slot| {
+                    slot.owner.root_slot_owner_name() == owner && slot.slot_name == name
+                })
+            })
+        })
     }
 
     pub fn source(&self) -> StageSource<'_> {

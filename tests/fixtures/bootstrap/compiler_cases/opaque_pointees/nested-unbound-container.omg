@@ -1,0 +1,1 @@
+data Registration{token:Handle;count:u64;} public boundary data Handle; data Outer{r:Registration;} machine main()->u8{42}

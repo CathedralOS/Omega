@@ -1,1 +1,0 @@
-machine one() -> u32 { 1 }

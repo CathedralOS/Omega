@@ -212,7 +212,7 @@ impl<'t> Program<'t> {
         {
             return Err(refusal.clone());
         }
-        if self.unapplied_map_body(symbol) && !(self.rigid && self.symbols.is_empty()) {
+        if self.unapplied_type_map_body(symbol) && !(self.rigid && self.symbols.is_empty()) {
             return Err(refuse_at(
                 self.next_identity()?,
                 Unserved::Machine("generic map body needs its complete selected application"),

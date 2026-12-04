@@ -1,15 +1,20 @@
 //! Known contents of activation-local storage. A by-value copy gets a new
 //! home. References inside the copy still select the original allocation.
 
+mod conditions;
 mod contents;
 mod join;
 mod location;
+mod views;
+use conditions::ActiveConditions;
 pub(super) use join::Arrivals;
 use location::Allocation;
 pub(super) use location::Location;
+pub(super) use views::Views;
 
 use super::super::facts::BranchFacts;
 use crate::synchronization::progress::condition::Assumption;
+use contents::Resident;
 pub(super) use contents::Stored;
 use semantic_vocabulary::{PlaceId, StructuralCaseId};
 use std::cell::Cell;
@@ -21,11 +26,15 @@ pub(super) struct Storage {
     // Shared by forked executions. This supplier of fresh names is excluded
     // from joins and worklist keys; frame/control visitation bounds the calls.
     next_identity: Rc<Cell<usize>>,
-    pub(super) conditions: Rc<Vec<Assumption>>,
+    pub(super) conditions: ActiveConditions,
     contents: BranchFacts<usize, Stored>,
+    pub(super) after_opaque_return: bool,
     /// A write through a selected reference establishes its value even
     /// when the individual candidate allocations only receive weak updates.
     selected: Rc<Vec<(Location, Stored)>>,
+    // Until the caller observes the step result, a rejected step has the old
+    // storage and a returned step has the worker's writes.
+    pub(super) step_alternatives: Rc<Vec<usize>>,
 }
 
 #[derive(Clone)]
@@ -36,13 +45,21 @@ struct CaseEffect {
 }
 
 impl Storage {
+    /// Existing borrows no longer identify storage whose contents can be proved.
+    /// Keep the allocation counter shared across forks so new homes stay distinct.
+    pub(super) fn forget_storage(&mut self) {
+        self.contents = BranchFacts::default();
+        self.selected = Rc::default();
+        self.conditions = ActiveConditions::default();
+        self.after_opaque_return = true;
+    }
+
     pub(super) fn assume(&mut self, condition: Assumption) {
-        if !self.conditions.contains(&condition) {
-            Rc::make_mut(&mut self.conditions).push(condition);
-        }
+        self.conditions.assume(condition);
     }
 
     pub(super) fn join(&mut self, other: &Self, mut arrivals: Arrivals<'_>) {
+        self.after_opaque_return |= other.after_opaque_return;
         if !Rc::ptr_eq(&self.selected, &other.selected) {
             Rc::make_mut(&mut self.selected).retain_mut(|(place, value)| {
                 if let Some((_, incoming)) = other.selected.iter().find(|(home, _)| home == place) {
@@ -56,10 +73,7 @@ impl Storage {
         self.contents
             .union(&other.contents, |left, right| arrivals.value(left, right));
         arrivals.record(self);
-        if !Rc::ptr_eq(&self.conditions, &other.conditions) {
-            Rc::make_mut(&mut self.conditions)
-                .retain(|condition| other.conditions.contains(condition));
-        }
+        self.conditions.join(&other.conditions);
     }
 
     pub(super) fn allocate(&mut self, contents: Stored) -> Location {
@@ -80,6 +94,34 @@ impl Storage {
             scalar_type,
             pending_provider,
         }
+    }
+
+    pub(super) fn unsigned_extent(
+        &self,
+        scalar_type: semantic_vocabulary::ScalarType,
+        views: &Views,
+    ) -> Option<super::super::progress::ScalarFact> {
+        use super::super::progress::ScalarFact;
+        if !matches!(scalar_type, semantic_vocabulary::ScalarType::Integer(ty)
+            if ty.sign() == semantic_vocabulary::IntegerSign::Unsigned && ty.bits() == Some(64))
+        {
+            return None;
+        }
+        let (min, max) = views.lengths();
+        if min == max {
+            return ScalarFact::from_integer(
+                scalar_type,
+                semantic_vocabulary::IntegerValue::Unsigned(min.into()),
+            );
+        }
+        Some(ScalarFact::BoundedUnsigned {
+            occurrence: views
+                .length_identity()
+                .unwrap_or_else(|| self.fresh_identity()),
+            scalar_type,
+            min,
+            max,
+        })
     }
 
     fn fresh_identity(&self) -> usize {
@@ -119,7 +161,18 @@ impl Storage {
         self.allocate(outcome)
     }
 
+    pub(super) fn step_variant(&mut self, case: StructuralCaseId) -> Stored {
+        let alternative = self.fresh_identity();
+        Rc::make_mut(&mut self.step_alternatives).push(alternative);
+        Stored::step_variant(case, alternative)
+    }
+
     pub(super) fn select_outcome(&mut self, outcome: &Stored, tag: StructuralCaseId) {
+        if let Some(id) = outcome.step_alternative()
+            && let Ok(index) = self.step_alternatives.binary_search(&id)
+        {
+            Rc::make_mut(&mut self.step_alternatives).remove(index);
+        }
         let Some(effect) = outcome.observation() else {
             return;
         };
@@ -146,10 +199,16 @@ impl Storage {
         let mut location = bindings.places.get(&root)?.clone();
         for (i, segment) in path.iter().enumerate() {
             if let Segment::RuntimeIndex { index, .. } = segment {
-                let root_type = bindings.machine.structural_place_type(root)?;
-                let extent =
-                    super::super::spin::fixed_extent(bindings.module, root_type, &path[..i])?;
-                location = Self::index(location, bindings.values.get(index).copied(), extent)?;
+                let operand = bindings.contents(index).under(&self.conditions);
+                location = if let Stored::View(views) = self.get(&location) {
+                    operand.index_target(|word| views.element(word))?
+                } else {
+                    let root_type = bindings.machine.structural_place_type(root)?;
+                    let extent =
+                        super::super::spin::fixed_extent(bindings.module, root_type, &path[..i])?;
+                    operand
+                        .index_target(|word| Self::index_in(location.clone(), word, 0..extent))?
+                };
             } else {
                 location = self.project(location, std::slice::from_ref(segment))?;
             }
@@ -157,42 +216,79 @@ impl Storage {
         Some(location)
     }
 
-    /// The runtime bounds judgment admits exactly one element. An unresolved
-    /// selector can choose any in-bounds element, even in a very large array.
+    pub(super) fn view_element(
+        &self,
+        view: &Location,
+        index: Stored,
+        path: &[Segment],
+    ) -> Option<Location> {
+        let Stored::View(views) = self.get(view) else {
+            return None;
+        };
+        let location = index
+            .under(&self.conditions)
+            .index_target(|word| views.element(word))?;
+        self.project(location, path)
+    }
+
     pub(super) fn index(
-        mut location: Location,
+        location: Location,
         operand: Option<super::super::progress::ScalarFact>,
         extent: u64,
     ) -> Option<Location> {
-        if extent == 0 {
+        Self::index_in(location, operand.map(Resident::Value), 0..extent)
+    }
+
+    /// The index is relative to the checked window. Translate it back to the
+    /// backing allocation so overlapping views read and write the same element.
+    fn index_in(
+        mut location: Location,
+        operand: Option<Resident>,
+        window: std::ops::Range<u64>,
+    ) -> Option<Location> {
+        if window.is_empty() {
             return None;
         }
-        let segment = match operand.and_then(|value| value.literal()) {
-            Some(value) => {
-                let index = super::super::progress::ScalarFact::Literal(value).index()?;
-                if index >= extent {
+        let offset = match operand {
+            Some(Resident::Zero) => Some(0),
+            Some(Resident::Value(word)) if word.literal().is_some() => Some(word.index()?),
+            _ => None,
+        };
+        let index = match offset {
+            Some(offset) => {
+                let index = window.start.checked_add(offset)?;
+                if index >= window.end {
                     return None;
                 }
-                Segment::FixedIndex(index)
+                index
             }
-            None if extent == 1 => Segment::FixedIndex(0),
+            None if window.end - window.start == 1 => window.start,
             None => {
                 let id = operand.and_then(|value| match value {
-                    super::super::progress::ScalarFact::EntryInput(input) => Some(input.id),
+                    Resident::Value(super::super::progress::ScalarFact::EntryInput(input)) => {
+                        Some(input.id)
+                    }
                     _ => None,
                 });
-                location.select(extent, id);
+                location.select(window, id);
                 return Some(location);
             }
         };
-        location.path.push(segment);
+        location.path.push(Segment::FixedIndex(index));
         Some(location)
     }
 
     pub(super) fn project(&self, mut location: Location, path: &[Segment]) -> Option<Location> {
         for segment in path {
             match segment {
-                Segment::Field(_) | Segment::FixedIndex(_) => location.path.push(segment.clone()),
+                Segment::Field(_) => location.path.push(segment.clone()),
+                Segment::FixedIndex(index) => {
+                    if let Stored::View(views) = self.get(&location) {
+                        location = views.fixed_element(*index)?;
+                    } else {
+                        location.path.push(segment.clone());
+                    }
+                }
                 Segment::Case(tag) if self.get(&location).tag() == Some(*tag) => {
                     location.path.push(segment.clone());
                 }
@@ -212,23 +308,24 @@ impl Storage {
     }
 
     pub(super) fn get(&self, location: &Location) -> Stored {
-        let mut result = None;
+        let mut result: Option<Stored> = None;
         if location.tracks_selection() {
             for (home, stored) in self.selected.iter() {
                 if let Some(path) = home.suffix(location) {
-                    return stored.project(path).clone();
+                    return stored.read(path).under(&self.conditions);
                 }
             }
         }
-        location.each_home(|allocation, path| {
+        location.each_candidate(|allocation, path, branches| {
             let value = allocation
                 .local_id()
                 .and_then(|id| self.contents.get(&id))
                 .unwrap_or(&Stored::Unknown)
                 .read(path);
-            match &mut result {
-                Some(prior) => Stored::join(prior, &value),
-                None => result = Some(value),
+            if let (Some(prior), Some(branches)) = (&mut result, branches) {
+                prior.join_on(&value, (branches.earlier, branches.selected));
+            } else {
+                result = Some(value);
             }
         });
         let mut value = result.unwrap_or_default();
@@ -239,7 +336,7 @@ impl Storage {
                 }
             }
         }
-        value
+        value.under(&self.conditions)
     }
 
     /// A caller can account for an unknown incoming value. It cannot
@@ -279,15 +376,16 @@ impl Storage {
             }
             !home.may_be_written_by(location)
         });
-        let weak = location.is_choice();
         if location.tracks_selection() && !contained && !shared {
             choices.push((location.clone(), new.clone()));
         }
-        location.each_home(|allocation, path| {
+        location.each_candidate(|allocation, path, alternatives| {
             if let Some(id) = allocation.local_id() {
-                self.contents
-                    .get_or_insert_with(id, Stored::default)
-                    .write(path, &new, weak);
+                self.contents.get_or_insert_with(id, Stored::default).write(
+                    path,
+                    &new,
+                    alternatives.map(|branches| (branches.skipped, branches.selected)),
+                );
             }
         });
     }

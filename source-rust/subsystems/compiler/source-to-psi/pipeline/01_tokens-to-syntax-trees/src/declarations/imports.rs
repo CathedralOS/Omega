@@ -130,8 +130,7 @@ pub(crate) fn reject_packed_contract_imports(
         if names_contracts {
             return Err(ParseError::with_kind(
                 diagnostics::ParseRefusalKind::InvalidImport,
-                "core `assembly_packed_integer.omg` holds the checked asm instruction contracts; \
-                 write the instruction in an `asm { ... }` region instead of importing the file",
+                "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead",
                 import.span,
             ));
         }

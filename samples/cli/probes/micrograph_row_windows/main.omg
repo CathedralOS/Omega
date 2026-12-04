@@ -27,7 +27,7 @@ machine main() crashes? Trap {
     image.labels[2] = 3;
     image.labels[3] = 4;
     transition { _ -> paint(@mutable image) }
-    machine paint(image: @mutable Image) {
+    machine paint(image: @mutable Image) crashes? Trap {
         write_pair(half(image, 0));
         let view: @mutable [i32] = half(image, 0);
         let held: Held = Held { values: view };
@@ -38,5 +38,5 @@ machine main() crashes? Trap {
         }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

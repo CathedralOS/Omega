@@ -418,6 +418,11 @@ pub(crate) mod build_queries {
         pub request:
             Option<std::sync::Arc<crate::declaration_selection::ProductDeclarationRequest>>,
         pub selecting_machine: Option<source_text::SourceSpan>,
+        pub static_environment: Option<
+            std::sync::Arc<
+                crate::declaration_selection::product_operands::ProductStaticEnvironment,
+            >,
+        >,
         pub result_shape: Option<std::sync::Arc<super::TerminalBuildValueShape>>,
     }
 }

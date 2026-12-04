@@ -27,7 +27,7 @@ machine sum(total: u64, remaining: u64) -> u64 reaches Scheduler suspends? termi
     }
 }
 data Plan { before: u64; rounds: u64; after: u64; }
-machine main() reaches Scheduler crashes? Trap {
+machine main() reaches Scheduler suspends? crashes? Trap {
     let full_plan: Plan = Plan { before: 0x1111, rounds: 100000, after: 0x2222 };
     let empty_plan: Plan = Plan { before: 0x3333, rounds: 0, after: 0x4444 };
     let full: u64 = suspends? sum(0, full_plan.rounds);

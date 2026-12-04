@@ -586,7 +586,7 @@ impl Frontier<'_, '_> {
                 }
                 return Ok(self.allow_borrowing_opaque);
             }
-            StorageShape::AtomicCell(_)
+            StorageShape::AtomicCell(..)
             | StorageShape::PrimitiveScalar { .. }
             | StorageShape::ByteSequence(_) => return Ok(true),
             StorageShape::FixedArray { .. }

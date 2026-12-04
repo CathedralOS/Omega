@@ -6,73 +6,78 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 // Expected exit: 0.
 
-data Main { }
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+data Main { buffer: [u8; 256]; }
+machine main(main: @mutable Main) blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("force_plate_balance positions_mm=(-200,-100),(200,-100),(200,100),(-200,100) support_mm=150,75");
-    transition { _ -> blocks? next() }
-    machine next() blocks? {
-        let mutable buffer: [u8; 256];
-        let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable buffer[..]);
+    transition { _ -> blocks? next(main) }
+    machine next(main: @mutable Main) blocks? terminates? {
+        let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.buffer[..]);
         transition observed {
-            |console|::LineReadResult::LineComplete { count } -> blocks? line(@buffer, count, false),
-            |console|::LineReadResult::EndOfInput { count } -> blocks? line(@buffer, count, true),
-            |console|::LineReadResult::Full { count } -> blocks? oversized(),
+            |console|::LineReadResult::LineComplete { count } -> blocks? line(main, count, false),
+            |console|::LineReadResult::EndOfInput { count } -> blocks? line(main, count, true),
+            |console|::LineReadResult::Full { count } -> blocks? oversized(main),
             _ -> failed()
         }
     }
-    machine line(buffer: @[u8; 256], count: u64, final: bool) {
-        transition count <= buffer.length {
-            true -> blocks? bounded_line(buffer, count, final),
+    machine line(main: @mutable Main, count: u64, final: bool) blocks? terminates? {
+        transition count <= main.buffer.length {
+            true -> blocks? bounded_line(main, count, final),
             _ -> failed()
         }
     }
-    machine bounded_line(buffer: @[u8; 256], count: u64, final: bool)
-    requires count <= buffer.length
-    {
+    machine bounded_line(main: @mutable Main, count: u64, final: bool)
+    requires count <= main.buffer.length
+    blocks? terminates? {
         transition final {
-            true -> end(@buffer[..count], count),
-            _ -> blocks? parse(@buffer[..count])
+            true -> end(main, count),
+            _ -> blocks? parse(main, count)
         }
     }
-    machine parse(text: @[u8]) blocks? {
-        let parsed: |frames|::Parsed = |frames|::parse_frame(text);
+    machine parse(main: @mutable Main, count: u64)
+    requires count <= main.buffer.length
+    blocks? terminates? {
+        let parsed: |frames|::Parsed = |frames|::parse_frame(@main.buffer[..count]);
         transition parsed {
-            |frames|::Parsed::Valid { frame } -> blocks? balance(frame),
-            _ -> blocks? malformed()
+            |frames|::Parsed::Valid { frame } -> blocks? balance(main, frame),
+            _ -> blocks? malformed(main)
         }
     }
-    machine balance(frame: |balance|::Frame) blocks? {
+    machine balance(main: @mutable Main, frame: |balance|::Frame) blocks? terminates? {
         let result: |balance|::Balance = |balance|::reconcile(@frame);
         |report|::report(@frame, @result);
-        transition { _ -> blocks? next() }
+        transition { _ -> blocks? next(main) }
     }
-    machine malformed() blocks? {
+    machine malformed(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("INVALID_SYNTAX expected seven signed integers <=1000000");
-        transition { _ -> blocks? next() }
+        transition { _ -> blocks? next(main) }
     }
-    machine oversized() blocks? {
+    machine oversized(main: @mutable Main) blocks? terminates? {
         |console|::Console::write_line("INVALID_LINE_TOO_LONG");
-        transition { _ -> blocks? drain() }
+        transition { _ -> blocks? drain(main) }
     }
-    machine drain() blocks? {
+    machine drain(main: @mutable Main) blocks? terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> failed(),
-            |console|::ByteRead::Byte { value } -> blocks? drain_byte(value),
+            |console|::ByteRead::Byte { value } -> blocks? drain_byte(main, value),
             |console|::ByteRead::Eof -> done()
         }
     }
-    machine drain_byte(value: i32) blocks? {
-        transition value == 10 { true -> blocks? next(), _ -> blocks? drain() }
+    machine drain_byte(main: @mutable Main, value: i32) blocks? terminates? {
+        transition value == 10 { true -> blocks? next(main), _ -> blocks? drain(main) }
     }
-    machine end(text: @[u8], count: u64) {
-        transition count == 0 { true -> done(), _ -> final_frame(text) }
+    machine end(main: @mutable Main, count: u64)
+    requires count <= main.buffer.length
+    terminates? {
+        transition count == 0 { true -> done(), _ -> final_frame(main, count) }
     }
-    machine final_frame(text: @[u8]) {
-        let parsed: |frames|::Parsed = |frames|::parse_frame(text);
+    machine final_frame(main: @mutable Main, count: u64)
+    requires count <= main.buffer.length
+    terminates? {
+        let parsed: |frames|::Parsed = |frames|::parse_frame(@main.buffer[..count]);
         transition parsed { |frames|::Parsed::Valid { frame } -> final_balance(frame), _ -> final_invalid() }
     }
-    machine final_balance(frame: |balance|::Frame) {
+    machine final_balance(frame: |balance|::Frame) terminates? {
         let result: |balance|::Balance = |balance|::reconcile(@frame);
         |report|::report(@frame, @result);
         transition { _ -> done() }
@@ -83,7 +88,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

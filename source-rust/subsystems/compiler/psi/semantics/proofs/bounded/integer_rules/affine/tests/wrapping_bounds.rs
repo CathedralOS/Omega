@@ -539,3 +539,33 @@ fn signed_wrapping_add_demands_evidence_on_the_side_its_addend_can_cross() {
         Ok(vec![floor]),
     );
 }
+
+#[test]
+fn an_unsigned_zero_add_keeps_its_existing_guard_in_a_relative_order_proof() {
+    let ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let root = value(1, ty);
+    let same = value(2, ty);
+    let target = value(3, ty);
+    let add = |operand: &ScalarTerm, amount| {
+        ScalarTerm::wrapping_integer_add(ty, operand.clone(), unsigned_literal(ty, amount)).unwrap()
+    };
+    let axioms = [
+        Proposition::Equal(same.clone(), add(&root, 0)),
+        Proposition::Equal(target.clone(), add(&same, 1)),
+    ];
+    let form = check_integer_affine_witness(
+        &value_context(ScalarType::Integer(ty), 3),
+        &axioms,
+        &affine_witness(root.clone(), target.clone(), vec![0, 1], vec![None, None]),
+    )
+    .unwrap();
+    let guards = Proposition::Conjunction(vec![
+        Proposition::LessOrEqual(root.clone(), root.clone()),
+        Proposition::LessOrEqual(root.clone(), unsigned_literal(ty, 255)),
+        Proposition::LessOrEqual(same, unsigned_literal(ty, 254)),
+    ]);
+    assert_eq!(
+        map_integer_affine_bound(&form, &guards),
+        Ok(Proposition::LessThan(root, target))
+    );
+}

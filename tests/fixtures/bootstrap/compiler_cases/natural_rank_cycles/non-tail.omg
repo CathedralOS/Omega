@@ -1,0 +1,5 @@
+
+machine count(remaining:u64)->u8 terminates by remaining {
+    transition remaining > 0 { true -> call(remaining - 1), _ -> 42 }
+}
+machine call(n:u64)->u8 terminates by n {let x:u8=count(n);x} machine main()->u8 { count(250) }

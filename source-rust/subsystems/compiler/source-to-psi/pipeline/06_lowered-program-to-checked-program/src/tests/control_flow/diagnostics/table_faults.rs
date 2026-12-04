@@ -111,7 +111,10 @@ fn an_operation_whose_safety_obligation_has_no_row_is_refused() {
         || lower(vec![add_of_formals(Vec::new())]).unwrap(),
         |elaboration| drop_last_obligations(entry_tables(elaboration), 1),
     );
-    assert_refused(verdict, "the lowered form owes an obligation with no row");
+    assert_refused(
+        verdict,
+        "internal compiler error: lowered program has a proof check with no table entry",
+    );
 }
 
 #[test]
@@ -150,7 +153,10 @@ fn a_return_whose_guarantee_has_no_row_is_refused() {
     let verdict = with_fault(program, |elaboration| {
         drop_last_obligations(entry_tables(elaboration), 2);
     });
-    assert_refused(verdict, "the lowered form owes an obligation with no row");
+    assert_refused(
+        verdict,
+        "internal compiler error: lowered program has a proof check with no table entry",
+    );
 }
 
 /// `make(v) requires v <= 255 -> Paired { neighbor: 17, value: v }`: the
@@ -191,7 +197,10 @@ fn a_call_whose_requirement_has_no_row_is_refused() {
         || lower(caller(Vec::new(), unsigned(20))).unwrap(),
         |elaboration| drop_last_obligations(entry_tables(elaboration), 1),
     );
-    assert_refused(verdict, "the lowered form owes an obligation with no row");
+    assert_refused(
+        verdict,
+        "internal compiler error: lowered program has a proof check with no table entry",
+    );
 }
 
 #[test]
@@ -356,7 +365,7 @@ fn an_invocation_row_with_another_callee_is_refused() {
     });
     assert_refused(
         verdict,
-        "invocation row and lowered call name different targets",
+        "internal compiler error: call site and call instruction name different targets",
     );
 }
 
@@ -689,7 +698,7 @@ fn zeroed_array_after(length: u64, dynamic: bool, bound: u128, preceding: &[u128
     use crate::lowering::{Qualification, StorageShape};
     fn record(identity: &str, shape: StorageShape) -> RecordType {
         RecordType {
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             cleanup: None,
@@ -900,7 +909,7 @@ fn a_zeroed_float_holds_positive_zero_regardless_of_the_preceding_constant() {
         let scalar = ScalarType::IeeeFloat(value.format());
         let mut types = IdTable::default();
         types.push(RecordType {
-            authored_layout: false,
+            authored_layout: None,
             has_erased_lifetimes: false,
             erased: Vec::new(),
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,

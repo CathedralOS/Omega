@@ -1270,7 +1270,7 @@ machine build(plan: @mutable BuildPlan) {{
             .current_dir(dir)
             .env("OMEGA_LIBRARY_ROOT", &library_root)
             .env_remove("OMEGA_HOST_PACKAGE_LOCK")
-            .env_remove("OMEGA_HOST_PACKAGE_LOCK_SHA256")
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
             .stdin(std::process::Stdio::null())
             .args(args)
             .output()

@@ -404,7 +404,7 @@ pub(crate) fn lower_type_parameters(
             syntax::item::TypeParameterKind::Proposition { contract } => {
                 let contract = contract.as_ref().ok_or_else(|| {
                     Diagnostic::error(format!(
-                        "proposition parameter `{}` reached symbol resolution without its mandatory authored signature",
+                        "internal compiler error: proposition parameter `{}` is missing its declared signature during symbol resolution",
                         parameter.name.as_str(syntax_trees)
                     ))
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)

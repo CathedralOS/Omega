@@ -23,7 +23,9 @@ pub use optimization_output::{
 };
 pub use selected_rewrites::{StructuralRewriteError, StructuralRewriteValidationError};
 
-use crate::selected_rewrites::structural_rewrites::{is_structural, run_structural_rewrites};
+use crate::selected_rewrites::structural_rewrites::{
+    is_structural, run_structural_rewrites, run_structural_rewrites_without_replay,
+};
 use crate::selected_rewrites::{
     SELECTED_STAGE_RULE_CATALOG, SelectedOptimizationInput, SelectedProgramView,
     SelectedStageRuleRows, run_pre_allocation_optimizations, run_selected_lowering_optimizations,
@@ -64,17 +66,48 @@ pub fn optimize_selected_instructions(
         selections,
         budget_per_pass,
     } = selected.into_parts();
-    let structural = run_structural_rewrites(&program, custody, &register_environment, &selections)
+    let (structural, program, record) = if body.retains_stage_inputs() {
+        let structural =
+            run_structural_rewrites(&program, custody, &register_environment, &selections)
+                .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+        let (program, record) = match &structural {
+            Some(run) => (
+                run.output_program(&program),
+                SelectedOptimizationRecord {
+                    selected_lowering_output: Some(
+                        selected_instructions::SelectedInstructionPlanHandle::of(run.output()),
+                    ),
+                    ..SelectedOptimizationRecord::default()
+                },
+            ),
+            None => (program, SelectedOptimizationRecord::default()),
+        };
+        (structural, program, record)
+    } else {
+        let output = run_structural_rewrites_without_replay(
+            &program,
+            custody,
+            &register_environment,
+            &selections,
+        )
         .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-    let (program, record) = match &structural {
-        Some(run) => (
-            run.output_program(&program),
-            SelectedOptimizationRecord {
-                selected_lowering_output: Some(std::sync::Arc::clone(run.output())),
-                ..SelectedOptimizationRecord::default()
-            },
-        ),
-        None => (program, SelectedOptimizationRecord::default()),
+        let (program, record) = match output {
+            Some(plan) => (
+                SelectedProgram {
+                    plan: std::sync::Arc::clone(&plan),
+                    optimization_unit: program.optimization_unit,
+                    work_schedule: program.work_schedule,
+                },
+                SelectedOptimizationRecord {
+                    selected_lowering_output: Some(
+                        selected_instructions::SelectedInstructionPlanHandle::of(&plan),
+                    ),
+                    ..SelectedOptimizationRecord::default()
+                },
+            ),
+            None => (program, SelectedOptimizationRecord::default()),
+        };
+        (None, program, record)
     };
     let input = SelectedOptimizationInput {
         program,
@@ -327,16 +360,18 @@ mod tests {
             implicit_uses: lit_row.implicit_uses.clone(),
             implicit_defs: lit_row.implicit_defs.clone(),
             clobbers: lit_row.clobbers.clone(),
-            provenance: SelectedInstructionProvenance {
-                operations: vec![lit_op],
-                values: vec![lit_val],
-                edges: Vec::new(),
-                obligations: Vec::new(),
-                work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(lit_op),
-                    units: 1,
-                }],
-            },
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![lit_op],
+                    values: vec![lit_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(lit_op),
+                        units: 1,
+                    }],
+                },
+            ),
         };
         let add_inst = SelectedInstruction {
             id: add_id,
@@ -353,16 +388,18 @@ mod tests {
             implicit_uses: add_row.implicit_uses.clone(),
             implicit_defs: add_row.implicit_defs.clone(),
             clobbers: add_row.clobbers.clone(),
-            provenance: SelectedInstructionProvenance {
-                operations: vec![add_op],
-                values: vec![sum_val],
-                edges: Vec::new(),
-                obligations: Vec::new(),
-                work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(add_op),
-                    units: 1,
-                }],
-            },
+            provenance: SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![add_op],
+                    values: vec![sum_val],
+                    edges: Vec::new(),
+                    obligations: Vec::new(),
+                    work: vec![WorkSettlement {
+                        site: PsiProvenance::Operation(add_op),
+                        units: 1,
+                    }],
+                },
+            ),
         };
         caller.blocks[1].instructions.extend([lit_inst, add_inst]);
         // Renumber caller instructions densely: block 0 has call (0), branch (1);

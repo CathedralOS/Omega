@@ -121,10 +121,10 @@ pub struct VirtualRegisterAllocationLegality {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VirtualLegalitySpan {
-    pub block: SelectedBlockId,          // Containing block identity
-    pub start: LiveRangePoint,           // Span start point (inclusive)
-    pub end: LiveRangePoint,             // Span end point (exclusive)
-    pub candidates: Vec<RegisterViewId>, // View-ID-sorted legal candidate views
+    pub block: SelectedBlockId,            // Containing block identity
+    pub start: LiveRangePoint,             // Span start point (inclusive)
+    pub end: LiveRangePoint,               // Span end point (exclusive)
+    pub candidates: Arc<[RegisterViewId]>, // View-ID-sorted legal candidate views
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,7 +134,7 @@ pub struct VirtualEarlyClobberPointLegality {
     pub instruction: SelectedInstructionId, // Instruction identity
     pub operand: u16,                       // Operand ordinal
     pub point: LiveRangePoint,              // Early-clobber live-range point
-    pub candidates: Vec<RegisterViewId>,    // View-ID-sorted legal early-phase views
+    pub candidates: Arc<[RegisterViewId]>,  // View-ID-sorted legal early-phase views
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,0 +1,4 @@
+data Empty requires false {}
+machine size(items:@[Empty])->u64 {items.length}
+machine forward(items:@[Empty])->u64 {size(@items[..])}
+machine main()->u8 {42}

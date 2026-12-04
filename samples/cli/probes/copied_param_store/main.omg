@@ -27,11 +27,11 @@ machine tag(kind: Kind) -> u64 in |numeric_policy|::Trapping {
         _ -> two()
     }
 
-    machine one() -> u64 in |numeric_policy|::Trapping { 1 }
-    machine two() -> u64 in |numeric_policy|::Trapping { 2 }
+    machine one() -> u64 in |numeric_policy|::Trapping { 1 as + |numeric_policy|::Trapping }
+    machine two() -> u64 in |numeric_policy|::Trapping { 2 as + |numeric_policy|::Trapping }
 }
 
-machine promoted(item: Item) -> Item {
+machine promoted(item: Item) -> Item crashes? Trap {
     let mutable copy: Item = item;
     copy.kind = Kind::Second;
     copy.count = copy.count + 7;
@@ -40,9 +40,9 @@ machine promoted(item: Item) -> Item {
 
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
-machine exercise(main: @mutable Main) {
+machine exercise(main: @mutable Main) crashes? Trap {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
-    let original: Item = Item { kind: Kind::First, count: 2 };
+    let original: Item = Item { kind: Kind::First, count: 2 as + |numeric_policy|::Trapping };
     let lifted: Item = promoted(original);
     transition original.kind == Kind::First
         && lifted.kind == Kind::Second
@@ -55,7 +55,7 @@ machine exercise(main: @mutable Main) {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

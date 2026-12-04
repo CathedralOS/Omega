@@ -399,8 +399,16 @@ macro_rules! for_constructor_tables {
 }
 
 impl ConstructorStorage {
+    pub(crate) fn bind_overlay_subtree(
+        &mut self,
+        execution: &TerminalExecution,
+        root: &TerminalStructuralValue,
+    ) -> Result<(), TerminalInterpretError> {
+        self.scalars.bind_overlay_subtree(execution, root)
+    }
+
     pub(crate) fn publish_construction(
-        self,
+        mut self,
         execution: &mut TerminalExecution<'_>,
         result: &terminal_psi::StructuralOperationResult,
         value: TerminalStructuralValue,
@@ -411,6 +419,7 @@ impl ConstructorStorage {
         mut frontier: std::collections::BTreeSet<terminal_psi::StructuralAffineDiscard>,
         consumed: &[terminal_psi::StructuralArgument],
     ) -> Result<(), TerminalInterpretError> {
+        self.bind_overlay_subtree(execution, &value)?;
         let claims = execution.stage_constructor_claims(
             super::ResultClaimOrigin::Construction,
             result,
@@ -1297,12 +1306,20 @@ impl ConstructorStorage {
             }
             self.references.insert(target, referent.clone())?;
         });
+        let mut copied_groups = Vec::new();
         relocate_cells!(@field execution.structural_scalar_fields, |field, scalar, parent| {
-            self.scalars.insert_cell(
-                field.relocated(parent),
-                scalar.relocated(transfers_custody)?,
-            )?;
+            let cell = field.relocated(parent);
+            if !transfers_custody && let Some(member) = scalar.overlay_field() {
+                let group = execution.program.target_layouts.as_ref().and_then(|layout| layout.overlay_fields.group(member.record,member.field)).ok_or(malformed())?;
+                if group.first().is_some_and(|first| first.field==member.field) {
+                    copied_groups.push((cell.clone(),group));
+                }
+            }
+            self.scalars.insert_cell(cell,scalar.relocated(transfers_custody)?)?;
         });
+        for (cell, group) in copied_groups {
+            self.scalars.bind_overlay_group(&cell, group)?;
+        }
         relocate_cells!(@field execution.structural_byte_sequence_fields, |field, bytes, parent| {
             if !transfers_custody && !is_immutable_byte_binding(bytes) {
                 return Err(malformed());

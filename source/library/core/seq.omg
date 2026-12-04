@@ -1,30 +1,18 @@
 use {omega}/language/core/foundation.omg as proof;
 use nat.omg;
 
-// Seq<T> is ordinary generic recursive data. It is proof-only: the computed
-// classification finds it recursive through `tail`, so it has no runtime
-// layout. The proof views (Seq/Bag/Range atoms) resolve into this type; Bag
-// is a canonical-representative domain over sorted sequences with no
-// quotient dependency.
+// Proof-only linked sequence `Seq<T>`. Because it is recursive through `tail`,
+// it has no runtime layout and is usable only in proofs and contracts.
 public data Seq<T> {
     case Empty;
     case Cons(head: T, tail: Seq<T>);
 }
 
-// Proof views: `Bag` is the multiset view over a slice (Chapter 10).
-// It uses the honest packaging form -- the view carries the slice
-// itself, so identity of `Bag(a)` and `Bag(b)` means identity of their
-// slice views, without asserting a multiset fact. The sorted representative
-// (order-insensitive multiplicity) rides the slice-extraction recursion
-// rungs that land later; this is the imported declaration the math_proofs
-// ladder's `Bag(items)` calls select.
-// Field note (review e561cf115d7e..088bd948dc20): pass/proofs/
-// proof_bag_view_reflexivity and fail/proofs/bag_view_false_twin describe
-// `Bag` as the *sorted canonical representative*; this stage is the slice
-// view, so the views of `[2,1]` and `[1,2]` are not identical. Their
-// different order does not establish different multisets. Fix the canary
-// comments or land the sorted form before
-// any rung relies on Bag inequality.
+// Slice-backed `Bag` proof view (language guide chapter 10).
+// Currently wraps the borrowed slice directly, so `Bag(a) == Bag(b)` checks
+// slice equality rather than order-insensitive multiset equality (for example,
+// `[2, 1]` and `[1, 2]` have distinct `BagView`s until sorted multiset
+// normalization is implemented).
 public data BagView<'items> {
     items: @'items [u64];
 }
@@ -34,10 +22,9 @@ public machine Bag(items: @[u64]) -> BagView
     transition { _ -> BagView { items: items } }
 }
 
-// Consuming transforms. Static machine parameters remain
-// compile-time identities: each call specializes the recursive template and
-// recursive `map<F>` / `filter<Predicate>` edges become direct calls. There is
-// no runtime callable, dictionary, or hidden capture object.
+// Sequence transforms parameterized by compile-time machine constants. Each
+// call specializes `map<F>` or `filter<Predicate>` into direct recursion
+// with no runtime function pointer or closure allocation.
 data SeqTransform<T, U> = machine(value: T) -> U;
 data SeqPredicate<T> = machine(value: @T) -> bool;
 
@@ -74,10 +61,7 @@ terminates by items
 }
 
 
-// length is a structurally recursive proof machine returning core Nat, the
-// generic twin of nat's own ladder over a generic recursive type. The
-// structural entailment judge is parametric over
-// constructor names, so it discharges Seq lemmas exactly as it does Nat's.
+// Length of a `Seq<u64>` as a `Nat`, defined by structural recursion.
 public machine length(s: Seq<u64>) -> |nat|::Nat
 terminates by s
 {
@@ -139,10 +123,8 @@ ensures
     }
 }
 
-// The Seq zoo's first COMPOSED law: length distributes over append, by
-// induction on the first sequence -- cross-machine unfolding (append
-// inside length inside add) plus the inductive hypothesis; no citations
-// needed. Lean analog: `List.length_append`.
+// `length` distributes over `append`, proved by structural induction on `s`.
+// Lean analog: `List.length_append`.
 public machine length_append(s: Seq<u64>, t: Seq<u64>) -> |nat|::Nat
 terminates by s
 ensures
@@ -167,14 +149,10 @@ terminates by s
     }
 }
 
-// Reversal preserves length, by induction on `s` -- the zoo's deepest
-// citation chain yet: the step case rewrites through length_append (at
-// the reversed tail and the singleton), then lands the arithmetic with
-// nat's add_succ_law + add_zero_right, plus the inductive hypothesis.
-// Landing this lemma required the state-values simplifier hardening
-// (boolean depth budget + distribution size gate + the helper-expansion
-// work budget): the backend used to crash, then hang, expanding the
-// proof machine's recursion. Lean analog: `List.length_reverse`.
+// Reversal preserves length, proved by induction on `s`: the step case cites
+// `length_append` on the reversed tail and singleton, then simplifies with
+// `add_succ_law`, `add_zero_right`, and the inductive hypothesis. Lean analog:
+// `List.length_reverse`.
 machine length_reverse(s: Seq<u64>) -> |nat|::Nat
 terminates by s
 ensures
@@ -195,13 +173,9 @@ ensures
 
 
 
-// Reversal anti-distributes over append, by induction on `s`: the base
-// case needs append's RIGHT identity; the step case rewrites the appended
-// singleton through append_assoc, with the inductive self-application
-// BOUND TO A LOCAL (the nested value-call fence's own hint) -- landing
-// this shape took the recognizer's let-binding rung (a sub-proof `let`,
-// spelled or the lowering's own __hoist_N of a call terminal, termifies
-// its initializer and joins the arm environment). Lean analog:
+// Reversal anti-distributes over `append`, proved by induction on `s`. The
+// base case cites `append_empty_right`; the step case rewrites through
+// `append_assoc` with the recursive call bound to a local. Lean analog:
 // `List.reverse_append`.
 machine reverse_append(s: Seq<u64>, t: Seq<u64>) -> Seq<u64>
 terminates by s
@@ -255,12 +229,8 @@ machine snoc(s: Seq<u64>, x: u64) -> Seq<u64>
     transition { _ -> (append(s, Seq::Cons { head: x, tail: Seq::Empty })) }
 }
 
-// Reversing a snoc CONSES: reverse(snoc(s, x)) == Cons(x, reverse(s)) --
-// compute-mode over the definitions plus ONE citation of reverse_append
-// at (s, [x]); the singleton's reversal and the outer append unfold.
-// (Landing this took the unfold_application let-binding rung: snoc's own
-// body is the lowering's hoisted `let __hoist = append(..)` shape.)
-// Lean analog: `List.reverse_concat`.
+// `reverse(snoc(s, x)) == Cons(x, reverse(s))`, proved by unfolding `snoc`
+// and citing `reverse_append(s, [x])`. Lean analog: `List.reverse_concat`.
 machine reverse_snoc(s: Seq<u64>, x: u64) -> Seq<u64>
 ensures
     |proof|::Identity::<Seq<u64>>(reverse(snoc(s, x)), Seq::Cons { head: x, tail: reverse(s) })
@@ -294,11 +264,8 @@ ensures
     transition { _ -> (append(s, t)) }
 }
 
-// Reversing a cons SNOCS: reverse(Cons(x, s)) == snoc(reverse(s), x) --
-// the definitional mirror of reverse_snoc: reverse's Cons arm IS
-// append(reverse(s), [x]), and snoc's body unfolds to the same append.
-// Pure compute-mode (both sides normalize to one term); no citations.
-// Lean analog: `List.reverse_cons`.
+// `reverse(Cons(x, s)) == snoc(reverse(s), x)`: both sides unfold directly
+// to `append(reverse(s), [x])`. Lean analog: `List.reverse_cons`.
 machine snoc_reverse(x: u64, s: Seq<u64>) -> Seq<u64>
 ensures
     |proof|::Identity::<Seq<u64>>(reverse(Seq::Cons { head: x, tail: s }), snoc(reverse(s), x))

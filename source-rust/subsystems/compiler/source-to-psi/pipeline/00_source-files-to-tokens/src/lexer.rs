@@ -115,9 +115,7 @@ impl<'source> ByteScanner<'source> {
                 {
                     return Err(LexError::outside_lexical_profile(Span::new(start, end)));
                 }
-                while self.peek().is_some_and(is_identifier_continue) {
-                    self.offset += 1;
-                }
+                self.offset += identifier_tail_len(&self.bytes()[self.offset..]);
                 KeywordKind::from_lexeme(&self.source[start..self.offset])
                     .map(TokenKind::Keyword)
                     .unwrap_or(TokenKind::Identifier)
@@ -179,15 +177,35 @@ impl<'source> ByteScanner<'source> {
     }
 }
 
+// One bit per byte lets LLVM check a full block with packed comparisons.
+// The first set bit is the delimiter; the final short slice uses the same rule.
+fn identifier_tail_len(bytes: &[u8]) -> usize {
+    let (blocks, tail) = bytes.as_chunks::<16>();
+    for (index, block) in blocks.iter().enumerate() {
+        let mut stops = 0u16;
+        for (lane, &byte) in block.iter().enumerate() {
+            stops |= u16::from(!is_identifier_continue(byte)) << lane;
+        }
+        if stops != 0 {
+            return index * 16 + stops.trailing_zeros() as usize;
+        }
+    }
+    bytes.len() - tail.len()
+        + tail
+            .iter()
+            .take_while(|&&b| is_identifier_continue(b))
+            .count()
+}
+
 fn is_identifier_start(byte: u8) -> bool {
-    byte == b'_' || byte.is_ascii_alphabetic()
+    byte.is_ascii_alphabetic() | (byte == b'_')
 }
 
 fn is_identifier_continue(byte: u8) -> bool {
-    is_identifier_start(byte) || byte.is_ascii_digit()
+    is_identifier_start(byte) | byte.is_ascii_digit()
 }
 
-const OUTSIDE_LEXICAL_PROFILE_MESSAGE: &str = "spelling is outside the current language profile";
+const OUTSIDE_LEXICAL_PROFILE_MESSAGE: &str = "token is not valid in Omega syntax";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LexError {
@@ -222,7 +240,7 @@ impl LexError {
         match self.location {
             Some((path, position)) => Diagnostic::error(format!(
                 "{}:{}:{}: {}",
-                path.display(),
+                diagnostics::display_diagnostic_path(&path),
                 position.line,
                 position.column,
                 self.message

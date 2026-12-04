@@ -1,0 +1,1262 @@
+//! Runtime `ProgramLauncher` host provider for interpreted Psi execution.
+//!
+//! Each grant binds a canonical absolute logical path (such as `"/tools/probe"`)
+//! to an executable pinned at grant creation by canonical path, OS file
+//! identity, and BLAKE3 digest. Launches execute directly through
+//! `bounded_process` inside a private scratch directory with a cleared
+//! environment, OS process container cleanup, timeout ceiling, confined
+//! read/write staging over the Product's `DirectoryMappings`, and OS-measured
+//! wall time, CPU time, and peak RSS.
+
+use bounded_process::{
+    BoundedCaptureBudget, BoundedCaptureLimits, BoundedProcessInput, BoundedProcessLimits,
+    BoundedProcessPrepared, BoundedProcessRunError, run_bounded_process_truncating,
+};
+use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMappings};
+use platform_custody::temporary_directory::TemporaryDirectory;
+use semantic_vocabulary::{
+    BoundaryMachineId, CanonicalStructuralPathSegment as PathSegment, IntegerSign, IntegerType,
+    IntegerValue, ScalarType,
+};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+use terminal_interpreter::{
+    TerminalAggregateValue, TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer,
+    TerminalBoundaryStorageValue, TerminalCallStorageRequirements, TerminalEffect,
+    TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
+    TerminalImportSignature, TerminalProgram, TerminalScalarValue, TerminalStorageContents,
+};
+use terminal_psi::{BoundaryMachineDeclaration, StructuralAccess};
+use terminal_semantics::{CapturedRunResultShape, HostedProgramLauncherShape, RunResultShape};
+
+use super::TerminalRuntimeError;
+
+pub const DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 60_000;
+pub const MAX_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 300_000;
+
+const MAX_STAGED_BYTES: usize = 64 << 20;
+const MAX_STAGED_FILES: usize = 2048;
+const MAX_STAGED_DEPTH: usize = 32;
+const MAX_CAPTURE_DRAIN_BYTES: u64 = 64 << 20;
+const MAX_ARGUMENTS: usize = 4096;
+const MAX_ARGUMENT_BYTES: usize = 4 << 20;
+
+#[derive(Clone, Debug, Default)]
+pub enum TerminalProgramLaunchDelegation {
+    #[default]
+    Unprovided,
+    Granted(RuntimeProgramLaunchTable),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RuntimeProgramLaunchTable {
+    grants: BTreeMap<String, RuntimeProgramGrant>,
+}
+
+impl RuntimeProgramLaunchTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.grants.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.grants.len()
+    }
+
+    pub fn get(&self, logical_path: &str) -> Option<&RuntimeProgramGrant> {
+        self.grants.get(logical_path)
+    }
+
+    pub fn insert(&mut self, grant: RuntimeProgramGrant) -> Result<(), String> {
+        validate_logical_program_path(&grant.logical_path)?;
+        if self.grants.contains_key(&grant.logical_path) {
+            return Err(format!(
+                "duplicate program grant for `{}`",
+                grant.logical_path
+            ));
+        }
+        self.grants.insert(grant.logical_path.clone(), grant);
+        Ok(())
+    }
+
+    pub fn pin(
+        &mut self,
+        logical_path: String,
+        executable: &Path,
+        read_paths: Vec<Vec<u8>>,
+        write_paths: Vec<Vec<u8>>,
+        timeout: Option<Duration>,
+    ) -> Result<(), String> {
+        let grant =
+            RuntimeProgramGrant::pin(logical_path, executable, read_paths, write_paths, timeout)?;
+        self.insert(grant)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RuntimeProgramGrant {
+    logical_path: String,
+    canonical_path: PathBuf,
+    pinned_identity: (u64, u64),
+    pinned_digest: [u8; 32],
+    _pinned_handle: Arc<File>,
+    read_paths: Vec<Vec<u8>>,
+    write_paths: Vec<Vec<u8>>,
+    timeout_ms: u64,
+}
+
+impl RuntimeProgramGrant {
+    pub fn pin(
+        logical_path: String,
+        executable: &Path,
+        mut read_paths: Vec<Vec<u8>>,
+        mut write_paths: Vec<Vec<u8>>,
+        timeout: Option<Duration>,
+    ) -> Result<Self, String> {
+        validate_logical_program_path(&logical_path)?;
+        for path in read_paths.iter().chain(&write_paths) {
+            validate_resource_path(path).map_err(|why| {
+                format!("program `{logical_path}` has an invalid logical resource path: {why}")
+            })?;
+        }
+        read_paths.sort();
+        write_paths.sort();
+        if read_paths.windows(2).any(|p| p[0] == p[1])
+            || write_paths.windows(2).any(|p| p[0] == p[1])
+        {
+            return Err(format!("duplicate resource for `{logical_path}`"));
+        }
+        let timeout_ms = validate_timeout(&logical_path, timeout)?;
+
+        let canonical_path = fs::canonicalize(executable)
+            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+        let mut file = File::open(&canonical_path)
+            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+        let metadata = file
+            .metadata()
+            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+        if !metadata.is_file() {
+            return Err(format!(
+                "cannot bind `{logical_path}`: program grant requires a regular executable"
+            ));
+        }
+        let pinned_identity = platform_custody::filesystem_handle_identity(&file)
+            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+        let pinned_digest = verify_and_hash_executable(&mut file, &metadata)
+            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+
+        Ok(Self {
+            logical_path,
+            canonical_path,
+            pinned_identity,
+            pinned_digest,
+            _pinned_handle: Arc::new(file),
+            read_paths,
+            write_paths,
+            timeout_ms,
+        })
+    }
+
+    pub fn logical_path(&self) -> &str {
+        &self.logical_path
+    }
+
+    pub fn timeout_ms(&self) -> u64 {
+        self.timeout_ms
+    }
+
+    fn verify_pinned_before_launch(&self) -> Result<(), String> {
+        let mut file = File::open(&self.canonical_path).map_err(|e| {
+            format!(
+                "pinned executable for `{}` is no longer accessible: {e}",
+                self.logical_path
+            )
+        })?;
+        let metadata = file.metadata().map_err(|e| {
+            format!(
+                "pinned executable for `{}` metadata failed: {e}",
+                self.logical_path
+            )
+        })?;
+        if !metadata.is_file() {
+            return Err(format!(
+                "pinned executable for `{}` is no longer a regular file",
+                self.logical_path
+            ));
+        }
+        let identity = platform_custody::filesystem_handle_identity(&file).map_err(|e| {
+            format!(
+                "pinned executable for `{}` identity check failed: {e}",
+                self.logical_path
+            )
+        })?;
+        if identity != self.pinned_identity {
+            return Err(format!(
+                "pinned executable for `{}` changed identity after grant creation",
+                self.logical_path
+            ));
+        }
+        let digest = hash_file(&mut file).map_err(|e| {
+            format!(
+                "pinned executable for `{}` digest check failed: {e}",
+                self.logical_path
+            )
+        })?;
+        if digest != self.pinned_digest {
+            return Err(format!(
+                "pinned executable for `{}` changed content after grant creation",
+                self.logical_path
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn verify_and_hash_executable(file: &mut File, metadata: &fs::Metadata) -> io::Result<[u8; 32]> {
+    let mut header = [0u8; 4096];
+    let header_len = read_prefix(file, &mut header)?;
+    let prefix = &header[..header_len];
+
+    #[cfg(windows)]
+    {
+        let _ = metadata;
+        require_pe_header(prefix)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return Err(io::Error::other(
+                "program grant requires an executable file",
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        if !prefix.starts_with(b"\x7fELF") {
+            return Err(io::Error::other(
+                "program grant requires a native ELF executable image",
+            ));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let magic = prefix
+                .get(0..4)
+                .map(|b| u32::from_ne_bytes(b.try_into().unwrap()));
+            if !matches!(
+                magic,
+                Some(
+                    0xFEED_FACE
+                        | 0xFEED_FACF
+                        | 0xCEFA_EDFE
+                        | 0xCFFA_EDFE
+                        | 0xCAFE_BABE
+                        | 0xBEBA_FECA
+                )
+            ) {
+                return Err(io::Error::other(
+                    "program grant requires a native Mach-O executable image",
+                ));
+            }
+        }
+    }
+
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(prefix);
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&chunk[..n]);
+    }
+    Ok(*hasher.finalize().as_bytes())
+}
+
+fn read_prefix(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
+    let mut total = 0;
+    while total < buf.len() {
+        let n = file.read(&mut buf[total..])?;
+        if n == 0 {
+            break;
+        }
+        total += n;
+    }
+    Ok(total)
+}
+
+fn hash_file(file: &mut File) -> io::Result<[u8; 32]> {
+    let mut hasher = blake3::Hasher::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&chunk[..n]);
+    }
+    Ok(*hasher.finalize().as_bytes())
+}
+
+#[cfg(windows)]
+fn require_pe_header(image: &[u8]) -> io::Result<()> {
+    const IMAGE_FILE_EXECUTABLE_IMAGE: u16 = 0x0002;
+    const IMAGE_FILE_DLL: u16 = 0x2000;
+    let bad = || io::Error::other("program grant requires a native Windows PE executable image");
+    if image.len() < 0x40 || !image.starts_with(b"MZ") {
+        return Err(bad());
+    }
+    let pe_offset = usize::try_from(u32::from_le_bytes(
+        image.get(0x3c..0x40).ok_or_else(bad)?.try_into().unwrap(),
+    ))
+    .map_err(|_| bad())?;
+    let header_end = pe_offset.checked_add(24).ok_or_else(bad)?;
+    let header = image.get(pe_offset..header_end).ok_or_else(bad)?;
+    if &header[0..4] != b"PE\0\0" {
+        return Err(bad());
+    }
+    let machine = u16::from_le_bytes(header[4..6].try_into().unwrap());
+    let expected_machine = match std::env::consts::ARCH {
+        "x86_64" => 0x8664,
+        "aarch64" => 0xAA64,
+        _ => return Err(bad()),
+    };
+    if machine != expected_machine {
+        return Err(bad());
+    }
+    let characteristics = u16::from_le_bytes(header[22..24].try_into().unwrap());
+    if characteristics & IMAGE_FILE_EXECUTABLE_IMAGE == 0 || characteristics & IMAGE_FILE_DLL != 0 {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+fn validate_logical_program_path(path: &str) -> Result<(), String> {
+    let Some(tail) = path.strip_prefix('/') else {
+        return Err(format!(
+            "invalid logical program path `{path}`: must be a normalized absolute path such as `/tools/packer`"
+        ));
+    };
+    let valid = !tail.is_empty()
+        && !tail.as_bytes().contains(&0)
+        && !tail.contains('\\')
+        && tail.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && (!cfg!(windows) || !segment.contains(':'))
+                && matches!(
+                    Path::new(segment).components().next(),
+                    Some(Component::Normal(_))
+                )
+        });
+    if !valid {
+        return Err(format!(
+            "invalid logical program path `{path}`: must be a normalized absolute path such as `/tools/packer`"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_resource_path(raw: &[u8]) -> Result<&str, &'static str> {
+    let text = std::str::from_utf8(raw).map_err(|_| "program path must be UTF-8")?;
+    if text.is_empty() || text.starts_with('/') || text.contains('\\') || text.contains('\0') {
+        return Err("program resource path must be a normalized relative path");
+    }
+    for segment in text.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || (cfg!(windows) && segment.contains(':'))
+            || !matches!(
+                Path::new(segment).components().next(),
+                Some(Component::Normal(_))
+            )
+        {
+            return Err("program resource path contains an invalid segment");
+        }
+    }
+    Ok(text)
+}
+
+fn validate_timeout(logical_path: &str, timeout: Option<Duration>) -> Result<u64, String> {
+    let millis = timeout
+        .map(|duration| duration.as_millis())
+        .unwrap_or(u128::from(DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS));
+    u64::try_from(millis)
+        .ok()
+        .filter(|n| (1..=MAX_RUNTIME_PROGRAM_TIMEOUT_MS).contains(n))
+        .ok_or_else(|| {
+            format!(
+                "program `{logical_path}` timeout is outside the host's 1..{MAX_RUNTIME_PROGRAM_TIMEOUT_MS} millisecond budget"
+            )
+        })
+}
+
+fn safe_scratch_path(work_dir: &Path, raw: &[u8]) -> Result<PathBuf, String> {
+    let text = validate_resource_path(raw).map_err(str::to_owned)?;
+    let mut joined = work_dir.to_path_buf();
+    for segment in text.split('/') {
+        joined.push(segment);
+    }
+    Ok(joined)
+}
+
+fn logical_guest_path(raw: &[u8]) -> Result<String, String> {
+    let text = validate_resource_path(raw).map_err(str::to_owned)?;
+    Ok(format!("/{text}"))
+}
+
+struct ReadonlyCleanup(Vec<PathBuf>);
+
+impl Drop for ReadonlyCleanup {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        for path in &self.0 {
+            if let Ok(metadata) = fs::symlink_metadata(path) {
+                let mut permissions = metadata.permissions();
+                if permissions.readonly() {
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    permissions.set_readonly(false);
+                    let _ = fs::set_permissions(path, permissions);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = &self.0;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaunchOutcome {
+    Exited(u32),
+    StartFailed,
+    AbnormalExit,
+    TimedOut,
+}
+
+struct LaunchObservation {
+    outcome: LaunchOutcome,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
+    elapsed_ns: u64,
+    cpu_ns: u64,
+    peak_rss_bytes: u64,
+}
+
+fn process_limits(timeout: Duration) -> BoundedProcessLimits {
+    // Allow multi-threaded child tools (such as `omega`) enough virtual address
+    // space and parallel CPU seconds within the caller's wall-time ceiling.
+    let cpu_seconds = timeout.as_secs().clamp(1, 300).saturating_mul(16).max(60);
+    BoundedProcessLimits::new(
+        cpu_seconds,
+        64 << 30,
+        256 << 20,
+        1024,
+        128,
+        4 << 30,
+        4 << 30,
+    )
+}
+
+#[cfg(windows)]
+fn is_abnormal_windows_exit(code: u32) -> bool {
+    (0xC000_0000..=0xCFFF_FFFF).contains(&code)
+        || (0x8000_0001..=0x8000_0004).contains(&code)
+        || code == 0x4000_0015
+}
+
+fn stage_read_file(
+    file: &mut File,
+    display_path: &str,
+    target: PathBuf,
+    bytes_left: &mut usize,
+    files_left: &mut usize,
+    readonly_paths: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    *files_left = files_left
+        .checked_sub(1)
+        .ok_or_else(|| "program inputs exceed their staged file count budget".to_owned())?;
+    let mut contents = Vec::new();
+    let limit = (*bytes_left as u64).saturating_add(1);
+    file.by_ref()
+        .take(limit)
+        .read_to_end(&mut contents)
+        .map_err(|e| format!("cannot read program resource `{display_path}`: {e}"))?;
+    *bytes_left = bytes_left
+        .checked_sub(contents.len())
+        .ok_or_else(|| "program inputs exceed their staging budget".to_owned())?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot prepare scratch directory for input: {e}"))?;
+    }
+    fs::write(&target, &contents).map_err(|e| format!("cannot stage program input: {e}"))?;
+    let mut permissions = fs::metadata(&target)
+        .map_err(|e| format!("cannot inspect staged program input: {e}"))?
+        .permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&target, permissions)
+        .map_err(|e| format!("cannot protect staged program input: {e}"))?;
+    readonly_paths.push(target);
+    Ok(())
+}
+
+fn stage_read_directory(
+    mappings: &DirectoryMappings,
+    guest_dir: &str,
+    rel_dir: &str,
+    work_dir: &Path,
+    depth: usize,
+    bytes_left: &mut usize,
+    files_left: &mut usize,
+    readonly_paths: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    if depth > MAX_STAGED_DEPTH {
+        return Err(format!(
+            "program input directory `{rel_dir}` exceeds maximum nesting depth"
+        ));
+    }
+    let (mapping, relative) = mappings.resolve_entry(guest_dir.as_bytes()).map_err(|e| {
+        format!("cannot resolve readable program directory `{rel_dir}` in Product directories: {e}")
+    })?;
+    let dir = mapping
+        .subtree(relative)
+        .map_err(|e| format!("cannot open readable program directory `{rel_dir}`: {e}"))?;
+    let target_dir = safe_scratch_path(work_dir, rel_dir.as_bytes())?;
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("cannot prepare scratch directory for `{rel_dir}`: {e}"))?;
+    let entries = dir
+        .list_entries()
+        .map_err(|e| format!("cannot list readable program directory `{rel_dir}`: {e}"))?;
+    for (name, is_dir) in entries {
+        let child_rel = format!("{rel_dir}/{name}");
+        let child_guest = format!("{guest_dir}/{name}");
+        if is_dir {
+            stage_read_directory(
+                mappings,
+                &child_guest,
+                &child_rel,
+                work_dir,
+                depth + 1,
+                bytes_left,
+                files_left,
+                readonly_paths,
+            )?;
+        } else {
+            let (file_mapping, file_relative) =
+                mappings.resolve_file(child_guest.as_bytes()).map_err(|e| {
+                    format!(
+                        "cannot resolve readable program resource `{child_rel}` in Product directories: {e}"
+                    )
+                })?;
+            let mut file = file_mapping
+                .open_read(file_relative)
+                .map_err(|e| format!("cannot open readable program resource `{child_rel}`: {e}"))?;
+            let target = safe_scratch_path(work_dir, child_rel.as_bytes())?;
+            stage_read_file(
+                &mut file,
+                &child_rel,
+                target,
+                bytes_left,
+                files_left,
+                readonly_paths,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn stage_read_path(
+    mappings: &DirectoryMappings,
+    raw_path: &[u8],
+    work_dir: &Path,
+    bytes_left: &mut usize,
+    files_left: &mut usize,
+    readonly_paths: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
+    let guest_path = logical_guest_path(raw_path)?;
+    let (mapping, relative) = mappings.resolve_entry(guest_path.as_bytes()).map_err(|e| {
+        format!("cannot resolve readable program resource `{rel_text}` in Product directories: {e}")
+    })?;
+    let is_dir = mapping
+        .is_directory(relative)
+        .map_err(|e| format!("cannot inspect readable program resource `{rel_text}`: {e}"))?;
+    if is_dir {
+        stage_read_directory(
+            mappings,
+            &guest_path,
+            rel_text,
+            work_dir,
+            0,
+            bytes_left,
+            files_left,
+            readonly_paths,
+        )
+    } else {
+        let mut file = mapping
+            .open_read(relative)
+            .map_err(|e| format!("cannot open readable program resource `{rel_text}`: {e}"))?;
+        let target = safe_scratch_path(work_dir, raw_path)?;
+        stage_read_file(
+            &mut file,
+            rel_text,
+            target,
+            bytes_left,
+            files_left,
+            readonly_paths,
+        )
+    }
+}
+
+fn verify_writable_grant(mappings: &DirectoryMappings, raw_path: &[u8]) -> Result<(), String> {
+    let guest_path = logical_guest_path(raw_path)?;
+    let (mapping, _) = mappings.resolve_file(guest_path.as_bytes()).map_err(|e| {
+        format!(
+            "cannot resolve writable program resource `{}` in Product directories: {e}",
+            String::from_utf8_lossy(raw_path)
+        )
+    })?;
+    if mapping.access() != DirectoryAccess::ReadWrite {
+        return Err(format!(
+            "writable program resource `{}` targets a read-only Product directory",
+            String::from_utf8_lossy(raw_path)
+        ));
+    }
+    Ok(())
+}
+
+fn write_back_outputs(
+    mappings: &DirectoryMappings,
+    write_paths: &[Vec<u8>],
+    work_dir: &Path,
+) -> Result<(), String> {
+    use std::io::Write;
+    let mut budget = MAX_STAGED_BYTES;
+    for raw_path in write_paths {
+        let scratch = safe_scratch_path(work_dir, raw_path)?;
+        let metadata = match fs::symlink_metadata(&scratch) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!(
+                    "cannot inspect program output `{}`: {error}",
+                    String::from_utf8_lossy(raw_path)
+                ));
+            }
+            Ok(metadata) => metadata,
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(format!(
+                "program output `{}` must be a regular file inside scratch",
+                String::from_utf8_lossy(raw_path)
+            ));
+        }
+        let len = usize::try_from(metadata.len())
+            .map_err(|_| "program output exceeds its staging budget".to_owned())?;
+        budget = budget
+            .checked_sub(len)
+            .ok_or_else(|| "program outputs exceed their staging budget".to_owned())?;
+        let bytes = fs::read(&scratch).map_err(|e| {
+            format!(
+                "cannot read staged program output `{}`: {e}",
+                String::from_utf8_lossy(raw_path)
+            )
+        })?;
+        let guest_path = logical_guest_path(raw_path)?;
+        let (mapping, relative) = mappings.resolve_file(guest_path.as_bytes()).map_err(|e| {
+            format!(
+                "cannot resolve writable program resource `{}`: {e}",
+                String::from_utf8_lossy(raw_path)
+            )
+        })?;
+        if mapping.access() != DirectoryAccess::ReadWrite {
+            return Err(format!(
+                "writable program resource `{}` targets a read-only Product directory",
+                String::from_utf8_lossy(raw_path)
+            ));
+        }
+        let mut destination = mapping.open_write(relative).map_err(|e| {
+            format!(
+                "cannot write program output `{}`: {e}",
+                String::from_utf8_lossy(raw_path)
+            )
+        })?;
+        destination.write_all(&bytes).map_err(|e| {
+            format!(
+                "cannot commit program output `{}`: {e}",
+                String::from_utf8_lossy(raw_path)
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn execute_grant(
+    grant: &RuntimeProgramGrant,
+    arguments: &[Vec<u8>],
+    call_timeout_ms: u64,
+    stdout_cap: usize,
+    stderr_cap: usize,
+    mapped_directories: Option<&DirectoryMappings>,
+) -> Result<LaunchObservation, String> {
+    let mut arg_strings = Vec::with_capacity(arguments.len());
+    for argument in arguments {
+        let Ok(text) = std::str::from_utf8(argument) else {
+            return Ok(start_failed());
+        };
+        if text.contains('\0') {
+            return Ok(start_failed());
+        }
+        arg_strings.push(text);
+    }
+
+    grant.verify_pinned_before_launch()?;
+
+    let effective_ms = if call_timeout_ms == 0 {
+        grant.timeout_ms
+    } else {
+        call_timeout_ms.min(grant.timeout_ms)
+    };
+    let timeout = Duration::from_millis(effective_ms);
+
+    let scratch = TemporaryDirectory::create("run-program", false)
+        .map_err(|e| format!("cannot create private scratch directory: {e}"))?;
+    let work_dir = scratch.path().join("work");
+    fs::create_dir(&work_dir)
+        .map_err(|e| format!("cannot create private scratch work directory: {e}"))?;
+
+    let mut readonly_paths = Vec::new();
+    let mut bytes_left = MAX_STAGED_BYTES;
+    let mut files_left = MAX_STAGED_FILES;
+    if !grant.read_paths.is_empty() || !grant.write_paths.is_empty() {
+        let mappings = mapped_directories.ok_or_else(|| {
+            format!(
+                "program `{}` requires mapped Product directories for its read/write grants",
+                grant.logical_path
+            )
+        })?;
+        for read_path in &grant.read_paths {
+            stage_read_path(
+                mappings,
+                read_path,
+                &work_dir,
+                &mut bytes_left,
+                &mut files_left,
+                &mut readonly_paths,
+            )?;
+        }
+        for write_path in &grant.write_paths {
+            verify_writable_grant(mappings, write_path)?;
+            let target = safe_scratch_path(&work_dir, write_path)?;
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot prepare scratch directory for output: {e}"))?;
+            }
+        }
+    }
+    let _cleanup = ReadonlyCleanup(readonly_paths);
+
+    let mut command = Command::new(&grant.canonical_path);
+    command
+        .args(&arg_strings)
+        .current_dir(&work_dir)
+        .env_clear();
+    let Ok(prepared) =
+        BoundedProcessPrepared::new(command, process_limits(timeout), "runtime ProgramLauncher")
+    else {
+        return Ok(start_failed());
+    };
+
+    let cleanup_timeout = Duration::from_millis(250)
+        .min(timeout / 4)
+        .max(Duration::from_millis(1));
+    let capture_limits = BoundedCaptureLimits::new(
+        stdout_cap,
+        stderr_cap,
+        timeout,
+        cleanup_timeout,
+        Duration::from_millis(2),
+    );
+    let drain_ceiling = (stdout_cap as u64)
+        .saturating_add(stderr_cap as u64)
+        .max(MAX_CAPTURE_DRAIN_BYTES);
+    let result = run_bounded_process_truncating(
+        prepared,
+        BoundedProcessInput::Null,
+        capture_limits,
+        BoundedCaptureBudget::new(drain_ceiling),
+    );
+
+    match result {
+        Ok(output) => {
+            let outcome =
+                if !output.limits_reached.is_empty() || output.status.unix_signal().is_some() {
+                    LaunchOutcome::AbnormalExit
+                } else if let Some(code) = output.status.code() {
+                    let raw = code as u32;
+                    #[cfg(windows)]
+                    let abnormal = is_abnormal_windows_exit(raw);
+                    #[cfg(not(windows))]
+                    let abnormal = false;
+                    if abnormal {
+                        LaunchOutcome::AbnormalExit
+                    } else {
+                        LaunchOutcome::Exited(raw)
+                    }
+                } else {
+                    LaunchOutcome::AbnormalExit
+                };
+
+            if !grant.write_paths.is_empty()
+                && let Some(mappings) = mapped_directories
+            {
+                write_back_outputs(mappings, &grant.write_paths, &work_dir)?;
+            }
+
+            let elapsed_ns = u64::try_from(output.elapsed.as_nanos()).unwrap_or(u64::MAX);
+            let cpu_ns = output.resource_usage.as_ref().map_or(0, |usage| {
+                usage
+                    .user_cpu_ns
+                    .unwrap_or(0)
+                    .saturating_add(usage.system_cpu_ns.unwrap_or(0))
+            });
+            let peak_rss_bytes = output
+                .resource_usage
+                .as_ref()
+                .and_then(|usage| usage.peak_resident_bytes)
+                .unwrap_or(0);
+
+            Ok(LaunchObservation {
+                outcome,
+                stdout: output.stdout,
+                stderr: output.stderr,
+                stdout_truncated: output.stdout_truncated,
+                stderr_truncated: output.stderr_truncated,
+                elapsed_ns,
+                cpu_ns,
+                peak_rss_bytes,
+            })
+        }
+        Err(BoundedProcessRunError::TimedOut { .. }) => Ok(LaunchObservation {
+            outcome: LaunchOutcome::TimedOut,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            stdout_truncated: false,
+            stderr_truncated: false,
+            elapsed_ns: effective_ms.saturating_mul(1_000_000),
+            cpu_ns: 0,
+            peak_rss_bytes: 0,
+        }),
+        Err(BoundedProcessRunError::Spawn(_)) => Ok(start_failed()),
+        Err(BoundedProcessRunError::AggregateOutputOverflow { .. }) => Ok(LaunchObservation {
+            outcome: LaunchOutcome::AbnormalExit,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            stdout_truncated: true,
+            stderr_truncated: true,
+            elapsed_ns: 0,
+            cpu_ns: 0,
+            peak_rss_bytes: 0,
+        }),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn start_failed() -> LaunchObservation {
+    LaunchObservation {
+        outcome: LaunchOutcome::StartFailed,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        stdout_truncated: false,
+        stderr_truncated: false,
+        elapsed_ns: 0,
+        cpu_ns: 0,
+        peak_rss_bytes: 0,
+    }
+}
+
+fn read_borrowed_byte_views(
+    storage: &[TerminalBoundaryStorageBuffer],
+    expected_argument_index: usize,
+) -> Result<Option<Vec<Vec<u8>>>, TerminalEffectRejection> {
+    let [TerminalBoundaryStorageBuffer::Structural(argument)] = storage else {
+        return Err(TerminalEffectRejection::new(
+            "launcher argument requires one shared byte-view array",
+        ));
+    };
+    if argument.argument_index() != expected_argument_index
+        || argument.access() != StructuralAccess::SharedBorrow
+    {
+        return Err(TerminalEffectRejection::new(
+            "launcher argument array lost its borrowed access",
+        ));
+    }
+    let [outer] = argument.values() else {
+        return Err(TerminalEffectRejection::new(
+            "launcher argument array has no retained backing",
+        ));
+    };
+    let TerminalStorageContents::Elements { length, values } = &outer.contents else {
+        return Err(TerminalEffectRejection::new(
+            "launcher argument array has no element view",
+        ));
+    };
+    if !outer.path.is_empty() || *length != values.len() {
+        return Err(TerminalEffectRejection::new(
+            "launcher argument array lost its checked extent",
+        ));
+    }
+    if *length > MAX_ARGUMENTS {
+        return Ok(None);
+    }
+    let mut items = Vec::with_capacity(*length);
+    let mut bytes_left = MAX_ARGUMENT_BYTES;
+    for (index, value) in values.iter().enumerate() {
+        let TerminalStorageContents::Bytes(bytes) = &value.contents else {
+            return Err(TerminalEffectRejection::new(
+                "launcher argument element requires a byte view",
+            ));
+        };
+        if value.path.as_slice() != [PathSegment::FixedIndex(index as u64)] {
+            return Err(TerminalEffectRejection::new(
+                "launcher argument element lost its array position",
+            ));
+        }
+        let Some(remaining) = bytes_left.checked_sub(bytes.len()) else {
+            return Ok(None);
+        };
+        bytes_left = remaining;
+        items.push(bytes.to_vec());
+    }
+    Ok(Some(items))
+}
+
+fn u32_scalar(value: u32) -> Result<TerminalScalarValue, TerminalEffectRejection> {
+    let scalar_type = IntegerType::new(IntegerSign::Unsigned, 32)
+        .map_err(|_| TerminalEffectRejection::new("failed to construct u32 scalar type"))?;
+    Ok(TerminalScalarValue::Integer {
+        scalar_type,
+        value: IntegerValue::Unsigned(u128::from(value)),
+    })
+}
+
+fn u64_scalar(value: u64) -> Result<TerminalScalarValue, TerminalEffectRejection> {
+    let scalar_type = IntegerType::new(IntegerSign::Unsigned, 64)
+        .map_err(|_| TerminalEffectRejection::new("failed to construct u64 scalar type"))?;
+    Ok(TerminalScalarValue::Integer {
+        scalar_type,
+        value: IntegerValue::Unsigned(u128::from(value)),
+    })
+}
+
+fn scalar_storage(
+    path: Vec<PathSegment>,
+    value: TerminalScalarValue,
+) -> TerminalBoundaryStorageValue {
+    let stored_scalar = value.scalar_type();
+    TerminalBoundaryStorageValue {
+        path,
+        contents: TerminalStorageContents::Scalar {
+            value,
+            stored_scalar,
+        },
+    }
+}
+
+fn encode_run_result(
+    shape: RunResultShape,
+    outcome: LaunchOutcome,
+) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+    let (case, fields) = match outcome {
+        LaunchOutcome::StartFailed => (shape.start_failed, vec![]),
+        LaunchOutcome::AbnormalExit => (shape.abnormal_exit, vec![]),
+        LaunchOutcome::TimedOut => (shape.timed_out, vec![]),
+        LaunchOutcome::Exited(code) => (
+            shape.exited,
+            vec![(
+                vec![PathSegment::Field(shape.exited_status)],
+                u32_scalar(code)?,
+            )],
+        ),
+    };
+    Ok(TerminalEffectResult::Aggregate(
+        TerminalAggregateValue::from_scalars(shape.structural_type, Some(case), fields),
+    ))
+}
+
+fn encode_captured_result(
+    shape: CapturedRunResultShape,
+    observation: &LaunchObservation,
+) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+    let outcome_case = match observation.outcome {
+        LaunchOutcome::Exited(_) => shape.outcome_shape.exited,
+        LaunchOutcome::StartFailed => shape.outcome_shape.start_failed,
+        LaunchOutcome::AbnormalExit => shape.outcome_shape.abnormal_exit,
+        LaunchOutcome::TimedOut => shape.outcome_shape.timed_out,
+    };
+    let mut fields = Vec::with_capacity(9);
+    fields.push(TerminalBoundaryStorageValue {
+        path: vec![PathSegment::Field(shape.outcome_field)],
+        contents: TerminalStorageContents::Case(outcome_case),
+    });
+    if let LaunchOutcome::Exited(code) = observation.outcome {
+        fields.push(scalar_storage(
+            vec![
+                PathSegment::Field(shape.outcome_field),
+                PathSegment::Case(shape.outcome_shape.exited),
+                PathSegment::Field(shape.outcome_shape.exited_status),
+            ],
+            u32_scalar(code)?,
+        ));
+    }
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.stdout_len)],
+        u64_scalar(observation.stdout.len() as u64)?,
+    ));
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.stderr_len)],
+        u64_scalar(observation.stderr.len() as u64)?,
+    ));
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.stdout_truncated)],
+        TerminalScalarValue::Boolean(observation.stdout_truncated),
+    ));
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.stderr_truncated)],
+        TerminalScalarValue::Boolean(observation.stderr_truncated),
+    ));
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.elapsed_ns)],
+        u64_scalar(observation.elapsed_ns)?,
+    ));
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.cpu_ns)],
+        u64_scalar(observation.cpu_ns)?,
+    ));
+    fields.push(scalar_storage(
+        vec![PathSegment::Field(shape.peak_rss_bytes)],
+        u64_scalar(observation.peak_rss_bytes)?,
+    ));
+    Ok(TerminalEffectResult::Aggregate(TerminalAggregateValue {
+        structural_type: shape.structural_type,
+        result_case: None,
+        fields,
+    }))
+}
+
+pub(super) struct ProgramLauncherImport {
+    signature: TerminalImportSignature,
+    boundary: BoundaryMachineId,
+    shape: HostedProgramLauncherShape,
+    u64_type: IntegerType,
+    table: RuntimeProgramLaunchTable,
+    mapped_directories: Option<DirectoryMappings>,
+}
+
+impl ProgramLauncherImport {
+    pub(super) fn admit(
+        program: &TerminalProgram,
+        declaration: &BoundaryMachineDeclaration,
+        delegation: &TerminalProgramLaunchDelegation,
+        mapped_directories: Option<&DirectoryMappings>,
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some(shape) =
+            terminal_semantics::hosted_program_launcher(program.module(), declaration)
+        else {
+            return Ok(None);
+        };
+        let TerminalProgramLaunchDelegation::Granted(table) = delegation else {
+            return Err(TerminalRuntimeError::missing(
+                "runtime-program-launch",
+                "program reaches `ProgramLaunch` without `--run-allow ProgramLaunch`",
+            ));
+        };
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| {
+            TerminalRuntimeError::InvalidProvision("ProgramLauncher lost its u64 scalar carrier")
+        })?;
+        let signature = TerminalImportSignature::from(declaration);
+        if signature.scalar_parameters != [ScalarType::Integer(u64_type)] {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "ProgramLauncher timeout parameter must be u64",
+            ));
+        }
+        Ok(Some(Self {
+            signature,
+            boundary: declaration.id,
+            shape,
+            u64_type,
+            table: table.clone(),
+            mapped_directories: mapped_directories.cloned(),
+        }))
+    }
+}
+
+import_signature_via_clone!(ProgramLauncherImport, contained: |_adapter| true);
+
+impl TerminalEffectHandler for ProgramLauncherImport {
+    fn storage_requirements(
+        &self,
+        _boundary: BoundaryMachineId,
+        _arguments: &[TerminalScalarValue],
+    ) -> TerminalCallStorageRequirements<'_> {
+        TerminalCallStorageRequirements {
+            original: false,
+            arguments: &[1],
+        }
+    }
+
+    handle_effect_requires_dispatch!("ProgramLauncher requires authenticated buffer dispatch");
+
+    fn handle_effect_with_buffers(
+        &mut self,
+        effect: &TerminalEffect,
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        storage_buffers: &mut [TerminalBoundaryStorageBuffer],
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let invalid =
+            super::refusal("ProgramLauncher arguments do not match its declared signature");
+        let call = super::call_operands(effect, invalid)?;
+        if *call.boundary != self.boundary || *call.result != self.signature.result {
+            return Err(invalid());
+        }
+        let [
+            TerminalScalarValue::Integer {
+                scalar_type,
+                value: IntegerValue::Unsigned(raw_timeout),
+            },
+        ] = call.arguments
+        else {
+            return Err(invalid());
+        };
+        if *scalar_type != self.u64_type {
+            return Err(invalid());
+        }
+        let call_timeout_ms = u64::try_from(*raw_timeout).map_err(|_| invalid())?;
+        let Some(Some(path_bytes)) = call.byte_sequence_arguments.first() else {
+            return Err(invalid());
+        };
+        let logical_path = std::str::from_utf8(path_bytes).map_err(|_| {
+            TerminalEffectRejection::new(
+                "Product has no ProgramLaunch grant for non-UTF-8 logical path",
+            )
+        })?;
+        let grant = self.table.get(logical_path).ok_or_else(|| {
+            TerminalEffectRejection::new(format!(
+                "Product has no ProgramLaunch grant for logical path `{logical_path}`"
+            ))
+        })?;
+        let arguments = read_borrowed_byte_views(storage_buffers, 1)?;
+
+        match self.shape {
+            HostedProgramLauncherShape::LaunchProgram(run_shape) => {
+                if !byte_buffers.is_empty() {
+                    return Err(invalid());
+                }
+                let Some(arguments) = arguments else {
+                    return encode_run_result(run_shape, LaunchOutcome::StartFailed);
+                };
+                let observation = execute_grant(
+                    grant,
+                    &arguments,
+                    call_timeout_ms,
+                    0,
+                    0,
+                    self.mapped_directories.as_ref(),
+                )
+                .map_err(TerminalEffectRejection::new)?;
+                encode_run_result(run_shape, observation.outcome)
+            }
+            HostedProgramLauncherShape::LaunchCaptured(captured_shape) => {
+                let (mut stdout_slot, mut stderr_slot) = (None, None);
+                for (idx, buffer) in byte_buffers.iter().enumerate() {
+                    match buffer.argument_index() {
+                        2 => stdout_slot = Some(idx),
+                        3 => stderr_slot = Some(idx),
+                        _ => return Err(invalid()),
+                    }
+                }
+                let (Some(stdout_idx), Some(stderr_idx)) = (stdout_slot, stderr_slot) else {
+                    return Err(invalid());
+                };
+                let stdout_cap = byte_buffers[stdout_idx].bytes().len();
+                let stderr_cap = byte_buffers[stderr_idx].bytes().len();
+                let Some(arguments) = arguments else {
+                    return encode_captured_result(captured_shape, &start_failed());
+                };
+                let observation = execute_grant(
+                    grant,
+                    &arguments,
+                    call_timeout_ms,
+                    stdout_cap,
+                    stderr_cap,
+                    self.mapped_directories.as_ref(),
+                )
+                .map_err(TerminalEffectRejection::new)?;
+                byte_buffers[stdout_idx].bytes_mut()[..observation.stdout.len()]
+                    .copy_from_slice(&observation.stdout);
+                byte_buffers[stderr_idx].bytes_mut()[..observation.stderr.len()]
+                    .copy_from_slice(&observation.stderr);
+                encode_captured_result(captured_shape, &observation)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinning_rejects_non_executable_and_detects_post_pin_tampering() {
+        let dir = TemporaryDirectory::create("pin-tamper", false).unwrap();
+        let script = dir.path().join("not_a_binary.sh");
+        fs::write(&script, b"#!/bin/sh\necho hi\n").unwrap();
+        assert!(
+            RuntimeProgramGrant::pin(
+                "/tools/script".to_owned(),
+                &script,
+                Vec::new(),
+                Vec::new(),
+                None,
+            )
+            .is_err(),
+            "non-native executable script must be refused at grant creation"
+        );
+
+        let self_exe = std::env::current_exe().unwrap();
+        let copy = dir
+            .path()
+            .join(if cfg!(windows) { "tool.exe" } else { "tool" });
+        fs::copy(&self_exe, &copy).unwrap();
+
+        let grant = RuntimeProgramGrant::pin(
+            "/tools/self".to_owned(),
+            &copy,
+            Vec::new(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        grant.verify_pinned_before_launch().unwrap();
+
+        let mut bytes = fs::read(&copy).unwrap();
+        bytes.push(0x42);
+        fs::write(&copy, bytes).unwrap();
+        let err = grant
+            .verify_pinned_before_launch()
+            .expect_err("modified binary must fail pre-launch pin verification");
+        assert!(
+            err.contains("changed content after grant creation"),
+            "{err}"
+        );
+    }
+}

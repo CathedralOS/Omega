@@ -6,7 +6,7 @@ use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 public boundary data InternetAddress;
 public domain InternetAddress::Classified access |layout|::IssuedBy<|reflect|::callable(classify)>;
-public machine classify(address: InternetAddress) -> InternetAddress in Classified { address }
+public machine classify(address: InternetAddress) -> InternetAddress in Classified { address as +InternetAddress::Classified }
 public data AddressWord { address: u32; }
 public data AddressCarrier<T> { payload: T; }
 public AddressRepresentation satisfies |representation|::OpaqueRepresentation<InternetAddress, AddressCarrier<AddressCarrier<AddressWord>>> { }

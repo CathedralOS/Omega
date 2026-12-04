@@ -205,8 +205,30 @@ pub(crate) fn copied_leaves(
             }
             let carrier_type = leaf_type(types, result.structural_type, relative)
                 .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-            if carrier_type != original.carrier_type
-                || leaf_referent(types, result.structural_type, relative) != Some(original.referent)
+            let expected_referent = leaf_referent(types, result.structural_type, relative)
+                .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+            let packed_witness = types
+                .catalog()
+                .storage_inputs()
+                .is_package_witness(expected_referent)
+                && matches!(
+                    (
+                        types.get(carrier_type).map(|ty| &ty.shape),
+                        types.get(original.carrier_type).map(|ty| &ty.shape),
+                    ),
+                    (
+                        Some(StructuralTypeShape::Reference {
+                            access: expected_access,
+                            ..
+                        }),
+                        Some(StructuralTypeShape::Reference {
+                            access: actual_access,
+                            ..
+                        }),
+                    ) if expected_access == actual_access
+                );
+            if !packed_witness
+                && (carrier_type != original.carrier_type || expected_referent != original.referent)
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }

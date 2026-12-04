@@ -166,6 +166,9 @@ machine_semantic_kinds! {
     { fixed PackedSubF32x4 },
     { fixed PackedMulF32x4 },
     { fixed PackedFmaF32x4 },
+    { fixed PackedDot1F32x8 },
+    { fixed PackedDot1F32x64 },
+    { fixed PackedDot4F32x1024x2048 },
     { fixed PackedAbsDiffI16x8 },
     { fixed PackedMulI16x8 },
     { fixed PackedTblU8x16 },
@@ -203,6 +206,9 @@ machine_semantic_kinds! {
     { fixed PackedClmulStepU64x2Reg },
     { fixed PackedClmulXorU64x2Reg },
     { fixed PackedAddF32x4Reg },
+    { fixed ScalarFloatBinaryReg },
+    { fixed ScalarFloatUnaryReg },
+    { fixed ScalarFloatCompareReg },
     { fixed PackedSubF32x4Reg },
     { fixed PackedMulF32x4Reg },
     { fixed PackedFmaF32x4Reg },
@@ -516,6 +522,9 @@ pub enum MachineAlternativeFamily {
     PackedSubF32x4,
     PackedMulF32x4,
     PackedFmaF32x4,
+    PackedDot1F32x8,
+    PackedDot1F32x64,
+    PackedDot4F32x1024x2048,
     PackedAbsDiffI16x8,
     PackedMulI16x8,
     PackedTblU8x16,
@@ -553,6 +562,9 @@ pub enum MachineAlternativeFamily {
     PackedClmulStepU64x2Reg,
     PackedClmulXorU64x2Reg,
     PackedAddF32x4Reg,
+    ScalarFloatBinaryReg,
+    ScalarFloatUnaryReg,
+    ScalarFloatCompareReg,
     PackedSubF32x4Reg,
     PackedMulF32x4Reg,
     PackedFmaF32x4Reg,
@@ -776,6 +788,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedSubF32x4 => Self::PackedSubF32x4,
             MachineSemanticKind::PackedMulF32x4 => Self::PackedMulF32x4,
             MachineSemanticKind::PackedFmaF32x4 => Self::PackedFmaF32x4,
+            MachineSemanticKind::PackedDot1F32x8 => Self::PackedDot1F32x8,
+            MachineSemanticKind::PackedDot1F32x64 => Self::PackedDot1F32x64,
+            MachineSemanticKind::PackedDot4F32x1024x2048 => Self::PackedDot4F32x1024x2048,
             MachineSemanticKind::PackedAbsDiffI16x8 => Self::PackedAbsDiffI16x8,
             MachineSemanticKind::PackedMulI16x8 => Self::PackedMulI16x8,
             MachineSemanticKind::PackedTblU8x16 => Self::PackedTblU8x16,
@@ -823,6 +838,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedClmulStepU64x2Reg => Self::PackedClmulStepU64x2Reg,
             MachineSemanticKind::PackedClmulXorU64x2Reg => Self::PackedClmulXorU64x2Reg,
             MachineSemanticKind::PackedAddF32x4Reg => Self::PackedAddF32x4Reg,
+            MachineSemanticKind::ScalarFloatBinaryReg => Self::ScalarFloatBinaryReg,
+            MachineSemanticKind::ScalarFloatUnaryReg => Self::ScalarFloatUnaryReg,
+            MachineSemanticKind::ScalarFloatCompareReg => Self::ScalarFloatCompareReg,
             MachineSemanticKind::PackedSubF32x4Reg => Self::PackedSubF32x4Reg,
             MachineSemanticKind::PackedMulF32x4Reg => Self::PackedMulF32x4Reg,
             MachineSemanticKind::PackedFmaF32x4Reg => Self::PackedFmaF32x4Reg,
@@ -1299,10 +1317,37 @@ pub struct MachineEffectDeclaration {
     pub barrier: MachineBarrier,
     pub call: MachineCallEffect,
     pub cleanup: MachineCleanupEffect,
-    pub alternatives: Vec<MachineAlternative>,
+    pub alternatives: std::sync::Arc<[std::sync::Arc<MachineAlternative>]>,
 }
 
 impl MachineEffectDeclaration {
+    pub fn map_alternatives<E>(
+        &mut self,
+        mut f: impl FnMut(&mut MachineAlternative) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let updated = self
+            .alternatives
+            .iter()
+            .map(|alternative| {
+                let mut cloned = (**alternative).clone();
+                f(&mut cloned)?;
+                Ok(std::sync::Arc::new(cloned))
+            })
+            .collect::<Result<Vec<_>, E>>()?;
+        self.alternatives = std::sync::Arc::from(updated);
+        Ok(())
+    }
+
+    pub fn edit_alternatives(&mut self, f: impl FnOnce(&mut Vec<MachineAlternative>)) {
+        let mut owned: Vec<MachineAlternative> = self
+            .alternatives
+            .iter()
+            .map(|alternative| (**alternative).clone())
+            .collect();
+        f(&mut owned);
+        self.alternatives = owned.into_iter().map(std::sync::Arc::new).collect();
+    }
+
     pub fn call(
         semantic: MachineSemanticKind,
         constraint: RegisterConstraintKey,
@@ -1311,51 +1356,46 @@ impl MachineEffectDeclaration {
         foreign_supervisor_bytes: Option<u16>,
         encoded: MachineEncodedEffects,
     ) -> Self {
-        let mut declaration = Self {
+        let mut alternative = MachineAlternative {
+            key: MachineAlternativeKey {
+                family: semantic.into(),
+                variant: 0,
+            },
+            applicability: MachineAlternativeApplicability::Always,
+            size: MachineSizeKnowledge::ExactBytes(byte_count),
+            latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+            encoded,
+        };
+        let call = match foreign_supervisor_bytes {
+            Some(supervisor_byte_count) if constraint.family == SystemCall => {
+                alternative.size = MachineSizeKnowledge::ExactBytes(supervisor_byte_count);
+                alternative.encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+                alternative.encoded.stack = MachineEncodedStackEffect::UnchangedV1;
+                alternative.encoded.control = MachineEncodedControlEffect::SupervisorCallV1;
+                MachineCallEffect::SupervisorNormalReturnV1
+            }
+            Some(_) => MachineCallEffect::ExternalNormalReturnV1 {
+                pre_call_stack_alignment,
+            },
+            None if semantic == MachineSemanticKind::InvokeNoNormal => {
+                MachineCallEffect::InternalNoNormalV1 {
+                    pre_call_stack_alignment,
+                }
+            }
+            None => MachineCallEffect::InternalNormalReturnV1 {
+                pre_call_stack_alignment,
+            },
+        };
+        Self {
             semantic,
             constraint,
             memory: MachineMemoryEffect::NoneV1,
             trap: MachineTrapBehavior::NeverV1,
             barrier: MachineBarrier::Call,
-            call: if semantic == MachineSemanticKind::InvokeNoNormal {
-                MachineCallEffect::InternalNoNormalV1 {
-                    pre_call_stack_alignment,
-                }
-            } else {
-                MachineCallEffect::InternalNormalReturnV1 {
-                    pre_call_stack_alignment,
-                }
-            },
+            call,
             cleanup: MachineCleanupEffect::NoneV1,
-            alternatives: vec![MachineAlternative {
-                key: MachineAlternativeKey {
-                    family: semantic.into(),
-                    variant: 0,
-                },
-                applicability: MachineAlternativeApplicability::Always,
-                size: MachineSizeKnowledge::ExactBytes(byte_count),
-                latency: MachineLatencyKnowledge::StableBaselineUnavailable,
-                encoded,
-            }],
-        };
-        match foreign_supervisor_bytes {
-            Some(supervisor_byte_count) if constraint.family == SystemCall => {
-                declaration.call = MachineCallEffect::SupervisorNormalReturnV1;
-                for alternative in &mut declaration.alternatives {
-                    alternative.size = MachineSizeKnowledge::ExactBytes(supervisor_byte_count);
-                    alternative.encoded.memory = MachineEncodedMemoryEffect::NoneV1;
-                    alternative.encoded.stack = MachineEncodedStackEffect::UnchangedV1;
-                    alternative.encoded.control = MachineEncodedControlEffect::SupervisorCallV1;
-                }
-            }
-            Some(_) => {
-                declaration.call = MachineCallEffect::ExternalNormalReturnV1 {
-                    pre_call_stack_alignment,
-                };
-            }
-            None => {}
+            alternatives: std::sync::Arc::from([std::sync::Arc::new(alternative)]),
         }
-        declaration
     }
 
     pub fn single(
@@ -1376,13 +1416,13 @@ impl MachineEffectDeclaration {
             barrier,
             call: MachineCallEffect::NoneV1,
             cleanup: MachineCleanupEffect::NoneV1,
-            alternatives: vec![MachineAlternative {
+            alternatives: std::sync::Arc::from([std::sync::Arc::new(MachineAlternative {
                 key: MachineAlternativeKey { family, variant: 0 },
                 applicability: MachineAlternativeApplicability::Always,
                 size,
                 latency: MachineLatencyKnowledge::StableBaselineUnavailable,
                 encoded,
-            }],
+            })]),
         }
     }
 }

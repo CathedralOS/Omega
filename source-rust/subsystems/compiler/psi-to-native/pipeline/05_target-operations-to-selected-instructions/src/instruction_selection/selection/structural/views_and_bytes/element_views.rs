@@ -184,11 +184,13 @@ fn element_view_length(
     builder.emit_copy_i64(
         view.element_length,
         output,
-        SelectedInstructionProvenance {
-            operations: vec![row.operation],
-            values: vec![definition.value, view.root_length],
-            ..Default::default()
-        },
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![row.operation],
+                values: vec![definition.value, view.root_length],
+                ..Default::default()
+            },
+        ),
     )?;
     Ok(output)
 }

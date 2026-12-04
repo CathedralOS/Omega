@@ -164,7 +164,7 @@ impl ConditionMaterializationRule {
                     && rewritten
                         .alternatives
                         .iter()
-                        .all(machine_alternative_is_transparent)
+                        .all(|alternative| machine_alternative_is_transparent(alternative))
             }
         }
     }

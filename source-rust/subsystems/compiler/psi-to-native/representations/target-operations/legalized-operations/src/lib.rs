@@ -150,6 +150,15 @@ impl PreparedExecutionPlan {
         &self.plan
     }
 
+    pub fn target_operation_count(&self) -> u64 {
+        self.plan
+            .scalar_functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .map(|block| block.instructions.len() as u64)
+            .sum()
+    }
+
     pub const fn receipt(&self) -> PreparationReceipt {
         self.receipt
     }

@@ -1,0 +1,3 @@
+fletcher_checksum: fletcher-16 position-sensitive checksum over [1..6]
+result: the checksum high byte sum2, 56 for this data (the exit code)
+[press Enter to close]

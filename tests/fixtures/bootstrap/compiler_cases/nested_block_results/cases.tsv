@@ -1,0 +1,13 @@
+match-default-nested-true	exit	42
+match-default-nested-false	exit	9
+match-skips-default	exit	7
+transition-result	exit	42
+transition-other-result	exit	40
+match-block-result	exit	42
+two-bare-defaults	exit	9
+ordinary-expression-continues	exit	10
+unit-join	exit	42
+wrong-type	refuse	1
+contract-on-unselected-leaf	refuse	1
+scope-ended	refuse	1
+missing-result	refuse	1

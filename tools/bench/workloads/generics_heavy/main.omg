@@ -1,0 +1,234 @@
+// Generics, trait conformances, and multi-specialization monomorphization
+// workload stressing Stages 02-05 (resolve, typing, preparation, lowering).
+
+public trait MixPolicy {
+    machine mix(acc: u64, elem: u64) -> u64
+    requires acc <= 1000000 && elem <= 10000
+    ensures result <= 1000000
+    terminates?;
+}
+
+public trait StepPolicy {
+    machine step_weight(index: u64) -> u64
+    requires index < 64
+    ensures result <= 1000
+    terminates?;
+}
+
+public AddModPolicy satisfies MixPolicy {
+    machine mix(acc: u64, elem: u64) -> u64
+    requires acc <= 1000000 && elem <= 10000
+    ensures result <= 1000000
+    terminates? {
+        (acc + elem) % 999983
+    }
+}
+
+public WeightedPolicy satisfies MixPolicy {
+    machine mix(acc: u64, elem: u64) -> u64
+    requires acc <= 1000000 && elem <= 10000
+    ensures result <= 1000000
+    terminates? {
+        ((acc * 3) + (elem * 7) + 11) % 999983
+    }
+}
+
+public XorFoldPolicy satisfies MixPolicy {
+    machine mix(acc: u64, elem: u64) -> u64
+    requires acc <= 1000000 && elem <= 10000
+    ensures result <= 1000000
+    terminates? {
+        ((acc ^ elem) % 999900) + 17
+    }
+}
+
+public LinearStep satisfies StepPolicy {
+    machine step_weight(index: u64) -> u64
+    requires index < 64
+    ensures result <= 1000
+    terminates? {
+        (index * 5) + 1
+    }
+}
+
+public QuadraticStep satisfies StepPolicy {
+    machine step_weight(index: u64) -> u64
+    requires index < 64
+    ensures result <= 1000
+    terminates? {
+        ((index * index) % 900) + 3
+    }
+}
+
+public AlternatingStep satisfies StepPolicy {
+    machine step_weight(index: u64) -> u64
+    requires index < 64
+    ensures result <= 1000
+    terminates? {
+        transition (index % 2) == 0 {
+            true -> (index + 17),
+            false -> (index + 53)
+        }
+    }
+}
+
+public data Pair<A [copy], B [copy]> [copy] {
+    first: A;
+    second: B;
+}
+
+public data Triple<A [copy], B [copy], C [copy]> [copy] {
+    a: A;
+    b: B;
+    c: C;
+}
+
+public data Ring8<T [copy]> [copy]
+requires count <= 8 {
+    slots: [T; 8];
+    count: u64;
+}
+
+public data Ring16<T [copy]> [copy]
+requires count <= 16 {
+    slots: [T; 16];
+    count: u64;
+}
+
+public machine ring8_push<T [copy]>(r: @mutable Ring8<T>, item: T) terminates? {
+    let idx: u64 = r.count;
+    transition idx < 8 {
+        true -> put(r, idx, item),
+        false -> {}
+    }
+    machine put(r: @mutable Ring8<T>, idx: u64, item: T)
+    requires idx < 8 terminates? {
+        r.slots[idx] = item;
+        r.count = idx + 1;
+    }
+}
+
+public machine ring16_push<T [copy]>(r: @mutable Ring16<T>, item: T) terminates? {
+    let idx: u64 = r.count;
+    transition idx < 16 {
+        true -> put(r, idx, item),
+        false -> {}
+    }
+    machine put(r: @mutable Ring16<T>, idx: u64, item: T)
+    requires idx < 16 terminates? {
+        r.slots[idx] = item;
+        r.count = idx + 1;
+    }
+}
+
+public machine pair_swap<A [copy], B [copy]>(p: Pair<A, B>) -> Pair<B, A> terminates? {
+    Pair { first: p.second, second: p.first }
+}
+
+public machine triple_rotate<A [copy], B [copy], C [copy]>(t: Triple<A, B, C>) -> Triple<B, C, A> terminates? {
+    Triple { a: t.b, b: t.c, c: t.a }
+}
+
+public machine fold_ring8<const P: MixPolicy, const W: StepPolicy>(r: @Ring8<u64>, seed: u64) -> u64
+requires seed <= 1000000
+ensures result <= 1000000
+terminates? {
+    walk(r, 0, seed)
+
+    machine walk(r: @Ring8<u64>, i: u64, acc: u64) -> u64
+    requires i <= r.count && acc <= 1000000
+    ensures result <= 1000000
+    terminates? {
+        transition i < r.count {
+            true -> step(r, i, acc),
+            false -> acc
+        }
+    }
+
+    machine step(r: @Ring8<u64>, i: u64, acc: u64) -> u64
+    requires i < r.count && acc <= 1000000
+    ensures result <= 1000000
+    terminates? {
+        let elem: u64 = (r.slots[i] % 9000) + W::step_weight(i);
+        let next: u64 = P::mix(acc, elem);
+        transition { _ -> walk(r, i + 1, next) }
+    }
+}
+
+public machine fold_ring16<const P: MixPolicy, const W: StepPolicy>(r: @Ring16<u64>, seed: u64) -> u64
+requires seed <= 1000000
+ensures result <= 1000000
+terminates? {
+    walk(r, 0, seed)
+
+    machine walk(r: @Ring16<u64>, i: u64, acc: u64) -> u64
+    requires i <= r.count && acc <= 1000000
+    ensures result <= 1000000
+    terminates? {
+        transition i < r.count {
+            true -> step(r, i, acc),
+            false -> acc
+        }
+    }
+
+    machine step(r: @Ring16<u64>, i: u64, acc: u64) -> u64
+    requires i < r.count && acc <= 1000000
+    ensures result <= 1000000
+    terminates? {
+        let elem: u64 = (r.slots[i] % 9000) + W::step_weight(i);
+        let next: u64 = P::mix(acc, elem);
+        transition { _ -> walk(r, i + 1, next) }
+    }
+}
+
+public machine main() terminates? {
+    let mutable r8: Ring8<u64>;
+    ring8_push::<u64>(@mutable r8, 11);
+    ring8_push::<u64>(@mutable r8, 22);
+    ring8_push::<u64>(@mutable r8, 33);
+    ring8_push::<u64>(@mutable r8, 44);
+
+    let mutable r16: Ring16<u64>;
+    ring16_push::<u64>(@mutable r16, 101);
+    ring16_push::<u64>(@mutable r16, 202);
+    ring16_push::<u64>(@mutable r16, 303);
+    ring16_push::<u64>(@mutable r16, 404);
+
+    // Exercise generic data containers and polymorphic tuple rotations across distinct types.
+    let p1: Pair<u64, u32> = Pair { first: 100, second: 5 };
+    let sw1: Pair<u32, u64> = pair_swap::<u64, u32>(p1);
+    let back1: Pair<u64, u32> = pair_swap::<u32, u64>(sw1);
+    let mutable rp: Ring8<Pair<u64, u32>>;
+    ring8_push::<Pair<u64, u32>>(@mutable rp, back1);
+
+    let t1: Triple<u64, u32, bool> = Triple { a: 50, b: 6, c: true };
+    let t2: Triple<u32, bool, u64> = triple_rotate::<u64, u32, bool>(t1);
+    let t3: Triple<bool, u64, u32> = triple_rotate::<u32, bool, u64>(t2);
+    let mutable rt: Ring16<Triple<bool, u64, u32>>;
+    ring16_push::<Triple<bool, u64, u32>>(@mutable rt, t3);
+
+    // 18 distinct (container x MixPolicy x StepPolicy) monomorphizations.
+    let m1: u64 = fold_ring8::<AddModPolicy, LinearStep>(@r8, 1);
+    let m2: u64 = fold_ring8::<AddModPolicy, QuadraticStep>(@r8, 2);
+    let m3: u64 = fold_ring8::<AddModPolicy, AlternatingStep>(@r8, 3);
+    let m4: u64 = fold_ring8::<WeightedPolicy, LinearStep>(@r8, 4);
+    let m5: u64 = fold_ring8::<WeightedPolicy, QuadraticStep>(@r8, 5);
+    let m6: u64 = fold_ring8::<WeightedPolicy, AlternatingStep>(@r8, 6);
+    let m7: u64 = fold_ring8::<XorFoldPolicy, LinearStep>(@r8, 7);
+    let m8: u64 = fold_ring8::<XorFoldPolicy, QuadraticStep>(@r8, 8);
+    let m9: u64 = fold_ring8::<XorFoldPolicy, AlternatingStep>(@r8, 9);
+
+    let n1: u64 = fold_ring16::<AddModPolicy, LinearStep>(@r16, 10);
+    let n2: u64 = fold_ring16::<AddModPolicy, QuadraticStep>(@r16, 11);
+    let n3: u64 = fold_ring16::<AddModPolicy, AlternatingStep>(@r16, 12);
+    let n4: u64 = fold_ring16::<WeightedPolicy, LinearStep>(@r16, 13);
+    let n5: u64 = fold_ring16::<WeightedPolicy, QuadraticStep>(@r16, 14);
+    let n6: u64 = fold_ring16::<WeightedPolicy, AlternatingStep>(@r16, 15);
+    let n7: u64 = fold_ring16::<XorFoldPolicy, LinearStep>(@r16, 16);
+    let n8: u64 = fold_ring16::<XorFoldPolicy, QuadraticStep>(@r16, 17);
+    let n9: u64 = fold_ring16::<XorFoldPolicy, AlternatingStep>(@r16, 18);
+
+    let s1: u64 = m1 + m2 + m3 + m4 + m5 + m6 + m7 + m8 + m9;
+    let s2: u64 = n1 + n2 + n3 + n4 + n5 + n6 + n7 + n8 + n9;
+    let _ok: bool = (s1 + s2 + (back1.first % 1000) + (t3.b % 1000)) > 0;
+}

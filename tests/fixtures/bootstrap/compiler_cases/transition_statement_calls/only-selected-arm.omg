@@ -1,0 +1,14 @@
+data Record { first: u8; second: u8; }
+machine route(record: @mutable Record, first: bool) {
+    transition first {
+        true -> { write(record, 31); },
+        _ -> { record.second = record.first; write(record, 42); }
+    }
+    machine write(record: @mutable Record, value: u8) { record.first = value; }
+}
+machine main() -> u8 {
+    let mutable record: Record;
+    route(@mutable record, true);
+    route(@mutable record, false);
+    match record.first == 42 && record.second == 31 { true -> 42, _ -> 7 }
+}

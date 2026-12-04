@@ -21,6 +21,8 @@ pub enum MachineInstantiation<'program> {
 }
 
 pub struct EnclosingInvocationFrame<'program> {
+    pub instance: SymbolHandle,
+    pub application: crate::source_state::static_applications::StaticMachineApplicationHandle,
     pub declaration: SymbolHandle,
     pub argument_owner: SymbolHandle,
     pub bindings: &'program [StaticMachineBinding],
@@ -396,6 +398,18 @@ impl TypedTrees {
         }
         let matches_actual = |actual| -> Result<bool, &'static str> {
             let table = &self.type_reference_table;
+            // type_symbol peels references. A pointee and a reference with a
+            // different access or lifetime spelling cannot be copies of the
+            // same supplied reference. Compare complete identities afterward.
+            let reference_shape =
+                |handle| match table.type_reference(table.unconstrained_type_reference(handle)) {
+                    crate::source_state::types::TypeReferenceNode::Reference {
+                        access,
+                        lifetime,
+                        ..
+                    } => Some((*access, lifetime.is_some())),
+                    _ => None,
+                };
             let same_alias_applications = table.type_alias_applications(actual).count()
                 == table.type_alias_applications(reference).count()
                 && table
@@ -412,6 +426,7 @@ impl TypedTrees {
                     });
             Ok(actual == reference
                 || (table.operand_lifetime_owner(actual) == source
+                    && reference_shape(actual) == reference_shape(reference)
                     && table.type_symbol(actual) == table.type_symbol(reference)
                     && table.operand_origin(actual) == table.operand_origin(reference)
                     && same_alias_applications
@@ -545,6 +560,8 @@ impl TypedTrees {
                 return Err("enclosing invocation changed its declaration or supplier");
             }
             frames.push(EnclosingInvocationFrame {
+                instance: owner,
+                application,
                 declaration,
                 argument_owner,
                 bindings: self.static_machine_application_bindings(application),

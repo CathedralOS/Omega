@@ -187,7 +187,17 @@ fn optional_sections_publish_only_their_owned_ranges() {
                         let raw_size = read_u32(header + 16);
                         let raw_offset = read_u32(header + 20);
                         assert!(raw_offset + raw_size <= bytes.len());
+                        if *name == b".text\0\0\0" {
+                            assert_eq!(
+                                output.final_text_bytes.as_ptr(),
+                                bytes[raw_offset..].as_ptr()
+                            );
+                        }
                         if *name == b".data\0\0\0" {
+                            assert_eq!(
+                                output.final_data_bytes.as_ptr(),
+                                bytes[raw_offset..].as_ptr()
+                            );
                             assert_eq!(virtual_size, INITIALIZED_BYTES.len());
                             assert!(raw_size >= virtual_size);
                             assert_eq!(
@@ -333,7 +343,7 @@ fn emitted_reloc_section_matches_the_planned_data_rva() {
             );
 
             assert_eq!(
-                output.final_data_bytes,
+                output.final_data_bytes.as_ref(),
                 (IMAGE_BASE + u64::from(TEXT_RVA)).to_le_bytes()
             );
         }

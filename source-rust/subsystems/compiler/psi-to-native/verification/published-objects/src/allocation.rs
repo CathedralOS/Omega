@@ -36,8 +36,8 @@ impl AllocationOriginals {
 
     pub(crate) fn validate_roots(&self) -> Result<(), AllocatedCalleeSavedRequirementError> {
         let manifest = self.publication.record();
-        if *manifest.selected != *self.selected.selected_plan()
-            || manifest.homes != self.homes
+        if !manifest.selected.names(self.selected.selected_plan())
+            || !manifest.homes.names(&self.homes)
             || manifest.register_environment != self.environment.identity()
             || manifest.target != self.environment.target()
         {
@@ -158,8 +158,8 @@ pub(crate) mod validation {
         current.validate_roots()?;
         let environment = &current.environment;
         let manifest = current.publication.record();
-        if *candidate.selected != *current.selected.selected_plan()
-            || candidate.homes != current.homes
+        if !candidate.selected.names(current.selected.selected_plan())
+            || !candidate.homes.names(&current.homes)
             || candidate.post_allocation_manifest != *manifest
             || candidate.register_environment != environment.identity()
             || candidate.physical_register_model != environment.physical().identity()

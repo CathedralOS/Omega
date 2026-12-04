@@ -26,7 +26,7 @@ X86LendWrite satisfies SelectedLendWrite {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
-        @write destination
+        destination
     }
 }
 ArmLendWrite satisfies SelectedLendWrite {
@@ -34,7 +34,7 @@ ArmLendWrite satisfies SelectedLendWrite {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
-        @write destination
+        destination
     }
 }
 machine main() crashes? Trap {
@@ -43,7 +43,7 @@ machine main() crashes? Trap {
  let destination: @write i32 = SelectedLendWrite::lend_write(@write value);
  $destination = 42;
  transition value == 42 && neighbor == 19 { true -> done(), false -> wrong() }
- machine done() {} machine wrong() { crash Trap; }
+ machine done() {} machine wrong() crashes Trap { crash Trap; }
 }
 machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);

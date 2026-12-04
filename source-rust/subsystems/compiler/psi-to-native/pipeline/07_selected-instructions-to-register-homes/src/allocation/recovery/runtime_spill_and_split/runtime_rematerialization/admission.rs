@@ -15,7 +15,7 @@ use super::RuntimeRematerializationError;
 use crate::allocation::ValidatedSelectedAnalysis;
 use crate::allocation::rewrites::runtime_spill::{
     BlockDominance, control, next_instruction_id, next_register_id, require_dominated_uses,
-    slot::BlockUsePositions, unit_effects,
+    resident_whole_value, slot::BlockUsePositions, unit_effects,
 };
 use crate::allocation::rewrites::selected_operands::selected_operand;
 
@@ -245,18 +245,11 @@ pub(crate) fn admit<'source>(
                 // Selection elides the descriptor copy on a self-transfer.
                 // The edge still records its source pointer. Leave that evidence
                 // on its original definition and shorten only executable uses.
-                if let SelectedStructuralTransport::WholeValue {
-                    argument,
-                    source_byte_offset: 0,
-                    destination,
-                    ..
-                } = binding.transport
+                if let SelectedStructuralTransport::WholeValue { argument, .. } = binding.transport
                     && argument == register
                     && successor.role
                         == selected_instructions::SelectedSuccessorRole::EdgeTransferContinuation
-                    && matches!(defined_instruction.kind, SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(slot), byte_offset: 0,
-                    } if slot == destination)
+                    && resident_whole_value(defined_instruction.kind, binding.transport)
                 {
                     retains_edge_address = true;
                     return false;
@@ -394,10 +387,12 @@ pub(crate) fn admit<'source>(
         kind: defined_instruction.kind,
         provenance: match lineage {
             Lineage::Value(source_value) if row_key == keys.materialize_i64 => {
-                SelectedInstructionProvenance {
-                    values: vec![source_value],
-                    ..Default::default()
-                }
+                SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        values: vec![source_value],
+                        ..Default::default()
+                    },
+                )
             }
             _ => defined_instruction.provenance.clone(),
         },

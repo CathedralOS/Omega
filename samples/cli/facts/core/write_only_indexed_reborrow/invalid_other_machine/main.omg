@@ -17,7 +17,7 @@ machine verify(storage: @Storage) crashes? Trap {
 }
 machine exercise(storage: @mutable Storage) requires storage.position == 1 {
     let parent: @write [Cell; 2] = @write storage.cells;
-    let child: @write [Cell; 2] = @write parent;
+    let child: @write [Cell; 2] = parent;
     replace(@write child[storage.position], 7);
     replace(@write child[storage.position], 9);
     storage.position = 0;

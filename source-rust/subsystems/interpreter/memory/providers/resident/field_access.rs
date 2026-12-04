@@ -10,7 +10,7 @@ use access_vocabulary::AccessOperation;
 use access_vocabulary::BorrowPolarity;
 use access_vocabulary::ObservationModel;
 use layout_plans::{
-    AggregateFieldSchema, ByteOrder, LayoutPlacementReport, LayoutPlanReport, ScalarFieldValue,
+    AggregateFieldSchema, LayoutPlacementReport, LayoutPlanReport, ScalarFieldValue,
 };
 use terminal_psi::{
     StructuralAccess, StructuralPathSegment, StructuralTypeShape, TerminalAccessFieldPlan,
@@ -138,6 +138,8 @@ impl TerminalExecution<'_> {
                 )
             }
         };
+        let byte_order =
+            super::value_image::byte_order(self, initialized.and_then(|plan| plan.target.as_ref()));
         let supply = compatibility
             .fields()
             .iter()
@@ -308,15 +310,12 @@ impl TerminalExecution<'_> {
             crate::storage_materialization::decode_aggregate_field_into(
                 &layout,
                 &schema,
-                ByteOrder::LittleEndian,
+                byte_order,
                 transfer.bytes(),
                 decoded,
             )
             .map_err(TerminalInterpretError::ValueImage)?;
-            let value = crate::storage::primitive_storage::encoding::decode(
-                scalar,
-                u128::from_le_bytes(encoded),
-            )?;
+            let value = super::value_image::decoding::decode_scalar(scalar, decoded, byte_order)?;
             if !value.satisfies_field(&value_type) {
                 return Err(malformed());
             }
@@ -342,7 +341,7 @@ impl TerminalExecution<'_> {
             crate::storage_materialization::stage_scalar_field(
                 &layout,
                 &value,
-                ByteOrder::LittleEndian,
+                byte_order,
                 transfer.bytes_mut(),
             )
             .map_err(TerminalInterpretError::ValueImage)?;
@@ -368,8 +367,7 @@ fn field_window(
     for entry in layout.entries.iter().filter(|entry| entry.field == field) {
         let mut entry = entry.clone();
         let offset = match &mut entry.placement {
-            LayoutPlacementReport::At { offset }
-            | LayoutPlacementReport::IntegerAt { offset, .. } => offset,
+            LayoutPlacementReport::At { offset } => offset,
             LayoutPlacementReport::Bits { container, .. } => container,
         };
         *offset = offset.checked_sub(base).ok_or(malformed())?;

@@ -35,8 +35,7 @@ use terminal_psi::{
     ArrayExtent, OperationKind, OperationResult, StructuralTypeShape, TerminalModule,
 };
 
-/// The statement of one unproved obligation of `machine`, which arises at
-/// `site`.
+/// Describes one unproved check in `machine` at `site`.
 pub(crate) fn unproved(
     elaboration: &Elaboration,
     machine: MachineId,
@@ -89,6 +88,15 @@ pub(crate) fn unproved(
                     }
                 });
             let callee_names = callee.and_then(|callee| elaboration.names.get(callee));
+            // Compiler-inserted cleanup calls have no source arguments, so do not
+            // borrow arguments from an authored call at the same span.
+            if tables
+                .invocations
+                .get(invocation)
+                .is_some_and(|row| matches!(row.site, InvocationSite::Cleanup { .. }))
+            {
+                return automatic_cleanup(names, callee_names, clause);
+            }
             let text = callee_names.and_then(|callee_names| {
                 let clause = callee_names.requires.get(usize::try_from(clause).ok()?)?;
                 let arguments = site
@@ -104,8 +112,7 @@ pub(crate) fn unproved(
                 Some((over_actuals, callee_names.authored(clause)))
             });
             match (names, callee_names, text) {
-                // Show both the substituted obligation and its authored
-                // requirement so the caller can establish the missing fact.
+                // Show both the substituted check and the authored requirement.
                 (Some(names), Some(callee_names), Some((text, _)))
                     if matches!(
                         site,
@@ -125,10 +132,60 @@ pub(crate) fn unproved(
                      guarantee, domain membership, or guard) in state `{}`",
                     callee_names.machine, names.machine, names.state
                 ),
-                _ => format!(
-                    "cannot prove requires clause {} of the called machine",
-                    u64::from(clause) + 1
-                ),
+                _ => {
+                    // Boundary requirements have no machine names table; use the
+                    // caller's call-site record instead.
+                    let boundary = tables
+                        .invocations
+                        .get(invocation)
+                        .filter(|row| {
+                            matches!(
+                                row.callee,
+                                Callee::Declared(
+                                    semantic_vocabulary::TargetMachineCallable::Boundary(_)
+                                )
+                            )
+                        })
+                        .and_then(|_| names?.callee(site.span()?));
+                    // Render the boundary requirement's clauses over the call's arguments.
+                    let stated = boundary.and_then(|_| {
+                        let span = site.span()?;
+                        let names = names?;
+                        let (formals, requires) = names.callee_requires(span)?;
+                        let text = requires.get(usize::try_from(clause).ok()?)?;
+                        let arguments = names.arguments(span);
+                        let over_actuals = text.render(&|position| {
+                            arguments
+                                .and_then(|arguments| arguments.get(position))
+                                .or_else(|| formals.get(position))
+                                .cloned()
+                                .unwrap_or_else(|| String::from("?"))
+                        });
+                        let authored = text.render(&|position| {
+                            formals
+                                .get(position)
+                                .cloned()
+                                .unwrap_or_else(|| String::from("?"))
+                        });
+                        Some((over_actuals, authored))
+                    });
+                    match (boundary, stated) {
+                        (Some(callee), Some((text, fact))) => format!(
+                            "cannot prove requires clause {} of the called machine `{callee}`: \
+                             {text} (needs fact `{fact}` here; establish it before the call via \
+                             a prior contract guarantee, domain membership, or guard)",
+                            u64::from(clause) + 1
+                        ),
+                        (Some(callee), None) => format!(
+                            "cannot prove requires clause {} of the called machine `{callee}`",
+                            u64::from(clause) + 1
+                        ),
+                        (None, _) => format!(
+                            "cannot prove requires clause {} of the called machine",
+                            u64::from(clause) + 1
+                        ),
+                    }
+                }
             }
         }
         ObligationKind::NormalGuarantee { clause, .. }
@@ -251,9 +308,8 @@ pub(crate) fn unproved(
         ObligationKind::CrashCoverage { site: crash, cause } => {
             crash_coverage(elaboration, tables, names, crash, cause, site)
         }
-        // A failed comparison is stated as what the witness needs of the
-        // call, never as "the loop does not end": the measure was not
-        // shown to go down, which is not a proof that it does not.
+        // Report what could not be proved, not that the loop diverges: failing
+        // to prove descent is not a proof of non-termination.
         ObligationKind::RankComparison { edge, .. } => {
             let strict = elaboration
                 .module
@@ -289,8 +345,8 @@ pub(crate) fn unproved(
     }
 }
 
-/// Name the authored predicate that an arrival must establish. The same
-/// invariant proof checks cast conditions and private ranking intervals.
+/// Describes an authored predicate an edge must establish (casts, guards, and
+/// ranking checks share this invariant check).
 fn established_predicate_arrival(
     elaboration: &Elaboration,
     machine: MachineId,
@@ -343,6 +399,15 @@ fn established_predicate_arrival(
                 owner(names, site)
             ));
         }
+        EstablishedCondition::AtomicResident(stated) => {
+            return Some(format!(
+                "cannot prove this atomic update keeps the cell's resident in its domains for \
+                 every value the cell can hold in {}: {stated} (a read-modify-write knows only \
+                 the resident's domains of the prior value; use a checked `compare_exchange` \
+                 loop when the update can leave them)",
+                owner(names, site)
+            ));
+        }
         EstablishedCondition::DomainMembership(stated) => {
             ("the value of this cast is in the domain it adds", stated)
         }
@@ -358,15 +423,35 @@ fn established_predicate_arrival(
     ))
 }
 
-/// An arrival into a loop head is a call of the head's member, and the
-/// head's invariant is that member's `requires`
-/// (`wiki/spec/language/state_contracts.md`: "Machine `requires` applies at
-/// every invocation, including terminal and recursive calls."). It is stated
-/// over the call's requirement: the clauses over
-/// the call's actuals, then as the member wrote them, and the calling
-/// machine's state. The calling machine is the one whose names record a
-/// call at the arrival's site. `None` for a join, whose predicate the
-/// checker inferred, and for the entry's jump, which no call made.
+/// Describes an unproved `requires` clause on an automatic `dropped by` cleanup
+/// call (`wiki/spec/terminal-psi/ownership.md`, "Nominal cleanup"), phrased over
+/// the cleanup machine's own parameter.
+fn automatic_cleanup(
+    names: Option<&MachineNames>,
+    hook: Option<&MachineNames>,
+    clause: u32,
+) -> String {
+    let authored = hook.and_then(|hook| {
+        let text = hook.requires.get(usize::try_from(clause).ok()?)?;
+        Some((hook, hook.authored(text)))
+    });
+    match (names, authored) {
+        (Some(names), Some((hook, fact))) => format!(
+            "cannot prove requires contract for call {} from {}: {fact} (automatic cleanup \
+             calls {} where the value's lifetime ends; establish the fact before then via a \
+             prior contract guarantee, domain membership, or guard) in state `{}`",
+            hook.machine, names.machine, hook.machine, names.state
+        ),
+        _ => format!(
+            "cannot prove requires clause {} of the automatic cleanup machine",
+            u64::from(clause) + 1
+        ),
+    }
+}
+
+/// Describes an unproved loop-head `requires` check on a recursive or terminal
+/// call (`wiki/spec/language/state_contracts.md`). Returns `None` for joins or
+/// the entry jump.
 fn head_arrival(
     elaboration: &Elaboration,
     machine: MachineId,
@@ -425,11 +510,8 @@ fn head_arrival(
     ))
 }
 
-/// An uncovered crash names the route the caller must publish: a surviving
-/// call route names the
-/// caller and callee, a `crash` statement names its machine, and both say
-/// what to publish. The diagnostic uses the retained source site rather
-/// than inventing a position from lowered operation numbering.
+/// Describes an uncovered crash route (either from a call or a `crash`
+/// statement) using the original source site.
 fn crash_coverage(
     elaboration: &Elaboration,
     tables: &MachineTables,
@@ -441,9 +523,7 @@ fn crash_coverage(
     let Some(names) = names else {
         return format!("cannot prove crash coverage in {}", owner(names, site));
     };
-    // A call site is an operation, or a block that ends in a call with no
-    // normal return or in a boundary call's completion; either way the
-    // invocation row says it is a call.
+    // Match operation calls and block-ending no-normal or boundary calls.
     let at_site = |site: InvocationSite| match (crash, site) {
         (CrashSite::Operation(operation), InvocationSite::Operation(called)) => operation == called,
         (
@@ -456,8 +536,7 @@ fn crash_coverage(
         _ => false,
     };
     let call = tables.invocations.iter().find(|(_, row)| at_site(row.site));
-    // A machine callee has names of its own. A boundary requirement has
-    // none, so the caller's record of the call at this site names it.
+    // Machine callees have their own names table; boundary callees use the caller's.
     let callee = call.and_then(|(_, row)| match row.callee {
         Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) => {
             elaboration
@@ -490,10 +569,8 @@ enum IndexedExtent {
     View,
 }
 
-/// Name the exact storage projection that owns the failed bound. A single
-/// operation can index several arrays, so the operation alone cannot identify
-/// the extent. The index comes back too when it is a constant, so the message
-/// can say which index fell outside (`values[8]` into `[i32; 8]`).
+/// Finds the indexed array or view behind a failed bounds check, plus the
+/// constant index when known (for messages like `values[8]` into `[i32; 8]`).
 fn indexed_extent(
     module: &TerminalModule,
     machine: MachineId,
@@ -567,9 +644,8 @@ fn indexed_extent(
     matches_view_index.then_some(IndexedExtent::View)
 }
 
-/// A partial operation's unproved safety condition: overflow of an add, subtract or
-/// multiply, the count of a shift, the definedness of a division or
-/// remainder. Each names the operation's carrier.
+/// Describes an unproved safety condition on a partial operation (overflow,
+/// shift count, division/remainder, or exact cast), naming its result type.
 fn operation_safety(
     elaboration: &Elaboration,
     machine: MachineId,
@@ -619,9 +695,7 @@ fn operation_safety(
             "exact arithmetic in {owner} may overflow `{carrier}`: the operands are not provably \
              in range (decision 17 -- exact arithmetic is a proof obligation)"
         ),
-        // A left shift's goal is a conjunction: the count is below the width
-        // and the shifted value fits. The route does not say which conjunct
-        // failed, so the statement names both.
+        // Left-shift checks both count < width and shifted value fit; name both.
         OperationKind::ExactIntegerShiftLeft { .. } => format!(
             "exact arithmetic in {owner} may overflow `{carrier}`: the shift count is not \
              provably below the operand width or the shifted value is not provably in range"
@@ -631,8 +705,7 @@ fn operation_safety(
                 "shift count in {owner} is not provably below the operand width for `{carrier}`"
             )
         }
-        // The operand's carrier is not named because
-        // the operation row holds only the operand's value identity.
+        // Only the operand's value ID is stored here, not its type.
         OperationKind::IntegerExactCast { .. } => format!(
             "Exact integer cast in {owner} to `{carrier}` is not provably representable; \
              constrain the source with a range or dominating guard, or use a named Wrapping, \
@@ -644,9 +717,8 @@ fn operation_safety(
     }
 }
 
-/// One fact in force before a branch, as an unreachable-branch warning names
-/// it: an entry requirement or a callee's guarantee as authored, otherwise
-/// what kind of fact it is.
+/// Describes a live fact for unreachable-branch warnings (using the authored
+/// requirement or guarantee text when available).
 pub(crate) fn premise(
     elaboration: &Elaboration,
     machine: MachineId,
@@ -707,8 +779,8 @@ pub(crate) fn premise(
     }
 }
 
-/// Where a value is computed, using the retained authored binder:
-/// "machine `run` state `entry` local `quotient`", or "... return value".
+/// Formats the location of a computed value using its machine, state, and
+/// local or return-value binding (e.g. "machine `run` state `entry` local `quotient`").
 pub(crate) fn owner(names: Option<&MachineNames>, site: SourceOrigin) -> String {
     let Some(names) = names else {
         return String::from("this machine");
@@ -727,7 +799,7 @@ pub(crate) fn owner(names: Option<&MachineNames>, site: SourceOrigin) -> String 
     owner
 }
 
-/// Both a storage value and a logical read can name the same projected field.
+/// Formats a projected field path for both storage values and logical reads.
 fn counterexample_path(
     module: &TerminalModule,
     mut root_type: Option<semantic_vocabulary::StructuralTypeId>,
@@ -743,7 +815,7 @@ fn counterexample_path(
             CounterexampleStep::Declared(path) => path,
             CounterexampleStep::Other(text) => {
                 name.push_str(text);
-                // This projection has no canonical path for declaration lookup.
+                // Non-canonical steps stop declaration-based field lookup.
                 root_type = None;
                 continue;
             }
@@ -798,8 +870,7 @@ enum CounterexampleStep {
     Other(&'static str),
 }
 
-/// Format a validated order counterexample using the machine's authored formal
-/// and local names wherever they are available.
+/// Formats an order counterexample using parameter and local names when available.
 pub(crate) fn counterexample(
     elaboration: &Elaboration,
     machine: MachineId,
@@ -839,8 +910,7 @@ pub(crate) fn counterexample(
         }
         None
     };
-    // The failed call names its evaluated arguments even when a nested
-    // expression has no local binder. Match their exact lowered value IDs.
+    // Use the failed call's argument text for nested expressions without locals.
     let call_arguments = match obligation {
         ObligationKind::CallRequirement { invocation, .. } => tables
             .invocations
@@ -966,8 +1036,8 @@ pub(crate) fn counterexample(
             crate::prove::CounterexampleSubject::Read(other) => format!("{other:?}"),
         }
     };
-    // A field read and its evaluated call argument can describe the same
-    // assignment. Keep different values, even when their source names coincide.
+    // Deduplicate identical `(name, value)` pairs while keeping distinct values
+    // that happen to share a source name.
     let mut seen = std::collections::HashSet::new();
     counterexample
         .assignments
@@ -981,7 +1051,7 @@ pub(crate) fn counterexample(
         .join(", ")
 }
 
-/// A scalar type as Omega spells it.
+/// Formats a scalar type using Omega's source syntax.
 fn primitive(scalar_type: ScalarType) -> String {
     match scalar_type {
         ScalarType::Boolean => String::from("bool"),
@@ -993,7 +1063,9 @@ fn primitive(scalar_type: ScalarType) -> String {
                 IntegerSign::Unsigned => 'u',
             };
             match integer.carrier() {
-                IntegerCarrier::Address => format!("{sign}size"),
+                // Omega spells pointer-sized addresses `address`, not `usize`/`isize`
+                // (counts_and_addresses.md).
+                IntegerCarrier::Address => String::from("address"),
                 IntegerCarrier::Fixed | IntegerCarrier::Unbounded => match integer.width() {
                     None => sign.to_string(),
                     Some(semantic_vocabulary::IntegerWidth::Bits(bits)) => format!("{sign}{bits}"),

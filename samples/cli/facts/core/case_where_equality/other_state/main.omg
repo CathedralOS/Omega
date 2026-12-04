@@ -17,7 +17,7 @@ machine run_main(main: @mutable Main) crashes? Trap {
 machine guarded_width(main: @mutable Main) crashes? Trap {
 
     transition { _ -> inspect(main.interval, main) }
-    machine inspect(interval: Interval, main: @mutable Main) {
+    machine inspect(interval: Interval, main: @mutable Main) crashes? Trap {
         transition interval {
             Interval::Point { lo, hi } -> take(lo, hi, main),
             Interval::Empty -> fail()

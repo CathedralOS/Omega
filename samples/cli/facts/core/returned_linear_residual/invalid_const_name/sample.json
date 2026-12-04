@@ -1,7 +1,8 @@
 {
   "role": "intended-invalid",
+  "entry": "main.omg",
   "rejection_contains": [
-    "cannot prove automatic cleanup requires",
-    "drop_receipt"
+    "cannot prove requires contract for call drop_receipt",
+    "receipt.code == 7"
   ]
 }

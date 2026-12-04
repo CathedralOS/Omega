@@ -41,6 +41,92 @@ fn acyclic_lock_order_passes_and_cycles_are_classified() {
 }
 
 #[test]
+fn helper_order_resolves_the_locks_stored_in_a_record() {
+    let (machine, operation) = id(1);
+    let place = PlaceId::new(1).unwrap();
+    let field = |n| StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(n));
+    let subject = |n| LockSubject {
+        parameter: 0,
+        path: vec![field(n), StructuralPathSegment::Referent],
+    };
+    let template = LockOrderSummary {
+        constraints: vec![LockOrderEdge {
+            before: subject(1),
+            after: subject(2),
+            machine,
+            operation,
+        }],
+        ..LockOrderSummary::default()
+    };
+    let mut places = Facts::default();
+    places.insert(
+        place,
+        LockBinding::Record {
+            fields: vec![
+                (vec![field(1)], LockTargets::One(lock(4))),
+                (vec![field(2)], LockTargets::One(lock(5))),
+            ],
+            guard: None,
+        },
+    );
+    let mut constraints = Vec::new();
+    let apply = |places: &Facts<PlaceId, LockBinding>, constraints: &mut Vec<_>| {
+        apply_callee_summary(
+            &template,
+            &[StructuralArgument::whole(
+                place,
+                terminal_psi::StructuralAccess::Owned,
+            )],
+            places,
+            machine,
+            operation,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut MaskState::MayUnmasked,
+            &mut false,
+            &mut Vec::new(),
+            constraints,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+    };
+    apply(&places, &mut constraints).unwrap();
+    assert_eq!(constraints, vec![edge(4, 5, 1)]);
+
+    // A helper called after a join contributes both possible orders.
+    let alternatives = LockTargets::Several(vec![lock(5), lock(6)]);
+    places.insert(
+        place,
+        LockBinding::Record {
+            fields: vec![
+                (vec![field(1)], LockTargets::One(lock(4))),
+                (vec![field(2)], alternatives),
+            ],
+            guard: None,
+        },
+    );
+    constraints.clear();
+    apply(&places, &mut constraints).unwrap();
+    assert_eq!(constraints, vec![edge(4, 5, 1), edge(4, 6, 1)]);
+    // A known first field cannot stand in for a missing second field.
+    places.insert(
+        place,
+        LockBinding::Record {
+            fields: vec![(vec![field(1)], LockTargets::One(lock(4)))],
+            guard: None,
+        },
+    );
+    assert_eq!(
+        apply(&places, &mut Vec::new()),
+        Err(PrivateWaitFailure {
+            machine,
+            operation,
+            cause: ProgressFailure::Unproved,
+        })
+    );
+}
+
+#[test]
 fn concurrent_composition_detects_cross_participant_inversion_and_aliasing() {
     let (m1, o1) = id(1);
     let (m2, o2) = id(2);
@@ -103,6 +189,14 @@ fn concurrent_composition_detects_cross_participant_inversion_and_aliasing() {
         ]),
         None
     );
+
+    // Interpreting this order needs both lock identities, in either position.
+    for actuals in [[None, Some(lock(1))], [Some(lock(0)), None]] {
+        let failure = check_concurrent_lock_order(&[(&worker_ab, &actuals)])
+            .expect("a missing lock identity leaves its ordering obligation unresolved");
+        assert_eq!(failure.cause, ProgressFailure::Unproved);
+        assert_eq!((failure.machine, failure.operation), (m1, o1));
+    }
 
     // Inverted order: worker_ab(A, B) + worker_ba(A, B) -> A < B and B < A -> LockOrderCycle.
     let inverted = check_concurrent_lock_order(&[
@@ -219,6 +313,60 @@ fn mixed_lock_and_signal_wait_while_holding_lock_rejects_in_either_worker_order(
         },
         positive: true,
     };
+
+    // A wait needs both its signal and every lock retained until the signal arrives.
+    let (machine, operation) = id(1);
+    let symbolic_wait = ProtocolEvent::WaitSignal {
+        subject: 0usize,
+        while_value: eq_zero,
+        held_locks: vec![1usize],
+        machine,
+        operation,
+    };
+    for actuals in [[Some(lock(0)), None], [None, Some(lock(1))]] {
+        assert!(
+            symbolic_wait
+                .bind_targets(
+                    |slot| actuals[*slot].clone().map(LockTargets::One),
+                    &[],
+                    &mut Vec::new()
+                )
+                .is_none()
+        );
+    }
+    assert!(
+        symbolic_wait
+            .bind_targets(
+                |slot| Some(LockTargets::One(lock(*slot))),
+                &[],
+                &mut Vec::new()
+            )
+            .is_some()
+    );
+
+    let write = ProtocolEvent::WriteSignal {
+        subject: (),
+        value: one,
+        guaranteed: true,
+    };
+    let choices = LockTargets::Several(vec![lock(1), lock(2)]);
+    let mut writes = Vec::new();
+    write
+        .bind_targets(|_| Some(choices.clone()), &[], &mut writes)
+        .unwrap();
+    assert_eq!(writes.len(), 2);
+    assert!(writes.iter().all(|event| matches!(
+        event,
+        ProtocolEvent::WriteSignal {
+            guaranteed: false,
+            ..
+        }
+    )));
+    let mut known_stores = vec![(lock(1), zero), (lock(2), one)];
+    let mut held = vec![(lock(1), eq_zero), (lock(2), eq_zero)];
+    apply_store_to_targets(&choices, one, &mut held, &mut known_stores);
+    assert_eq!(held.len(), 2);
+    assert_eq!(known_stores, vec![(lock(2), one)]);
 
     let lock_a = LockResource::local(1, Vec::new());
     let lock_b = LockResource::local(2, Vec::new());
@@ -610,4 +758,116 @@ fn differential_randomized_protocol_soundness_against_explicit_state_model_check
         safe_accepted > 50,
         "checker must also accept safe protocols: {safe_accepted}"
     );
+}
+
+#[test]
+fn a_join_keeps_every_possible_lock_per_record_field() {
+    let target = BlockId::new(1).unwrap();
+    let entry = terminal_psi::Block::plain(
+        target,
+        vec![],
+        Terminator::ReturnUnit {
+            edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+            cleanup_actions: vec![],
+        },
+    );
+
+    let place = PlaceId::new(7).unwrap();
+    let field = |n| StructuralPathSegment::Field(terminal_psi::TerminalIdentityIndex(n));
+    for alternatives in [[2, 3], [3, 2]] {
+        let mut places = [Facts::default()];
+        let mut reachable = [false];
+        let mut held = [vec![]];
+        let mut stores = [None];
+        let mut masks = [None];
+        let mut queue = vec![];
+        let mut queued = [false];
+        let mut arrivals = Vec::new();
+        for (visit, other) in [alternatives[0], alternatives[1], alternatives[1]]
+            .into_iter()
+            .enumerate()
+        {
+            let incoming = [(
+                place,
+                LockBinding::Record {
+                    fields: vec![
+                        (vec![field(1)], LockTargets::One(lock(1))),
+                        (vec![field(2)], LockTargets::One(lock(other))),
+                        (vec![field(3)], LockTargets::One(lock(other - 1))),
+                    ],
+                    guard: None,
+                },
+            )]
+            .into_iter()
+            .collect();
+            propagate_edge(
+                &entry,
+                0,
+                &JoinEdge {
+                    block: (id(1).0, target),
+                    previous: &arrivals,
+                    incoming: (other, 0),
+                    loop_header: false,
+                    back_edge: false,
+                },
+                &[],
+                &incoming,
+                &[],
+                &[],
+                MaskState::MayUnmasked,
+                &mut reachable,
+                &mut held,
+                &mut stores,
+                &mut masks,
+                &mut places,
+                &mut queue,
+                &mut queued,
+            );
+            if !arrivals.contains(&(other, 0)) {
+                arrivals.push((other, 0));
+            }
+            assert_eq!(queued[0], visit < 2);
+            queue.clear();
+            queued[0] = false;
+        }
+        assert_eq!(
+            resolve_resource(&places[0], place, &[field(1)]),
+            Some(LockTargets::One(lock(1)))
+        );
+        assert_eq!(
+            resolve_resource(&places[0], place, &[field(2)])
+                .unwrap()
+                .resources(),
+            &[lock(2), lock(3)],
+            "either reachable branch can supply this field"
+        );
+        // These two fields select (A, B) or (B, C). They can never select (B, B).
+        let (machine, operation) = id(1);
+        let subject = |n| LockSubject {
+            parameter: 0,
+            path: vec![field(n)],
+        };
+        let order = LockOrderEdge {
+            before: subject(3),
+            after: subject(2),
+            machine,
+            operation,
+        };
+        let mut edges = Vec::new();
+        bind_constraints(&mut edges, &[order], |subject| {
+            resolve_resource(&places[0], place, &subject.path)
+        })
+        .unwrap();
+        assert_eq!(edges, vec![edge(1, 2, 1), edge(2, 3, 1)]);
+        // The same arm numbers on a different join impose no relation.
+        let mut independent = LockTargets::One(lock(2));
+        independent.join_edge(
+            &LockTargets::One(lock(3)),
+            (machine, BlockId::new(2).unwrap()),
+            &[(2, 0)],
+            (3, 0),
+        );
+        let first = resolve_resource(&places[0], place, &[field(3)]).unwrap();
+        assert!(first.can_pair(&lock(2), &independent, &lock(2)));
+    }
 }

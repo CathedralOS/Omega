@@ -175,7 +175,7 @@ fn every_selected_rule_binds_its_activation_stack_lifecycle() {
             assert!(!declaration.alternatives.is_empty(), "{key:?}");
 
             let lifecycle = lifecycle_owner(case.target.architecture, semantic, key);
-            for alternative in &declaration.alternatives {
+            for alternative in declaration.alternatives.iter() {
                 let encoded = &alternative.encoded;
                 match lifecycle {
                     Some(LifecycleOwner::Call) => {

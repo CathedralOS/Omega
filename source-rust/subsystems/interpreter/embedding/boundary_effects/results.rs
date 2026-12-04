@@ -373,7 +373,7 @@ pub(crate) fn requires_materialized_host_custody(
             StructuralTypeShape::FixedArray { element, .. }
             | StructuralTypeShape::ElementView { element, .. } => pending.push(*element),
             StructuralTypeShape::Record { .. } | StructuralTypeShape::Mixed { .. } => {}
-            StructuralTypeShape::Sum { .. } => return true,
+            StructuralTypeShape::Sum { .. } | StructuralTypeShape::TargetSum { .. } => return true,
         }
         for field in declaration.shape.fields() {
             match field.field_type {

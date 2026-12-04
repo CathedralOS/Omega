@@ -636,11 +636,10 @@ impl<'a> Storage<'a> {
                         ) {
                             return Ok(false);
                         }
-                        if backings
-                            .used
-                            .iter()
-                            .any(|used| overlap(used, watched) && used.strictly_contains(watched))
-                        {
+                        if backings.used.iter().any(|used| {
+                            crate::places::overlap(&self.field_overlaps, used, watched)
+                                && used.strictly_contains(watched)
+                        }) {
                             return Ok(false);
                         }
                         let block = self.block(touch.block)?;
@@ -684,11 +683,10 @@ impl<'a> Storage<'a> {
                             )?)
                     }
                     OperationKind::ReleaseReference { source, path } if path.is_empty() => {
-                        if backings
-                            .used
-                            .iter()
-                            .any(|used| overlap(used, watched) && used.strictly_contains(watched))
-                        {
+                        if backings.used.iter().any(|used| {
+                            crate::places::overlap(&self.field_overlaps, used, watched)
+                                && used.strictly_contains(watched)
+                        }) {
                             return Ok(false);
                         }
                         let StructuralPlaceKind::BlockParameter { block, .. } =
@@ -731,7 +729,7 @@ impl<'a> Storage<'a> {
                     return Ok(false);
                 }
                 for (arg, used) in structural_arguments.iter().zip(&backings.used) {
-                    if !overlap(used, watched) {
+                    if !crate::places::overlap(&self.field_overlaps, used, watched) {
                         continue;
                     }
                     if used.strictly_contains(watched)
@@ -826,37 +824,13 @@ impl<'a> Storage<'a> {
                     | StructuralTypeShape::ElementView {
                         element: referent, ..
                     } => pending.push(*referent),
-                    StructuralTypeShape::Record { fields, .. } => {
-                        for field in fields {
-                            if let terminal_psi::StructuralFieldType::Structural(next) =
-                                field.field_type
-                            {
-                                pending.push(next);
-                            }
-                        }
-                    }
-                    StructuralTypeShape::Sum { cases } => {
-                        for case in cases {
-                            for field in &case.fields {
-                                if let terminal_psi::StructuralFieldType::Structural(next) =
-                                    field.field_type
-                                {
-                                    pending.push(next);
-                                }
-                            }
-                        }
-                    }
-                    StructuralTypeShape::Mixed { fields, cases } => {
-                        for field in fields
-                            .iter()
-                            .chain(cases.iter().flat_map(|case| case.fields.iter()))
-                        {
-                            if let terminal_psi::StructuralFieldType::Structural(next) =
-                                field.field_type
-                            {
-                                pending.push(next);
-                            }
-                        }
+                    StructuralTypeShape::Record { .. }
+                    | terminal_psi::sum_or_mixed_shape_pattern!() => {
+                        pending.extend(
+                            decl.shape
+                                .fields()
+                                .filter_map(|field| field.field_type.as_structural()),
+                        );
                     }
                     StructuralTypeShape::PrimitiveScalar(_)
                     | StructuralTypeShape::ByteSequence(_) => {}
@@ -865,7 +839,7 @@ impl<'a> Storage<'a> {
         }
         let watched = &window.backing;
         for (used, formal) in backings.used.iter().zip(&contract.structural_parameters) {
-            if !overlap(used, watched) {
+            if !crate::places::overlap(&self.field_overlaps, used, watched) {
                 continue;
             }
             if window.origin != WindowOrigin::Mutation {
@@ -920,11 +894,14 @@ impl<'a> Storage<'a> {
             );
         let aimed = released
             || backings.used.iter().any(|used| {
-                overlap(used, watched)
+                crate::places::overlap(&self.field_overlaps, used, watched)
                     && (window.origin != WindowOrigin::Mutation
                         || matches!(touch.how, Touching::Whole) && !watched.strictly_contains(used))
             })
-            || backings.relied.iter().any(|leaf| overlap(leaf, watched));
+            || backings
+                .relied
+                .iter()
+                .any(|leaf| crate::places::overlap(&self.field_overlaps, leaf, watched));
         if !aimed
             || !self.open_at(
                 references,
@@ -941,7 +918,7 @@ impl<'a> Storage<'a> {
             return Ok(true);
         }
         for (raw, used) in touch.used.iter().zip(&backings.used) {
-            if !overlap(used, watched) {
+            if !crate::places::overlap(&self.field_overlaps, used, watched) {
                 continue;
             }
             if self.any_leaf(
@@ -951,7 +928,7 @@ impl<'a> Storage<'a> {
                 |_, _| false,
                 |references, leaf| {
                     let leaf = self.backing_for_touch(references, leaf, touch)?;
-                    if overlap(&leaf, watched) {
+                    if crate::places::overlap(&self.field_overlaps, &leaf, watched) {
                         self.open_at(references, tables, &leaf, window.opened_by, &[], touch)
                     } else {
                         Ok(false)

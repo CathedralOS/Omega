@@ -27,9 +27,9 @@ data Main {
 
 machine exercise(main: @mutable Main) {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
-    let knight: Player = Player { health: 100, armor: 5 };
-    let mutable dummy: Player = Player { health: 100, armor: 0 };
-    strike(@knight, @mutable dummy, 30);
+    let knight: Player = Player { health: (100) as + |numeric_policy|::Wrapping, armor: (5) as + |numeric_policy|::Wrapping };
+    let mutable dummy: Player = Player { health: (100) as + |numeric_policy|::Wrapping, armor: (0) as + |numeric_policy|::Wrapping };
+    strike(@knight, @mutable dummy, (30) as + |numeric_policy|::Wrapping);
     transition dummy.health == 75 && knight.health == 100 {
         true -> pass(main),
         _ -> fail(main)

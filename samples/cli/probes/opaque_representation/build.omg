@@ -1,5 +1,6 @@
 use main.omg as app;
 use token.omg;
+use {omega}/language/core/external_binding.omg as native;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "opaque_representation" };
     Build::select_representation::<|token|::Token, |token|::TokenRepresentation>(builder);
@@ -8,4 +9,19 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind_native::<|token|::TokenIssuer::issue>(builder, linux_x86_64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "inet_makeaddr", version: "GLIBC_2.2.5" },
+    });
+    Build::bind_native::<|token|::TokenIssuer::issue>(builder, linux_arm64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "inet_makeaddr", version: "GLIBC_2.17" },
+    });
+    Build::bind_native::<|token|::TokenIssuer::issue>(builder, macos_arm64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_inet_makeaddr" },
+    });
+    Build::bind_native::<|token|::TokenIssuer::issue>(builder, macos_x86_64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_inet_makeaddr" },
+    });
+    Build::bind_native::<|token|::TokenIssuer::issue>(builder, windows_x86_64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::PeByName { library: "omega_host.dll", export: "inet_makeaddr" },
+    });
 }

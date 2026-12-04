@@ -43,7 +43,7 @@ machine captured_byte_window() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine require_written(value: u64) requires value == 65 {}
@@ -99,7 +99,7 @@ machine captured_view() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine captured_empty_view() crashes? Trap {
@@ -112,7 +112,7 @@ machine captured_empty_view() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine captured_field() crashes? Trap {
@@ -125,7 +125,7 @@ machine captured_field() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine captured_dynamic_index() crashes? Trap {
@@ -139,7 +139,7 @@ machine captured_dynamic_index() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine captured_branch(choose: bool) crashes? Trap {
@@ -152,7 +152,7 @@ machine captured_branch(choose: bool) crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {
@@ -173,5 +173,5 @@ machine main() crashes? Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

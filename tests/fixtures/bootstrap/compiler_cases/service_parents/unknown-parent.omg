@@ -1,0 +1,1 @@
+boundary trait B:Missing {} machine main()->u8{42}

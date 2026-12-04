@@ -1,3 +1,4 @@
+use main.omg as app;
 // Convergent pool: three product siblings whose builds each edge-pool on
 // the shared dep and call `|shared|::seed()` in build scope after preparing it.
 // Controls beside this sample interleave divergent siblings into the pool.
@@ -15,4 +16,10 @@ machine build(builder: @mutable BuildPlan) {
     let mutable e_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "sibling_e" });
     |dependency|::with_alias(@mutable e_dependency, "e");
     let e_registration: DependencyRegistration = Build::dependency(builder, e_dependency);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }

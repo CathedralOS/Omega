@@ -1,30 +1,27 @@
-
-; A block's statements become ordinary named tail continuations. Captures are
-; home identifiers, never syntax or copied variable values. This bounds target
-; expression nesting without changing source scope, argument order or storage.
-(def epsilon_delta_stored_parameter_names_list ((parameters EpsilonParameterList)
-  (rest EpsilonNameList)) EpsilonNameList
+; Tail continuations receive assignable locals by home and read-only view
+; parameters by value. The view retains its checked backing across transfers.
+(def epsilon_delta_parameter_captures ((writes EpsilonDeltaBindingWrites) (parameters EpsilonParameterList)
+  (rest EpsilonDeltaCaptures)) EpsilonDeltaCaptures
   (match parameters
     (NoEpsilonParameters rest)
     ((MoreEpsilonParameters parameter remaining)
-      (match parameter
-        ((EpsilonParameterSyntax start end name typeValue)
-          (MoreEpsilonNames name (epsilon_delta_stored_parameter_names_list remaining rest)))))))
+      (MoreEpsilonDeltaCaptures (epsilon_delta_parameter_capture writes parameter)
+        (epsilon_delta_parameter_captures writes remaining rest)))))
 
 (def epsilon_delta_stored_capture_values ((source EpsilonSourceView)
-  (names EpsilonNameList)) Bytes
+  (names EpsilonDeltaCaptures)) Bytes
   (match names
-    (NoEpsilonNames "")
-    ((MoreEpsilonNames name rest)
-      (epsilon_emit_spaced (epsilon_delta_home_name source name)
+    (NoEpsilonDeltaCaptures "")
+    ((MoreEpsilonDeltaCaptures capture rest)
+      (epsilon_emit_spaced (epsilon_delta_capture_name source capture)
         (epsilon_delta_stored_capture_values source rest)))))
 
 (def epsilon_delta_stored_capture_signature ((source EpsilonSourceView)
-  (names EpsilonNameList)) Bytes
+  (names EpsilonDeltaCaptures)) Bytes
   (match names
-    (NoEpsilonNames "")
-    ((MoreEpsilonNames name rest)
-      (epsilon_emit_spaced (epsilon_emit_call (epsilon_delta_home_name source name) "Int")
+    (NoEpsilonDeltaCaptures "")
+    ((MoreEpsilonDeltaCaptures capture rest)
+      (epsilon_emit_spaced (epsilon_delta_capture_signature source capture)
         (epsilon_delta_stored_capture_signature source rest)))))
 
 (def epsilon_delta_stored_block_name ((statements EpsilonStatementList)
@@ -39,17 +36,18 @@
         ((EpsilonAssertStatement start end expression) (epsilon_emit_generated "block" start))))))
 
 (def epsilon_delta_stored_block_call ((context EpsilonDeltaContext)
-  (names EpsilonNameList) (statements EpsilonStatementList) (terminalIdentity Int)
+  (names EpsilonDeltaCaptures) (statements EpsilonStatementList) (terminalIdentity Int)
   (store Bytes) (output Bytes)) Bytes
   (epsilon_emit_call (epsilon_delta_stored_block_name statements terminalIdentity)
     (epsilon_emit_spaced (epsilon_delta_receiver_text context "ep_receiver ep_floor" "ep_floor")
       (epsilon_emit_spaced (epsilon_delta_stored_capture_values (epsilon_delta_context_source context) names)
         (epsilon_emit_spaced store output)))))
 
-(def epsilon_delta_stored_following_names ((names EpsilonNameList)
-  (statement EpsilonStatement)) EpsilonNameList
+(def epsilon_delta_stored_following_names ((context EpsilonDeltaContext) (names EpsilonDeltaCaptures)
+  (statement EpsilonStatement)) EpsilonDeltaCaptures
   (match statement
-    ((EpsilonLetStatement start end name typeValue initializer) (MoreEpsilonNames name names))
+    ((EpsilonLetStatement start end name typeValue initializer) (MoreEpsilonDeltaCaptures
+      (epsilon_delta_let_capture (epsilon_delta_context_writes context) name typeValue) names))
     ((EpsilonAssignmentStatement start end target value) names)
     ((EpsilonPostfixStatement start end expression) names)
     ((EpsilonAssertStatement start end expression) names)))
@@ -57,7 +55,7 @@
 (def epsilon_delta_stored_block_chunk_size () Int 6)
 
 (def epsilon_delta_stored_chunk ((context EpsilonDeltaContext)
-  (names EpsilonNameList) (statements EpsilonStatementList)
+  (names EpsilonDeltaCaptures) (statements EpsilonStatementList)
   (terminal EpsilonOptionalTerminal) (terminalIdentity Int)
   (store Bytes) (output Bytes) (budget Int)) EpsilonDeltaBlockCompilation
   (match statements
@@ -79,7 +77,7 @@
           ((EpsilonDeltaInternal offset) (EpsilonDeltaBlockInternal offset)))
         (let coordinate Int (epsilon_delta_stored_statement_coordinate statement)
           (match (epsilon_delta_stored_chunk context
-            (epsilon_delta_stored_following_names names statement) rest terminal terminalIdentity
+            (epsilon_delta_stored_following_names context names statement) rest terminal terminalIdentity
             (epsilon_emit_generated "stmt_store" coordinate)
             (epsilon_emit_generated "stmt_output" coordinate)
             (- budget 1))
@@ -94,7 +92,7 @@
             ((EpsilonDeltaBlockInternal offset) (EpsilonDeltaBlockInternal offset))))))))
 
 (def epsilon_delta_stored_blocks ((context EpsilonDeltaContext)
-  (names EpsilonNameList) (statements EpsilonStatementList)
+  (names EpsilonDeltaCaptures) (statements EpsilonStatementList)
   (terminal EpsilonOptionalTerminal) (terminalIdentity Int)) EpsilonDeltaCompilation
   (match (epsilon_delta_stored_chunk context names statements terminal terminalIdentity
     "ep_store" "ep_output" (epsilon_delta_stored_block_chunk_size))

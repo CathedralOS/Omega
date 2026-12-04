@@ -7,45 +7,36 @@ use arena::HandleSpan;
 use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolHandle;
 
-/// The policy a domain selects with `access Policy`
-/// (`wiki/spec/language/domains.md`, "Domain-owned read and write
-/// authority"): the named implementation whose `plan` states who may
-/// introduce the domain and who may read or write what it governs.
+/// Access policy selected by `access Policy` (`wiki/spec/language/domains.md`,
+/// "Domain-owned read and write authority"): names the implementation whose
+/// `plan` decides who can add the domain and read or write governed storage.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct DomainAccessPolicy {
-    /// Evaluation must select the exact application, including each
-    /// owner's type, constant, lifetime and member arguments.
+    /// Exact application, including each owner's type, const, lifetime, and member arguments.
     pub selection: crate::source_state::expression::StaticMachineArgument,
-    /// Where the policy is named.
+    /// Span where the policy is named.
     pub source_span: source_text::SourceSpan,
-    /// What Build-time evaluation concluded about the plan the selected
-    /// policy returns for this domain. Only a demanded domain's plan is
-    /// run.
+    /// Result of evaluating the policy at Build time (only demanded domains run).
     pub plan: AccessPlanJudgment,
 }
 
-/// The result of evaluating the selected policy on its semantic schema.
-/// An authenticated result describes demands even before a use supplies
-/// their backing or reach.
+/// Result of evaluating the selected access policy on its semantic schema.
+/// A checked plan describes demands before any call supplies backing or reach.
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub enum AccessPlanJudgment {
-    /// Nobody has run the plan: the domain is not demanded, or its
-    /// policy application is itself unserved.
+    /// Policy has not run yet (domain not demanded or application unsupported).
     #[default]
     Unevaluated,
     Checked(CheckedDomainAccessPlan),
-    /// The Build ran the plan and could not judge it: it failed to
-    /// evaluate, described another schema, named a route no declaration
-    /// answers, or returned invalid rules. The domain still passes
-    /// whole through formals, results and fields, as an
-    /// unevaluated one does.
+    /// Build ran the policy and could not validate it (evaluation error, wrong
+    /// schema, unresolved route, or invalid rules). The domain can still pass
+    /// whole through formals, results, and fields.
     Unjudged(String),
 }
 
 impl DomainAccessPolicy {
-    /// Ordinary value operations have their loan, but no independent
-    /// placement or boundary supply. Keep a complete evaluated plan
-    /// available for establishment to join with such evidence.
+    /// Returns the checked plan if it needs no external backing or boundary
+    /// reach; ordinary value operations have loans but no independent supply.
     pub fn plan_without_supply(&self) -> Result<&CheckedDomainAccessPlan, &str> {
         match &self.plan {
             AccessPlanJudgment::Unevaluated => {
@@ -67,23 +58,19 @@ impl DomainAccessPolicy {
     }
 }
 
-/// The judgment of one evaluated `AccessPolicy::plan` result
+/// Validated result of evaluating `AccessPolicy::plan`
 /// (`wiki/spec/resources/access.md`, "Plans and admitted supply").
 ///
-/// The evaluator authenticates the returned schema, declarations and
-/// complete caller applications. The canonical operation judgment then
-/// checks the retained read/write rules on every actual subject and
-/// invocation. Positive observation demands and boundary reach require
-/// independent backing evidence.
+/// Evaluation verifies the schema, declarations, and caller applications.
+/// Operation checking then enforces the read/write rules at each use; backing
+/// observations and boundary reach require independent evidence.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct CheckedDomainAccessPlan {
-    /// The policy member whose body returned the plan.
+    /// Policy member whose body returned the plan.
     pub plan_machine: SymbolHandle,
-    /// Keep the complete returned rules with the domain that selected
-    /// them. These descriptions alone grant no operation permission.
+    /// Normalized plan rules kept on this domain; alone they grant no permissions.
     pub normalized: access_admission::AccessPlan,
-    /// These issuer bindings name declarations only. A read/write rule
-    /// must also match the function's complete static arguments.
+    /// Issuer declarations only; read/write rules also check static arguments.
     pub issuance: CheckedIssuance,
 }
 
@@ -181,9 +168,8 @@ impl DomainDefinition {
 }
 
 impl DomainDefinition {
-    /// Predicate clauses can be translated in full. Other semantic
-    /// definitions need their own translation before the theory is complete;
-    /// issuer and access rules are checked independently.
+    /// Returns true if all predicate clauses can be translated; issuer and
+    /// access rules are checked separately.
     pub fn has_complete_predicate_theory(&self) -> bool {
         (self.predicate_presence == language_core::DomainPredicatePresence::Absent
             || !self.facts.is_empty())
@@ -387,14 +373,14 @@ fn substituted_type_identity_text(
     })
 }
 
-/// How a domain family's leading parameter is bound by its carrier type.
+/// How a domain family's leading parameter binds to its base type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DomainCarrierBinding {
     /// `domain<T, ...> T::D<...>` — leading `Type` parameter bound to the
-    /// unconstrained carrier.
+    /// unconstrained base type.
     GenericType,
     /// `domain<const N: u64, ...> u<N>::D<...>` or `i<N>::D<...>` — leading
-    /// `const N: u64` parameter bound to the carrier's fixed integer width.
+    /// `const N: u64` parameter bound to the fixed integer's bit width.
     IntegerWidth(numerics::integer_carrier::IntegerSign),
 }
 
@@ -591,9 +577,8 @@ pub fn index_parameters<'program>(
     }
 }
 
-/// Whether the family's written index list names its exact index binders
-/// in order. Nontrivial index patterns need their own formation judgment;
-/// applying an argument tuple must not silently erase such a pattern.
+/// Returns true if the family's index list names its index binders in order.
+/// Nontrivial index patterns require their own check and cannot be erased.
 pub fn has_direct_index_telescope(program: &TypedTrees, domain: &DomainDefinition) -> bool {
     let parameters = index_parameters(program, domain);
     parameters.len() == domain.index_arguments.len()
@@ -615,9 +600,8 @@ pub fn domain_accepts_carrier(
     domain_target_matches_carrier(program, domain, domain.target_type, carrier, arguments)
 }
 
-/// Compare the underlying data carrier when a cast or a written type
-/// assembles its qualifications together. Its complete destination must
-/// still carry every membership required by the declaration.
+/// Compares underlying base types when a cast or type combines qualifications;
+/// the final type must still carry every domain the declaration requires.
 pub fn domain_accepts_underlying_carrier(
     program: &TypedTrees,
     domain: &DomainDefinition,
@@ -680,11 +664,10 @@ fn domain_target_matches_carrier(
             || (underlying != supplied
                 && program.package_qualified_type_identity(underlying) == target)
     };
-    // `LayoutStorage<T, L>` is T's value in L's geometry, not a wrapper
-    // around a stored T (plans.md, "Representation applications"), so
-    // its data carrier is T: `RegisterStorage in Registers::Placed`
-    // qualifies the laid `Registers`. The layout selection stays on the
-    // application; nothing else about T is erased to match.
+    // `LayoutStorage<T, L>` stores `T` in `L`'s layout rather than wrapping it
+    // (plans.md, "Representation applications"), so its base type is `T`
+    // (`RegisterStorage in Registers::Placed` qualifies `Registers`). Keep the
+    // layout on the application without erasing anything else about `T`.
     matches(carrier)
         || program
             .layout_storage_arguments(
@@ -695,7 +678,7 @@ fn domain_target_matches_carrier(
             .is_some_and(|laid| matches(laid.semantic_type))
 }
 
-/// The exact nominal domains a declaration inherits from its parent and carrier.
+/// Nominal domains a declaration inherits from its parent and base type.
 pub fn inherited_domain_applications(
     program: &TypedTrees,
     domain: &DomainDefinition,
@@ -718,9 +701,8 @@ pub fn inherited_domain_applications(
     required
 }
 
-/// Flatten a transparent alias to its applied domains. Each alias also
-/// requires the qualifications on its carrier, even when another alias
-/// names it from a broader carrier. Shared applications contribute once.
+/// Flattens a transparent alias to its applied domains, including domains on
+/// its base type even when referenced via a broader base type (deduplicated).
 pub fn expanded_alias_members(
     program: &TypedTrees,
     symbol: SymbolHandle,
@@ -1195,19 +1177,17 @@ pub struct AppliedDataCleanupSelection {
 pub struct AppliedDomainApplication {
     pub declaration: SymbolHandle,
     pub identity: semantic_vocabulary::SemanticDomainId,
-    /// The declaration's whole telescope, including a generic carrier.
+    /// Full parameter list for this declaration, including any generic base type.
     pub arguments: Vec<TypeReferenceHandle>,
-    /// Whether the complete coordinate contains no remaining value/type
-    /// binders. Open applications retain meaning but still need judgment.
+    /// True when no free value or type binders remain in this application.
     pub is_closed: bool,
-    /// Typing retains coordinates; typed preparation applies the theory.
-    /// Absence is pending work. A preparation failure stays on this exact
-    /// application; neither state is an empty predicate or proof receipt.
+    /// Prepared domain theory (`None` while pending; `Some(Err(..))` records a
+    /// preparation failure on this application rather than an empty predicate).
     pub theory: Option<Result<DomainDefinition, String>>,
 }
 
-/// Rows stay in preparation order; the exact-key index is derived from
-/// those rows and never persisted as another application authority.
+/// Keeps rows in preparation order; the lookup map is rebuilt on load and
+/// never serialized as a second source of truth.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppliedDomainApplications {
     rows: arena::RetainedRows<AppliedDomainApplication>,
@@ -1491,8 +1471,8 @@ pub fn index_argument_is_closed_with_substitutions(
     index_argument_is_in_scope(program, reference, substitutions, &[], &[])
 }
 
-/// Check every free input against the supplied generic scope. This is
-/// availability of a type argument, not layout or access authority.
+/// Checks that every free input is bound in the supplied generic scope;
+/// verifies type-argument availability only, not layout or access rights.
 pub fn index_argument_is_in_scope(
     program: &TypedTrees,
     reference: crate::source_state::types::TypeReferenceHandle,

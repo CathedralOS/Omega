@@ -78,7 +78,8 @@ pub(crate) fn plain_owned_shape_indexed(
                 .iter()
                 .flat_map(|case| &case.fields)
                 .all(&mut field_is_owned),
-            StructuralTypeShape::Mixed { fields, cases } => fields
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => fields
                 .iter()
                 .chain(cases.iter().flat_map(|case| &case.fields))
                 .all(&mut field_is_owned),
@@ -196,7 +197,8 @@ pub(crate) fn owned_plain_referent_shape<'a>(
                 .iter()
                 .flat_map(|case| &case.fields)
                 .all(&mut field_ok),
-            StructuralTypeShape::Mixed { fields, cases } => fields
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => fields
                 .iter()
                 .chain(cases.iter().flat_map(|case| &case.fields))
                 .all(&mut field_ok),
@@ -293,7 +295,8 @@ fn owned_shape<'a>(
                 .iter()
                 .flat_map(|case| &case.fields)
                 .all(&mut field_is_owned),
-            StructuralTypeShape::Mixed { fields, cases } => fields
+            StructuralTypeShape::Mixed { fields, cases }
+            | StructuralTypeShape::TargetSum { fields, cases, .. } => fields
                 .iter()
                 .chain(cases.iter().flat_map(|case| &case.fields))
                 .all(&mut field_is_owned),

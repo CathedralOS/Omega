@@ -843,6 +843,8 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
         output_limits: None,
         standard_input: None,
         clock: None,
+        program_launch: Default::default(),
+        guest_arguments: Vec::new(),
         containment: None,
     })
     .unwrap();
@@ -2425,6 +2427,131 @@ fn selected_provider_review_keeps_a_guarded_crash_route_over_formal_positions() 
         })
         .unwrap();
     assert_eq!(plan.methods.len(), 1);
+}
+
+// The root program calls `Bytes::last` at `u8` with count 3 and at `u16` with
+// count 2. Both checked instances realize one schema method through one
+// provider body, so the plan keeps one row and the declared generic signature.
+#[test]
+fn selected_provider_review_keeps_one_method_for_two_generic_instances() {
+    let source =
+        fixture_repository::root().join("samples/cli/facts/core/method_array_operand_inference");
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-two-generic-instances",
+        false,
+    )
+    .unwrap();
+    for file in ["build.omg", "main.omg"] {
+        std::fs::copy(source.join(file), temporary.path().join(file)).unwrap();
+    }
+    let reviewed = reviewed_policy(&temporary.path().join("build.omg"), TargetProfile::LinuxX64);
+    let plan = reviewed
+        .policy
+        .selected_providers
+        .plans
+        .iter()
+        .find(|plan| plan.provider_type.ends_with("SelectedBytes"))
+        .unwrap();
+    let [method] = plan.methods.as_slice() else {
+        panic!("one reviewed method: {:?}", plan.methods);
+    };
+    assert_eq!(method.name, "last");
+    assert_eq!(plan.rows.len(), 1);
+    // Neither instance's element type replaces the declared `T`.
+    let [parameter] = method.signature.parameters.as_slice() else {
+        panic!("one parameter: {:?}", method.signature.parameters);
+    };
+    assert!(
+        !parameter.type_identity.canonical.contains("atom"),
+        "{}",
+        parameter.type_identity.canonical
+    );
+}
+
+// `Provider satisfies Identity<Word>` and the root program calls its generic
+// method `paired<Element>` at `Other` and at `Word`. The trait argument `Word`
+// is fixed by the provider, so the one reviewed method keeps it; the method's
+// own `Element` stays open instead of taking either instance's argument.
+#[test]
+fn applied_provider_review_keeps_one_method_for_two_generic_instances() {
+    let source =
+        fixture_repository::root().join("samples/cli/facts/core/applied_requirement_indices");
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-applied-generic-instances",
+        false,
+    )
+    .unwrap();
+    for file in ["build.omg", "main.omg"] {
+        std::fs::copy(source.join(file), temporary.path().join(file)).unwrap();
+    }
+    let reviewed = reviewed_policy(&temporary.path().join("build.omg"), TargetProfile::LinuxX64);
+    let plan = reviewed
+        .policy
+        .selected_providers
+        .plans
+        .iter()
+        .find(|plan| plan.provider_type.ends_with("Provider"))
+        .unwrap();
+    let paired = plan
+        .methods
+        .iter()
+        .find(|method| method.name == "paired")
+        .unwrap();
+    let [parameter] = paired.signature.parameters.as_slice() else {
+        panic!("one parameter: {:?}", paired.signature.parameters);
+    };
+    let canonical = &parameter.type_identity.canonical;
+    assert!(canonical.contains("main.omg::Word"), "{canonical}");
+    assert!(!canonical.contains("main.omg::Other"), "{canonical}");
+    assert_eq!(
+        canonical.matches("main.omg::Word").count(),
+        1,
+        "{canonical}"
+    );
+}
+
+/// `Forwarding::forward<Value, Alt>` declares `reaches Identity<Value>` over
+/// its own parameter. The selected provider is checked at
+/// `forward::<Word, Other>`, which reaches `Identity<Word>`; review compares
+/// that instance with the declared row at the instance's arguments.
+#[test]
+fn generic_provider_method_review_reads_its_reach_at_the_instance_arguments() {
+    let source = fixture_repository::root()
+        .join("samples/cli/facts/core/applied_requirement_indices/target_body");
+    let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "review-generic-method-reach",
+        false,
+    )
+    .unwrap();
+    std::fs::copy(source.join("main.omg"), temporary.path().join("main.omg")).unwrap();
+    // Grant only the provider this target selects.
+    let build = std::fs::read_to_string(source.join("build.omg"))
+        .unwrap()
+        .lines()
+        .filter(|line| {
+            !line.contains("accept_boundary::<|app|::")
+                || !line.contains("Forwarding>")
+                || line.contains("LinuxX86Forwarding")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(temporary.path().join("build.omg"), build).unwrap();
+    let reviewed = reviewed_policy(&temporary.path().join("build.omg"), TargetProfile::LinuxX64);
+    let plan = reviewed
+        .policy
+        .selected_providers
+        .plans
+        .iter()
+        .find(|plan| plan.provider_type.ends_with("LinuxX86Forwarding"))
+        .unwrap();
+    let forward = plan
+        .methods
+        .iter()
+        .find(|method| method.name == "forward")
+        .unwrap();
+    let reach = format!("{:?}", forward.authority.service_reach);
+    assert!(reach.contains("main.omg::Word"), "{reach}");
+    assert!(!reach.contains("forward::Value"), "{reach}");
 }
 
 #[test]

@@ -1,0 +1,13 @@
+public data AlphaEmitter {
+    bytes: [u8; 2097152];
+    length: u64;
+    labels: [u64; 10240];
+    operation_labels: [u64; 16384];
+    // Local branches in emitted copies, zeroing and comparisons share the
+    // same two-pass address authority instead of guessed byte displacements.
+    marks: [u64; 65536];
+    mark_count: u64;
+    trap: u64;
+    layout: bool;
+    complete: bool;
+}

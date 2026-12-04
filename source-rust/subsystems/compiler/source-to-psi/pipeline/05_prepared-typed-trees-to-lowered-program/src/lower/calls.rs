@@ -524,6 +524,7 @@ impl Lowering<'_> {
     fn arguments(
         &mut self,
         signature: &Signature,
+        extra_clauses: &[semantic_vocabulary::Proposition],
         arguments: &[Expression],
     ) -> Evaluation<Arguments> {
         let mut evaluated = Arguments {
@@ -534,7 +535,8 @@ impl Lowering<'_> {
             loans: Vec::new(),
             erased: Vec::new(),
         };
-        let observes_storage = signature.observing_clauses().next().is_some();
+        let observes_storage =
+            signature.observing_clauses().next().is_some() || !extra_clauses.is_empty();
         let last_runtime_argument =
             (0..arguments.len()).rfind(|&position| !signature.is_erased(position));
         let mut argument_types = Vec::new();
@@ -633,8 +635,34 @@ impl Lowering<'_> {
             })
             .collect::<Checked<Vec<_>>>()?;
         let result = signature.structural_result_place();
-        for clause in signature.observing_clauses() {
-            self.name_call_clause_contents(clause, &bindings, result, &argument_types)?;
+        // A clause that indexes a formal's array by a scalar formal, such as
+        // `row.cells[index]`, observes one fixed element where this call
+        // passes a literal. Name that element like one the clause wrote out.
+        let operations = &self.draft()?.operations;
+        let literal_scalars: Vec<_> = evaluated
+            .scalars
+            .iter()
+            .enumerate()
+            .filter_map(|(lane, actual)| {
+                let literal = operations.iter().rev().find_map(|operation| {
+                    terminal_semantics::scalar_operation_literal(operation, *actual)
+                });
+                match literal {
+                    Some((semantic_vocabulary::ScalarType::Integer(_), literal)) => {
+                        Some((ValueId::new(lane as u64 + 1)?, literal))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        for clause in signature.observing_clauses().chain(extra_clauses.iter()) {
+            self.name_call_clause_contents(
+                clause,
+                &bindings,
+                result,
+                &argument_types,
+                &literal_scalars,
+            )?;
         }
         Ok(Reached::Value(evaluated))
     }
@@ -654,7 +682,7 @@ impl Lowering<'_> {
         Vec<terminal_psi::TerminalAffineCleanupAction>,
     )> {
         let signature = self.member_signature(callee)?;
-        let captured = continuing!(self.arguments(&signature, arguments));
+        let captured = continuing!(self.arguments(&signature, &[], arguments));
         let structural = self.structural_arguments(
             captured.structural,
             ExecutionSite::Block(self.current()?),
@@ -1143,7 +1171,18 @@ impl Lowering<'_> {
         // Capture the code value before any argument can write its backing.
         // Both returning and terminal calls consume this same evaluated plan.
         let target = continuing!(self.evaluated_target(callee));
-        let mut arguments = continuing!(self.arguments(&signature, arguments));
+        let realized_clauses: Vec<semantic_vocabulary::Proposition> =
+            if let EvaluatedCallTarget::Machine(callee_id) = target {
+                self.tables
+                    .realized_guarantees
+                    .iter()
+                    .filter(|realized| realized.callee == callee_id)
+                    .map(|realized| realized.statement.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let mut arguments = continuing!(self.arguments(&signature, &realized_clauses, arguments));
         // A boundary requirement (other than canonical external completion) or a
         // runtime callable whose declared result is proved uninhabited keeps its
         // exact call operation, then eliminates the impossible result place so
@@ -1373,7 +1412,7 @@ impl Lowering<'_> {
                         }
                         _ => None,
                     };
-                    for clause in signature.observing_clauses() {
+                    for clause in signature.observing_clauses().chain(realized_clauses.iter()) {
                         self.name_result_clause_contents(
                             clause,
                             result_place,

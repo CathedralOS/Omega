@@ -6,13 +6,15 @@ pub(super) fn decode(
 ) -> Result<NativeBorrowedStorageLayouts, BorrowedStorageEncodingError> {
     let mut cursor = Cursor { bytes };
     let roster_error = |reason| BorrowedStorageEncodingError { layout: 0, reason };
-    if cursor.take(33).map_err(roster_error)? != b"omega.native-borrowed-storage.v1\0" {
-        return Err(roster_error("unknown layout encoding"));
-    }
+    let explicit_widths = match cursor.take(ORDINARY.len()).map_err(roster_error)? {
+        header if header == ORDINARY => false,
+        header if header == EXPLICIT_TAG_WIDTHS => true,
+        _ => return Err(roster_error("unknown layout encoding")),
+    };
     let mut layout_index = 0;
     let layouts = cursor
         .list(38, |cursor| {
-            let layout = decode_layout(cursor)?;
+            let layout = decode_layout(cursor, explicit_widths)?;
             layout_index += 1;
             Ok(layout)
         })
@@ -149,7 +151,10 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn decode_layout(cursor: &mut Cursor<'_>) -> Result<NativeBorrowedStorageLayout, &'static str> {
+fn decode_layout(
+    cursor: &mut Cursor<'_>,
+    explicit_widths: bool,
+) -> Result<NativeBorrowedStorageLayout, &'static str> {
     let structural_type = cursor.id(StructuralTypeId::new)?;
     let byte_size = cursor.u32()?;
     let alignment = u16::from_le_bytes(cursor.array()?);
@@ -163,18 +168,24 @@ fn decode_layout(cursor: &mut Cursor<'_>) -> Result<NativeBorrowedStorageLayout,
         ))
     })?;
     let discriminators = cursor.list(36, |cursor| {
-        Ok((
-            cursor.path()?,
-            cursor.repetitions()?,
-            cursor.id(StructuralTypeId::new)?,
-            cursor.u32()?,
-            cursor.list(12, |cursor| {
-                Ok(NativeStorageCaseTag {
-                    case: cursor.id(StructuralCaseId::new)?,
-                    native_tag: i32::from_le_bytes(cursor.array()?),
-                })
-            })?,
-        ))
+        let path = cursor.path()?;
+        let repeats = cursor.repetitions()?;
+        let owner = cursor.id(StructuralTypeId::new)?;
+        let offset = cursor.u32()?;
+        let width = if explicit_widths { cursor.byte()? } else { 4 };
+        if !(1..=8).contains(&width) {
+            return Err("invalid discriminator width");
+        }
+        let cases = cursor.list(8 + usize::from(width), |cursor| {
+            let case = cursor.id(StructuralCaseId::new)?;
+            let mut tag = [0; 8];
+            tag[..usize::from(width)].copy_from_slice(cursor.take(usize::from(width))?);
+            Ok(NativeStorageCaseTag {
+                case,
+                native_tag: u64::from_le_bytes(tag),
+            })
+        })?;
+        Ok((path, repeats, owner, offset, width, cases))
     })?;
     let regions = cursor.list(24, |cursor| {
         Ok((

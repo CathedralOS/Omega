@@ -44,12 +44,15 @@ pub(crate) fn build(
     };
     let tag_byte_size = match layout.discriminant {
         calling_conventions::SumDiscriminantEncoding::Tagged => {
-            if layout.tag_byte_offset != 0
-                || layout.tag_shape != calling_conventions::ValueShape::integer(4, 4)
+            if !(1..=8).contains(&layout.tag_shape.byte_size)
+                || layout
+                    .tag_byte_offset
+                    .checked_add(layout.tag_shape.byte_size)
+                    .is_none_or(|end| end > layout.shape.byte_size)
             {
                 return Err(invalid());
             }
-            4u32
+            layout.tag_shape.byte_size
         }
         calling_conventions::SumDiscriminantEncoding::ZeroSentinel => {
             if cases.len() != 2
@@ -64,7 +67,7 @@ pub(crate) fn build(
     if cases
         .iter()
         .enumerate()
-        .any(|(ordinal, case)| usize::try_from(case.case_tag) != Ok(ordinal))
+        .any(|(ordinal, case)| Some(case.case_tag) != layout.case_selector(ordinal))
     {
         return Err(invalid());
     }
@@ -221,58 +224,18 @@ pub(crate) fn build(
         )?,
         selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. } => pointer,
     };
-    let (pointer, displacement) = super::super::structural::displaced_memory_pointer(
-        builder,
-        subject.place(),
-        pointer,
-        *byte_offset,
-        tag_byte_size,
-        Default::default(),
-    )?;
-    let tag_bits = u16::try_from(tag_byte_size * 8).map_err(|_| invalid())?;
-    let tag = register(builder, subject.place(), *byte_offset, tag_bits, true)?;
-    super::super::structural::runtime_address::footprint_at_origin(
-        builder,
-        SelectedMemoryAccessOrigin::Block(*psi_block),
-        subject.place(),
-        *byte_offset,
-        tag_byte_size,
+    let tag_byte_offset = byte_offset
+        .checked_add(layout.tag_byte_offset)
+        .ok_or_else(invalid)?;
+    let tag = super::super::structural::aggregates::tag_storage::TagRead {
+        place: subject.place(),
+        offset: tag_byte_offset,
+        width: tag_byte_size,
         indices,
-        super::super::structural::runtime_address::Written::None,
-    )?;
-    let (load_kind, load_key) = match tag_byte_size {
-        1 => (
-            SelectedInstructionKind::Load8 {
-                byte_offset: displacement,
-            },
-            builder.constraints.keys.load8,
-        ),
-        2 => (
-            SelectedInstructionKind::Load16 {
-                byte_offset: displacement,
-            },
-            builder.constraints.keys.load16,
-        ),
-        4 => (
-            SelectedInstructionKind::Load32 {
-                byte_offset: displacement,
-            },
-            builder.constraints.keys.load32,
-        ),
-        8 => (
-            SelectedInstructionKind::Load64 {
-                byte_offset: displacement,
-            },
-            builder.constraints.keys.load64,
-        ),
-        _ => return Err(invalid()),
-    };
-    builder.emit(
-        load_kind,
-        load_key.ok_or_else(|| invalid())?,
-        &[pointer, tag],
-        Default::default(),
-    )?;
+        origin: SelectedMemoryAccessOrigin::Block(*psi_block),
+        provenance: Default::default(),
+    }
+    .read_memory(builder, pointer, true)?;
     let extra_base = builder.next_block as usize;
     builder.next_block = builder
         .next_block
@@ -287,7 +250,8 @@ pub(crate) fn build(
     let mut first = None;
     for ordinal in 0..tested.len() {
         let start = builder.instructions.len();
-        if ordinal == 0 {
+        let selector = tested[ordinal].case_tag;
+        if selector == 0 {
             builder.emit(
                 SelectedInstructionKind::CompareI64Zero,
                 builder.constraints.keys.compare_i64_zero,
@@ -297,7 +261,7 @@ pub(crate) fn build(
         } else {
             let expected = register(builder, subject.place(), 0, 64, false)?;
             builder.emit_materialize_i64(
-                semantic_vocabulary::IntegerValue::Unsigned(ordinal as u128),
+                semantic_vocabulary::IntegerValue::Unsigned(u128::from(selector)),
                 expected,
                 Default::default(),
             )?;

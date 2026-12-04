@@ -851,3 +851,81 @@ ensures |proof|::Identity::<bool>($a,b)
         "{refused:?}"
     );
 }
+
+#[test]
+fn identity_transfer_preserves_pure_fields_and_extents_without_view_contents() {
+    let base = r#"use {omega}/language/core/foundation.omg as proof;
+
+data Pair [copy] {
+    first: u8;
+    last: u8;
+}
+
+data Request<'buffer> {
+    value: Pair;
+    output: @'buffer mutable [u8];
+}
+
+data Delivered<'buffer> {
+    marker: u64;
+    inner: Request<'buffer>;
+}
+
+boundary trait Delivery {
+    machine carry<'buffer>(incoming: Request<'buffer>) -> Delivered<'buffer> reaches none
+    ensures |proof|::Identity::<Request<'buffer>>(result.inner, incoming);
+}
+
+machine forward<'buffer>(
+    request: Request<'buffer>,
+    expected: Pair
+) -> bool
+reaches Delivery
+requires |proof|::Identity::<Pair>(request.value, expected)
+requires request.output.length >= 3u64
+{
+    request.output[0u64] = 165u8;
+    let delivered: Delivered<'buffer> = Delivery::carry(request);
+    consume(delivered.inner, expected)
+    machine consume(restored: Request<'buffer>, expected: Pair) -> bool
+    requires |proof|::Identity::<Pair>(restored.value, expected)
+    requires restored.output.length >= 3u64
+    {
+        restored.output[0u64] = 166u8;
+        restored.value.first == expected.first && restored.value.last == expected.last
+    }
+}
+"#;
+    let accepted = check_implementation(base);
+    assert!(
+        matches!(accepted, RouteVerdict::Accepted(_)),
+        "Identity ensures on a boundary result must transfer pure fields and descriptor extents: {accepted:?}"
+    );
+
+    // Negative twin (wiki/spec/proofs/contracts.md): descriptor identity alone
+    // proves nothing about the contents of referenced storage. Requiring
+    // `restored.output[0u64] == 165u8` across `Delivery::carry` must be refused.
+    let requires_contents = base.replace(
+        "    requires restored.output.length >= 3u64\n    {",
+        "    requires restored.output.length >= 3u64\n    requires restored.output[0u64] == 165u8\n    {",
+    );
+    assert_ne!(requires_contents, base);
+    let refused = check_implementation(&requires_contents);
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "Identity ensures must never transfer referenced byte-view contents: {refused:?}"
+    );
+
+    // Negative twin 2: dropping the boundary Identity ensures refuses both
+    // pure-value identity and descriptor extent transfer.
+    let without_identity = base.replace(
+        "    ensures |proof|::Identity::<Request<'buffer>>(result.inner, incoming);",
+        "    ;",
+    );
+    assert_ne!(without_identity, base);
+    let refused = check_implementation(&without_identity);
+    assert!(
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()),
+        "without Identity ensures, forwarded requirements must fail: {refused:?}"
+    );
+}

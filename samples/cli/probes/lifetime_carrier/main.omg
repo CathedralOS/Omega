@@ -43,9 +43,9 @@ machine exercise(main: @mutable Main) {
     run(main);
 }
 
-machine run<'storage>(main: @mutable Main) {
+machine run(main: @mutable Main) {
     let storage: i32 = 7;
-    let mutable holder: Holder<'storage> = Holder { carrier: Carrier { marker: 41, reference: @storage } };
+    let mutable holder: Holder = Holder { carrier: Carrier { marker: 41, reference: @storage } };
     holder.carrier = transform(holder.carrier);
     let observed: i32 = repair(@mutable holder);
     transition observed == 7 && holder.carrier.marker == 42 {

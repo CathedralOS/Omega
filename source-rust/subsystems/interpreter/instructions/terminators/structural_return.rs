@@ -1,5 +1,6 @@
 use super::*;
 use crate::boundary::errors::malformed;
+use crate::boundary::values::aggregates::result_cases;
 use crate::engine::custody::verified_structural_place;
 use crate::storage::scalar_array::TerminalScalarArrayResult;
 use terminal_semantics::normal_completion::structural_return_carrier_matches;
@@ -454,7 +455,7 @@ impl TerminalExecution<'_> {
             return Ok(None);
         }
         let declaration = self.structural_declaration(value.structural_type)?;
-        let terminal_psi::StructuralTypeShape::Sum { cases } = &declaration.shape else {
+        let Some(cases) = result_cases(&declaration.shape) else {
             return Ok(None);
         };
         let root = crate::boundary::values::StructuralRuntimePlace::from(value);

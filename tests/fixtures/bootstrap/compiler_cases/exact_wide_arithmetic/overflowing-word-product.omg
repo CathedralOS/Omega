@@ -1,0 +1,2 @@
+public machine calculate(n:u32,m:u32)->u32 requires n<=65536,m<=65536 { n*m }
+    machine main()->u8 {match calculate(65536,65536)==0 { true -> 42, _ -> 1 } }

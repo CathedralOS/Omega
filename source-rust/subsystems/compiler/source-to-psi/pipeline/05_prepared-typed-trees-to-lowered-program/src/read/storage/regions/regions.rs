@@ -538,7 +538,7 @@ impl Program<'_> {
             crate::body::StorageShape::Opaque
             | crate::body::StorageShape::TypeParameter(_)
             | crate::body::StorageShape::ByteSequence(_)
-            | crate::body::StorageShape::AtomicCell(_)
+            | crate::body::StorageShape::AtomicCell(..)
             | crate::body::StorageShape::PrimitiveScalar { .. } => false,
         });
         visited.pop();
@@ -635,10 +635,72 @@ impl Program<'_> {
         else {
             return Ok(());
         };
-        if formal_row != actual_row {
+        // Two applications of one data declaration lay out their region
+        // tuples alike even when a const argument still differs, such as
+        // `Holder<Choice<'storage, N>>` read for a callee's `N` against the
+        // caller's: the regions bind here and the arguments are compared
+        // by the call's nominal check.
+        if formal_row != actual_row
+            && !matches!(
+                (self.record_sources.get(formal_row), self.record_sources.get(actual_row)),
+                (Some(formal), Some(actual))
+                    if formal.declaration.is_valid() && formal.declaration == actual.declaration
+            )
+        {
             return Ok(());
         }
         self.unify_regions(id, free, formal, actual, bound)
+    }
+
+    /// The two distinct lifetime parameters a call would bind one of the
+    /// callee's free lifetimes to, if reading `actual` against `formal`
+    /// after `bound` does that. Two lifetime parameters never agree: no
+    /// outlives relation is written between them (lifetimes.md,
+    /// "Caller-chosen result lifetimes": the body "cannot assume the choice
+    /// matches an input lifetime"), so the call is wrong rather than
+    /// undecided. Returns the callee's lifetime, the region already bound
+    /// and the conflicting one.
+    pub(crate) fn conflicting_lifetime_parameters(
+        &self,
+        free: &[LifetimeParameterIdentity],
+        formal: ValueType,
+        actual: ValueType,
+        bound: &Substitution,
+    ) -> Option<(
+        LifetimeParameterIdentity,
+        LifetimeParameterIdentity,
+        LifetimeParameterIdentity,
+    )> {
+        let (ValueType::Record(formal_row, _, formal), ValueType::Record(actual_row, _, actual)) =
+            (formal, actual)
+        else {
+            return None;
+        };
+        let same_declaration = formal_row == actual_row
+            || matches!(
+                (self.record_sources.get(formal_row), self.record_sources.get(actual_row)),
+                (Some(formal), Some(actual))
+                    if formal.declaration.is_valid() && formal.declaration == actual.declaration
+            );
+        let (formal, actual) = (self.region_tuple(formal), self.region_tuple(actual));
+        if !same_declaration || formal.len() != actual.len() {
+            return None;
+        }
+        formal.iter().zip(actual).find_map(|(formal, actual)| {
+            let Region::Parameter(parameter) = formal else {
+                return None;
+            };
+            if !free.contains(parameter) {
+                return None;
+            }
+            let (_, known) = bound.iter().find(|(known, _)| known == parameter)?;
+            match (self.resolved(*known), self.resolved(*actual)) {
+                (Region::Parameter(known), Region::Parameter(actual)) if known != actual => {
+                    Some((*parameter, known, actual))
+                }
+                _ => None,
+            }
+        })
     }
 
     pub(crate) fn unify_regions(
@@ -803,7 +865,8 @@ impl Program<'_> {
     }
 
     /// Every lifetime parameter of `machine`: the ones it declares, then
-    /// the ones its signature's elided positions were given.
+    /// the ones its signature's elided positions were given, plus any lifetime
+    /// parameters declared by its owning conformance or trait.
     pub(crate) fn machine_lifetimes(
         &self,
         machine: SymbolHandle,
@@ -820,14 +883,39 @@ impl Program<'_> {
         };
         // Elided inputs belong to this signature, not its template. Moving
         // them to another owner would join independent input positions.
-        declared
+        let mut lifetimes: Vec<LifetimeParameterIdentity> = declared
             .chain((declared_count..declared_count + elided).map(|ordinal| {
                 LifetimeParameterIdentity {
                     declaration: machine,
                     ordinal,
                 }
             }))
-            .collect()
+            .collect();
+        if machine.is_valid() {
+            let authored = self.typed.lifetime_declaration_owner(machine);
+            if let Some((conformance, _)) = self.typed.owned_conformance_realization(authored) {
+                for ordinal in 0..conformance.lifetime_parameters.len() {
+                    let identity = LifetimeParameterIdentity {
+                        declaration: conformance.symbol,
+                        ordinal,
+                    };
+                    if !lifetimes.contains(&identity) {
+                        lifetimes.push(identity);
+                    }
+                }
+            } else if let Some((trait_def, _)) = self.typed.trait_machine_signature(authored) {
+                for ordinal in 0..trait_def.lifetime_parameters.len() {
+                    let identity = LifetimeParameterIdentity {
+                        declaration: trait_def.symbol,
+                        ordinal,
+                    };
+                    if !lifetimes.contains(&identity) {
+                        lifetimes.push(identity);
+                    }
+                }
+            }
+        }
+        lifetimes
     }
 
     /// `region` with every decided variable followed to what it was decided
@@ -1062,7 +1150,7 @@ impl Program<'_> {
             | StorageShape::BorrowingOpaque { .. }
             | StorageShape::TypeParameter(_)
             | StorageShape::ByteSequence(_)
-            | StorageShape::AtomicCell(_)
+            | StorageShape::AtomicCell(..)
             | StorageShape::PrimitiveScalar { .. } => vec![false; arity],
         };
         active.pop();
@@ -1226,12 +1314,77 @@ impl Program<'_> {
     /// `required`'s body would instantiate them (`call_of`). Two
     /// declarations name their lifetimes under different owners, so equal
     /// signatures are never equal value for value.
+    pub(crate) fn closed_requirement_lifetimes(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Vec<LifetimeParameterIdentity> {
+        let mut lifetimes = self.machine_lifetimes(symbol);
+        if symbol.is_valid()
+            && let Some(closed) = self.typed.closed_requirement_application(symbol)
+            && let Some(scope) = closed.trait_scope.scope(self.typed)
+        {
+            scope.with_identity_scopes(self.typed, |frames| {
+                for owner in std::iter::once(scope.argument_owner)
+                    .chain(frames.iter().map(|frame| frame.argument_owner))
+                {
+                    if owner.is_valid() {
+                        for identity in self.machine_lifetimes(owner) {
+                            if !lifetimes.contains(&identity) {
+                                lifetimes.push(identity);
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        lifetimes
+    }
+
+    /// Every `Region::Parameter` carried in this signature's parameters, result
+    /// or borrowed regions (excluding concrete fixed or local storage regions).
+    pub(crate) fn signature_parameter_lifetimes(
+        &self,
+        signature: &crate::body::Signature,
+    ) -> Vec<LifetimeParameterIdentity> {
+        let mut lifetimes = Vec::new();
+        let mut push = |regions: crate::body::Regions| {
+            for &region in self.region_tuple(regions) {
+                if let Region::Parameter(identity) = self.resolved(region)
+                    && !lifetimes.contains(&identity)
+                {
+                    lifetimes.push(identity);
+                }
+            }
+        };
+        for parameter in &signature.parameters {
+            push(parameter.regions());
+        }
+        if let Some(result) = signature.result {
+            push(result.regions());
+        }
+        for borrowed in &signature.borrowed {
+            push(borrowed.regions);
+        }
+        lifetimes
+    }
+
     pub(crate) fn same_signature(
         &mut self,
         id: MachineId,
         required: &crate::body::Signature,
         supplied: &crate::body::Signature,
         supplied_machine: SymbolHandle,
+    ) -> Checked<bool> {
+        let free = self.machine_lifetimes(supplied_machine);
+        self.same_signature_with_free(id, required, supplied, &free)
+    }
+
+    pub(crate) fn same_signature_with_free(
+        &mut self,
+        id: MachineId,
+        required: &crate::body::Signature,
+        supplied: &crate::body::Signature,
+        free: &[LifetimeParameterIdentity],
     ) -> Checked<bool> {
         if required.parameters.len() != supplied.parameters.len()
             || required.result.is_some() != supplied.result.is_some()
@@ -1248,7 +1401,6 @@ impl Program<'_> {
         {
             return Ok(false);
         }
-        let free = self.machine_lifetimes(supplied_machine);
         let pairs: Vec<(ValueType, ValueType)> = supplied
             .parameters
             .iter()
@@ -1258,10 +1410,10 @@ impl Program<'_> {
             .collect();
         let mut bound = Substitution::new();
         for (formal, actual) in &pairs {
-            self.unify(id, &free, *formal, *actual, &mut bound)?;
+            self.unify(id, free, *formal, *actual, &mut bound)?;
         }
         for (formal, actual) in supplied.borrowed.iter().zip(&required.borrowed) {
-            self.unify_regions(id, &free, formal.regions, actual.regions, &mut bound)?;
+            self.unify_regions(id, free, formal.regions, actual.regions, &mut bound)?;
         }
         Ok(pairs
             .iter()

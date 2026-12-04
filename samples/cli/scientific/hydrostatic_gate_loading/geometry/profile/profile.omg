@@ -3,7 +3,7 @@
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Node [copy] { elevation: f64; width: f64; }
-public data Profile { nodes: [Node; 8]; count: u64 in |numeric_policy|::Wrapping; }
+public data Profile { nodes: [Node; 8]; count: u64; }
 public data WetSegment [copy] {
     lower: f64; upper: f64; lower_width: f64; upper_width: f64;
 }

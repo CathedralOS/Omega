@@ -8,7 +8,7 @@ data Message<'view> { left: i32; body: @'view Cell; right: i32; }
 machine read(message: Message) -> i32 {
     transition message.left == 5 && message.right == 9 { true -> message.body.value, _ -> 0 }
 }
-machine main() reaches Scheduler crashes? Trap {
+machine main() reaches Scheduler suspends? crashes? Trap {
     let cell: Cell = Cell { value: 73 };
     let reference: @Cell = @cell;
     let message: Message = Message { left: 5, body: reference, right: 9 };

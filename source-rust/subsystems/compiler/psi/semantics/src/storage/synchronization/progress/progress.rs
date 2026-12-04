@@ -5,7 +5,6 @@
 pub(super) mod comparison;
 pub(super) mod condition;
 
-use super::facts::BranchFacts;
 use super::spin::{CellUpdate, Operand, SpinCondition};
 use crate::synchronization::Scalar;
 use semantic_vocabulary::{
@@ -32,7 +31,7 @@ pub enum ProgressFailure {
     UnprovedExternal,
     /// This receiving call did not establish the selected supplier's progress condition.
     UnprovedImport,
-    /// A preceding opaque call left the inputs of a reachable wait unproved.
+    /// The unfinished execution path lacks the facts needed to discharge a reachable wait.
     UnprovedContinuation,
     /// Strict lock acquisition constraints form a cycle across concurrent participants.
     LockOrderCycle,
@@ -52,7 +51,7 @@ impl ProgressFailure {
                 "the observed values may keep the wait blocked and no other participant can change the deciding private storage"
             }
             Self::UnprovedContinuation => {
-                "the checker cannot establish what lets this wait finish across an unresolved call"
+                "the state after the preceding operations does not establish what lets this wait finish"
             }
             Self::UnprovedImport => {
                 "the receiving call has no checked discharge of the selected supplier's progress condition"
@@ -106,6 +105,14 @@ impl std::fmt::Display for PrivateWaitFailure {
 pub(super) enum ScalarFact {
     Literal(Scalar),
     EntryInput(ValueDeclaration),
+    /// The actual value is fixed for this observation. Two independent
+    /// observations with equal bounds can still produce different numbers.
+    BoundedUnsigned {
+        occurrence: usize,
+        scalar_type: ScalarType,
+        min: u64,
+        max: u64,
+    },
     /// One value returned to this activation. Distinct calls may return different bits.
     Observation {
         occurrence: usize,
@@ -142,7 +149,7 @@ impl ScalarFact {
     pub(super) fn literal(self) -> Option<Scalar> {
         match self {
             Self::Literal(value) => Some(value),
-            Self::EntryInput(_) | Self::Observation { .. } => None,
+            Self::EntryInput(_) | Self::Observation { .. } | Self::BoundedUnsigned { .. } => None,
         }
     }
 
@@ -150,7 +157,9 @@ impl ScalarFact {
         match self {
             Self::Literal(value) => value.scalar_type(),
             Self::EntryInput(input) => input.scalar_type,
-            Self::Observation { scalar_type, .. } => scalar_type,
+            Self::Observation { scalar_type, .. } | Self::BoundedUnsigned { scalar_type, .. } => {
+                scalar_type
+            }
         }
     }
 
@@ -176,6 +185,17 @@ impl ScalarFact {
         }
     }
 
+    fn unsigned_bounds(self) -> Option<(u128, u128)> {
+        match self {
+            Self::BoundedUnsigned { min, max, .. } => Some((min.into(), max.into())),
+            Self::Literal(Scalar::Integer {
+                value: IntegerValue::Unsigned(n),
+                ..
+            }) => Some((n, n)),
+            _ => None,
+        }
+    }
+
     pub fn known_integer(self) -> Option<(ScalarType, IntegerValue)> {
         match self {
             Self::Literal(Scalar::Boolean(v)) => {
@@ -189,25 +209,7 @@ impl ScalarFact {
     }
 }
 
-/// Seed direct equalities on actual entry formals. This also makes ordinary
-/// checked scalar evaluation available for computations on constrained inputs.
-pub(super) fn entry_scalars(
-    machine: &terminal_psi::TerminalMachine,
-) -> BranchFacts<semantic_vocabulary::ValueId, ScalarFact> {
-    let mut values = BranchFacts::default();
-    for formal in &machine.parameters {
-        values.insert(formal.id, ScalarFact::EntryInput(*formal));
-    }
-    scalar_equalities(&machine.requires, |input, literal| {
-        if matches!(values.get(&input), Some(ScalarFact::EntryInput(formal)) if formal.scalar_type == literal.ty())
-        {
-            values.insert(input, literal);
-        }
-    });
-    values
-}
-
-fn scalar_equalities(
+pub(super) fn scalar_equalities(
     requires: &[Proposition],
     mut visit: impl FnMut(semantic_vocabulary::ValueId, ScalarFact),
 ) {
@@ -300,7 +302,7 @@ impl SpinCondition {
             return false;
         };
         // When every value except the literal blocks, a checked equality to
-        // that literal has already been substituted in entry_scalars.
+        // that literal has already been substituted when binding the entry parameters.
         crate::inhabitation::predicates_are_false_with(requires, |id| {
             (id == input.id).then_some(candidate)
         })

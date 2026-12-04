@@ -44,7 +44,7 @@ ArmTargetRead satisfies SelectedTargetRead {
     }
 }
 
-machine issue(input: i64) -> i64 in Nonnegative {
+machine issue(input: i64) -> i64 in Nonnegative crashes? Trap {
     let value: i64 = SelectedTargetRead::target_read(input);
     value as +Nonnegative
 }

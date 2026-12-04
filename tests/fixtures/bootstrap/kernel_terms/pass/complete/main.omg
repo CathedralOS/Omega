@@ -1,0 +1,80 @@
+use {kernel}/term.omg;
+use {kernel}/levels.omg;
+
+machine reset(arena: @mutable |term|::TermArena) -> bool terminates? {
+    |term|::term_arena_reset(arena);
+    let initialized: bool = arena.count == 17 && arena.tag[16] == |term|::T_VAR
+        && arena.req_bind[16] == 16;
+    arena.hc_slots[37] = 9;
+    arena.hc_dirty[0] = 37;
+    arena.hc_dirty_len = 1;
+    arena.dirty = true;
+    |term|::term_arena_reset(arena);
+    initialized && arena.hc_slots[37] == 0 && arena.hc_dirty_len == 0 && !arena.dirty
+}
+
+machine insert(arena: @mutable |term|::TermArena) -> bool terminates? {
+    let first: u32 = |term|::term_insert_node(arena, 5, 23, 0, 0, 0, 0, 0);
+    let same: u32 = |term|::term_insert_node(arena, 5, 23, 0, 0, 0, 0, 0);
+    let collision: u32 = |term|::term_insert_node(arena, 5, 16407, 0, 0, 0, 0, 0);
+    arena.const_levels[0] = 3;
+    arena.const_levels[1] = 9;
+    arena.const_levels[2] = 3;
+    arena.const_levels[3] = 9;
+    arena.const_levels_len = 4;
+    let constant: u32 = |term|::term_insert_node(arena, 25, 91, 0, 2, 0, 0, 0);
+    let same_constant: u32 = |term|::term_insert_node(arena, 25, 91, 2, 2, 0, 0, 0);
+    first == 17 && first == same && collision == 18 && constant == 19
+        && same_constant == constant && arena.count == 20 && arena.hc_dirty_len == 3
+}
+
+machine construct(arena: @mutable |term|::TermArena, levels: @mutable |levels|::LevelArena) -> bool terminates? {
+    |term|::term_arena_reset(arena);
+    |levels|::level_arena_reset(levels);
+    let parameter: u16 = |levels|::level_param(levels, 1);
+    let arguments: [u16; 2] = [0, parameter];
+    let handle: u32 = |term|::term_const(levels, arena, 9, @arguments[0..2]);
+    let count: u32 = arena.count;
+    let copied: bool = handle != 0 && arena.const_levels_len == 2 && arena.const_levels[1] == parameter;
+    arena.const_levels_len = 4095;
+    let overflow: u32 = |term|::term_const(levels, arena, 10, @arguments[0..2]);
+    copied && overflow == 0 && arena.count == count && arena.const_levels_len == 4095
+}
+
+machine compare(arena: @mutable |term|::TermArena, levels: @mutable |levels|::LevelArena) -> bool terminates? {
+    |term|::term_arena_reset(arena);
+    |levels|::level_arena_reset(levels);
+    let parameter: u16 = |levels|::level_param(levels, 1);
+    let arguments: [u16; 3] = [0, parameter, 0];
+    let first: u32 = |term|::term_const(levels, arena, 9, @arguments[0..3]);
+    let second: u32 = |term|::term_const(levels, arena, 9, @arguments[0..3]);
+    let other: u32 = |term|::term_const(levels, arena, 10, @arguments[0..3]);
+    let left: u32 = |term|::term_app(arena, first, 1);
+    let right: u32 = |term|::term_app(arena, second, 1);
+    let different: u32 = |term|::term_app(arena, other, 1);
+    let equal: bool = |term|::term_structurally_equal(levels, arena, left, right);
+    let unequal: bool = |term|::term_structurally_equal(levels, arena, left, different);
+    let occurs: bool = |term|::term_contains_free_var(arena, left, 0);
+    let absent: bool = |term|::term_contains_free_var(arena, left, 1);
+    first != second && left != right && equal && !unequal && occurs && !absent
+}
+
+machine recursor() -> bool terminates? {
+    let mutable signature: |term|::SignatureArena;
+    signature.count = 1;
+    signature.rec_nparams[0] = 255;
+    signature.rec_nmutual[0] = 255;
+    signature.rec_nminors[0] = 255;
+    signature.rec_nindices[0] = 255;
+    |term|::sig_rec_total_args(@signature, 0) == 1021 && |term|::sig_rec_total_args(@signature, 1) == 0
+}
+
+machine main() -> u8 terminates? {
+    let mutable arena: |term|::TermArena;
+    let mutable levels: |levels|::LevelArena;
+    let clean: bool = reset(@mutable arena);
+    let interned: bool = insert(@mutable arena);
+    let constructed: bool = construct(@mutable arena, @mutable levels);
+    let compared: bool = compare(@mutable arena, @mutable levels);
+    match clean && interned && constructed && compared && recursor() { true -> 42, _ -> 7 }
+}

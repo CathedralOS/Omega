@@ -1,0 +1,2 @@
+machine pick(key:u8)->u8 {match key {1->42,2->true,_->3}}
+        machine main()->u8 {pick(1)}

@@ -152,7 +152,11 @@ pub(crate) struct Lowerer {
     // Nested alias expansion retains its declaration tokens until the copied
     // calls have been identified. Only the authored call can issue selections.
     pub(crate) alias_definition_references: Vec<source_text::SourceSpan>,
-    pub(crate) projected_alias_calls: Vec<ExpressionHandle>,
+    // How many alias expansions enclose the type being lowered. An operator
+    // lowered inside one without an exposure of its own is a copy of the
+    // alias's definition and reuses that token's selection.
+    pub(crate) alias_expansion_depth: usize,
+    pub(crate) projected_alias_expressions: Vec<ExpressionHandle>,
     pub(crate) pending_authored_proof_memberships: Vec<PendingAuthoredProofMembership>,
     /*
         Const values disappear during lowering, but their declaration identity
@@ -367,7 +371,8 @@ impl Lowerer {
             pending_signature_service_reaches: Vec::new(),
             pending_authored_expressions: Vec::new(),
             alias_definition_references: Vec::new(),
-            projected_alias_calls: Vec::new(),
+            alias_expansion_depth: 0,
+            projected_alias_expressions: Vec::new(),
             pending_authored_proof_memberships: Vec::new(),
             completed_machines: Vec::new(),
             pending_const_declarations: Vec::new(),
@@ -444,7 +449,7 @@ impl Lowerer {
         }) {
             return Err(vec![
                 Diagnostic::error(
-                    "seeded symbol resolution source map does not retain the exact base frontier",
+                    "internal compiler error: incremental symbol resolution source map does not match the base state",
                 )
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
             ]);

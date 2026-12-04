@@ -8,7 +8,9 @@ use term.omg as tm;
 use subst.omg as sub;
 use whnf.omg as whnf;
 use typing.omg as typ;
+use inductive.omg as ind;
 use signature.omg as sig;
+use quotient.omg as quot;
 
 // Leaf-frame kernel state (~112 KiB). Allocate ONLY inside `math_kernel_test::run_all()`.
 // Never embed in `entry_start()`, `CheckState`, `CfgStates`, or `ProgramArena`.
@@ -564,4 +566,1276 @@ public machine certificate_assumption_closure(ks: @MathKernelState, cert: @Mathe
         }
     }
     machine done() terminates? {}
+}
+
+// ============================================================================
+// First-Class Quotient Scheme & Certificate Verification (wired via quotient.omg)
+// ============================================================================
+
+// Verify the full 20-declaration set-quotient scheme (7 assumptions + 13 derived
+// theorems) into `ks.sa`. Returns `ERR_OK` iff all 20 declarations typecheck.
+public machine verify_quotient_scheme(
+    ks: @mutable MathKernelState,
+    budget: @mutable |lvl|::Budget
+) -> u8 terminates? {
+    let mutable decls: [|tm|::Declaration; 64];
+    let n: u32 = |quot|::quotient_scheme(@mutable ks.la, @mutable ks.ta, @mutable decls);
+    transition n == 20 {
+        true -> run_q(ks, @decls, budget),
+        _ -> |lvl|::ERR_ARENA_OVERFLOW
+    }
+    machine run_q(ks: @mutable MathKernelState, decls: @[|tm|::Declaration; 64], budget: @mutable |lvl|::Budget) -> u8 terminates? {
+        let sr: |sig|::SigCheckRes = |sig|::check_signature(
+            @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
+            @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
+            @decls[0..20], budget
+        );
+        sr.err
+    }
+}
+
+// Verify a MathematicalCertificate against the 20-declaration set-quotient scheme
+// (plus any additional declarations in `cert.sig[0..cert.sig_len]`).
+public machine verify_quotient_certificate(
+    ks: @mutable MathKernelState,
+    cert: @mutable MathematicalCertificate,
+    budget: @mutable |lvl|::Budget
+) -> u8 terminates? {
+    let de: u8 = share_certificate_in_place(ks, cert);
+    let slen: u32 = cert.sig_len;
+    let clen: u32 = cert.ctx_len;
+    transition de == |lvl|::ERR_OK && slen <= 44 && clen <= 16 {
+        true -> run_with_q(ks, cert, slen, clen, budget),
+        _ -> match de == |lvl|::ERR_OK { true -> |lvl|::ERR_ARENA_OVERFLOW, _ -> de }
+    }
+    machine run_with_q(
+        ks: @mutable MathKernelState,
+        cert: @MathematicalCertificate,
+        slen: u32,
+        clen: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> u8
+    requires slen <= 44, clen <= 16 terminates? {
+        let qe: u8 = verify_quotient_scheme(ks, budget);
+        transition qe == |lvl|::ERR_OK {
+            true -> ext_and_check(ks, cert, slen, clen, budget),
+            _ -> qe
+        }
+    }
+    machine ext_and_check(
+        ks: @mutable MathKernelState,
+        cert: @MathematicalCertificate,
+        slen: u32,
+        clen: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> u8
+    requires slen <= 44, clen <= 16 terminates? {
+        let ee: u8 = match slen > 0 {
+            true -> ext_sig(ks, cert, slen, budget),
+            _ -> |lvl|::ERR_OK
+        };
+        transition ee == |lvl|::ERR_OK {
+            true -> |typ|::check_certificate_context(
+                @mutable ks.la, @mutable ks.ta, @ks.sa,
+                @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
+                cert.level_arity, @cert.ctx[0..(clen as u64)], cert.term, cert.expected, budget
+            ),
+            _ -> ee
+        }
+    }
+    machine ext_sig(
+        ks: @mutable MathKernelState,
+        cert: @MathematicalCertificate,
+        slen: u32,
+        budget: @mutable |lvl|::Budget
+    ) -> u8
+    requires slen <= 44 terminates? {
+        let sr: |sig|::SigCheckRes = |sig|::extend_signature(
+            @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
+            @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
+            @cert.sig[0..(slen as u64)], budget
+        );
+        sr.err
+    }
+}
+
+// Compute the exact quotient-scheme assumption bits used by `cert`.
+public machine quotient_assumption_closure(ks: @MathKernelState, cert: @MathematicalCertificate) -> u64 terminates? {
+    certificate_assumption_closure(ks, cert) & |quot|::QUOTIENT_ALL_ASSUMPTIONS_MASK
+}
+
+// ============================================================================
+// Program Math Declaration Lowering (AST / Source -> TermArena) & Verification
+// ============================================================================
+
+public const MATH_DECL_THEOREM: u8    = 1; // Definition / theorem: `body : type`
+public const MATH_DECL_AXIOM: u8      = 2; // Assumption (`boundary let`): `type : Sort`
+public const MATH_DECL_INDUCTIVE: u8  = 3; // Inductive family checked via `inductive.omg`
+public const MATH_DECL_QUOTIENT: u8   = 4; // Quotient declaration checked via `quotient.omg`
+public const MATH_DECL_PROOF_TERM: u8 = 5; // Standalone closed proof check `|- body : type`
+
+// Quotient soundness flag bits (matching ProgramArena QUOTF_*):
+public const QUOT_FLAG_MERE_EQ: u8    = 1;
+public const QUOT_FLAG_IS_MERE: u8    = 2;
+public const QUOT_FLAG_OPAQUE: u8     = 4;
+public const QUOT_FLAG_DECIDES_EQ: u8 = 8;
+public const QUOT_FLAG_REQUIRED: u8   = 7; // MERE_EQ | IS_MERE | OPAQUE
+
+public data MathDeclDesc [copy] {
+    kind: u8;
+    level_arity: u8;
+    flags: u8;           // QUOTIENT: QUOT_FLAG_*; INDUCTIVE: num_params
+    ctor_count: u8;      // INDUCTIVE: 0..=4 constructors
+    name_start: u32;
+    name_len: u32;
+    type_start: u32;
+    type_len: u32;
+    body_start: u32;
+    body_len: u32;
+    type_term: u32;      // Optional pre-lowered handle (0 => lower from `src[type_start..]`)
+    body_term: u32;      // Optional pre-lowered handle (0 => lower from `src[body_start..]`)
+    ctor_type_start: [u32; 4];
+    ctor_type_len: [u32; 4];
+    ctor_terms: [u32; 4];
+}
+
+public data MathVerifyResult [copy] {
+    err: u8;
+    failed_index: u32;
+    verified_count: u32;
+    assumption_mask: u64;
+}
+
+public machine math_decl_empty() -> MathDeclDesc terminates? {
+    MathDeclDesc {
+        kind: 0,
+        level_arity: 0,
+        flags: 0,
+        ctor_count: 0,
+        name_start: 0,
+        name_len: 0,
+        type_start: 0,
+        type_len: 0,
+        body_start: 0,
+        body_len: 0,
+        type_term: 0,
+        body_term: 0,
+        ctor_type_start: [0, 0, 0, 0],
+        ctor_type_len: [0, 0, 0, 0],
+        ctor_terms: [0, 0, 0, 0]
+    }
+}
+
+public machine math_decl_axiom(
+    name_start: u32, name_len: u32,
+    type_start: u32, type_len: u32
+) -> MathDeclDesc terminates? {
+    let mutable d: MathDeclDesc = math_decl_empty();
+    d.kind = MATH_DECL_AXIOM;
+    d.name_start = name_start;
+    d.name_len = name_len;
+    d.type_start = type_start;
+    d.type_len = type_len;
+    d
+}
+
+public machine math_decl_theorem(
+    name_start: u32, name_len: u32,
+    type_start: u32, type_len: u32,
+    body_start: u32, body_len: u32
+) -> MathDeclDesc terminates? {
+    let mutable d: MathDeclDesc = math_decl_empty();
+    d.kind = MATH_DECL_THEOREM;
+    d.name_start = name_start;
+    d.name_len = name_len;
+    d.type_start = type_start;
+    d.type_len = type_len;
+    d.body_start = body_start;
+    d.body_len = body_len;
+    d
+}
+
+public machine math_decl_quotient(
+    name_start: u32, name_len: u32,
+    flags: u8,
+    type_start: u32, type_len: u32
+) -> MathDeclDesc terminates? {
+    let mutable d: MathDeclDesc = math_decl_empty();
+    d.kind = MATH_DECL_QUOTIENT;
+    d.flags = flags;
+    d.name_start = name_start;
+    d.name_len = name_len;
+    d.type_start = type_start;
+    d.type_len = type_len;
+    d
+}
+
+public machine math_decl_proof_term(
+    type_start: u32, type_len: u32,
+    body_start: u32, body_len: u32
+) -> MathDeclDesc terminates? {
+    let mutable d: MathDeclDesc = math_decl_empty();
+    d.kind = MATH_DECL_PROOF_TERM;
+    d.type_start = type_start;
+    d.type_len = type_len;
+    d.body_start = body_start;
+    d.body_len = body_len;
+    d
+}
+
+data MathNameEnv [copy] {
+    decl_start: [u32; 64];
+    decl_len: [u32; 64];
+    decl_id: [u32; 64];
+    decl_count: u32;
+    bind_start: [u32; 16];
+    bind_len: [u32; 16];
+    bind_depth: u32;
+}
+
+data ExprRes [copy] {
+    handle: u32;
+    next_pos: u32;
+    err: u8;
+}
+
+machine env_push_decl(env: @mutable MathNameEnv, ns: u32, nl: u32, did: u32) terminates? {
+    let c: u32 = env.decl_count;
+    transition nl > 0 && c < 64 {
+        true -> do_push(env, c, ns, nl, did),
+        _ -> {}
+    }
+    machine do_push(env: @mutable MathNameEnv, c: u32, ns: u32, nl: u32, did: u32)
+    requires c < 64 terminates? {
+        env.decl_start[c] = ns;
+        env.decl_len[c] = nl;
+        env.decl_id[c] = did;
+        env.decl_count = c + 1;
+    }
+}
+
+machine env_push_bind(env: @mutable MathNameEnv, ns: u32, nl: u32) -> bool terminates? {
+    let d: u32 = env.bind_depth;
+    transition d < 16 {
+        true -> do_push(env, d, ns, nl),
+        _ -> false
+    }
+    machine do_push(env: @mutable MathNameEnv, d: u32, ns: u32, nl: u32) -> bool
+    requires d < 16 terminates? {
+        env.bind_start[d] = ns;
+        env.bind_len[d] = nl;
+        env.bind_depth = d + 1;
+        true
+    }
+}
+
+machine env_pop_bind(env: @mutable MathNameEnv) terminates? {
+    transition env.bind_depth > 0 {
+        true -> { env.bind_depth = env.bind_depth - 1; },
+        _ -> {}
+    }
+}
+
+machine slice_eq_span(src: @[u8], a_s: u32, a_l: u32, b_s: u32, b_l: u32) -> bool terminates? {
+    transition a_l == b_l {
+        true -> chk_bounds(src, a_s as u64, b_s as u64, a_l as u64),
+        _ -> false
+    }
+    machine chk_bounds(src: @[u8], a: u64, b: u64, n: u64) -> bool terminates? {
+        transition a <= src.length && n <= src.length - a && b <= src.length && n <= src.length - b {
+            true -> walk(src, a, b, 0, n),
+            _ -> false
+        }
+    }
+    machine walk(src: @[u8], a: u64, b: u64, i: u64, n: u64) -> bool
+    requires a <= src.length, n <= src.length - a, b <= src.length, n <= src.length - b, i <= n terminates? {
+        transition i < n {
+            true -> cmp(src, a, b, i, n),
+            _ -> true
+        }
+    }
+    machine cmp(src: @[u8], a: u64, b: u64, i: u64, n: u64) -> bool
+    requires a <= src.length, n <= src.length - a, b <= src.length, n <= src.length - b, i < n terminates? {
+        transition src[a + i] == src[b + i] {
+            true -> walk(src, a, b, i + 1, n),
+            _ -> false
+        }
+    }
+}
+
+machine span_eq_lit(src: @[u8], s: u32, l: u32, lit: @[u8]) -> bool terminates? {
+    let su: u64 = s as u64;
+    let lu: u64 = l as u64;
+    transition lu == lit.length && su <= src.length && lu <= src.length - su {
+        true -> walk(src, su, lit, 0, lu),
+        _ -> false
+    }
+    machine walk(src: @[u8], su: u64, lit: @[u8], i: u64, n: u64) -> bool
+    requires su <= src.length, n <= src.length - su, n == lit.length, i <= n terminates? {
+        transition i < n {
+            true -> cmp(src, su, lit, i, n),
+            _ -> true
+        }
+    }
+    machine cmp(src: @[u8], su: u64, lit: @[u8], i: u64, n: u64) -> bool
+    requires su <= src.length, n <= src.length - su, n == lit.length, i < n terminates? {
+        transition src[su + i] == lit[i] {
+            true -> walk(src, su, lit, i + 1, n),
+            _ -> false
+        }
+    }
+}
+
+machine is_ws(c: u8) -> bool terminates? {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+machine is_ident_start(c: u8) -> bool terminates? {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+machine is_ident_cont(c: u8) -> bool terminates? {
+    is_ident_start(c) || (c >= 48 && c <= 57)
+}
+
+machine u32_inc(x: u32, d: u32) -> u32 terminates? {
+    let lim: u32 = 4294967295 - d;
+    match x <= lim {
+        true -> x + d,
+        _ -> 4294967295
+    }
+}
+
+machine skip_ws(src: @[u8], pos: u32, end: u32) -> u32 terminates? {
+    let pu: u64 = pos as u64;
+    let eu: u64 = end as u64;
+    transition pu < eu && pu < src.length && is_ws(src[pu]) {
+        true -> skip_ws(src, u32_inc(pos, 1), end),
+        _ -> pos
+    }
+}
+
+machine scan_ident_end(src: @[u8], pos: u32, end: u32) -> u32 terminates? {
+    let pu: u64 = pos as u64;
+    let eu: u64 = end as u64;
+    transition pu < eu && pu < src.length && is_ident_cont(src[pu]) {
+        true -> scan_ident_end(src, u32_inc(pos, 1), end),
+        _ -> pos
+    }
+}
+
+machine scan_u32(src: @[u8], pos: u32, end: u32) -> ExprRes terminates? {
+    let p0: u32 = skip_ws(src, pos, end);
+    walk(src, p0, end, 0, false)
+    machine walk(src: @[u8], p: u32, end: u32, acc: u32, any: bool) -> ExprRes terminates? {
+        let pu: u64 = p as u64;
+        let eu: u64 = end as u64;
+        transition pu < eu && pu < src.length {
+            true -> chk_digit(src, p, pu, end, acc, any),
+            _ -> match any {
+                true -> ExprRes { handle: acc, next_pos: p, err: |lvl|::ERR_OK },
+                _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+            }
+        }
+    }
+    machine chk_digit(src: @[u8], p: u32, pu: u64, end: u32, acc: u32, any: bool) -> ExprRes
+    requires pu < src.length terminates? {
+        let ch: u8 = src[pu];
+        transition ch >= 48 && ch <= 57 {
+            true -> step(src, p, end, acc, ch - 48),
+            _ -> match any {
+                true -> ExprRes { handle: acc, next_pos: p, err: |lvl|::ERR_OK },
+                _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+            }
+        }
+    }
+    machine step(src: @[u8], p: u32, end: u32, acc: u32, d: u8) -> ExprRes
+    requires d <= 9 terminates? {
+        transition acc <= 429496720 {
+            true -> walk(src, u32_inc(p, 1), end, acc * 10 + (d as u32), true),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_LEVEL_OVERFLOW }
+        }
+    }
+}
+
+machine byte_at(src: @[u8], pos: u32, end: u32) -> u8 terminates? {
+    let pu: u64 = pos as u64;
+    let eu: u64 = end as u64;
+    transition pu < eu && pu < src.length {
+        true -> src[pu],
+        _ -> 0
+    }
+}
+
+machine match_arrow(src: @[u8], pos: u32, end: u32) -> bool terminates? {
+    byte_at(src, pos, end) == 45 && byte_at(src, u32_inc(pos, 1), end) == 62 // "->"
+}
+
+machine env_lookup_bind(src: @[u8], env: @MathNameEnv, ns: u32, nl: u32) -> u32 terminates? {
+    let d: u32 = env.bind_depth;
+    walk(src, env, ns, nl, d, d)
+    machine walk(src: @[u8], env: @MathNameEnv, ns: u32, nl: u32, rem: u32, depth: u32) -> u32 terminates? {
+        transition rem > 0 && rem <= 16 && depth <= 16 && rem <= depth {
+            true -> chk(src, env, ns, nl, rem - 1, depth),
+            _ -> 65535
+        }
+    }
+    machine chk(src: @[u8], env: @MathNameEnv, ns: u32, nl: u32, idx: u32, depth: u32) -> u32
+    requires idx < 16, depth <= 16, idx < depth terminates? {
+        transition env.bind_len[idx] > 0 && slice_eq_span(src, ns, nl, env.bind_start[idx], env.bind_len[idx]) {
+            true -> (depth - 1) - idx,
+            _ -> walk(src, env, ns, nl, idx, depth)
+        }
+    }
+}
+
+machine env_lookup_decl(src: @[u8], env: @MathNameEnv, ns: u32, nl: u32) -> u32 terminates? {
+    let c: u32 = env.decl_count;
+    walk(src, env, ns, nl, c)
+    machine walk(src: @[u8], env: @MathNameEnv, ns: u32, nl: u32, rem: u32) -> u32 terminates? {
+        transition rem > 0 && rem <= 64 {
+            true -> chk(src, env, ns, nl, rem - 1),
+            _ -> 65535
+        }
+    }
+    machine chk(src: @[u8], env: @MathNameEnv, ns: u32, nl: u32, idx: u32) -> u32
+    requires idx < 64 terminates? {
+        transition slice_eq_span(src, ns, nl, env.decl_start[idx], env.decl_len[idx]) {
+            true -> env.decl_id[idx],
+            _ -> walk(src, env, ns, nl, idx)
+        }
+    }
+}
+
+// Iterative explicit-stack expression lowerer: `src[pos..end]` -> `TermArena`.
+// Purely tail-recursive (`terminates?`), zero heap, fails closed on any syntax
+// error, unbound identifier, or stack overflow.
+data ParseStack [copy] {
+    kind: [u8; 32];   // 1=LAM_DOM 2=LAM_BODY 3=NPI_DOM 4=NPI_COD 5=PI_COD 6=GROUP 7=APP_ARG 8=CALL1 9=C2_A1 10=C2_A2 11=C3_A1 12=C3_A2 13=C3_A3
+    subop: [u8; 32];  // builtin op tag for CALL1/CALL2
+    h0: [u32; 32];    // saved handle or binder name_start
+    h1: [u32; 32];    // saved handle or binder name_len
+    sp: u32;
+}
+
+machine ps_push(st: @mutable ParseStack, k: u8, op: u8, a0: u32, a1: u32) -> bool terminates? {
+    let s: u32 = st.sp;
+    transition s < 32 {
+        true -> do_p(st, s, k, op, a0, a1),
+        _ -> false
+    }
+    machine do_p(st: @mutable ParseStack, s: u32, k: u8, op: u8, a0: u32, a1: u32) -> bool
+    requires s < 32 terminates? {
+        st.kind[s] = k;
+        st.subop[s] = op;
+        st.h0[s] = a0;
+        st.h1[s] = a1;
+        st.sp = s + 1;
+        true
+    }
+}
+
+machine lower_expr_iter(
+    ks: @mutable MathKernelState,
+    env: @mutable MathNameEnv,
+    src: @[u8],
+    pos0: u32,
+    end: u32
+) -> ExprRes terminates? {
+    let mutable st: ParseStack;
+    st.sp = 0;
+    parse_expr(ks, env, @mutable st, src, pos0, end)
+
+    // State 1: Parse an expression starting at `pos`.
+    machine parse_expr(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], pos: u32, end: u32
+    ) -> ExprRes terminates? {
+        let p: u32 = skip_ws(src, pos, end);
+        let c: u8 = byte_at(src, p, end);
+        transition {
+            p >= end -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM },
+            c == 92 -> start_lam(ks, env, st, src, u32_inc(p, 1), end), // '\'
+            c == 40 -> start_lparen(ks, env, st, src, p, end),  // '('
+            is_ident_start(c) -> parse_ident(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine start_lam(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], p0: u32, end: u32
+    ) -> ExprRes terminates? {
+        let ns: u32 = skip_ws(src, p0, end);
+        let ne: u32 = scan_ident_end(src, ns, end);
+        let nl: u32 = match ne >= ns { true -> ne - ns, _ -> 0 };
+        let col_p: u32 = skip_ws(src, ne, end);
+        transition nl > 0 && byte_at(src, col_p, end) == 58 { // ':'
+            true -> push_lam_dom(ks, env, st, src, ns, nl, u32_inc(col_p, 1), end),
+            _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine push_lam_dom(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], ns: u32, nl: u32, p: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition ps_push(st, 1, 0, ns, nl) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
+        }
+    }
+    machine start_lparen(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], p: u32, end: u32
+    ) -> ExprRes terminates? {
+        let p1: u32 = u32_inc(p, 1);
+        let ns: u32 = skip_ws(src, p1, end);
+        let c0: u8 = byte_at(src, ns, end);
+        let ne: u32 = match is_ident_start(c0) { true -> scan_ident_end(src, ns, end), _ -> ns };
+        let col_p: u32 = skip_ws(src, ne, end);
+        transition ne > ns && byte_at(src, col_p, end) == 58 { // `(x : A) -> B`
+            true -> push_npi_dom(ks, env, st, src, ns, ne - ns, u32_inc(col_p, 1), end),
+            _ -> push_group(ks, env, st, src, p1, end)
+        }
+    }
+    machine push_npi_dom(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], ns: u32, nl: u32, p: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition ps_push(st, 3, 0, ns, nl) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
+        }
+    }
+    machine push_group(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], p: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition ps_push(st, 6, 0, 0, 0) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
+        }
+    }
+    machine parse_ident(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], ns: u32, end: u32
+    ) -> ExprRes terminates? {
+        let ne: u32 = scan_ident_end(src, ns, end);
+        let nl: u32 = match ne >= ns { true -> ne - ns, _ -> 0 };
+        let b_idx: u32 = env_lookup_bind(src, env, ns, nl);
+        transition b_idx != 65535 {
+            true -> {
+                let vh: u32 = |tm|::term_var(@mutable ks.ta, b_idx);
+                after_atom(ks, env, st, src, vh, ne, end)
+            },
+            _ -> parse_decl_or_builtin(ks, env, st, src, ns, nl, ne, end)
+        }
+    }
+    machine parse_decl_or_builtin(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], ns: u32, nl: u32, ne: u32, end: u32
+    ) -> ExprRes terminates? {
+        let d_idx: u32 = env_lookup_decl(src, env, ns, nl);
+        transition d_idx != 65535 {
+            true -> {
+                let ch: u32 = |tm|::term_const0(@mutable ks.ta, d_idx);
+                after_atom(ks, env, st, src, ch, ne, end)
+            },
+            _ -> parse_builtin(ks, env, st, src, ns, nl, ne, end)
+        }
+    }
+    machine parse_builtin(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], ns: u32, nl: u32, ne: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition {
+            span_eq_lit(src, ns, nl, "Type") -> do_sort(ks, env, st, src, ne, end, false),
+            span_eq_lit(src, ns, nl, "Strict") || span_eq_lit(src, ns, nl, "Prop") -> do_sort(ks, env, st, src, ne, end, true),
+            span_eq_lit(src, ns, nl, "Two") -> do_two(ks, env, st, src, ne, end),
+            span_eq_lit(src, ns, nl, "bool") -> {
+                let h: u32 = |tm|::term_two(@mutable ks.ta);
+                after_atom(ks, env, st, src, h, ne, end)
+            },
+            span_eq_lit(src, ns, nl, "false") -> {
+                let h: u32 = |tm|::term_two_zero(@mutable ks.ta);
+                after_atom(ks, env, st, src, h, ne, end)
+            },
+            span_eq_lit(src, ns, nl, "true") -> {
+                let h: u32 = |tm|::term_two_one(@mutable ks.ta);
+                after_atom(ks, env, st, src, h, ne, end)
+            },
+            span_eq_lit(src, ns, nl, "Empty") || span_eq_lit(src, ns, nl, "Never") -> {
+                let h: u32 = |tm|::term_empty(@mutable ks.ta);
+                after_atom(ks, env, st, src, h, ne, end)
+            },
+            span_eq_lit(src, ns, nl, "Id") -> start_call(ks, env, st, src, ne, end, 11, 1),
+            span_eq_lit(src, ns, nl, "refl") -> start_call(ks, env, st, src, ne, end, 9, 1),
+            span_eq_lit(src, ns, nl, "Squash") -> start_call(ks, env, st, src, ne, end, 8, 1),
+            span_eq_lit(src, ns, nl, "squash") -> start_call(ks, env, st, src, ne, end, 9, 2),
+            span_eq_lit(src, ns, nl, "Box") -> start_call(ks, env, st, src, ne, end, 8, 2),
+            span_eq_lit(src, ns, nl, "box") -> start_call(ks, env, st, src, ne, end, 9, 3),
+            span_eq_lit(src, ns, nl, "pair") -> start_call(ks, env, st, src, ne, end, 9, 4),
+            span_eq_lit(src, ns, nl, "fst") -> start_call(ks, env, st, src, ne, end, 8, 3),
+            span_eq_lit(src, ns, nl, "snd") -> start_call(ks, env, st, src, ne, end, 8, 4),
+            _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_UNBOUND_VARIABLE }
+        }
+    }
+    machine do_sort(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], ne: u32, end: u32, is_strict: bool
+    ) -> ExprRes terminates? {
+        let p: u32 = skip_ws(src, ne, end);
+        let c: u8 = byte_at(src, p, end);
+        transition c >= 48 && c <= 57 {
+            true -> {
+                let nr: ExprRes = scan_u32(src, p, end);
+                match nr.err == |lvl|::ERR_OK {
+                    true -> {
+                        let lv: u16 = |lvl|::level_const(@mutable ks.la, nr.handle);
+                        let sh: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, lv, is_strict);
+                        after_atom(ks, env, st, src, sh, nr.next_pos, end)
+                    },
+                    _ -> nr
+                }
+            },
+            _ -> {
+                let lv0: u16 = |lvl|::level_const(@mutable ks.la, 0);
+                let sh: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, lv0, is_strict);
+                after_atom(ks, env, st, src, sh, ne, end)
+            }
+        }
+    }
+    machine do_two(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], ne: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58 { // "::"
+            true -> {
+                let cs: u32 = u32_inc(ne, 2);
+                let ce: u32 = scan_ident_end(src, cs, end);
+                let cl: u32 = match ce >= cs { true -> ce - cs, _ -> 0 };
+                match span_eq_lit(src, cs, cl, "Zero") {
+                    true -> {
+                        let h: u32 = |tm|::term_two_zero(@mutable ks.ta);
+                        after_atom(ks, env, st, src, h, ce, end)
+                    },
+                    _ -> match span_eq_lit(src, cs, cl, "One") {
+                        true -> {
+                            let h: u32 = |tm|::term_two_one(@mutable ks.ta);
+                            after_atom(ks, env, st, src, h, ce, end)
+                        },
+                        _ -> ExprRes { handle: 0, next_pos: cs, err: |lvl|::ERR_DUMMY_TERM }
+                    }
+                }
+            },
+            _ -> {
+                let h: u32 = |tm|::term_two(@mutable ks.ta);
+                after_atom(ks, env, st, src, h, ne, end)
+            }
+        }
+    }
+    machine start_call(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], ne: u32, end: u32, frame_k: u8, op: u8
+    ) -> ExprRes terminates? {
+        let lp: u32 = skip_ws(src, ne, end);
+        transition byte_at(src, lp, end) == 40 { // '('
+            true -> push_call(ks, env, st, src, u32_inc(lp, 1), end, frame_k, op),
+            _ -> ExprRes { handle: 0, next_pos: lp, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine push_call(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], p: u32, end: u32, frame_k: u8, op: u8
+    ) -> ExprRes terminates? {
+        transition ps_push(st, frame_k, op, 0, 0) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
+        }
+    }
+
+    // State 2: We have an atom/application value `val` ending at `pos`.
+    // Handle postfix `(arg1, arg2, ...)` application, then infix `->`, then unwind stack.
+    machine after_atom(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], val: u32, pos: u32, end: u32
+    ) -> ExprRes terminates? {
+        let p: u32 = skip_ws(src, pos, end);
+        transition {
+            byte_at(src, p, end) == 40 -> push_app(ks, env, st, src, val, u32_inc(p, 1), end), // '('
+            match_arrow(src, p, end) -> push_arrow(ks, env, st, src, val, u32_inc(p, 2), end), // "->"
+            _ -> unwind(ks, env, st, src, val, pos, end)
+        }
+    }
+    machine push_app(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], fn_h: u32, p: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition ps_push(st, 7, 0, fn_h, 0) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
+        }
+    }
+    machine push_arrow(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], dom: u32, p: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition env_push_bind(env, 0, 0) {
+            true -> push_pi_frame(ks, env, st, src, dom, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_CONTEXT_OVERFLOW }
+        }
+    }
+    machine push_pi_frame(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], dom: u32, p: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition ps_push(st, 5, 0, dom, 0) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
+        }
+    }
+
+    // State 3: Unwind continuation frame on `st` with completed expression `val` at `pos`.
+    machine unwind(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], val: u32, pos: u32, end: u32
+    ) -> ExprRes terminates? {
+        let sp: u32 = st.sp;
+        transition sp > 0 && sp <= 32 {
+            true -> pop_frame(ks, env, st, src, val, pos, end, sp - 1),
+            _ -> ExprRes { handle: val, next_pos: pos, err: |lvl|::ERR_OK }
+        }
+    }
+    machine pop_frame(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], val: u32, pos: u32, end: u32, top: u32
+    ) -> ExprRes
+    requires top < 32 terminates? {
+        st.sp = top;
+        let k: u8 = st.kind[top];
+        let op: u8 = st.subop[top];
+        let a0: u32 = st.h0[top];
+        let a1: u32 = st.h1[top];
+        let p: u32 = skip_ws(src, pos, end);
+        transition k {
+            1 -> cont_lam_dom(ks, env, st, src, val, p, end, a0, a1),
+            2 -> cont_lam_body(ks, env, st, src, val, pos, end, a0),
+            3 -> cont_npi_dom(ks, env, st, src, val, p, end, a0, a1),
+            4 -> cont_npi_cod(ks, env, st, src, val, pos, end, a0),
+            5 -> cont_pi_cod(ks, env, st, src, val, pos, end, a0),
+            6 -> cont_group(ks, env, st, src, val, p, end),
+            7 -> cont_app_arg(ks, env, st, src, val, p, end, a0),
+            8 -> cont_call1(ks, env, st, src, val, p, end, op),
+            9 -> cont_c2_a1(ks, env, st, src, val, p, end, op),
+            10 -> cont_c2_a2(ks, env, st, src, val, p, end, op, a0),
+            11 -> cont_c3_a1(ks, env, st, src, val, p, end),
+            12 -> cont_c3_a2(ks, env, st, src, val, p, end, a0),
+            13 -> cont_c3_a3(ks, env, st, src, val, p, end, a0, a1),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_lam_dom(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], dom: u32, p: u32, end: u32, ns: u32, nl: u32
+    ) -> ExprRes terminates? {
+        transition byte_at(src, p, end) == 46 { // '.'
+            true -> cont_lam_push(ks, env, st, src, dom, u32_inc(p, 1), end, ns, nl),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_lam_push(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], dom: u32, p: u32, end: u32, ns: u32, nl: u32
+    ) -> ExprRes terminates? {
+        transition env_push_bind(env, ns, nl) && ps_push(st, 2, 0, dom, 0) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_CONTEXT_OVERFLOW }
+        }
+    }
+    machine cont_lam_body(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], body: u32, pos: u32, end: u32, dom: u32
+    ) -> ExprRes terminates? {
+        env_pop_bind(env);
+        let lh: u32 = |tm|::term_lam(@mutable ks.ta, dom, body);
+        unwind(ks, env, st, src, lh, pos, end)
+    }
+    machine cont_npi_dom(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], dom: u32, p: u32, end: u32, ns: u32, nl: u32
+    ) -> ExprRes terminates? {
+        let arr_p: u32 = skip_ws(src, u32_inc(p, 1), end);
+        transition byte_at(src, p, end) == 41 && match_arrow(src, arr_p, end) { // ") ->"
+            true -> cont_npi_push(ks, env, st, src, dom, u32_inc(arr_p, 2), end, ns, nl),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_npi_push(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], dom: u32, p: u32, end: u32, ns: u32, nl: u32
+    ) -> ExprRes terminates? {
+        transition env_push_bind(env, ns, nl) && ps_push(st, 4, 0, dom, 0) {
+            true -> parse_expr(ks, env, st, src, p, end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_CONTEXT_OVERFLOW }
+        }
+    }
+    machine cont_npi_cod(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], cod: u32, pos: u32, end: u32, dom: u32
+    ) -> ExprRes terminates? {
+        env_pop_bind(env);
+        let ph: u32 = |tm|::term_pi(@mutable ks.ta, dom, cod);
+        unwind(ks, env, st, src, ph, pos, end)
+    }
+    machine cont_pi_cod(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], cod: u32, pos: u32, end: u32, dom: u32
+    ) -> ExprRes terminates? {
+        env_pop_bind(env);
+        let ph: u32 = |tm|::term_pi(@mutable ks.ta, dom, cod);
+        unwind(ks, env, st, src, ph, pos, end)
+    }
+    machine cont_group(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], val: u32, p: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition byte_at(src, p, end) == 41 { // ')'
+            true -> after_atom(ks, env, st, src, val, u32_inc(p, 1), end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_app_arg(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], arg: u32, p: u32, end: u32, fn_h: u32
+    ) -> ExprRes terminates? {
+        let ap: u32 = |tm|::term_app(@mutable ks.ta, fn_h, arg);
+        let c: u8 = byte_at(src, p, end);
+        transition {
+            c == 44 -> push_app(ks, env, st, src, ap, u32_inc(p, 1), end), // ','
+            c == 41 -> after_atom(ks, env, st, src, ap, u32_inc(p, 1), end), // ')'
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_call1(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], a1: u32, p: u32, end: u32, op: u8
+    ) -> ExprRes terminates? {
+        transition byte_at(src, p, end) == 41 { // ')'
+            true -> {
+                let h: u32 = match op {
+                    1 -> |tm|::term_squash(@mutable ks.ta, a1),
+                    2 -> |tm|::term_box(@mutable ks.ta, a1),
+                    3 -> |tm|::term_fst(@mutable ks.ta, a1),
+                    _ -> |tm|::term_snd(@mutable ks.ta, a1)
+                };
+                after_atom(ks, env, st, src, h, u32_inc(p, 1), end)
+            },
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_c2_a1(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], a1: u32, p: u32, end: u32, op: u8
+    ) -> ExprRes terminates? {
+        transition byte_at(src, p, end) == 44 && ps_push(st, 10, op, a1, 0) { // ','
+            true -> parse_expr(ks, env, st, src, u32_inc(p, 1), end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_c2_a2(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], a2: u32, p: u32, end: u32, op: u8, a1: u32
+    ) -> ExprRes terminates? {
+        transition byte_at(src, p, end) == 41 { // ')'
+            true -> {
+                let h: u32 = match op {
+                    1 -> |tm|::term_refl(@mutable ks.ta, a1, a2),
+                    2 -> |tm|::term_squash_intro(@mutable ks.ta, a1, a2),
+                    3 -> |tm|::term_box_intro(@mutable ks.ta, a1, a2),
+                    _ -> |tm|::term_pair(@mutable ks.ta, a1, a2)
+                };
+                after_atom(ks, env, st, src, h, u32_inc(p, 1), end)
+            },
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_c3_a1(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], a1: u32, p: u32, end: u32
+    ) -> ExprRes terminates? {
+        transition byte_at(src, p, end) == 44 && ps_push(st, 12, 0, a1, 0) { // ','
+            true -> parse_expr(ks, env, st, src, u32_inc(p, 1), end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_c3_a2(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], a2: u32, p: u32, end: u32, a1: u32
+    ) -> ExprRes terminates? {
+        transition byte_at(src, p, end) == 44 && ps_push(st, 13, 0, a1, a2) { // ','
+            true -> parse_expr(ks, env, st, src, u32_inc(p, 1), end),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine cont_c3_a3(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], a3: u32, p: u32, end: u32, a1: u32, a2: u32
+    ) -> ExprRes terminates? {
+        transition byte_at(src, p, end) == 41 { // ')'
+            true -> {
+                let h: u32 = |tm|::term_id(@mutable ks.ta, a1, a2, a3);
+                after_atom(ks, env, st, src, h, u32_inc(p, 1), end)
+            },
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+}
+
+// Lower a complete expression span `src[start..start+len]` into `TermArena`.
+// Rejects empty spans and trailing unparsed tokens with `ERR_DUMMY_TERM`.
+machine lower_math_span(
+    ks: @mutable MathKernelState,
+    env: @mutable MathNameEnv,
+    src: @[u8],
+    start: u32,
+    len: u32,
+    pre_term: u32
+) -> |sub|::TermRes terminates? {
+    transition pre_term != 0 {
+        true -> |sub|::TermRes { handle: pre_term, err: |lvl|::ERR_OK },
+        _ -> check_span(ks, env, src, start, len)
+    }
+    machine check_span(ks: @mutable MathKernelState, env: @mutable MathNameEnv, src: @[u8], start: u32, len: u32) -> |sub|::TermRes terminates? {
+        let su: u64 = start as u64;
+        let lu: u64 = len as u64;
+        transition lu > 0 && su <= src.length && lu <= src.length - su && su + lu <= 4294967295 {
+            true -> run_parse(ks, env, src, start, (su + lu) as u32),
+            _ -> |sub|::TermRes { handle: 0, err: |lvl|::ERR_DUMMY_TERM }
+        }
+    }
+    machine run_parse(ks: @mutable MathKernelState, env: @mutable MathNameEnv, src: @[u8], start: u32, end: u32) -> |sub|::TermRes terminates? {
+        env.bind_depth = 0;
+        let r: ExprRes = lower_expr_iter(ks, env, src, start, end);
+        let tail: u32 = skip_ws(src, r.next_pos, end);
+        transition r.err == |lvl|::ERR_OK && tail == end {
+            true -> |sub|::TermRes { handle: r.handle, err: |lvl|::ERR_OK },
+            _ -> |sub|::TermRes { handle: 0, err: match r.err != |lvl|::ERR_OK { true -> r.err, _ -> |lvl|::ERR_DUMMY_TERM } }
+        }
+    }
+}
+
+machine slice_has_quotient(decls: @[MathDeclDesc]) -> bool terminates? {
+    walk(decls, 0)
+    machine walk(decls: @[MathDeclDesc], i: u64) -> bool terminates? {
+        transition i < decls.length {
+            true -> chk(decls, i),
+            _ -> false
+        }
+    }
+    machine chk(decls: @[MathDeclDesc], i: u64) -> bool
+    requires i < decls.length terminates? {
+        transition decls[i].kind == MATH_DECL_QUOTIENT {
+            true -> true,
+            _ -> walk(decls, i + 1)
+        }
+    }
+}
+
+// Walk parsed `theorem` / `axiom` / `inductive` / `quotient` / `proof_term`
+// declarations, lower them into `TermArena` + `SignatureArena`, check them
+// through `typing.omg` / `inductive.omg` / `quotient.omg` / `cert_closed`,
+// and fail closed (`res.err != ERR_OK`) on any ill-typed proof or invalid decl.
+public machine verify_math_decl_slice(
+    ks: @mutable MathKernelState,
+    src: @[u8],
+    decls: @[MathDeclDesc],
+    budget: @mutable |lvl|::Budget
+) -> MathVerifyResult terminates? {
+    math_kernel_reset(ks);
+    let has_q: bool = slice_has_quotient(decls);
+    transition has_q {
+        true -> precheck_quotient(ks, src, decls, budget),
+        _ -> start_walk(ks, src, decls, budget)
+    }
+    machine precheck_quotient(
+        ks: @mutable MathKernelState, src: @[u8], decls: @[MathDeclDesc], budget: @mutable |lvl|::Budget
+    ) -> MathVerifyResult terminates? {
+        let qe: u8 = verify_quotient_scheme(ks, budget);
+        transition qe == |lvl|::ERR_OK {
+            true -> {
+                math_kernel_reset(ks);
+                start_walk(ks, src, decls, budget)
+            },
+            _ -> MathVerifyResult { err: qe, failed_index: 0, verified_count: 0, assumption_mask: 0 }
+        }
+    }
+    machine start_walk(
+        ks: @mutable MathKernelState, src: @[u8], decls: @[MathDeclDesc], budget: @mutable |lvl|::Budget
+    ) -> MathVerifyResult terminates? {
+        let mutable env: MathNameEnv;
+        walk(ks, @mutable env, src, decls, 0, budget)
+    }
+    machine walk(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+        src: @[u8], decls: @[MathDeclDesc], i: u64, budget: @mutable |lvl|::Budget
+    ) -> MathVerifyResult
+    requires i <= 64 terminates? {
+        transition i < decls.length && i < 64 {
+            true -> step(ks, env, src, decls, i, budget),
+            _ -> finish(ks, i as u32)
+        }
+    }
+    machine finish(ks: @MathKernelState, verified: u32) -> MathVerifyResult terminates? {
+        let mask: u64 = collect_all_assumptions(ks, 0, ks.sa.count, 0);
+        MathVerifyResult { err: |lvl|::ERR_OK, failed_index: 0, verified_count: verified, assumption_mask: mask }
+    }
+    machine collect_all_assumptions(ks: @MathKernelState, idx: u32, n: u32, acc: u64) -> u64 terminates? {
+        transition idx < n && idx < 64 {
+            true -> collect_all_assumptions(ks, idx + 1, n, acc | |sig|::declaration_assumption_closure(@ks.ta, @ks.sa, idx)),
+            _ -> acc
+        }
+    }
+    machine step(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+        src: @[u8], decls: @[MathDeclDesc], i: u64, budget: @mutable |lvl|::Budget
+    ) -> MathVerifyResult
+    requires i < decls.length, i < 64 terminates? {
+        let d: MathDeclDesc = decls[i];
+        let e: u8 = match d.kind {
+            1 -> verify_theorem(ks, env, src, d, budget),
+            2 -> verify_axiom(ks, env, src, d, budget),
+            3 -> verify_inductive(ks, env, src, d, budget),
+            4 -> verify_quotient_decl(ks, env, src, d, budget),
+            5 -> verify_proof_term(ks, env, src, d, budget),
+            _ -> |lvl|::ERR_DUMMY_TERM
+        };
+        transition e == |lvl|::ERR_OK {
+            true -> walk(ks, env, src, decls, i + 1, budget),
+            _ -> MathVerifyResult { err: e, failed_index: i as u32, verified_count: i as u32, assumption_mask: 0 }
+        }
+    }
+    machine verify_axiom(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
+    ) -> u8 terminates? {
+        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term);
+        transition tr.err == |lvl|::ERR_OK {
+            true -> {
+                let did: u32 = ks.sa.count;
+                let ad: [|tm|::Declaration; 1] = [|tm|::decl_assumption(d.level_arity, tr.handle)];
+                let sr: |sig|::SigCheckRes = |sig|::extend_signature(
+                    @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
+                    @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
+                    @ad[0..1], budget
+                );
+                match sr.err == |lvl|::ERR_OK {
+                    true -> { env_push_decl(env, d.name_start, d.name_len, did); |lvl|::ERR_OK },
+                    _ -> sr.err
+                }
+            },
+            _ -> tr.err
+        }
+    }
+    machine verify_theorem(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
+    ) -> u8 terminates? {
+        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term);
+        transition tr.err == |lvl|::ERR_OK {
+            true -> thm_body(ks, env, src, d, tr.handle, budget),
+            _ -> tr.err
+        }
+        machine thm_body(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+            src: @[u8], d: MathDeclDesc, ty_h: u32, budget: @mutable |lvl|::Budget
+        ) -> u8 terminates? {
+            let br: |sub|::TermRes = lower_math_span(ks, env, src, d.body_start, d.body_len, d.body_term);
+            transition br.err == |lvl|::ERR_OK {
+                true -> thm_check(ks, env, d, ty_h, br.handle, budget),
+                _ -> br.err
+            }
+        }
+        machine thm_check(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+            d: MathDeclDesc, ty_h: u32, body_h: u32, budget: @mutable |lvl|::Budget
+        ) -> u8 terminates? {
+            let mutable c: MathematicalCertificate = cert_closed(body_h, ty_h);
+            let de: u8 = share_certificate_in_place(ks, @mutable c);
+            transition de == |lvl|::ERR_OK {
+                true -> {
+                    let did: u32 = ks.sa.count;
+                    let td: [|tm|::Declaration; 1] = [|tm|::decl_definition(d.level_arity, c.expected, c.term)];
+                    let sr: |sig|::SigCheckRes = |sig|::extend_signature(
+                        @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
+                        @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
+                        @td[0..1], budget
+                    );
+                    match sr.err == |lvl|::ERR_OK {
+                        true -> { env_push_decl(env, d.name_start, d.name_len, did); |lvl|::ERR_OK },
+                        _ -> sr.err
+                    }
+                },
+                _ -> de
+            }
+        }
+    }
+    machine verify_inductive(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
+    ) -> u8 terminates? {
+        let nc: u32 = d.ctor_count as u32;
+        transition nc <= 4 {
+            true -> ind_lower(ks, env, src, d, nc, budget),
+            _ -> |lvl|::ERR_ARENA_OVERFLOW
+        }
+        machine ind_lower(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+            src: @[u8], d: MathDeclDesc, nc: u32, budget: @mutable |lvl|::Budget
+        ) -> u8
+        requires nc <= 4 terminates? {
+            let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term);
+            transition tr.err == |lvl|::ERR_OK {
+                true -> ind_ctors(ks, env, src, d, nc, tr.handle, budget),
+                _ -> tr.err
+            }
+        }
+        machine ind_ctors(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+            src: @[u8], d: MathDeclDesc, nc: u32, ind_ty: u32, budget: @mutable |lvl|::Budget
+        ) -> u8
+        requires nc <= 4 terminates? {
+            let base: u32 = ks.sa.count;
+            env_push_decl(env, d.name_start, d.name_len, base);
+            let mutable ctys: [u32; 4] = [0, 0, 0, 0];
+            let ce: u8 = lower_ctor_loop(ks, env, src, d, 0, nc, @mutable ctys);
+            transition ce == |lvl|::ERR_OK {
+                true -> ind_check(ks, d, base, nc, ind_ty, @ctys, budget),
+                _ -> ce
+            }
+        }
+        machine lower_ctor_loop(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+            src: @[u8], d: MathDeclDesc, k: u32, nc: u32, ctys: @mutable [u32; 4]
+        ) -> u8
+        requires nc <= 4 terminates? {
+            transition k < nc && k < 4 {
+                true -> lower_one_ctor(ks, env, src, d, k, nc, ctys),
+                _ -> |lvl|::ERR_OK
+            }
+        }
+        machine lower_one_ctor(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+            src: @[u8], d: MathDeclDesc, k: u32, nc: u32, ctys: @mutable [u32; 4]
+        ) -> u8
+        requires nc <= 4, k < 4 terminates? {
+            let cr: |sub|::TermRes = lower_math_span(ks, env, src, d.ctor_type_start[k], d.ctor_type_len[k], d.ctor_terms[k]);
+            transition cr.err == |lvl|::ERR_OK {
+                true -> {
+                    ctys[k] = cr.handle;
+                    lower_ctor_loop(ks, env, src, d, k + 1, nc, ctys)
+                },
+                _ -> cr.err
+            }
+        }
+        machine ind_check(
+            ks: @mutable MathKernelState, d: MathDeclDesc,
+            base: u32, nc: u32, ind_ty: u32, ctys: @[u32; 4], budget: @mutable |lvl|::Budget
+        ) -> u8
+        requires nc <= 4 terminates? {
+            let ind_tys: [u32; 1] = [ind_ty];
+            let ctgts: [u32; 4] = [0, 0, 0, 0];
+            let mutable out_decls: [|tm|::Declaration; 64];
+            let n: u32 = |ind|::declare_mutual_inductive_family(
+                @mutable ks.la, @mutable ks.ta, @mutable ks.rs,
+                base, d.level_arity as u32, d.flags as u32,
+                @ind_tys[0..1], @ctgts[0..(nc as u64)], @ctys[0..(nc as u64)],
+                @mutable out_decls, 0
+            );
+            transition n > 0 && n <= 64 {
+                true -> run_ext(ks, @out_decls, n, budget),
+                _ -> |lvl|::ERR_INVALID_INDUCTIVE
+            }
+        }
+        machine run_ext(
+            ks: @mutable MathKernelState, out_decls: @[|tm|::Declaration; 64], n: u32, budget: @mutable |lvl|::Budget
+        ) -> u8
+        requires n <= 64 terminates? {
+            let sr: |sig|::SigCheckRes = |sig|::extend_signature(
+                @mutable ks.la, @mutable ks.ta, @mutable ks.sa,
+                @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
+                @out_decls[0..(n as u64)], budget
+            );
+            sr.err
+        }
+    }
+    machine verify_quotient_decl(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
+    ) -> u8 terminates? {
+        // Every quotient declaration MUST satisfy MereEquivalence + IsMere + Opaque
+        // (and the 20-declaration set-quotient scheme was already kernel-verified above).
+        let req_ok: bool = (d.flags & QUOT_FLAG_REQUIRED) == QUOT_FLAG_REQUIRED;
+        transition req_ok {
+            true -> check_q_type(ks, env, src, d, budget),
+            _ -> |lvl|::ERR_INVALID_INDUCTIVE
+        }
+        machine check_q_type(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+            src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
+        ) -> u8 terminates? {
+            transition d.type_term != 0 || d.type_len > 0 {
+                true -> verify_axiom(ks, env, src, d, budget),
+                _ -> |lvl|::ERR_OK
+            }
+        }
+    }
+    machine verify_proof_term(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+        src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
+    ) -> u8 terminates? {
+        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term);
+        transition tr.err == |lvl|::ERR_OK {
+            true -> pt_body(ks, env, src, d, tr.handle, budget),
+            _ -> tr.err
+        }
+        machine pt_body(
+            ks: @mutable MathKernelState, env: @mutable MathNameEnv,
+            src: @[u8], d: MathDeclDesc, ty_h: u32, budget: @mutable |lvl|::Budget
+        ) -> u8 terminates? {
+            let br: |sub|::TermRes = lower_math_span(ks, env, src, d.body_start, d.body_len, d.body_term);
+            transition br.err == |lvl|::ERR_OK {
+                true -> pt_check(ks, d, ty_h, br.handle, budget),
+                _ -> br.err
+            }
+        }
+        machine pt_check(
+            ks: @mutable MathKernelState, d: MathDeclDesc, ty_h: u32, body_h: u32, budget: @mutable |lvl|::Budget
+        ) -> u8 terminates? {
+            let mutable c: MathematicalCertificate = cert_closed(body_h, ty_h);
+            let de: u8 = share_certificate_in_place(ks, @mutable c);
+            transition de == |lvl|::ERR_OK {
+                true -> {
+                    let empty_ctx: [u32; 1] = [0];
+                    |typ|::check_certificate_context(
+                        @mutable ks.la, @mutable ks.ta, @ks.sa,
+                        @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf,
+                        d.level_arity as u32, @empty_ctx[0..0], c.term, c.expected, budget
+                    )
+                },
+                _ -> de
+            }
+        }
+    }
+}
+
+// Leaf-frame entry point for `cli_live.omg` (`os_verify_math_certs_leaf`):
+// Allocates `MathKernelState` (~112 KiB) locally, lowers and verifies all
+// declarations in `decls`, and returns `ERR_OK` (0) iff every proof checks.
+public machine verify_program_math_decls(
+    src: @[u8],
+    decls: @[MathDeclDesc]
+) -> u8 terminates? {
+    let mutable ks: MathKernelState;
+    let mutable budget: |lvl|::Budget = |lvl|::budget_new(200000);
+    let r: MathVerifyResult = verify_math_decl_slice(@mutable ks, src, decls, @mutable budget);
+    r.err
 }

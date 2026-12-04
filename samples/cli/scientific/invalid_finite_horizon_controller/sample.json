@@ -4,6 +4,6 @@
   "rejection_contains": [
     "accepted_horizon",
     "horizon >= 1 && horizon <= 5",
-    "the instantiated fact is structurally false"
+    "6 >= 1 && 6 <= 5"
   ]
 }

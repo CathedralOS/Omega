@@ -106,155 +106,183 @@ pub(crate) fn pending_const_initializer_leaves(
             return collect(syntax, selection, expression, origin, substitution, leaves);
         }
         match syntax.type_references.type_reference(type_reference) {
-        TypeReferenceNode::FixedArray { element_type, .. } => match syntax.expressions.expression(expression) {
-            ExpressionNode::ArrayLiteral(elements) => {
-                let element_type =
-                    effective_member_type(syntax, *element_type, substitution)?;
-                let values = syntax.expressions.expression_handles(*elements);
-                if values.len() != elements.len() {
-                    return Err("computed array constant has a stale element roster".to_owned());
-                }
-                for element in values {
-                    collect(
-                        syntax,
-                        selection,
-                        *element,
-                        element_type,
-                        substitution,
-                        leaves,
-                    )?;
-                }
-                Ok(())
-            }
-            _
-                if closed_leaf_carrier(syntax, type_reference, substitution)
-                    && structured_leaf(syntax, selection, expression) =>
+            TypeReferenceNode::FixedArray { element_type, .. } => match syntax
+                .expressions
+                .expression(expression)
             {
-                push_structured_leaf(leaves, expression, type_reference);
-                Ok(())
-            }
-            _ => Err("computed array constant requires an array literal".to_owned()),
-        },
-        TypeReferenceNode::Named(name)
-            if matches!(
-                selection.builtin_type(syntax, name),
-                Some(symbols::BuiltinTypeAtom::Integer(_)
-                    | symbols::BuiltinTypeAtom::Bool
-                    | symbols::BuiltinTypeAtom::F32 | symbols::BuiltinTypeAtom::F64)
-            ) =>
-        {
-            let materialized = match syntax.expressions.expression(expression) {
-                ExpressionNode::Integer(_) | ExpressionNode::Boolean(_) => true,
-                ExpressionNode::Float(_) | ExpressionNode::UndeterminedNaN(_) => matches!(selection.builtin_type(syntax, name),
-                    Some(symbols::BuiltinTypeAtom::F32 | symbols::BuiltinTypeAtom::F64)),
-                _ => false,
-            };
-            if !materialized {
-                leaves.push(PendingConstInitializerLeaf {
-                    expression,
-                    destination: type_reference,
-                    structured: false,
-                });
-            }
-            Ok(())
-        }
-        TypeReferenceNode::Named(name) => {
-            let ExpressionNode::StructLiteral(literal) = syntax.expressions.expression(expression) else {
-                if selection.builtin_type(syntax, name).is_none()
-                    && structured_leaf(syntax, selection, expression)
-                {
-                    selection.require_closed_data_leaf(syntax, name)?;
-                    push_structured_leaf(leaves, expression, type_reference);
-                    return Ok(());
-                }
-                return if matches!(syntax.expressions.expression(expression),
-                    ExpressionNode::Name { .. } | ExpressionNode::Integer(_) | ExpressionNode::Boolean(_) | ExpressionNode::Float(_) | ExpressionNode::String(_)) {
+                ExpressionNode::ArrayLiteral(elements) => {
+                    let element_type = effective_member_type(syntax, *element_type, substitution)?;
+                    let values = syntax.expressions.expression_handles(*elements);
+                    if values.len() != elements.len() {
+                        return Err("computed array constant has a stale element roster".to_owned());
+                    }
+                    for element in values {
+                        collect(
+                            syntax,
+                            selection,
+                            *element,
+                            element_type,
+                            substitution,
+                            leaves,
+                        )?;
+                    }
                     Ok(())
-                } else {
-                    Err("computed constant leaf requires an exact builtin integer or Boolean carrier".to_owned())
-                };
-            };
-            let declared = require_closed_data(selection, syntax, name)?;
-            collect_literal_fields(
-                syntax,
-                selection,
-                literal,
-                declared,
-                &GenericApplicationSubstitution::new(),
-                leaves,
-            )
-        }
-        TypeReferenceNode::Generic {
-            base_name,
-            lifetime_arguments,
-            arguments,
-        } => {
-            if closed_leaf_carrier(syntax, type_reference, substitution)
-                && structured_leaf(syntax, selection, expression) {
-                push_structured_leaf(leaves, expression, type_reference);
-                return Ok(());
-            }
-            let declared = selection.data(syntax, base_name)?;
-            let argument_handles =
-                syntax.type_references.type_reference_handles(*arguments);
-            let parameters = syntax.items.type_parameters(declared.type_parameters);
-            if !lifetime_arguments.is_empty()
-                || !declared.lifetime_parameters.is_empty()
-                || argument_handles.len() != arguments.len()
-                || parameters.len() != declared.type_parameters.len()
-                || parameters.len() != argument_handles.len()
+                }
+                _ if closed_leaf_carrier(syntax, type_reference, substitution)
+                    && structured_leaf(syntax, selection, expression) =>
+                {
+                    push_structured_leaf(leaves, expression, type_reference);
+                    Ok(())
+                }
+                _ => Err("computed array constant requires an array literal".to_owned()),
+            },
+            TypeReferenceNode::Named(name)
+                if matches!(
+                    selection.builtin_type(syntax, name),
+                    Some(
+                        symbols::BuiltinTypeAtom::Integer(_)
+                            | symbols::BuiltinTypeAtom::Bool
+                            | symbols::BuiltinTypeAtom::F32
+                            | symbols::BuiltinTypeAtom::F64
+                    )
+                ) =>
             {
-                return Err(
-                    "computed constant requires a closed generic application".to_owned(),
-                );
+                let materialized = match syntax.expressions.expression(expression) {
+                    ExpressionNode::Integer(_) | ExpressionNode::Boolean(_) => true,
+                    ExpressionNode::Float(_) | ExpressionNode::UndeterminedNaN(_) => matches!(
+                        selection.builtin_type(syntax, name),
+                        Some(symbols::BuiltinTypeAtom::F32 | symbols::BuiltinTypeAtom::F64)
+                    ),
+                    _ => false,
+                };
+                if !materialized {
+                    leaves.push(PendingConstInitializerLeaf {
+                        expression,
+                        destination: type_reference,
+                        structured: false,
+                    });
+                }
+                Ok(())
             }
-            let next_substitution = substituted_generic_arguments(syntax, parameters, argument_handles, substitution)?;
-            match syntax.expressions.expression(expression) {
-                ExpressionNode::StructLiteral(literal) => collect_literal_fields(
+            TypeReferenceNode::Named(name) => {
+                let ExpressionNode::StructLiteral(literal) =
+                    syntax.expressions.expression(expression)
+                else {
+                    if selection.builtin_type(syntax, name).is_none()
+                        && structured_leaf(syntax, selection, expression)
+                    {
+                        selection.require_closed_data_leaf(syntax, name)?;
+                        push_structured_leaf(leaves, expression, type_reference);
+                        return Ok(());
+                    }
+                    return if matches!(
+                        syntax.expressions.expression(expression),
+                        ExpressionNode::Name { .. }
+                            | ExpressionNode::Integer(_)
+                            | ExpressionNode::Boolean(_)
+                            | ExpressionNode::Float(_)
+                            | ExpressionNode::String(_)
+                    ) {
+                        Ok(())
+                    } else {
+                        Err(
+                            "computed constant must have an exact builtin integer or Boolean type"
+                                .to_owned(),
+                        )
+                    };
+                };
+                let declared = require_closed_data(selection, syntax, name)?;
+                collect_literal_fields(
                     syntax,
                     selection,
                     literal,
                     declared,
-                    &next_substitution,
+                    &GenericApplicationSubstitution::new(),
                     leaves,
-                ),
-                _
-                    if closed_leaf_carrier(syntax, type_reference, substitution)
-                        && structured_leaf(syntax, selection, expression) =>
+                )
+            }
+            TypeReferenceNode::Generic {
+                base_name,
+                lifetime_arguments,
+                arguments,
+            } => {
+                if closed_leaf_carrier(syntax, type_reference, substitution)
+                    && structured_leaf(syntax, selection, expression)
                 {
                     push_structured_leaf(leaves, expression, type_reference);
-                    Ok(())
+                    return Ok(());
                 }
-                ExpressionNode::Call(_) | ExpressionNode::Match(_) => Err(
-                    "computed constant call carrier is not a closed generic application"
-                        .to_owned(),
-                ),
-                ExpressionNode::Name { .. }
-                | ExpressionNode::Integer(_)
-                | ExpressionNode::Boolean(_)
-                | ExpressionNode::Float(_)
-                | ExpressionNode::String(_) => Ok(()),
-                _ => Err(
-                    "computed constant leaf requires an exact builtin integer or Boolean carrier"
-                        .to_owned(),
-                ),
-            }
-        }
-        TypeReferenceNode::Constrained { base_type, .. } => {
-            let start = leaves.len();
-            collect(syntax, selection, expression, *base_type, substitution, leaves)?;
-            for leaf in &mut leaves[start..] {
-                if leaf.structured && leaf.expression == expression {
-                    leaf.destination = type_reference;
+                let declared = selection.data(syntax, base_name)?;
+                let argument_handles = syntax.type_references.type_reference_handles(*arguments);
+                let parameters = syntax.items.type_parameters(declared.type_parameters);
+                if !lifetime_arguments.is_empty()
+                    || !declared.lifetime_parameters.is_empty()
+                    || argument_handles.len() != arguments.len()
+                    || parameters.len() != declared.type_parameters.len()
+                    || parameters.len() != argument_handles.len()
+                {
+                    return Err(
+                        "computed constant requires a closed generic application".to_owned()
+                    );
+                }
+                let next_substitution = substituted_generic_arguments(
+                    syntax,
+                    parameters,
+                    argument_handles,
+                    substitution,
+                )?;
+                match syntax.expressions.expression(expression) {
+                    ExpressionNode::StructLiteral(literal) => collect_literal_fields(
+                        syntax,
+                        selection,
+                        literal,
+                        declared,
+                        &next_substitution,
+                        leaves,
+                    ),
+                    _ if closed_leaf_carrier(syntax, type_reference, substitution)
+                        && structured_leaf(syntax, selection, expression) =>
+                    {
+                        push_structured_leaf(leaves, expression, type_reference);
+                        Ok(())
+                    }
+                    ExpressionNode::Call(_) | ExpressionNode::Match(_) => Err(
+                        "constant call target type must be a fully instantiated generic type"
+                            .to_owned(),
+                    ),
+                    ExpressionNode::Name { .. }
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::String(_) => Ok(()),
+                    _ => Err(
+                        "computed constant must have an exact builtin integer or Boolean type"
+                            .to_owned(),
+                    ),
                 }
             }
-            Ok(())
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                let start = leaves.len();
+                collect(
+                    syntax,
+                    selection,
+                    expression,
+                    *base_type,
+                    substitution,
+                    leaves,
+                )?;
+                for leaf in &mut leaves[start..] {
+                    if leaf.structured && leaf.expression == expression {
+                        leaf.destination = type_reference;
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(
+                "computed constant must have an array, named literal, or builtin scalar type"
+                    .to_owned(),
+            ),
         }
-        _ => Err(
-            "computed constant requires a closed array, nominal literal, or builtin scalar carrier"
-                .to_owned(),
-        ),
-    }
     }
 
     /*
@@ -348,8 +376,7 @@ pub(crate) fn pending_const_initializer_leaves(
         let (constructed, case) = selection.constructor(syntax, &literal.constructor_name)?;
         if !same_constructor_application(syntax, selection, declared, constructed, substitution) {
             return Err(
-                "computed constant constructor differs from its declared nominal carrier"
-                    .to_owned(),
+                "computed constant constructor does not match its declared named type".to_owned(),
             );
         }
         let members = syntax.items.data_members(declared.members);
@@ -455,7 +482,7 @@ fn require_closed_data<'syntax>(
 ) -> Result<&'syntax syntax_trees::item::DataDefinition, String> {
     let declared = selection.data(syntax, name)?;
     if !declared.type_parameters.is_empty() || !declared.lifetime_parameters.is_empty() {
-        return Err("computed nominal constant requires a closed selected declaration".to_owned());
+        return Err("computed named constant requires a closed target declaration".to_owned());
     }
     Ok(declared)
 }

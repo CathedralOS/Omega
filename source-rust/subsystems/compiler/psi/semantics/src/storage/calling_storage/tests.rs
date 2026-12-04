@@ -144,6 +144,8 @@ fn target_stored_scalar_does_not_demand_the_logical_child_extent() {
             plan_identity: TerminalIdentityIndex::ABSENT,
             target_inputs: Vec::new(),
             realizations: vec![TargetLayoutRealization {
+                overlay_members: Vec::new(),
+                tagged: None,
                 schema_argument: TargetLayoutSchemaArgument {
                     abi_version: 4,
                     fields: Vec::new(),

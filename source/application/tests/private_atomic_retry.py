@@ -3,6 +3,7 @@
 Run through mbx exec with the Rust CLI and Omega-written CLI paths, in that order.
 """
 import argparse
+import csv
 import subprocess
 import tempfile
 from pathlib import Path
@@ -11,8 +12,60 @@ from pathlib import Path
 FIXTURES = Path(__file__).resolve().parents[3] / "tests/fixtures/synchronization/run"
 
 
+# Released controls either check or run. Held controls must report a definite deadlock.
+GENERATED = {
+    "held": "deadlock",
+    "flag-helper": "run",
+    "held-flag-helper": "deadlock",
+    "release-in-flag-helper": "run",
+    "prior-helper": "run",
+    "held-prior-helper": "deadlock",
+    "release-in-prior-helper": "run",
+    "repeated": "run",
+    "held-after-repeat": "deadlock",
+    "many-borrows": "check",
+    "held-after-borrows": "deadlock",
+    "conditional-release": "check",
+    "conditional-held": "deadlock",
+    "nested": "run",
+    "held-after-nested": "deadlock",
+    "release-after-resume": "run",
+    "forwarded": "run",
+    "held-after-forward": "deadlock",
+}
+
+
+def generate(rust, root, released):
+    project = FIXTURES.parent / "authoring/private_atomic_retry/build.omg"
+    inputs, outputs = root / "selectors", root / "programs"
+    inputs.mkdir()
+    selectors = [*GENERATED, "released"]
+    for name in selectors:
+        (inputs / f"{name}.stdin").write_bytes(name.encode("ascii"))
+    subprocess.run(
+        [rust, "run", "--inputs", inputs, "--outputs", outputs, project],
+        stdin=subprocess.DEVNULL, check=True,
+    )
+    with (outputs / "results.tsv").open(newline="") as report:
+        rows = list(csv.DictReader(report, delimiter="\t"))
+    assert sorted(row["case"] for row in rows) == sorted(selectors), rows
+    sources = {}
+    for row in rows:
+        name = row["case"]
+        assert (row["termination"], row["detail"]) == ("exit", "0"), (name, row)
+        stderr = (outputs / f"{name}.stderr").read_bytes()
+        assert not stderr, (name, stderr)
+        source = (outputs / f"{name}.stdout").read_bytes()
+        assert source, name
+        sources[name] = source
+    # The other variants edit this same lock protocol. Keep its authored
+    # baseline tied to the shared single-worker program used by both CLIs.
+    assert sources.pop("released") == released, "generated lock differs from private_atomic_lock/main.omg"
+    return sources
+
+
 def check(rust, omega, directory, source, held):
-    (directory / "main.omg").write_text(source)
+    (directory / "main.omg").write_bytes(source)
     native = subprocess.run(
         [rust, "--check", "main.omg"], cwd=directory, stdin=subprocess.DEVNULL,
         capture_output=True, text=True, timeout=120,
@@ -58,83 +111,20 @@ def main():
     parser.add_argument("omega", type=Path)
     args = parser.parse_args()
     rust, omega = args.rust.resolve(strict=True), args.omega.resolve(strict=True)
-    ordered = (FIXTURES / "sequential_lock_orders/main.omg").read_text()
-    released = (FIXTURES / "private_atomic_lock/main.omg").read_text()
-    release = "flag.held.store(0, Publish);"
-    assert released.count(release) == 1
+    released = (FIXTURES / "private_atomic_lock/main.omg").read_bytes()
+    with tempfile.TemporaryDirectory(prefix="omega-atomic-programs-") as generated:
+        programs = generate(rust, Path(generated), released)
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
+        ordered = (FIXTURES / "sequential_lock_orders/main.omg").read_bytes()
         check(rust, omega, directory, ordered, False)
         run_single_worker(rust, omega, directory)
         check(rust, omega, directory, released, False)
-        check(rust, omega, directory, released.replace(release, ""), True)
-        # The same private cell remains usable after each borrow ends.
-        one_cycle = f"acquire(@flag);\n    {release}"
-        assert released.count(one_cycle) == 1
-        repeated = released.replace(one_cycle, "\n    ".join([one_cycle] * 32))
-        check(rust, omega, directory, repeated, False)
-        run_single_worker(rust, omega, directory)
-        last_release = repeated.rindex(release)
-        still_held = repeated[:last_release] + repeated[last_release + len(release):]
-        check(rust, omega, directory, still_held, True)
-
-        # Completed borrows must leave room to check the next acquisition.
-        helper = "machine observe(flag: @Flag) {}"
-        wide = released.replace("machine main()", f"{helper}\n\nmachine main()")
-        wide = wide.replace("    acquire(@flag);", "    observe(@flag);\n" * 260 + "    acquire(@flag);", 1)
-        check(rust, omega, directory, wide, False)
-        check(rust, omega, directory, wide.replace(release, ""), True)
-
-        for condition, held in (("true", False), ("false", True)):
-            conditional_release = f"match {condition} {{ true -> {{ {release} }}, _ -> {{}} }};"
-            check(rust, omega, directory, released.replace(release, conditional_release), held)
-
-        # A suspended helper must still execute its release after its child returns.
-        helpers = ["machine observe(flag: @Flag) {}"]
-        callee = "acquire"
-        for depth in range(11):
-            name = f"take_{depth}"
-            helpers.append(f"machine {name}(flag: @Flag) terminates? {{ {callee}(flag); observe(flag); }}")
-            callee = name
-        wrapped = released.replace("machine main()", "\n".join([*helpers, "machine main()"]))
-        wrapped = wrapped.replace("acquire(@flag);", f"{callee}(@flag);")
-        check(rust, omega, directory, wrapped, False)
-        run_single_worker(rust, omega, directory)
-        check(rust, omega, directory, wrapped.replace(release, ""), True)
-
-        resumed_release = wrapped.replace(release, "").replace("take_4(flag); observe(flag);", f"take_4(flag); {release}")
-        check(rust, omega, directory, resumed_release, False)
-        run_single_worker(rust, omega, directory)
-
-        # Every forwarding machine returns immediately, but main still has a release to perform.
-        callee = "acquire"
-        helpers = []
-        for depth in range(24):
-            name = f"take_{depth}"
-            helpers.append(f"machine {name}(flag: @Flag) terminates? {{ {callee}(flag); }}")
-            callee = name
-        forwarded = released.replace("machine main()", "\n".join([*helpers, "machine main()"]))
-        forwarded = forwarded.replace("acquire(@flag);", f"{callee}(@flag);")
-        check(rust, omega, directory, forwarded, False)
-        run_single_worker(rust, omega, directory)
-        check(rust, omega, directory, forwarded.replace(release, ""), True)
-
-        # Observe the old and new flag values and the neighboring cell so an
-        # interpreter that skips the atomic operations cannot pass on exit alone.
-        expect = """machine expect(actual: u32, wanted: u32) crashes? Trap {
-    transition actual == wanted { true -> done(), _ -> failed() }
-    machine done() {}
-    machine failed() crashes Trap { crash Trap; }
-}"""
-        observed = released.replace("held: AtomicU32;", "held: AtomicU32; neighbor: AtomicU32;")
-        observed = observed.replace("machine main() terminates? {", f"{expect}\n\nmachine main() terminates? crashes? Trap {{")
-        observed = observed.replace("let mutable flag: Flag;", "let mutable flag: Flag;\n    flag.neighbor.store(11, Publish);")
-        observed = observed.replace(release, """let prior: u32 = flag.held.swap(0, ReceivePublish);
-    expect(prior, 1);
-    let current: u32 = flag.held.load(Receive);
-    expect(current, 0);
-    let neighbor: u32 = flag.neighbor.load(Receive);
-    expect(neighbor, 11);""")
+        for name, expected in GENERATED.items():
+            check(rust, omega, directory, programs[name], held=expected == "deadlock")
+            if expected == "run":
+                run_single_worker(rust, omega, directory)
+        observed = (FIXTURES / "observed_private_atomic_cells/main.omg").read_bytes()
         check(rust, omega, directory, observed, False)
         run_single_worker(rust, omega, directory)
 

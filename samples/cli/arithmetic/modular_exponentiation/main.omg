@@ -16,58 +16,67 @@ use {system}/console.omg;
 // are explicit state inputs; no application object retains scratch storage.
 machine modular_power(base: i32, exponent: i32) -> i32
 requires base >= 0
-ensures result >= 0 && result <= 99 terminates?
+ensures result >= 0 && result <= 99
 {
+    // Each division by two discards one bit. Even i32::MIN reaches zero
+    // after 32 divisions, so this count covers every signed input.
     transition {
-        _ -> step(1, base % 100, exponent)
+        _ -> step(1, base % 100, exponent, 32)
     }
 
     // Process the exponent bit by bit, lowest first; stop once it is exhausted.
-    machine step(accumulator: i32, base: i32, exponent: i32) -> i32
+    machine step(accumulator: i32, base: i32, exponent: i32, remaining: u64) -> i32
     requires accumulator >= 0 && accumulator <= 99
     requires base >= 0 && base <= 99
-    ensures result >= 0 && result <= 99 terminates?
+    terminates by remaining
+    ensures result >= 0 && result <= 99
     {
-        transition exponent == 0 {
+        transition remaining == 0 || exponent == 0 {
             true -> (accumulator),
-            _ -> classify(accumulator, base, exponent)
+            _ -> classify(accumulator, base, exponent, remaining)
         }
     }
 
     // Fold the current squared base into the result only when this bit is set.
-    machine classify(accumulator: i32, base: i32, exponent: i32) -> i32
+    machine classify(accumulator: i32, base: i32, exponent: i32, remaining: u64) -> i32
     requires accumulator >= 0 && accumulator <= 99
     requires base >= 0 && base <= 99
-    ensures result >= 0 && result <= 99 terminates?
+    requires remaining > 0
+    terminates by remaining
+    ensures result >= 0 && result <= 99
     {
         let bit: i32 = exponent % 2;
         transition bit == 1 {
-            true -> accumulate(accumulator, base, exponent),
-            _ -> square(accumulator, base, exponent)
+            true -> accumulate(accumulator, base, exponent, remaining),
+            _ -> square(accumulator, base, exponent, remaining)
         }
     }
 
-    machine accumulate(accumulator: i32, base: i32, exponent: i32) -> i32
+    machine accumulate(accumulator: i32, base: i32, exponent: i32, remaining: u64) -> i32
     requires accumulator >= 0 && accumulator <= 99
     requires base >= 0 && base <= 99
-    ensures result >= 0 && result <= 99 terminates?
+    requires remaining > 0
+    terminates by remaining
+    ensures result >= 0 && result <= 99
     {
         let next_accumulator: i32 = (accumulator * base) % 100;
         transition {
-            _ -> square(next_accumulator, base, exponent)
+            _ -> square(next_accumulator, base, exponent, remaining)
         }
     }
 
     // Square the base and halve the exponent for the next bit.
-    machine square(accumulator: i32, base: i32, exponent: i32) -> i32
+    machine square(accumulator: i32, base: i32, exponent: i32, remaining: u64) -> i32
     requires accumulator >= 0 && accumulator <= 99
     requires base >= 0 && base <= 99
-    ensures result >= 0 && result <= 99 terminates?
+    requires remaining > 0
+    terminates by remaining
+    ensures result >= 0 && result <= 99
     {
         let next_base: i32 = (base * base) % 100;
         let next_exponent: i32 = exponent / 2;
         transition {
-            _ -> step(accumulator, next_base, next_exponent)
+            _ -> step(accumulator, next_base, next_exponent, remaining - 1)
         }
     }
 

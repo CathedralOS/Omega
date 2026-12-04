@@ -208,48 +208,40 @@ impl Denotation {
         self.ord_subst(true, left_side, raw, z, other, eq, order)
     }
 
-    pub(super) fn positive_adjacent(
+    /// From `0 < 1` derive `upper - 1 < upper - 0`. Check the numeral
+    /// equation for the predecessor before substituting the two endpoints.
+    fn literal_adjacent(
         &mut self,
-        lower: u128,
+        lower: TermHandle,
+        upper: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let half = self.binary_term(false, lower / 2)?;
-        if lower & 1 != 0 {
-            let ev = self.positive_adjacent(lower / 2)?;
-            let next = self.binary_term(false, lower / 2 + 1)?;
-            return self.law(CoreLaw::OddBeforeNextEven, &[half, next, ev]);
-        }
-        let ev = self.law(CoreLaw::EvenBeforeOdd, &[half])?;
-        if lower != 0 {
-            return Ok(ev);
-        }
-        let one = self.binary_term(false, 1)?;
-        self.rewrite_zero_prefix(NumeralCtor::Double, CoreLaw::DoubleZero, true, one, ev)
-    }
-
-    pub(super) fn literal_adjacent(
-        &mut self,
-        lower: &ScalarTerm,
-    ) -> Result<TermHandle, BoundedDenotationError> {
-        let (_, v) = lower
-            .integer_value()
+        let (Some(lo), Some(hi)) = (self.closed_math_value(lower), self.closed_math_value(upper))
+        else {
+            return Err(BoundedDenotationError::Unsupported(
+                "discreteness needs fixed literals",
+            ));
+        };
+        let (zero, one) = (self.integer_numeral(0)?, self.integer_numeral(1)?);
+        let before = self.positive_order(0, 1)?;
+        let shifted = self.law(CoreLaw::SubAntitone, &[upper, zero, one, before])?;
+        let previous = self.binary_terms(BinaryOp::Sub, upper, one)?;
+        let same = self.binary_terms(BinaryOp::Sub, upper, zero)?;
+        let predecessor = self
+            .numeral_binary_equation_big(
+                BinaryOp::Sub,
+                hi,
+                BigInt::from_u64(1),
+                lo,
+                upper,
+                one,
+                lower,
+            )?
             .ok_or(BoundedDenotationError::Unsupported(
-                "discreteness needs a fixed literal",
+                "discreteness requires adjacent endpoints",
             ))?;
-        let (neg, mag) = integer_parts(v);
-        if !neg {
-            return self.positive_adjacent(mag);
-        }
-        let ev = self.positive_adjacent(mag - 1)?;
-        let (l, r) = (
-            self.binary_term(false, mag - 1)?,
-            self.binary_term(false, mag)?,
-        );
-        let ev = self.law(CoreLaw::NegateOrder, &[l, r, ev])?;
-        if mag != 1 {
-            return Ok(ev);
-        }
-        let m1 = self.binary_term(true, 1)?;
-        self.rewrite_zero_prefix(NumeralCtor::Negate, CoreLaw::NegateZero, false, m1, ev)
+        let order = self.ord_subst(true, true, previous, lower, same, predecessor, shifted)?;
+        let identity = self.law(CoreLaw::SubZero, &[upper])?;
+        self.ord_subst(true, false, same, upper, lower, identity, order)
     }
 
     /// Each binary prefix already denotes its exact integer. Starting with
@@ -468,11 +460,11 @@ impl Denotation {
             ));
         };
         if r == sr {
-            let adj = self.literal_adjacent(sl)?;
+            let adj = self.literal_adjacent(c, a)?;
             self.ord_trans(true, false, c, a, b, adj, ev)
         } else {
             debug_assert_eq!(l, sl);
-            let adj = self.literal_adjacent(r)?;
+            let adj = self.literal_adjacent(b, d)?;
             self.ord_trans(false, true, a, b, d, ev, adj)
         }
     }
@@ -506,23 +498,18 @@ impl Denotation {
         let zero = self.integer_numeral(0)?;
         if r == br {
             // `k < x`: `0 < x - k`, so `1 <= x - k`, `1 + k <= x`, `k + 1 <= x`.
-            let (Some((_, k)), Some((_, next))) = (l.integer_value(), bl.integer_value()) else {
+            let (Some((_, k)), Some((_, next))) = (l.integer_big(), bl.integer_big()) else {
                 return Ok(None);
             };
-            let (kn, km) = integer_parts(k);
-            let (nn, nm) = integer_parts(next);
-            let (kt, nt, one) = (
-                self.binary_term(kn, km)?,
-                self.binary_term(nn, nm)?,
-                self.integer_numeral(1)?,
-            );
-            let Some(eq) = self.numeral_binary_equation(
+            let nt = self.fixed_scalar_term(bl)?;
+            let one = self.integer_numeral(1)?;
+            let Some(eq) = self.numeral_binary_equation_big(
                 BinaryOp::Add,
-                IntegerValue::Unsigned(1),
+                BigInt::from_u64(1),
                 k,
                 next,
                 one,
-                kt,
+                a,
                 nt,
             )?
             else {
@@ -551,23 +538,18 @@ impl Denotation {
             return Ok(None);
         }
         // `x < k`: `x - k < 0`, so `x - k <= -1`, `x <= -1 + k`, `x <= k - 1`.
-        let (Some((_, k)), Some((_, previous))) = (r.integer_value(), br.integer_value()) else {
+        let (Some((_, k)), Some((_, previous))) = (r.integer_big(), br.integer_big()) else {
             return Ok(None);
         };
-        let (kn, km) = integer_parts(k);
-        let (pn, pm) = integer_parts(previous);
-        let (kt, prev_t, minus_one) = (
-            self.binary_term(kn, km)?,
-            self.binary_term(pn, pm)?,
-            self.integer_numeral(-1)?,
-        );
-        let Some(eq) = self.numeral_binary_equation(
+        let prev_t = self.fixed_scalar_term(br)?;
+        let minus_one = self.integer_numeral(-1)?;
+        let Some(eq) = self.numeral_binary_equation_big(
             BinaryOp::Add,
-            IntegerValue::Signed(-1),
+            BigInt::from_i128(-1),
             k,
             previous,
             minus_one,
-            kt,
+            b,
             prev_t,
         )?
         else {

@@ -89,7 +89,7 @@ impl<'a> CutIndex<'a> {
                 },
             );
         }
-        if point.candidates.as_slice() != [row.view] {
+        if point.candidates.as_ref() != [row.view] {
             return Err(
                 FixedPrecoloredSplitRequirementError::UnauthenticatedDomainBreak {
                     function,

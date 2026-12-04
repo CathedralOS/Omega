@@ -1,0 +1,6 @@
+data Cell {index:u64;}
+        machine write(c:@mutable Cell)->u8 {c.index=8;7}
+        machine use_bound(c:@mutable Cell)->u8 requires c.index<2 {
+            _ = write(c); read(c.index)
+            machine read(i:u64)->u8 requires i<2 {42}}
+        machine main()->u8 {42}

@@ -1,0 +1,116 @@
+// Resolve each target in the file that declares the alias. A forwarded alias
+// is a link to a declaration, so following the link never reopens an import.
+machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) -> i32 {
+    transition self.parser.type_alias_count > 0 { true -> header(0) _ -> return 1 }
+    machine header(index: i32) {
+        transition index < self.parser.type_alias_count {
+            true -> locate(index, self.declaration_name(OmegaDeclarationKind::Alias, index))
+            _ -> expand(0)
+        }
+    }
+    machine locate(index: i32, name: OmegaRelativeSpan) {
+        let unit: i32 = self.parser.sources.unit_at(name.start);
+        transition (unit >= 0) && (self.select_construction_unit(source, unit) == 1) {
+            true -> declaration(index, name, self.parser.type_aliases[index])
+            _ -> return 0
+        }
+    }
+    machine declaration(index: i32, name: OmegaRelativeSpan, row: OmegaTypeAliasSyntax) {
+        transition (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Alias) == index) &&
+            (self.parser.reserved_namespace(source, name.start, name.end) == 0) &&
+            (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Data) == -1) &&
+            (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service) == -1) &&
+            (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const) == -1) &&
+            (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Machine) == -1) {
+            true -> profile(index, row)
+            _ -> rejected(name.start)
+        }
+    }
+    machine profile(index: i32, row: OmegaTypeAliasSyntax) {
+        transition (row.static_parameter_count == 0) && (row.asserts_multiplicity == 0) {
+            true -> target(index, row, self.parser.type_references[row.target])
+            _ -> unsupported(row.start)
+        }
+    }
+    machine target(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> named(index, row, ref)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine named(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
+        let kind: i32 = self.scalar_name(source, ref.payload0, ref.payload1);
+        transition kind > 0 {
+            true -> bound(index, kind)
+            _ -> selection(index, row, ref, self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data))
+        }
+    }
+    machine selection(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax, nominal: i32) {
+        transition nominal >= 0 {
+            true -> visible(index, row, ref, OmegaDeclarationKind::Data, nominal)
+            _ -> forwarded(index, row, ref, self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Alias))
+        }
+    }
+    machine forwarded(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax, alias: i32) {
+        transition alias >= 0 {
+            true -> visible(index, row, ref, OmegaDeclarationKind::Alias, alias)
+            _ -> unsupported(ref.payload0)
+        }
+    }
+    machine visible(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax, kind: OmegaDeclarationKind, selected: i32) {
+        transition (row.is_public == 0) || (self.declaration_public(kind, selected) == 1) {
+            true -> selected_target(index, kind, selected)
+            _ -> rejected(ref.payload0)
+        }
+    }
+    machine selected_target(index: i32, kind: OmegaDeclarationKind, selected: i32) {
+        transition kind {
+            OmegaDeclarationKind::Data -> bound(index, 100000 + selected)
+            _ -> link(index, selected)
+        }
+    }
+    machine bound(index: i32, carrier: i32) {
+        self.alias_carriers[index] = carrier;
+        transition true { true -> header(index + 1) }
+    }
+    machine link(index: i32, next: i32) {
+        self.alias_links[index] = next;
+        self.alias_carriers[index] = 0;
+        transition true { true -> header(index + 1) }
+    }
+    machine expand(index: i32) {
+        transition index < self.parser.type_alias_count { true -> walk(index, index) _ -> ready() }
+    }
+    machine walk(first: i32, index: i32) {
+        let carrier: i32 = self.alias_carriers[index];
+        transition carrier > 0 { true -> publish(first, first, carrier) _ -> visit(first, index, carrier) }
+    }
+    machine visit(first: i32, index: i32, carrier: i32) {
+        transition carrier < 0 {
+            true -> cycle(self.declaration_name(OmegaDeclarationKind::Alias, index))
+            _ -> follow(first, index)
+        }
+    }
+    machine follow(first: i32, index: i32) {
+        self.alias_carriers[index] = -1;
+        transition true { true -> walk(first, self.alias_links[index]) }
+    }
+    machine publish(first: i32, index: i32, carrier: i32) {
+        transition self.alias_carriers[index] < 0 {
+            true -> compress(first, index, carrier)
+            _ -> expand(first + 1)
+        }
+    }
+    machine compress(first: i32, index: i32, carrier: i32) {
+        self.alias_carriers[index] = carrier;
+        transition true { true -> publish(first, self.alias_links[index], carrier) }
+    }
+    machine ready() { self.aliases_ready = 1; return 1; }
+    machine cycle(name: OmegaRelativeSpan) { transition true { true -> rejected(name.start) } }
+    machine rejected(where: i32) { self.record_reject(-1, 4, where); return 0; }
+    machine unsupported(where: i32) { self.record_incomplete(4, where); return 0; }
+}
+machine OmegaScalarCompiler::named_alias_carrier(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    let alias: i32 = self.resolve_declaration(source, start, end, OmegaDeclarationKind::Alias);
+    transition alias >= 0 { true -> return self.alias_carriers[alias] _ -> return 0 }
+}

@@ -16,12 +16,12 @@ import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests/bootstrap"))
+import compiled as vm
 
 
 def gamma_source(native):
-    base = ROOT / 'bootstrap/gamma/compiler'
-    backend = 'linux_x86_64/native.gamma' if native else 'alpha/alpha_backend.gamma'
-    return b'\n'.join((base / name).read_bytes() for name in ('compiler.gamma', 'frontend.gamma', backend))
+    return vm.gamma_backend_source("linux" if native else "alpha")
 
 
 def compile_gamma(compiler, source, output_path):

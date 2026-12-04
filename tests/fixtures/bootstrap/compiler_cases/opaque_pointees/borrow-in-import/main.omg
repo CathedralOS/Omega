@@ -1,0 +1,1 @@
+use part1.omg; machine check(t:@|part1|::Handle)->u8{42} machine main()->u8{42}

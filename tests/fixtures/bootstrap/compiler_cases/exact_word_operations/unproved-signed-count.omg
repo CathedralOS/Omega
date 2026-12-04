@@ -1,0 +1,1 @@
+machine bit(d:i32)->u8 requires d<8 { 1u8 << d } machine main()->u8 { 42 }

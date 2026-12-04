@@ -28,7 +28,7 @@ machine main() crashes? Trap {
         Slot::Present { value } -> kept(written, value[0], visits),
         Slot::Absent -> wrong()
     }
-    machine kept(written: i64, restored: i64, visits: u64) {
+    machine kept(written: i64, restored: i64, visits: u64) crashes? Trap {
         transition written == 41 && restored == 7 && visits == 1 {
             true -> done(),
             false -> wrong()
