@@ -16,6 +16,7 @@ use diff.omg as diff;
 use report.omg as report;
 use runtime_bench.omg as rbench;
 use scale_gen.omg as scale_gen;
+use stage_samples.omg as samples;
 use text.omg as text;
 use timings_tsv.omg as tsv;
 use workloads.omg as wl;
@@ -51,6 +52,7 @@ data ArgList {
 data RunConfig {
     cmd: u64;
     runs: u64;
+    stage_runs: u64;
     mode_build: bool;
     iters_override: u64;
     skip_verify: bool;
@@ -73,6 +75,8 @@ data RunnerState {
     stderr_buf: [u8; 65536];
     text_buf: |text|::TextBuf;
     profile: |tsv|::TimingsProfile;
+    repeat_profile: |tsv|::TimingsProfile;
+    stage_times: |samples|::StageSamples;
     scale_p1: |tsv|::TimingsProfile;
     scale_p4: |tsv|::TimingsProfile;
     scale_has_1: bool;
@@ -199,16 +203,20 @@ machine apply_one_flag(flag: @[u8], val: @[u8], cfg: @mutable RunConfig) -> bool
         false -> f_runs(flag, val, cfg)
     }
     machine f_runs(flag: @[u8], val: @[u8], cfg: @mutable RunConfig) -> bool terminates? {
-        transition |text|::bytes_eq(flag, "--runs") {
-            true -> set_runs(val, cfg),
+        let stage: bool = |text|::bytes_eq(flag, "--stage-runs");
+        transition stage || |text|::bytes_eq(flag, "--runs") {
+            true -> set_runs(val, cfg, stage),
             false -> f_target(flag, val, cfg)
         }
     }
-    machine set_runs(val: @[u8], cfg: @mutable RunConfig) -> bool terminates? {
+    machine set_runs(val: @[u8], cfg: @mutable RunConfig, stage: bool) -> bool terminates? {
         let parsed: |text|::ParsedU64 = |text|::parse_u64(val);
         transition parsed.ok && parsed.value >= 1 && parsed.value <= MAX_RUNS {
             true -> {
-                cfg.runs = parsed.value;
+                match stage {
+                    true -> { cfg.stage_runs = parsed.value; },
+                    false -> { cfg.runs = parsed.value; }
+                };
                 true
             },
             false -> false
@@ -277,6 +285,7 @@ machine apply_one_flag(flag: @[u8], val: @[u8], cfg: @mutable RunConfig) -> bool
 machine parse_args(args: @ArgList, cfg: @mutable RunConfig) terminates? {
     cfg.cmd = CMD_HELP;
     cfg.runs = 3;
+    cfg.stage_runs = 1;
     cfg.mode_build = false;
     cfg.iters_override = 0;
     cfg.skip_verify = false;
@@ -472,7 +481,7 @@ terminates? {
     |console|::Console::write_line("Omega Psi Benchmark Runner (suite/v1 + runtime/v1)");
     |console|::Console::write_line("Usage (via `omega run ... tools/bench/build.omg -- <subcommand>`):");
     |console|::Console::write_line("  list");
-    |console|::Console::write_line("  run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--target <target>] [--out </out/results.tsv>] [--mode check|build]");
+    |console|::Console::write_line("  run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--stage-runs <1..15>] [--target <target>] [--out </out/results.tsv>] [--mode check|build]");
     |console|::Console::write_line("  diff </out/baseline.tsv> </out/candidate.tsv>");
     |console|::Console::write_line("  runtime-list");
     |console|::Console::write_line("  runtime [--only <kernel>] [--runs <1..15>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]");
@@ -707,6 +716,7 @@ terminates? {
     let mutable meas: |report|::WorkloadMeasurement;
     meas.ok = false;
     meas.runs = cfg.runs;
+    meas.stage_runs = cfg.stage_runs;
     meas.wall_ns = 0;
     meas.cpu_ns = 0;
     meas.rss_bytes = 0;
@@ -734,19 +744,12 @@ terminates? {
             meas.cpu_ns = cpus[mid];
             meas.rss_bytes = rsss[mid];
 
-            // Pass 2: 1 instrumented run with `--timings-tsv` on identical input.
-            let cap2: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, idx, true, st);
-            let p2_exit: bool = classify_outcome(cap2.outcome, @mutable meas);
-            last_err_len = cap2.stderr_len;
-            let err_clamped: u64 = match cap2.stderr_len <= CAPTURE_STDERR_CAP {
-                true -> cap2.stderr_len,
-                false -> CAPTURE_STDERR_CAP
-            };
-            let parsed_ok: bool = match p2_exit && !cap2.stderr_truncated {
-                true -> |tsv|::parse_stderr(@st.stderr_buf[0..err_clamped], @mutable st.profile),
+            let n: u64 = cfg.stage_runs;
+            let stages_ok: bool = match n >= 1 && n <= MAX_RUNS {
+                true -> blocks? collect_stages(cfg, idx, 0, n, @mutable meas, @mutable last_err_len, st),
                 false -> false
             };
-            meas.ok = p2_exit && parsed_ok;
+            meas.ok = stages_ok;
         },
         false -> {
             meas.ok = false;
@@ -859,6 +862,57 @@ terminates? {
         cpus[k] = cpu;
         rsss[k] = rss;
         transition { _ -> blocks? pass1_loop(cfg, idx, k + 1, n, walls, cpus, rsss, meas, last_err_len, st) }
+    }
+
+    machine collect_stages(cfg: @RunConfig, idx: u64, k: u64, n: u64, meas: @mutable |report|::WorkloadMeasurement, err_len: @mutable u64, st: @mutable RunnerState) -> bool
+    requires idx < |wl|::WORKLOAD_COUNT && k < n && n <= MAX_RUNS
+    blocks? reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput
+    terminates? {
+        let cap: |plaunch|::CapturedRunResult = blocks? invoke_omega(cfg, idx, true, st);
+        $err_len = cap.stderr_len;
+        let exit_ok: bool = classify_outcome(cap.outcome, meas);
+        let len: u64 = cap.stderr_len;
+        transition exit_ok && !cap.stderr_truncated && len <= CAPTURE_STDERR_CAP {
+            true -> blocks? parse_sample(cfg, idx, k, n, len, meas, err_len, st),
+            false -> false
+        }
+    }
+
+    machine parse_sample(cfg: @RunConfig, idx: u64, k: u64, n: u64, len: u64, meas: @mutable |report|::WorkloadMeasurement, err_len: @mutable u64, st: @mutable RunnerState) -> bool
+    requires idx < |wl|::WORKLOAD_COUNT && k < n && n <= MAX_RUNS && len <= CAPTURE_STDERR_CAP
+    blocks? reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput
+    terminates? {
+        let parsed: bool = match k == 0 {
+            true -> |tsv|::parse_stderr(@st.stderr_buf[0..len], @mutable st.profile),
+            false -> |tsv|::parse_stderr(@st.stderr_buf[0..len], @mutable st.repeat_profile)
+        };
+        transition {
+            !parsed -> false,
+            n == 1 -> true,
+            _ -> blocks? keep_sample(cfg, idx, k, n, meas, err_len, st)
+        }
+    }
+
+    machine keep_sample(cfg: @RunConfig, idx: u64, k: u64, n: u64, meas: @mutable |report|::WorkloadMeasurement, err_len: @mutable u64, st: @mutable RunnerState) -> bool
+    requires idx < |wl|::WORKLOAD_COUNT && k < n && n <= MAX_RUNS
+    blocks? reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput
+    terminates? {
+        let consistent: bool = match k == 0 {
+            true -> |samples|::record(@st.profile, @st.profile, k, @mutable st.stage_times),
+            false -> |samples|::record(@st.profile, @st.repeat_profile, k, @mutable st.stage_times)
+        };
+        transition {
+            !consistent -> {
+                |console|::Console::write_line("bench error: stage order or work counts changed between instrumented runs");
+                |tsv|::profile_clear(@mutable st.profile);
+                false
+            },
+            k + 1 < n -> blocks? collect_stages(cfg, idx, k + 1, n, meas, err_len, st),
+            _ -> {
+                |samples|::finish(@mutable st.profile, @mutable st.stage_times, n);
+                true
+            }
+        }
     }
 
     machine print_failure_excerpt(err_len: u64, err_buf: @[u8; 65536])

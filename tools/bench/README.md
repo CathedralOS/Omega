@@ -148,9 +148,10 @@ target/release/omega run --psi-work-budget 100000000 \
 ## Subcommands (after `--`)
 
 - `list`: prints the frozen `suite/v1` compiler workload roster.
-- `run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--target <hosted-target>] [--out </out/results.tsv>] [--mode check|build]`
+- `run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--stage-runs <1..15>] [--target <hosted-target>] [--out </out/results.tsv>] [--mode check|build]`
   - Pass 1 runs `N` uninstrumented invocations of `/tools/omega` (default `3`), each in a fresh private scratch `--build-dir`, taking median wall time, CPU time, and peak RSS directly from OS process metrics (`CapturedRunResult`).
-  - Pass 2 runs 1 instrumented invocation with `--timings-tsv`, parses `# omega-timings-tsv/1` and `# omega-timings-counters/1`, and renders per-stage throughput denominated strictly in `input_units / wall_s` alongside `input -> output` counts.
+  - Pass 2 runs the compiler separately with `--timings-tsv`. Use `--stage-runs 5` for a median elapsed time and input units per second at each stage. The default is one instrumented build. Every repeat must report the same ordered stages, input and output units, measurement counts and compiler work counters. A mismatch fails the workload. Both passes use the upper middle observation for even sample counts.
+  - A repeated-stage report appends the instrumented build count to each `W` row after the existing counters. A row ending at the counters represents one instrumented build. The `measurements` field on an `S` row counts stage calls within one compiler invocation.
   - Any failing workload prints its stderr excerpt, records `FAIL` in `results.tsv`, and exits non-zero.
 - `diff </out/baseline.tsv> </out/candidate.tsv>`
   - Compares two `# omega-bench-results/1` files stage-by-stage (`Δ wall%`, `Δ input%`, `Δ rate%`, `Δ RSS`) and classifies slowdowns as `MORE INPUT`, `SLOWER RATE`, or `MORE INPUT + SLOWER`, plus scaling-ratio regression checks.
@@ -201,6 +202,7 @@ checked checksum verified against Psi on small inputs:
 - `main.omg`: CLI parser, command router (`list`, `run`, `diff`, `runtime-list`, `runtime`, `runtime-diff`), and `suite/v1` two-pass orchestrator.
 - `workloads.omg`: Frozen `suite/v1` roster and filter matching.
 - `scale_gen.omg`: Deterministic `.omg` source generator for `scale_files` and `scale_joins`.
+- `stage_samples.omg`: Compares stage work across repeated builds and computes elapsed-time medians.
 - `timings_tsv.omg`: `# omega-timings-tsv/1` and `# omega-timings-counters/1` parser.
 - `report.omg`: One-screen stage table, scaling-ratio summary, and `# omega-bench-results/1` serializer.
 - `diff.omg`: Paired `suite/v1` TSV diff and slowdown-cause classifier.
