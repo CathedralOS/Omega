@@ -2334,7 +2334,12 @@ worked around by adding to `terminal-check-tables`.
 38. **A final value counts as terminal position.** Stage 01 leaves a body's
     final expression as an expression, and the reader makes it the
     unguarded arm that completes the machine, so `machine f(n: u32) -> u32
-    { f(n) }` is a jump back like `transition { _ -> f(n) }`.
+    { f(n) }` is a jump back like `transition { _ -> f(n) }`. A Unit
+    machine whose last statement calls a named Unit machine ends the same
+    way (`complete_with_final_unit_call`): in `machine step(v: u64)
+    { countdown(v - 1); }` nothing runs after the call, so it is the arm
+    `-> countdown(v - 1)`. A statement after the call, or a discarded
+    non-Unit result, leaves it an ordinary call.
 
 Atomic fetch lowering reads the selected atomic member and its operand from
 the typed event. A fetch requires exactly one member that agrees with its
