@@ -89,7 +89,7 @@ impl<'t> Program<'t> {
             slots.push(Slot {
                 symbol: formal.symbol,
                 value_type,
-                // Keep mutability mode; contract scalar names always use immutable input `ValueId`s.
+                // A scalar name in a contract refers to its immutable input value.
                 assignable: false,
                 homed: false,
                 erased: is_erased,
