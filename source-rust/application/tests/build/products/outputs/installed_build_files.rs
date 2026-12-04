@@ -22,7 +22,7 @@ fn copy_directory(source: &Path, destination: &Path) {
 
 #[test]
 fn check_prints_each_activations_log_once_in_order() {
-    let sample = support::repository_root().join("samples/cli/probes/build_log_observability");
+    let sample = support::repository_root().join("samples/spec/build/build_log_observability");
     let output = project::omega(
         &sample,
         &[

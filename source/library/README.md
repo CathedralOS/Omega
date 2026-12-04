@@ -213,8 +213,8 @@ in [the core C layout file](core/c_layout.omg). The policy computes offsets, ali
 trailing padding. Geometry grants no storage, foreign, atomic or access authority.
 
 The scoped consumers are the
-[scalar record](../../samples/cli/facts/extended/c_layout_scalar_record/README.md) and
-[explicit nested representation](../../samples/cli/facts/extended/c_layout_nested_representation/README.md)
+[scalar record](../../samples/spec/layouts/c_layout_scalar_record/README.md) and
+[explicit nested representation](../../samples/spec/layouts/c_layout_nested_representation/README.md)
 examples. Use their actual execution evidence rather than treating the alias
 as implementation support for every record or target. The full
 [representation contract](../../wiki/spec/layouts/plans.md#representation-applications)

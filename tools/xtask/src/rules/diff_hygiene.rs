@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::{FACTS_ROOT, show_git_file};
+use super::show_git_file;
 
 /// The fixture corpus that was deleted from the repository; see tests/README.md.
 const RETIRED_CORPUS_ROOT: &str = "tests/omega/";
@@ -21,15 +21,7 @@ pub(super) fn diff_hygiene_violations(changes: &[(char, String)]) -> Vec<String>
         .map(|(_, path)| path.as_str())
         .collect();
     let mut violations = Vec::new();
-    // `samples/cli/facts/` is a frozen finite set: it may not grow, but a
-    // change may move its programs within it. A diff without rename
-    // detection shows each move as one deletion and one addition.
-    let mut added_facts = Vec::new();
-    let mut deleted_facts = 0usize;
     for (status, path) in changes {
-        if *status == 'D' && path.starts_with(FACTS_ROOT) && path.ends_with(".omg") {
-            deleted_facts += 1;
-        }
         if *status != 'A' {
             continue;
         }
@@ -37,10 +29,6 @@ pub(super) fn diff_hygiene_violations(changes: &[(char, String)]) -> Vec<String>
             violations.push(format!(
                 "{path}: {RETIRED_CORPUS_ROOT} is retired and nothing runs it (tests/README.md); keep a program a test needs beside that test, under its crate’s {KEPT_FIXTURES_ROOT}"
             ));
-        } else if path.ends_with(".omg") {
-            if path.starts_with(FACTS_ROOT) {
-                added_facts.push(path.as_str());
-            }
         } else if path.starts_with("tools/swarm/waves/") {
             violations.push(format!(
                 "{path}: swarm wave state belongs in ignored build/swarm/<wave>/, not tools/swarm/waves/"
@@ -53,14 +41,6 @@ pub(super) fn diff_hygiene_violations(changes: &[(char, String)]) -> Vec<String>
                 "{path}: Python repository tooling is retired; implement developer and CI tooling in Rust under `tools/xtask/` (`cargo xtask`)"
             ));
         }
-    }
-    if added_facts.len() > deleted_facts {
-        let added = added_facts.len();
-        violations.extend(added_facts.iter().map(|path| {
-            format!(
-                "{path}: {FACTS_ROOT} is a frozen set; it may not grow (this change adds {added} .omg files to it and removes {deleted_facts})"
-            )
-        }));
     }
     violations
 }

@@ -3,7 +3,7 @@
 //! program reads it only through `Quotient::lift`, which calls the selected
 //! representative operation. Before, the ordinary reader refused quotient data
 //! outright, so the nineteen programs under
-//! `samples/cli/facts/core/quotient_closed_literal/` could not compile.
+//! `samples/spec/verification/quotient_closed_literal/` could not compile.
 //!
 //! `wiki/spec/proofs/quotients.md`: a class is formed by `as`, eliminated
 //! only by `Quotient::lift` or `Quotient::define`, and each elimination is

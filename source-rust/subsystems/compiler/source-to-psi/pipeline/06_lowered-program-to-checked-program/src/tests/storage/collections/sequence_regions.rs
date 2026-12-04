@@ -371,7 +371,7 @@ fn a_returned_slice_element_keeps_the_region_of_its_backing_array() {
 #[test]
 fn each_selector_returns_only_the_child_created_on_its_own_arm() {
     let source = include_str!(
-        "../../../../../../../../../../samples/cli/probes/case_selected_slice_reference/main.omg"
+        "../../../../../../../../../../samples/spec/resources/case_selected_slice_reference/main.omg"
     )
     .replace("machine main()", "machine build_entry()");
     let wrong = source.replace("alternate[0].value == 11", "alternate[0].value == 12");
@@ -837,13 +837,13 @@ fn simultaneous_element_loans_require_the_predicate_to_exclude_equality() {
     let samples = [
         (
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/core/checked_predicate_disjoint_loans/local/main.omg"
+                "../../../../../../../../../../samples/spec/verification/checked_predicate_disjoint_loans/local/main.omg"
             ),
             true,
         ),
         (
             include_str!(
-                "../../../../../../../../../../samples/cli/facts/core/checked_predicate_disjoint_loans/invalid_local/main.omg"
+                "../../../../../../../../../../samples/spec/verification/checked_predicate_disjoint_loans/invalid_local/main.omg"
             ),
             false,
         ),
