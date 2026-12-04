@@ -142,7 +142,7 @@ pub(crate) fn unproved(
                         .and_then(|_| names?.callee(site.span()?));
                     match boundary {
                         Some(callee) => format!(
-                            "cannot prove requires clause {} of `{callee}`",
+                            "cannot prove requires clause {} of the called machine `{callee}`",
                             u64::from(clause) + 1
                         ),
                         None => format!(
