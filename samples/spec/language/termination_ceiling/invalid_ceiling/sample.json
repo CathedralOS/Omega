@@ -1,1 +1,8 @@
-{"role":"intended-invalid","entry":"main.omg","rejection_contains":["terminat"]}
+{
+  "role": "intended-invalid",
+  "entry": "main.omg",
+  "rejection_contains": [
+    "machine `caller` guarantees termination but calls `may_diverge`",
+    "(termination)"
+  ]
+}
