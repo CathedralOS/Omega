@@ -99,7 +99,7 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 <a id="atomic-publication-sequences"></a>
 
-### 5. When a third participant advances an atomic flag, does the flag still publish the original payload?
+### 4. When a third participant advances an atomic flag, does the flag still publish the original payload?
 
 A producer fills a queue slot, then publishes its ready flag. A helper advances the flag to show that it claimed the slot. Can a consumer that sees the helper's change rely on the payload the producer wrote?
 
