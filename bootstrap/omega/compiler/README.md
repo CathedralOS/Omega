@@ -91,6 +91,11 @@ as the carrier and the ordered arguments `T, 7` on `Ready`. File-qualified
 carriers use the same type grammar as unqualified carriers. Resolving a domain
 and checking its access policy are later compiler operations.
 
+A pure numeric `match` can establish a bound for the value it returns.
+Every arm and the fallback must meet that bound. When a predicate selects
+an arm, the checker may use its truth value to bound that arm's result.
+A literal-pattern comparison introduces no predicate fact. [Match bounds](../../../tests/fixtures/bootstrap/compiler_cases/match_bounds)
+
 ### Private helper arrivals
 
 A private nested helper with no authored `requires` can infer one unsigned
@@ -165,10 +170,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,806,233 bytes with SHA-256
-`4bb42d0067a294a36dba797a6d8d29da5f41a87af6519efb952db3ebccb7fbcd`.
-The manifest itself is 11,098 bytes, SHA-256
-`7179f3a1161a57785d0920b4ccdf8b344df214130ce1a01159b7f0815f6153c4`;
+The manifest materializes 1,808,835 bytes with SHA-256
+`5b605a6ec9972f2f8fdd6b91221d17dc430d85ab8cd9144a0d9f1f4a3c39faa5`.
+The manifest itself is 11,099 bytes, SHA-256
+`472e371d046661c74ea7e4fbc5ab5e576fd058e3d36d8c0fb60813808d9b117d`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
