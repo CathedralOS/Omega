@@ -215,6 +215,11 @@ path = "pipeline/06_lowered-program-to-checked-program/tests/ownership/reference
 required-features = ["test-support"]
 
 [[test]]
+name = "checking_refinement_binders"
+path = "pipeline/06_lowered-program-to-checked-program/tests/calls/refinement_binders.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "checking_runtime_callables"
 path = "pipeline/06_lowered-program-to-checked-program/tests/calls/runtime_callables.rs"
 required-features = ["test-support"]
