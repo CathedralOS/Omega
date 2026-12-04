@@ -1065,6 +1065,41 @@ pub fn x86_64_register_constraint_catalog(
                 .copied(),
         ),
     });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::X86_64_SCALAR_FLOAT_BINARY_REG,
+        operands: vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Use, VECTOR128),
+            allocatable(2, Access::Def, VECTOR128),
+        ],
+        implicit_uses: sorted_units(view("mxcsr").units.iter().copied()),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::X86_64_SCALAR_FLOAT_UNARY_REG,
+        operands: vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Def, VECTOR128),
+        ],
+        implicit_uses: sorted_units(view("mxcsr").units.iter().copied()),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::X86_64_SCALAR_FLOAT_COMPARE_REG,
+        operands: vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Use, VECTOR128),
+            allocatable(2, Access::Def, GPR64),
+        ],
+        implicit_uses: sorted_units(view("mxcsr").units.iter().copied()),
+        implicit_defs: Vec::new(),
+        clobbers: sorted_units(view("xmm4").units.iter().copied()),
+    });
     for (key, inputs) in [
         (crate::X86_64_FLOAT_RESULT_TRAPPING, 1),
         (crate::X86_64_FLOAT_RESULT_SATURATING, 2),

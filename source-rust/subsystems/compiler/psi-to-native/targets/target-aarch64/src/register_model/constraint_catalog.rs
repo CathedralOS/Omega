@@ -1723,6 +1723,48 @@ pub fn aarch64_register_constraint_catalog(
             ),
         });
     }
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_SCALAR_FLOAT_BINARY_REG,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            RegisterOperandConstraint {
+                operand: 2,
+                access: RegisterOperandAccess::Def,
+                class: VECTOR128,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: true,
+            },
+        ],
+        implicit_uses: sorted_units(view("fpcr").units.iter().copied()),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_SCALAR_FLOAT_UNARY_REG,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Def, VECTOR128),
+        ],
+        implicit_uses: sorted_units(view("fpcr").units.iter().copied()),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_SCALAR_FLOAT_COMPARE_REG,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(2, RegisterOperandAccess::Def, GPR64),
+        ],
+        implicit_uses: sorted_units(view("fpcr").units.iter().copied()),
+        implicit_defs: Vec::new(),
+        clobbers: sorted_units(view("nzcv").units.iter().copied()),
+    });
     for (key, inputs) in [
         (crate::AARCH64_FLOAT_RESULT_TRAPPING, 1),
         (crate::AARCH64_FLOAT_RESULT_SATURATING, 2),
