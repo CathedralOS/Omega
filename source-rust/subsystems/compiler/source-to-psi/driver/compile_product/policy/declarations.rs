@@ -16,6 +16,9 @@ use symbols::SymbolHandle;
 
 pub struct AdmittedProductDeclarations {
     pub service_audits: Vec<SymbolHandle>,
+    /// Each authored Product path a Build named with `Build::service` without
+    /// being supplied its file, and the service and parent identities it resolves to.
+    pub deferred_services: Vec<(String, Vec<String>)>,
     pub test_groups: Vec<TestGroupRegistration>,
 }
 
@@ -55,9 +58,11 @@ pub fn admit(
     }
     let formations = AuthoredFormations::new(typed, formations)?;
     let service_audits = admit_service_audits(typed, activation, executed, &formations)?;
+    let deferred_services = admit_deferred_services(typed, &formations)?;
     let test_groups = admit_test_groups(typed, activation, executed, &formations)?;
     Ok(AdmittedProductDeclarations {
         service_audits,
+        deferred_services,
         test_groups,
     })
 }
@@ -65,7 +70,9 @@ pub fn admit(
 fn admitted_here(operation: BuildOperation) -> bool {
     matches!(
         operation,
-        BuildOperation::ServiceAudit | BuildOperation::TestGroupRegistration
+        BuildOperation::ServiceAudit
+            | BuildOperation::ServiceDescription
+            | BuildOperation::TestGroupRegistration
     )
 }
 
@@ -217,6 +224,80 @@ fn admit_service_audits(
         })?;
     }
     Ok(services)
+}
+
+/// A Build that was not supplied a dependency's file names that dependency's
+/// service as a Product declaration. Every such authored reference resolves
+/// here, once the product's dependencies are admitted, to one exact boundary
+/// service; the dependency ceilings then use its application identity.
+fn admit_deferred_services(
+    typed: &TypedTrees,
+    formations: &AuthoredFormations<'_>,
+) -> Result<Vec<(String, Vec<String>)>, Vec<Diagnostic>> {
+    if formations
+        .of(BuildOperation::ServiceDescription)
+        .next()
+        .is_none()
+    {
+        return Ok(Vec::new());
+    }
+    let declarations = ProductDeclarationLookup::new(typed, &[ProductOperandRole::BoundarySubject]);
+    let mut resolved = Vec::<(String, Vec<String>)>::new();
+    for formation in formations.of(BuildOperation::ServiceDescription) {
+        let request = formation.request;
+        let symbol = audit_service(typed, &declarations, request)?;
+        // As for a supplied service, the ceiling admits the service and its
+        // normalized parents.
+        let mut work = typed
+            .service_reaches
+            .id_for_symbol(symbol)
+            .into_iter()
+            .collect::<Vec<_>>();
+        if work.is_empty() {
+            return Err(refuse(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "Build service names no checked boundary service",
+            ));
+        }
+        let mut seen = Vec::new();
+        let mut identities = Vec::new();
+        while let Some(id) = work.pop() {
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            identities.push(
+                typed
+                    .service_reach_application_identity(id)
+                    .ok_or_else(|| {
+                        refuse(
+                            request,
+                            DriverRefusalKind::BuildRequestOperandInvalid,
+                            "Build service lacks a portable application identity",
+                        )
+                    })?,
+            );
+            if let Some(row) = typed.service_reaches.definition(id) {
+                work.extend(row.parents.iter().copied());
+            }
+        }
+        identities.sort_unstable();
+        identities.dedup();
+        let path = request.operands[0].path.clone();
+        match resolved.iter().find(|(prior, _)| *prior == path) {
+            Some((_, prior)) if *prior != identities => {
+                return Err(refuse(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    format!("Build service `{path}` names different services in one Build"),
+                ));
+            }
+            Some(_) => {}
+            None => resolved.push((path, identities)),
+        }
+    }
+    Ok(resolved)
 }
 
 /// Resolve every authored group, then retain the exact registrations reached by Build.
