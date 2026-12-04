@@ -25,13 +25,14 @@ impl<'a> super::super::Storage<'a> {
             return Ok(None);
         };
         events.clear();
-        if prepared.release_ops.len() <= lifetime.authorized.len() {
+        let release_maps = [&lifetime.authorized, &lifetime.surviving];
+        let total_release_positions: usize = release_maps.iter().map(|map| map.len()).sum();
+        if prepared.release_ops.len() <= total_release_positions {
             for (release_idx, release) in prepared.release_ops.iter().enumerate() {
-                if lifetime
-                    .authorized
-                    .get(&release.at)
-                    .is_some_and(|names| names.contains(&release.descriptor))
-                {
+                if release_maps.iter().any(|map| {
+                    map.get(&release.at)
+                        .is_some_and(|names| names.contains(&release.descriptor))
+                }) {
                     events.push((
                         release.block_idx,
                         release.pos,
@@ -40,22 +41,24 @@ impl<'a> super::super::Storage<'a> {
                 }
             }
         } else {
-            for (&at, names) in &lifetime.authorized {
-                if names.is_empty() {
-                    continue;
-                }
-                let Some(block_idx) = prepared.block_index(at.0) else {
-                    continue;
-                };
-                if let Ok(release_idx) = prepared
-                    .release_ops
-                    .binary_search_by_key(&(block_idx, at.1), |release| {
-                        (release.block_idx, release.pos)
-                    })
-                {
-                    let release = &prepared.release_ops[release_idx];
-                    if names.contains(&release.descriptor) {
-                        events.push((block_idx, at.1, LoanCheckEvent::Release { release_idx }));
+            for map in release_maps {
+                for (&at, names) in map {
+                    if names.is_empty() {
+                        continue;
+                    }
+                    let Some(block_idx) = prepared.block_index(at.0) else {
+                        continue;
+                    };
+                    if let Ok(release_idx) = prepared
+                        .release_ops
+                        .binary_search_by_key(&(block_idx, at.1), |release| {
+                            (release.block_idx, release.pos)
+                        })
+                    {
+                        let release = &prepared.release_ops[release_idx];
+                        if names.contains(&release.descriptor) {
+                            events.push((block_idx, at.1, LoanCheckEvent::Release { release_idx }));
+                        }
                     }
                 }
             }
