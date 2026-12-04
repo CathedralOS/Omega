@@ -9,40 +9,40 @@
 
 ### 1.1 Storage Authority, Linear `Extent`s, & WCSU
 - **Spec:** `wiki/spec/resources/storage.md#concrete-storage-authority`, `#stack-demand-and-backing`, `#capacity-is-not-placement`; `wiki/spec/resources/authority.md#establishment-routes`, `#external-roots-and-issuance`; `wiki/spec/resources/extents.md#qualified-geometry`, `#conservation-and-loans`; `wiki/spec/resources/allocation.md`.
-- **No ambient heap or global memory meter:** Storage consumes concrete authority values — ordinary `[linear]` `Extent { base: address; length: u64; }` qualified by core routed domains (`Extent::Granted`, `Extent::Vacant`, `Extent::Resident<P, T>`). Constructing equal `(base, length)` fields produces unqualified data, not authority; only an authorized establishment route (`Issuance::Only`, e.g., `ExtentRootProvider::grant` or installed entry parameter) may mint `Extent::Granted`.
-- **Geometry & conservation:** Every `Extent in Granted` obeys `embed(base) + embed(length) <= address::Bound` (`extents.md#qualified-geometry`). Split/merge conserve exact half-open intervals (`parent content = separate(all child content)`): split consumes the parent and returns disjoint adjacent children; merge consumes adjacent children (`left.base + left.length == right.base`) and returns the union.
-- **WCSU (Worst-Case Stack Usage):** Derived from the final validated physical frame extent (locals + spills + alignment + saved regs + call frontier). Sequential callees and mutually exclusive branches compose by `max`; nested non-tail calls compose as `caller_frontier + callee_wcsu`; runtime tail recursion (`OP_TAIL_CALL`) accumulates `0` frames.
+- **No ambient heap or global memory meter:** Storage requires concrete authority: `[linear]` `Extent { base: address; length: u64; }` values qualified by core domains (`Extent::Granted`, `Extent::Vacant`, `Extent::Resident<P, T>`). Building an `Extent` with matching `(base, length)` produces plain data, not authority; only an authorized route (`Issuance::Only`, e.g., `ExtentRootProvider::grant` or an entry parameter) issues `Extent::Granted`.
+- **Geometry & conservation:** Every `Extent in Granted` obeys `embed(base) + embed(length) <= address::Bound` (`extents.md#qualified-geometry`). Split/merge conserve exact half-open intervals (`parent content = separate(all child content)`): split consumes the parent and returns disjoint adjacent children; merge consumes adjacent children (`left.base + left.length == right.base`) and returns their union.
+- **WCSU (Worst-Case Stack Usage):** Computed from the validated physical frame size (locals, spills, alignment, saved regs, call frontier). Sequential callees and mutually exclusive branches take `max`; nested non-tail calls add `caller_frontier + callee_wcsu`; tail calls (`OP_TAIL_CALL`) add `0` frames.
 
 ### 1.2 Domain `access` Policies & Atomics
 - **Spec:** `wiki/spec/resources/access.md#plans-and-admitted-supply`, `#access-rule-subjects`, `#projected-events`, `#atomic-compare-exchange-outcomes`; `wiki/spec/language/concurrency.md#atomic-operations`, `#orderings`, `#fences-and-participants`.
-- **Domain `access` clause:** `domain T::D [requires ...] access Policy;` replaces retired `established by` / `read by` / `written by`. Every `AccessPolicy` explicitly selects `Issuance::Only { routes: [...] }` (zero-default = empty list, admitting nobody) or `Issuance::Unrestricted`; core provides `IssuedBy<R>` and `IssuedByAny<N, Routes>`. Optional `allow_readers` / `allow_writers` caller lists intersect across parent/child domains; omitted list = no caller restriction, explicit empty list = deny-all.
-- **Atomic primitives (dedicated core types/requirements, shared `&` subject parameter):**
+- **Domain `access` clause:** `domain T::D [requires ...] access Policy;` replaces retired `established by` / `read by` / `written by`. Each `AccessPolicy` chooses `Issuance::Only { routes: [...] }` (default empty: admits nobody) or `Issuance::Unrestricted`; core provides `IssuedBy<R>` and `IssuedByAny<N, Routes>`. Optional `allow_readers` / `allow_writers` lists intersect across parent and child domains: omitted means unrestricted; empty denies all callers.
+- **Atomic primitives (core types/requirements taking a shared `&` subject):**
   - `AtomicLoad<T>`, `AtomicStore<T>`, `AtomicSwap<T>`, `AtomicCompareExchange<T>`, `AtomicCompareExchangeOnce<T>`, `AtomicTryExchange<T, Key>`, `AtomicTryExchangeOnce<T, Key>`, `AtomicFetchAdd<T>` (and `Sub`/`And`/`Or`/`Xor`), plus `Atomic::fence(ord: FenceOrdering)`.
-  - **Canonical Omega orderings (explicit proof-static data; `concurrency.md#orderings`):**
+  - **Omega orderings (compile-time constants; `concurrency.md#orderings`):**
     - `NoOrdering` (Relaxed), `Receive` (Acquire), `Publish` (Release), `ReceivePublish` (AcqRel), `GlobalOrder` (SeqCst). *(Conventional names are reference terms, not source spellings.)*
     - **Legality rules:**
-      - Load: `NoOrdering | Receive | GlobalOrder` (reject `Publish`, `ReceivePublish`).
-      - Store: `NoOrdering | Publish | GlobalOrder` (reject `Receive`, `ReceivePublish`).
-      - Swap / Fetch RMW: all 5.
-      - Compare-exchange: `success` allows all 5; `failure` allows `NoOrdering | Receive | GlobalOrder` AND `failure <= success` (specifically `Receive` requires `success ∈ {Receive, ReceivePublish, GlobalOrder}`; `GlobalOrder` requires `success == GlobalOrder`).
-      - `Atomic::fence`: `FenceOrdering` is strictly `Receive | Publish | ReceivePublish`.
-  - **Multiplicity & domain policy:** `AtomicLoad` and observing `AtomicCompareExchange[Once]` require `[copy]` `T`; `AtomicStore` rejects `[linear]` `T`; `AtomicSwap` and non-observing `AtomicTryExchange[Once]` conserve affine/linear custody. Canonical CAS outcome tags: `Mismatched = 0`, `Exchanged = 1`, `Uncommitted = 2` (for `Once`). Domain `access` allowlists apply: load needs read grant, store needs write grant, RMW needs both.
+      - Load allows `NoOrdering | Receive | GlobalOrder` (rejects `Publish`, `ReceivePublish`).
+      - Store allows `NoOrdering | Publish | GlobalOrder` (rejects `Receive`, `ReceivePublish`).
+      - Swap and Fetch RMW allow all 5.
+      - Compare-exchange allows all 5 for `success`; `failure` allows `NoOrdering | Receive | GlobalOrder` with `failure <= success` (`Receive` requires `success ∈ {Receive, ReceivePublish, GlobalOrder}`; `GlobalOrder` requires `success == GlobalOrder`).
+      - `Atomic::fence` accepts only `FenceOrdering` values `Receive | Publish | ReceivePublish`.
+  - **Multiplicity & domain policy:** `AtomicLoad` and observing `AtomicCompareExchange[Once]` require `[copy]` `T`. `AtomicStore` rejects `[linear]` `T`. `AtomicSwap` and non-observing `AtomicTryExchange[Once]` preserve affine/linear ownership. CAS returns `Mismatched = 0`, `Exchanged = 1`, or `Uncommitted = 2` (for `Once`). Domain `access` allowlists apply: loads need read, stores need write, RMW needs both.
 
 ### 1.3 `native_borrows` (`{omega}/language/core/unsafe.omg`)
 - **Spec:** `wiki/spec/resources/native_borrows.md#forming-a-borrow`, `#upgrading-an-existing-borrow`, `#build-admission-and-diagnostics`.
-- **Three generic core operations (each has memberless boundary parent `Unsafe`):**
-  - `|unsafe|::borrow_at::<T>(address: address) -> @T` — reach `RawMemoryRead`.
-  - `|unsafe|::borrow_mutable_at::<T>(address: address) -> @mutable T` — reach `RawMemoryRead + RawMemoryWrite`.
-  - `|unsafe|::upgrade_mutability::<T>(value: @T) -> @mutable T` — reach `BorrowMutabilityUpgrade`.
-- **Fail-closed Build admission:** Every reachable child atom requires explicit `Build::enable_unsafe::<Atom>(build)` in the product Build AND admission in every dependency edge's reach ceiling along the path. `Build::enable_unsafe::<Unsafe>(build)` **rejects** (`Unsafe` is the memberless parent category); enabling one child grants no sibling; source `reaches` reports/bounds reach and never enables it. Unused unsafe ops in unreachable decls impose no opt-in.
-- **Borrow & interpreter rules:** `borrow_at` / `borrow_mutable_at` produce caller-chosen result lifetimes (`loan_origin_param = 255`); Psi interpreter rejects execution paths invoking either address-to-borrow op. `upgrade_mutability` reborrows the input's storage for at most its remaining lifetime, suspends the input `@T` while active, preserves domain qualification, and invalidates value facts on writes.
+- **Three generic core operations (memberless boundary parent `Unsafe`):**
+  - `|unsafe|::borrow_at::<T>(address: address) -> @T` — reaches `RawMemoryRead`.
+  - `|unsafe|::borrow_mutable_at::<T>(address: address) -> @mutable T` — reaches `RawMemoryRead + RawMemoryWrite`.
+  - `|unsafe|::upgrade_mutability::<T>(value: @T) -> @mutable T` — reaches `BorrowMutabilityUpgrade`.
+- **Fail-closed Build admission:** Every reachable child atom needs `Build::enable_unsafe::<Atom>(build)` in the product Build and permission on every dependency edge along the path. `Build::enable_unsafe::<Unsafe>(build)` fails (`Unsafe` is a memberless parent); enabling one child never enables siblings; source `reaches` reports/bounds reach without enabling it. Unreachable decls need no opt-in.
+- **Borrow & interpreter rules:** `borrow_at` / `borrow_mutable_at` produce caller-chosen lifetimes (`loan_origin_param = 255`); the Psi interpreter rejects paths invoking either op. `upgrade_mutability` reborrows the input for at most its remaining lifetime, suspends `@T` while active, keeps domain qualification, and invalidates value facts on writes.
 
 ### 1.4 `logical_work` (Schedule-1 Accounting)
 - **Spec:** `wiki/spec/resources/logical_work.md#work-is-an-accounting-domain`, `#composition-and-charged-work`, `#restricted-certificates`, `#cycles-and-unavailable-bounds`; `wiki/spec/terminal-psi/observations.md#other-observation-domains`.
-- **Schedule 1:** Charges `1` unit per executed non-erased Psi operation (`(inst.flags & INST_ERASED) == 0`) or taken control-flow edge (`ReturnUnit` charges 1 edge, 0 invented value ops; proof/erased ops charge 0).
-- **Composition:** Sequential ops/calls = sum; mutually exclusive branches = `max`; crash/exit = reached path only; bounded cycle = `entry + bound * max_iter_work + exit` (well-founded ranking without a quantitative iteration bound yields `Unknown`, not a finite bound).
+- **Schedule 1:** Charges `1` unit per executed non-erased Psi op (`(inst.flags & INST_ERASED) == 0`) or taken CFG edge (`ReturnUnit` charges 1 edge, 0 invented value ops; proof/erased ops charge 0).
+- **Composition:** Sequential ops/calls sum; mutually exclusive branches take `max`; crash/exit counts only the reached path; bounded cycles charge `entry + bound * max_iter_work + exit` (well-founded ranking without a quantitative bound yields `Unknown`).
 - **Static verdicts:** `Bounded(K)` / `Unknown(reason)` / `NoFiniteGuarantee(subject, cause)`.
-- **Zero native runtime overhead:** Native execution contains **no** implicit work counter, budget, or suspension stub (`logical_work.md#work-is-an-accounting-domain`).
+- **Zero native runtime overhead:** Native binaries contain **no** implicit work counter, budget, or suspension stub (`logical_work.md#work-is-an-accounting-domain`).
 
 ---
 
@@ -165,76 +165,76 @@ public const CHK_WORK_BOUND_EXCEEDED: u8  = 69; // Schedule-1 work exceeds ceili
 ## 3. Pass-by-Pass Implementation Plan
 
 ### 3.1 `lex/lexer.omg`
-- **Zero new reserved keywords:** `access`, `address`, `NoOrdering`, `Receive`, `Publish`, `ReceivePublish`, `GlobalOrder`, and `Unsafe` remain contextual `TOK_IDENT`s matched via `span_eq` or core module imports (`{omega}/language/core/unsafe.omg`, `{omega}/language/core/access/access.omg`, `{omega}/language/core/atomic.omg`).
+- **Zero new reserved keywords:** `access`, `address`, `NoOrdering`, `Receive`, `Publish`, `ReceivePublish`, `GlobalOrder`, and `Unsafe` remain contextual `TOK_IDENT`s matched by `span_eq` or core imports (`{omega}/language/core/unsafe.omg`, `{omega}/language/core/access/access.omg`, `{omega}/language/core/atomic.omg`).
 
 ### 3.2 `pass1_index/index.omg`
-1. **Pre-seed core identities:** Seed `TY_ADDRESS = 22` (`size = 8, align = 8, COPY_COPY`) and `Unsafe` + its 5 child boundary bits (`2..=7`) in `EffectTable` with parent-mask closure (`boundary_parent_mask[child] = REACH_BIT_UNSAFE | (1 << (bit - 1))`).
+1. **Pre-seed core identities:** Seed `TY_ADDRESS = 22` (`size = 8, align = 8, COPY_COPY`) and `Unsafe` plus its 5 child boundary bits (`2..=7`) in `EffectTable` with parent-mask closure (`boundary_parent_mask[child] = REACH_BIT_UNSAFE | (1 << (bit - 1))`).
 2. **Core module recognizers:** Record import aliases for `{omega}/language/core/unsafe.omg` (`prog.unsafe_import_id`), `{omega}/language/core/access/access.omg` (`prog.access_import_id`), and `{omega}/language/core/atomic.omg` (`prog.atomic_import_id`).
-3. **Domain `access` clause (`scan_domain`):** Parse optional `access PolicyName[<args>];` on `domain Carrier::Name [requires ...] [access Policy] [dropped by fn];`. Populate `prog.access_policies[dom_bit]`:
-   - `IssuedBy<|reflect|::callable(r)>` / `IssuedByAny<N, [...]>` -> `issuance_kind = ISSUANCE_ONLY`, resolve exact `DeclId`s into `route_decls[]` (reject ambiguous overloads or conformers named directly instead of their requirement).
-   - Named `AccessPolicy` -> extract `Issuance`, `allow_readers`, `allow_writers`, and `obs_kind` into `AccessPolicyTable`. If `Issuance` is omitted/zeroed, default to `ISSUANCE_ONLY` with `count = 0` (fail closed).
-   - Intersect parent domain's `AccessPolicyTable` restrictions onto child domains in a 2-state post-scan pass (depth <= 8).
-4. **Build admission validation:** When populating `ProviderTable` from Build policy calls (`Build::enable_unsafe::<Atom>`), reject `Atom == Unsafe` (bit 2) immediately with `CHK_UNSAFE_NOT_ADMITTED`; only set bits in `REACH_MASK_UNSAFE_CHILDREN`.
+3. **Domain `access` clause (`scan_domain`):** Parse optional `access PolicyName[<args>];` on `domain Carrier::Name [requires ...] [access Policy] [dropped by fn];` and populate `prog.access_policies[dom_bit]`:
+   - For `IssuedBy<|reflect|::callable(r)>` and `IssuedByAny<N, [...]>`, set `issuance_kind = ISSUANCE_ONLY` and store exact `DeclId`s in `route_decls[]` (reject ambiguous overloads or implementations named directly instead of their trait requirement).
+   - For a named `AccessPolicy`, store `Issuance`, `allow_readers`, `allow_writers`, and `obs_kind` in `AccessPolicyTable`. If `Issuance` is omitted or zeroed, default to `ISSUANCE_ONLY` with `count = 0` (fail closed).
+   - Intersect parent `AccessPolicyTable` restrictions into child domains in a 2-state post-scan pass (depth <= 8).
+4. **Build admission validation:** When reading Build policy calls (`Build::enable_unsafe::<Atom>`) into `ProviderTable`, reject `Atom == Unsafe` (bit 2) with `CHK_UNSAFE_NOT_ADMITTED`; set only bits in `REACH_MASK_UNSAFE_CHILDREN`.
 
 ### 3.3 `pass2_lower/lower.omg`
-1. **Atomics:** Recognize core atomic ops (`AtomicLoad::load`, `AtomicStore::store`, `AtomicSwap::swap`, `AtomicCompareExchange[Once]::compare_exchange`, `AtomicTryExchange[Once]::try_exchange`, `AtomicFetch{Add,Sub,And,Or,Xor}::fetch_*`, `Atomic::fence`). Evaluate ordering argument(s) as proof-static `ORD_*` constants (reject non-static runtime ordering values with `CHK_ATOMIC_INVALID_ORD`) and emit `OP_ATOMIC_*`. For `OP_ATOMIC_CAS`, push `[expected_val, desired_val]` into `ir.call_args[]`.
-2. **`native_borrows`:** Recognize `|<unsafe>|::borrow_at::<T>(addr)` -> `OP_NATIVE_BORROW_AT(imm = ACCESS_SHARED)`, `|<unsafe>|::borrow_mutable_at::<T>(addr)` -> `OP_NATIVE_BORROW_AT(imm = ACCESS_MUT)`, and `|<unsafe>|::upgrade_mutability::<T>(r)` -> `OP_NATIVE_UPGRADE_MUT`.
-3. **Storage authority (`Extent`):** Lower `split_vacant_extent` / `merge_vacant_extents` to `OP_EXTENT_SPLIT` / `OP_EXTENT_MERGE`, treating input `Extent` places as linear moves (`OP_MOVE` semantics) so M5 clears `place_init_mask` / `place_linear_mask` on the consumed inputs.
-4. **Logical work:** Emit **no** runtime work-counter instructions; Schedule-1 accounting reads `FlatIR` directly in Pass 3.
+1. **Atomics:** Recognize core atomic ops (`AtomicLoad::load`, `AtomicStore::store`, `AtomicSwap::swap`, `AtomicCompareExchange[Once]::compare_exchange`, `AtomicTryExchange[Once]::try_exchange`, `AtomicFetch{Add,Sub,And,Or,Xor}::fetch_*`, `Atomic::fence`). Evaluate ordering arguments as compile-time `ORD_*` constants (reject runtime ordering values with `CHK_ATOMIC_INVALID_ORD`) and emit `OP_ATOMIC_*`. For `OP_ATOMIC_CAS`, push `[expected_val, desired_val]` into `ir.call_args[]`.
+2. **`native_borrows`:** Lower `|<unsafe>|::borrow_at::<T>(addr)` to `OP_NATIVE_BORROW_AT(imm = ACCESS_SHARED)`, `|<unsafe>|::borrow_mutable_at::<T>(addr)` to `OP_NATIVE_BORROW_AT(imm = ACCESS_MUT)`, and `|<unsafe>|::upgrade_mutability::<T>(r)` to `OP_NATIVE_UPGRADE_MUT`.
+3. **Storage authority (`Extent`):** Lower `split_vacant_extent` and `merge_vacant_extents` to `OP_EXTENT_SPLIT` and `OP_EXTENT_MERGE`, moving input `Extent` places with `OP_MOVE` semantics so M5 clears `place_init_mask` and `place_linear_mask` on the consumed inputs.
+4. **Logical work:** Emit **no** runtime work-counter instructions; Pass 3 computes Schedule-1 work directly from `FlatIR`.
 
 ### 3.4 `pass3_check/check.omg`
 1. **Domain `access` enforcement:**
-   - At `OP_ADMIT_DOMAIN(added_mask)`: for each bit `b` set in `added_mask`, if `has_policy[b] == 1 && issuance_kind[b] == ISSUANCE_ONLY`, verify `ir.decl_id` (or its exact `sat_trait_decl`) appears in `route_decls[issuance_first[b]..]` -> else `CHK_ACCESS_POLICY_DENIED`.
-   - At `OP_READ`/`OP_FIELD_READ`/`OP_DEREF_READ`/`OP_ATOMIC_LOAD`: for every domain bit `b` on the subject's `domain_mask` with `reader_restricted[b] == 1`, verify `ir.decl_id` is in `route_decls[reader_first[b]..]` -> else `CHK_ACCESS_POLICY_DENIED`.
-   - At `OP_STORE`/`OP_FIELD_WRITE`/`OP_DEREF_WRITE`/`OP_ATOMIC_STORE`: check `writer_restricted[b]` -> else `CHK_ACCESS_POLICY_DENIED`. At `OP_ATOMIC_SWAP`/`OP_ATOMIC_CAS`/`OP_ATOMIC_RMW`: check **both** reader and writer allowlists.
+   - At `OP_ADMIT_DOMAIN(added_mask)`, for each bit `b` set in `added_mask` with `has_policy[b] == 1 && issuance_kind[b] == ISSUANCE_ONLY`, require `ir.decl_id` (or its exact `sat_trait_decl`) in `route_decls[issuance_first[b]..]`; otherwise reject with `CHK_ACCESS_POLICY_DENIED`.
+   - At `OP_READ`/`OP_FIELD_READ`/`OP_DEREF_READ`/`OP_ATOMIC_LOAD`, for each domain bit `b` on the subject's `domain_mask` with `reader_restricted[b] == 1`, require `ir.decl_id` in `route_decls[reader_first[b]..]` (else `CHK_ACCESS_POLICY_DENIED`).
+   - At `OP_STORE`/`OP_FIELD_WRITE`/`OP_DEREF_WRITE`/`OP_ATOMIC_STORE`, check `writer_restricted[b]` (else `CHK_ACCESS_POLICY_DENIED`). At `OP_ATOMIC_SWAP`/`OP_ATOMIC_CAS`/`OP_ATOMIC_RMW`, check **both** reader and writer allowlists.
 2. **Atomic validation (`check_atomic_inst`):**
-   - **Width/alignment:** Target element type `T` must have `byte_size ∈ {1, 2, 4, 8}` and `align == byte_size` -> else `CHK_ATOMIC_MULTIPLICITY`.
+   - **Width/alignment:** Target element type `T` must have `byte_size ∈ {1, 2, 4, 8}` and `align == byte_size`; else reject with `CHK_ATOMIC_MULTIPLICITY`.
    - **Ordering legality:**
-     - `OP_ATOMIC_LOAD`: require `ord ∈ {ORD_NO_ORDERING, ORD_RECEIVE, ORD_GLOBAL_ORDER}` -> else `CHK_ATOMIC_INVALID_ORD`.
-     - `OP_ATOMIC_STORE`: require `ord ∈ {ORD_NO_ORDERING, ORD_PUBLISH, ORD_GLOBAL_ORDER}` -> else `CHK_ATOMIC_INVALID_ORD`.
-     - `OP_ATOMIC_CAS`: `succ = imm & 15`, `fail = (imm >> 4) & 15`. Require `succ <= 4`, `fail ∈ {0, 1, 4}`, and `(fail == 0) || (fail == 1 && (succ == 1 || succ == 3 || succ == 4)) || (fail == 4 && succ == 4)` -> else `CHK_ATOMIC_INVALID_ORD`.
-     - `OP_ATOMIC_FENCE`: require `ord ∈ {ORD_RECEIVE, ORD_PUBLISH, ORD_RECEIVE_PUBLISH}` -> else `CHK_ATOMIC_INVALID_ORD`.
+     - `OP_ATOMIC_LOAD` requires `ord ∈ {ORD_NO_ORDERING, ORD_RECEIVE, ORD_GLOBAL_ORDER}` (else `CHK_ATOMIC_INVALID_ORD`).
+     - `OP_ATOMIC_STORE` requires `ord ∈ {ORD_NO_ORDERING, ORD_PUBLISH, ORD_GLOBAL_ORDER}` (else `CHK_ATOMIC_INVALID_ORD`).
+     - `OP_ATOMIC_CAS` splits `succ = imm & 15`, `fail = (imm >> 4) & 15`, requiring `succ <= 4`, `fail ∈ {0, 1, 4}`, and `(fail == 0) || (fail == 1 && (succ == 1 || succ == 3 || succ == 4)) || (fail == 4 && succ == 4)` (else `CHK_ATOMIC_INVALID_ORD`).
+     - `OP_ATOMIC_FENCE` requires `ord ∈ {ORD_RECEIVE, ORD_PUBLISH, ORD_RECEIVE_PUBLISH}` (else `CHK_ATOMIC_INVALID_ORD`).
    - **Multiplicity:**
-     - `OP_ATOMIC_LOAD` and `OP_ATOMIC_CAS` with `cas_kind ∈ {0, 1}`: require `T.copy_kind == COPY_COPY` -> else `CHK_ATOMIC_MULTIPLICITY`.
-     - `OP_ATOMIC_STORE`: require `T.copy_kind != COPY_LINEAR` -> else `CHK_ATOMIC_MULTIPLICITY`.
-     - `OP_ATOMIC_SWAP` and `OP_ATOMIC_CAS` with `cas_kind ∈ {2, 3}`: allow `COPY_AFFINE` / `COPY_LINEAR`, transferring linear obligation from `desired` to the slot and from the displaced result to `dst`.
+     - `OP_ATOMIC_LOAD` and `OP_ATOMIC_CAS` with `cas_kind ∈ {0, 1}` require `T.copy_kind == COPY_COPY` (else `CHK_ATOMIC_MULTIPLICITY`).
+     - `OP_ATOMIC_STORE` requires `T.copy_kind != COPY_LINEAR` (else `CHK_ATOMIC_MULTIPLICITY`).
+     - `OP_ATOMIC_SWAP` and `OP_ATOMIC_CAS` with `cas_kind ∈ {2, 3}` allow `COPY_AFFINE` and `COPY_LINEAR`, moving linear ownership from `desired` into the slot and from the displaced value to `dst`.
 3. **`native_borrows` validation (fail closed!):**
    - `OP_NATIVE_BORROW_AT`:
      - Require `ir.vals[arg0].type_id == TY_ADDRESS`.
      - Compute `req_atom = (imm == ACCESS_SHARED) ? REACH_BIT_RAW_MEM_READ : (REACH_BIT_RAW_MEM_READ | REACH_BIT_RAW_MEM_WRITE)`.
-     - Check M8 caller reach ceiling (`(req_atom | REACH_BIT_UNSAFE) ⊆ ceil_reaches`, else `CHK_EFFECT_REACHES`) and record in `derived_reaches`.
-     - Check Build admission: `(req_atom & ~prov.admitted_unsafe_mask) == 0` AND dependency edge ceiling -> else `CHK_UNSAFE_NOT_ADMITTED`.
-     - Allocate loan `lid` with `loan_kind = imm`, `loan_root = 0`, `loan_origin_param = 255` (caller-chosen lifetime), `val_loan_id[dst] = lid`.
+     - Check M8's caller reach ceiling (`(req_atom | REACH_BIT_UNSAFE) ⊆ ceil_reaches`, else `CHK_EFFECT_REACHES`) and record it in `derived_reaches`.
+     - Check Build admission (`(req_atom & ~prov.admitted_unsafe_mask) == 0`) and the dependency edge ceiling; else reject with `CHK_UNSAFE_NOT_ADMITTED`.
+     - Allocate loan `lid` with `loan_kind = imm`, `loan_root = 0`, `loan_origin_param = 255` (caller-chosen lifetime), and `val_loan_id[dst] = lid`.
    - `OP_NATIVE_UPGRADE_MUT`:
-     - Look up `plid = cs.place_loan_id[arg0]`; require `plid > 0 && loan_active[plid] == LOAN_ACTIVE && loan_kind[plid] == ACCESS_SHARED` (else `CHK_BORROW_CONFLICT`).
-     - Check M8 reach (`REACH_BIT_BORROW_UPGRADE | REACH_BIT_UNSAFE`) and Build admission `(REACH_BIT_BORROW_UPGRADE & ~prov.admitted_unsafe_mask) == 0` -> else `CHK_UNSAFE_NOT_ADMITTED`.
-     - Suspend parent (`loan_active[plid] = LOAN_SUSPENDED`, `loan_child_cnt[plid] += 1`), allocate child `clid` with `loan_kind = ACCESS_MUT`, `loan_parent = plid`, `loan_root = loan_root[plid]`, `loan_field_mask = loan_field_mask[plid]`, `loan_origin_param = loan_origin_param[plid]`, preserving `domain_mask`.
+     - Look up `plid = cs.place_loan_id[arg0]` and require `plid > 0 && loan_active[plid] == LOAN_ACTIVE && loan_kind[plid] == ACCESS_SHARED` (else `CHK_BORROW_CONFLICT`).
+     - Check M8 reach (`REACH_BIT_BORROW_UPGRADE | REACH_BIT_UNSAFE`) and Build admission `(REACH_BIT_BORROW_UPGRADE & ~prov.admitted_unsafe_mask) == 0` (else `CHK_UNSAFE_NOT_ADMITTED`).
+     - Suspend the parent (`loan_active[plid] = LOAN_SUSPENDED`, `loan_child_cnt[plid] += 1`) and allocate child `clid` with `loan_kind = ACCESS_MUT`, `loan_parent = plid`, `loan_root = loan_root[plid]`, `loan_field_mask = loan_field_mask[plid]`, and `loan_origin_param = loan_origin_param[plid]`, preserving `domain_mask`.
 4. **Storage authority & `Extent` conservation (`OP_EXTENT_SPLIT` / `OP_EXTENT_MERGE`):**
-   - Require `Extent::Granted` bit set on input `domain_mask`, consume input linear bit in `place_linear_mask`.
-   - `OP_EXTENT_SPLIT`: prove `0 <= split_len <= parent.length` (via M3/M11 interval & relational facts) and `embed(base) + embed(length) <= address::Bound` -> else `CHK_EXTENT_CONSERVATION`. Establish `left.len == split_len`, `right.base == base + split_len`, `right.len == length - split_len`.
-   - `OP_EXTENT_MERGE`: prove `embed(left.base) + embed(left.length) == embed(right.base)` and `embed(left.base) + embed(left.length) + embed(right.length) <= address::Bound` -> else `CHK_EXTENT_CONSERVATION`.
+   - Require the `Extent::Granted` bit on the input `domain_mask` and clear the input linear bit in `place_linear_mask`.
+   - `OP_EXTENT_SPLIT` proves `0 <= split_len <= parent.length` (from M3/M11 interval and relational facts) and `embed(base) + embed(length) <= address::Bound` (else `CHK_EXTENT_CONSERVATION`), then records `left.len == split_len`, `right.base == base + split_len`, and `right.len == length - split_len`.
+   - `OP_EXTENT_MERGE` proves `embed(left.base) + embed(left.length) == embed(right.base)` and `embed(left.base) + embed(left.length) + embed(right.length) <= address::Bound` (else `CHK_EXTENT_CONSERVATION`).
 5. **Logical work (Schedule 1) & WCSU post-pass (2-state topological DAG walk):**
    - For each reachable block `b = 1..=ir.block_count`:
      - `blk_work = count(inst in b where (inst.flags & INST_ERASED) == 0) + 1` (terminator edge), plus `sum(prog.work.work_bound[callee])` for each `OP_CALL` in `b`.
      - `max_work[b] = max(max_work[pred]) + blk_work`.
-   - If `TermTable.in_cycle[d] == 1` (without a proved quantitative iteration bound) or any callee has `WORK_UNKNOWN` / `WORK_NO_FINITE`, set `work_status[d]` accordingly; otherwise set `WORK_BOUNDED` and `work_bound[d] = max_over_return_blocks(max_work[b])`.
-   - If `work_req_ceiling[d] > 0` and (`work_status[d] != WORK_BOUNDED || work_bound[d] > work_req_ceiling[d]`) -> `CHK_WORK_BOUND_EXCEEDED`.
-   - **WCSU:** `wcsu_bytes[d] = align16(ir.frame_bytes + 48) + max_over_non_tail_calls(prog.work.wcsu_bytes[callee])` (`OP_TAIL_CALL` contributes `0`). If `prov.wcsu_limit_bytes > 0 && wcsu_bytes[d] > prov.wcsu_limit_bytes` -> `CHK_WCSU_EXCEEDED`.
+   - If `TermTable.in_cycle[d] == 1` (without a proved iteration bound) or any callee has `WORK_UNKNOWN` or `WORK_NO_FINITE`, propagate that status to `work_status[d]`; otherwise set `WORK_BOUNDED` and `work_bound[d] = max_over_return_blocks(max_work[b])`.
+   - If `work_req_ceiling[d] > 0` and (`work_status[d] != WORK_BOUNDED || work_bound[d] > work_req_ceiling[d]`), reject with `CHK_WORK_BOUND_EXCEEDED`.
+   - **WCSU:** `wcsu_bytes[d] = align16(ir.frame_bytes + 48) + max_over_non_tail_calls(prog.work.wcsu_bytes[callee])` (`OP_TAIL_CALL` adds `0`). If `prov.wcsu_limit_bytes > 0 && wcsu_bytes[d] > prov.wcsu_limit_bytes`, reject with `CHK_WCSU_EXCEEDED`.
 
 ### 3.5 `pass4_emit/emit.omg` (x86-64 TSO Codegen)
-- **`OP_ATOMIC_LOAD` (1/2/4/8-byte aligned):** On x86-64 TSO, aligned `mov` provides `NoOrdering`, `Receive`, and `GlobalOrder` load semantics (paired with `xchg` for `GlobalOrder` stores). Load ptr into `rcx`, emit width-sized `mov rax, [rcx]` (`48 8B 01` for 64-bit, `8B 01` for 32-bit, `0F B7 01` for 16-bit, `0F B6 01` for 8-bit).
+- **`OP_ATOMIC_LOAD` (1/2/4/8-byte aligned):** On x86-64 TSO, aligned `mov` satisfies `NoOrdering`, `Receive`, and `GlobalOrder` loads (paired with `xchg` for `GlobalOrder` stores). Load the pointer into `rcx` and emit width-sized `mov rax, [rcx]` (`48 8B 01` for 64-bit, `8B 01` for 32-bit, `0F B7 01` for 16-bit, `0F B6 01` for 8-bit).
 - **`OP_ATOMIC_STORE`:**
   - `ORD_NO_ORDERING` / `ORD_PUBLISH`: aligned `mov [rcx], rax` (`48 89 01` / `89 01` / `66 89 01` / `88 01`).
-  - `ORD_GLOBAL_ORDER`: `xchg [rcx], rax` (`48 87 01` / `87 01` / `66 87 01` / `86 01` — implicit `LOCK`, full sequential consistency barrier without `mfence`).
-- **`OP_ATOMIC_SWAP`:** `xchg [rcx], rax` (displaced prior value returned in `rax`).
-- **`OP_ATOMIC_CAS`:** Load `ptr -> rcx`, `expected -> rax`, `desired -> rdx`; emit `lock cmpxchg [rcx], rdx` (`F0 48 0F B1 11` for 64-bit, `F0 0F B1 11` for 32-bit, `F0 66 0F B1 11` for 16-bit, `F0 0F B0 11` for 8-bit). Use `sete r8b` to materialize canonical tag `1` (`Exchanged`) vs `0` (`Mismatched`) and store payload (`rax` for observed/displaced, `rdx` for rejected `TryExchange` proposal).
+  - `ORD_GLOBAL_ORDER`: `xchg [rcx], rax` (`48 87 01` / `87 01` / `66 87 01` / `86 01` — implicit `LOCK` gives a full sequential-consistency barrier without `mfence`).
+- **`OP_ATOMIC_SWAP`:** `xchg [rcx], rax` (returns the displaced value in `rax`).
+- **`OP_ATOMIC_CAS`:** Load `ptr -> rcx`, `expected -> rax`, `desired -> rdx`; emit `lock cmpxchg [rcx], rdx` (`F0 48 0F B1 11` for 64-bit, `F0 0F B1 11` for 32-bit, `F0 66 0F B1 11` for 16-bit, `F0 0F B0 11` for 8-bit). Use `sete r8b` to set tag `1` (`Exchanged`) or `0` (`Mismatched`) and store the payload (`rax` for observed/displaced, `rdx` for a rejected `TryExchange` value).
 - **`OP_ATOMIC_RMW`:**
   - `RMW_ADD`: `lock xadd [rcx], rax` (`F0 48 0F C1 01` for 64-bit; prior value in `rax`).
   - `RMW_SUB`: `neg rax` (`48 F7 D8`), then `lock xadd [rcx], rax`.
   - `RMW_AND` / `RMW_OR` / `RMW_XOR`: bounded CAS loop (`mov rax, [rcx]; .L: mov r8, rax; <and|or|xor> r8, rdx; lock cmpxchg [rcx], r8; jne .L`; prior value in `rax`).
-- **`OP_ATOMIC_FENCE`:** Compiler-only barrier on x86-64 TSO (`0` emitted bytes for `Receive`/`Publish`/`ReceivePublish`; prevents cross-fence instruction reordering).
-- **`OP_NATIVE_BORROW_AT` / `OP_NATIVE_UPGRADE_MUT`:** Zero-cost 8-byte pointer copy (`mov rax, [rbp - off]` -> dst slot; for slice upgrade, copy ptr + len).
-- **`OP_EXTENT_SPLIT` / `OP_EXTENT_MERGE`:** Pure register arithmetic on `(base, len)` fields; zero runtime tags or allocator calls.
+- **`OP_ATOMIC_FENCE`:** Compiler-only barrier on x86-64 TSO (`0` emitted bytes for `Receive`/`Publish`/`ReceivePublish`; prevents cross-fence reordering).
+- **`OP_NATIVE_BORROW_AT` / `OP_NATIVE_UPGRADE_MUT`:** Zero-cost 8-byte pointer copy (`mov rax, [rbp - off]` to the destination slot; for slice upgrades, copy ptr and len).
+- **`OP_EXTENT_SPLIT` / `OP_EXTENT_MERGE`:** Pure register arithmetic on `(base, len)` fields; no runtime tags or allocator calls.
 - **`logical_work`:** Emits **0 bytes** in native code.
 
 ---
@@ -243,23 +243,23 @@ public const CHK_WORK_BOUND_EXCEEDED: u8  = 69; // Schedule-1 work exceeds ceili
 
 | # | Axis / Rule | Positive Twin (Must Pass & Agree Native/Psi*) | Negative Twin (Must Reject with Exact Code) |
 | --- | --- | --- | --- |
-| **T1** | Storage authority: routed `Extent::Granted` & linearity | Obtain `e: Extent in Extent::Granted` from authorized `ExtentRootProvider::grant`, transfer/consume before return | Fabricate `Extent { base: a, length: 64 } as +Extent::Granted` outside authorized route -> `CHK_ACCESS_POLICY_DENIED`; drop `e` -> `CHK_LINEAR_UNCONSUMED` |
-| **T2** | Storage authority: `Extent` split/merge conservation | Split `e` (len `128`) at `64` into disjoint `l`, `r`; merge `(l, r)` back into `128`-byte `Extent in Granted` | Split at `k = 200 > 128`, or merge non-adjacent extents (`l.base + l.len != r.base`) -> `CHK_EXTENT_CONSERVATION` |
-| **T3** | Domain `access` reader/writer allowlists | `domain Acc::Guarded access AccPolicy` allowing `deposit` in `allow_writers`; `deposit` updates `a.balance` | Unlisted machine `rogue_set` writing `a.balance` -> `CHK_ACCESS_POLICY_DENIED` |
-| **T4** | Atomic load/store + ordering legality | `AtomicLoad` (`Receive`/`GlobalOrder`) + `AtomicStore` (`Publish`/`GlobalOrder`) on `u64` (native `mov`/`xchg`) | `AtomicLoad` with `Publish` or `AtomicStore` with `Receive` -> `CHK_ATOMIC_INVALID_ORD` |
-| **T5** | Atomic CAS + failure ordering & multiplicity | `AtomicCompareExchange<u64>` with `(ReceivePublish, Receive)` returning `Exchanged` / `Mismatched(obs)` (`lock cmpxchg`) | (a) CAS with `fail = Publish` or `fail = GlobalOrder > succ = Receive` -> `CHK_ATOMIC_INVALID_ORD`; (b) `AtomicCompareExchange` on `[linear]` -> `CHK_ATOMIC_MULTIPLICITY` |
-| **T6** | Atomic RMW `FetchAdd` / `Swap` + linear custody | `AtomicFetchAdd<u64>` (`GlobalOrder`, `lock xadd`) returning prior; `AtomicSwap` conserving `[linear]` carrier | `AtomicStore` overwriting a `[linear]` carrier -> `CHK_ATOMIC_MULTIPLICITY` |
-| **T7** | `native_borrows`: `borrow_mutable_at` Build admission | `\|unsafe\|::borrow_mutable_at::<u8>(addr)` with `Build::enable_unsafe::<RawMemoryRead>` + `<RawMemoryWrite>` (native test; Psi rejects address-to-borrow per spec) | (a) Missing `RawMemoryWrite` opt-in -> `CHK_UNSAFE_NOT_ADMITTED`; (b) `Build::enable_unsafe::<Unsafe>(build)` -> `CHK_UNSAFE_NOT_ADMITTED` |
-| **T8** | `native_borrows`: `upgrade_mutability` reborrow & conflict | `\|unsafe\|::upgrade_mutability::<u64>(r)` admitted with `BorrowMutabilityUpgrade`, writes `$m = 7`, ends `m`, then reads `$r` | (a) Missing `BorrowMutabilityUpgrade` (or dependency edge ceiling) -> `CHK_UNSAFE_NOT_ADMITTED`; (b) reading `$r` while `m` is active -> `CHK_BORROW_CONFLICT` |
-| **T9** | `logical_work` (Schedule 1) & WCSU bounds | Acyclic branching machine proved `WORK_BOUNDED` `<= K` and `wcsu_bytes <= limit` (0 work-meter bytes emitted) | Machine exceeding ceiling `K` or unmeasured cycle requesting finite bound -> `CHK_WORK_BOUND_EXCEEDED`; frame > `wcsu_limit_bytes` -> `CHK_WCSU_EXCEEDED` |
+| **T1** | Storage authority: routed `Extent::Granted` & linearity | Obtain `e: Extent in Extent::Granted` from authorized `ExtentRootProvider::grant`, transfer or consume before return | Fabricating `Extent { base: a, length: 64 } as +Extent::Granted` outside an authorized route fails with `CHK_ACCESS_POLICY_DENIED`; dropping `e` fails with `CHK_LINEAR_UNCONSUMED` |
+| **T2** | Storage authority: `Extent` split/merge conservation | Split `e` (len `128`) at `64` into disjoint `l`, `r`; merge `(l, r)` back into a `128`-byte `Extent in Granted` | Splitting at `k = 200 > 128` or merging non-adjacent extents (`l.base + l.len != r.base`) fails with `CHK_EXTENT_CONSERVATION` |
+| **T3** | Domain `access` reader/writer allowlists | `domain Acc::Guarded access AccPolicy` lists `deposit` in `allow_writers`; `deposit` updates `a.balance` | Unlisted machine `rogue_set` writing `a.balance` fails with `CHK_ACCESS_POLICY_DENIED` |
+| **T4** | Atomic load/store + ordering legality | `AtomicLoad` (`Receive`/`GlobalOrder`) + `AtomicStore` (`Publish`/`GlobalOrder`) on `u64` (native `mov`/`xchg`) | `AtomicLoad` with `Publish` or `AtomicStore` with `Receive` fails with `CHK_ATOMIC_INVALID_ORD` |
+| **T5** | Atomic CAS + failure ordering & multiplicity | `AtomicCompareExchange<u64>` with `(ReceivePublish, Receive)` returning `Exchanged` / `Mismatched(obs)` (`lock cmpxchg`) | (a) CAS with `fail = Publish` or `fail = GlobalOrder > succ = Receive` fails with `CHK_ATOMIC_INVALID_ORD`; (b) `AtomicCompareExchange` on `[linear]` fails with `CHK_ATOMIC_MULTIPLICITY` |
+| **T6** | Atomic RMW `FetchAdd` / `Swap` + linear ownership | `AtomicFetchAdd<u64>` (`GlobalOrder`, `lock xadd`) returning prior; `AtomicSwap` preserving a `[linear]` value | `AtomicStore` overwriting a `[linear]` value fails with `CHK_ATOMIC_MULTIPLICITY` |
+| **T7** | `native_borrows`: `borrow_mutable_at` Build admission | `\|unsafe\|::borrow_mutable_at::<u8>(addr)` with `Build::enable_unsafe::<RawMemoryRead>` + `<RawMemoryWrite>` (native test; Psi rejects address-to-borrow per spec) | (a) Missing `RawMemoryWrite` opt-in fails with `CHK_UNSAFE_NOT_ADMITTED`; (b) `Build::enable_unsafe::<Unsafe>(build)` fails with `CHK_UNSAFE_NOT_ADMITTED` |
+| **T8** | `native_borrows`: `upgrade_mutability` reborrow & conflict | `\|unsafe\|::upgrade_mutability::<u64>(r)` admitted with `BorrowMutabilityUpgrade`, writes `$m = 7`, ends `m`, then reads `$r` | (a) Missing `BorrowMutabilityUpgrade` (or dependency edge ceiling) fails with `CHK_UNSAFE_NOT_ADMITTED`; (b) reading `$r` while `m` is active fails with `CHK_BORROW_CONFLICT` |
+| **T9** | `logical_work` (Schedule 1) & WCSU bounds | Acyclic branching machine proved `WORK_BOUNDED` `<= K` and `wcsu_bytes <= limit` (0 work-meter bytes emitted) | Exceeding ceiling `K` or requesting a finite bound on an unmeasured cycle fails with `CHK_WORK_BOUND_EXCEEDED`; frame > `wcsu_limit_bytes` fails with `CHK_WCSU_EXCEEDED` |
 
-*\*Note on T7: per `wiki/spec/resources/native_borrows.md#forming-a-borrow`, the Psi interpreter rejects execution paths invoking `borrow_at`/`borrow_mutable_at`, so T7's positive twin is verified via native execution while Psi confirms the spec-mandated interpreter refusal.*
+*\*Note on T7: per `wiki/spec/resources/native_borrows.md#forming-a-borrow`, the Psi interpreter rejects paths invoking `borrow_at`/`borrow_mutable_at`, so native execution verifies T7's positive twin while Psi confirms the required interpreter refusal.*
 
 ---
 
 ## 5. Checker Performance Guardrails (for `source-rust` Psi 05/06)
 
-1. **Flat 1D SoA tables:** `AccessPolicyTable` (`[u8; 64]`, `[u16; 64]`, `route_decls: [u16; 256]`), `WorkTable` (`[u8; 512]`, `[u64; 512]`), and `ProviderTable.edge_unsafe_mask[64]` are flat 1D arrays with sentinel `0` and zero nested structs/arrays.
-2. **$O(1)$ admission & ordering checks:** `native_borrows` admission is a single bitwise test `(req_atom & ~prov.admitted_unsafe_mask) == 0`; atomic ordering legality is a small acyclic helper over `u64` constants (`0..=4`) with zero loops.
-3. **Strict 2-state loops + explicit bounds:** Route allowlist scans (`route_idx < 256`), parent-policy intersection (`dom_bit < 64`, `depth < 8`), and the Schedule-1 / WCSU topological DAG pass (`blk < 32`, `inst < 512`) are all 2-state tail-recursive loops (`walk` <-> `step`) calling standalone acyclic helpers so `source-rust` discharges array bounds in $O(1)$.
-4. **Pass by reference & zero native bloat:** Pass `@AccessPolicyTable`, `@ProviderTable`, `@mutable WorkTable` by reference; `logical_work` and `AccessPolicyTable` add **0** bytes to `CfgStates` and **0** bytes to emitted native binaries.
+1. **Flat 1D SoA tables:** `AccessPolicyTable` (`[u8; 64]`, `[u16; 64]`, `route_decls: [u16; 256]`), `WorkTable` (`[u8; 512]`, `[u64; 512]`), and `ProviderTable.edge_unsafe_mask[64]` are flat 1D arrays with sentinel `0` and no nested structs or arrays.
+2. **$O(1)$ admission & ordering checks:** `native_borrows` admission is a single bitwise test `(req_atom & ~prov.admitted_unsafe_mask) == 0`; atomic ordering legality is a small acyclic helper over `u64` constants (`0..=4`) with no loops.
+3. **Strict 2-state loops + explicit bounds:** Route allowlist scans (`route_idx < 256`), parent-policy intersection (`dom_bit < 64`, `depth < 8`), and the Schedule-1 / WCSU topological DAG pass (`blk < 32`, `inst < 512`) are 2-state tail-recursive loops (`walk` <-> `step`) calling standalone acyclic helpers so `source-rust` proves array bounds in $O(1)$.
+4. **Pass by reference & zero native bloat:** Pass `@AccessPolicyTable`, `@ProviderTable`, and `@mutable WorkTable` by reference; `logical_work` and `AccessPolicyTable` add **0** bytes to `CfgStates` and **0** bytes to emitted native binaries.

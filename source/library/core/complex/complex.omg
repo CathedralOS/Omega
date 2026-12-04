@@ -1,25 +1,24 @@
-// Complex numbers in one carrier, Complex<T>, for f32 and f64. No implicit
-// operators, allocation, precision promotion or hidden copies. Inputs may
-// alias one another; a destination must be disjoint from every input for the
-// call, so an in-place update copies its input first.
+// Complex numbers (`Complex<T>`) for `f32` and `f64`, with no implicit
+// operators, allocation, precision promotion, or hidden copies. Inputs may
+// alias each other, while `destination` must not alias any input (copy first
+// to update in place).
 //
-// Every +, -, *, / and sqrt uses the core float provider for the format, with
-// IEEE nearest-even rounding. multiply is four rounded products, then one
-// subtract and one add, with no fused multiply-add or reassociation. add,
-// multiply and norm_squared report no errors and may overflow or yield NaN;
-// norm_squared is re*re + im*im and can overflow when the magnitude would not.
-// conjugate negates the imaginary part with core negate, preserving signed
-// zero. try_magnitude rejects NaN or infinite components, orders the absolute
-// values high >= low, handles zero before dividing, and evaluates
-// high*sqrt(1 + (low/high)^2); a nonfinite result after finite admission is
-// Overflow. It promises no correctly rounded hypot, no relative-error bound for
-// all inputs, and no NaN payload or sign-of-zero result.
+// All arithmetic and `sqrt` calls use the core float operations with IEEE
+// nearest-even rounding. `multiply` computes four rounded products followed by
+// one subtraction and one addition, with no FMA or reassociation. `add`,
+// `multiply`, and `norm_squared` do not report errors and may overflow or
+// produce NaN (`norm_squared` computes `re*re + im*im` and can overflow even
+// when magnitude fits). `conjugate` uses core float negation, preserving
+// signed zero. `try_magnitude` rejects NaN or infinite inputs, orders
+// `high >= low`, checks for zero before dividing, and computes
+// `high * sqrt(1 + (low / high)^2)`, returning `Overflow` if that result is
+// non-finite. It does not guarantee a correctly rounded `hypot`, a uniform
+// relative-error bound, or specific NaN payloads or zero signs.
 use {omega}/language/core/float_accuracy/float_accuracy.omg;
 use {omega}/language/core/float_operations.omg;
 
-// float_accuracy supplies the format-specific classification. This operation's input
-// admission includes both signed zeros and finite nonzero values; its result
-// carrier continues to distinguish rejected inputs from magnitude overflow.
+// Accepts finite values and both signed zeros from `float_accuracy`, keeping
+// rejected non-finite inputs distinct from magnitude overflow.
 machine admitted_finite(classification: |float_accuracy|::NumericClass) -> bool {
     transition classification {
         |float_accuracy|::NumericClass::Finite -> true,
@@ -34,9 +33,8 @@ public data Complex<T [copy]> [copy] {
     imaginary: T;
 }
 
-// These errors belong to magnitude, while float_accuracy owns scalar classification.
-// Nonfinite component classes reject as inputs; a nonfinite final magnitude
-// after finite admission reports Overflow rather than changing the input class.
+// Result of `try_magnitude`: `NonFiniteInput` for NaN or infinite components,
+// or `Overflow` when finite components produce a non-finite magnitude.
 public data ComplexMagnitude<T [copy]> [copy] {
     case Value(value: T);
     case NonFiniteInput;
@@ -69,8 +67,9 @@ public machine norm_squared_f32(input: @Complex<f32>) -> f32 {
     transition { _ -> (real_squared + imaginary_squared) }
 }
 
-// Scaling before squaring avoids avoidable intermediate overflow/underflow.
-// It cannot represent a true magnitude beyond the destination format.
+// Scaling by the larger component before squaring avoids unnecessary
+// intermediate overflow or underflow; true magnitudes beyond the float format
+// still report `Overflow`.
 public machine try_magnitude_f32(input: @Complex<f32>) -> ComplexMagnitude<f32> {
     let real_finite: bool = admitted_finite(|float_accuracy|::classify_f32(input.real));
     let imaginary_finite: bool = admitted_finite(|float_accuracy|::classify_f32(input.imaginary));
@@ -129,8 +128,9 @@ public machine norm_squared_f64(input: @Complex<f64>) -> f64 {
     transition { _ -> (real_squared + imaginary_squared) }
 }
 
-// Scaling before squaring avoids avoidable intermediate overflow/underflow.
-// It cannot represent a true magnitude beyond the destination format.
+// Scaling by the larger component before squaring avoids unnecessary
+// intermediate overflow or underflow; true magnitudes beyond the float format
+// still report `Overflow`.
 public machine try_magnitude_f64(input: @Complex<f64>) -> ComplexMagnitude<f64> {
     let real_finite: bool = admitted_finite(|float_accuracy|::classify_f64(input.real));
     let imaginary_finite: bool = admitted_finite(|float_accuracy|::classify_f64(input.imaginary));

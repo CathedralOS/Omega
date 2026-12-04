@@ -5,7 +5,9 @@ import tempfile
 from pathlib import Path
 
 
-CORE = Path(__file__).resolve().parents[3] / "samples/cli/facts/core"
+REPO = Path(__file__).resolve().parents[3]
+CORE = REPO / "samples/cli/facts/core"
+DOMAINS = REPO / "tests/fixtures/domains"
 
 
 def check(rust, omega, directory, mismatch=False):
@@ -30,55 +32,29 @@ def main():
     args = parser.parse_args()
     rust, omega = args.rust.resolve(strict=True), args.omega.resolve(strict=True)
 
-    for fixture, mismatch in (("other_state", False), ("invalid_other_state", True)):
-        original = CORE / "domain_carrier_identity" / fixture
+    for name, mismatch in (("other_state", False), ("invalid_other_state", True)):
+        original = CORE / "domain_carrier_identity" / name
         check(rust, omega, original, mismatch)
-        # Exercise the carrier-qualified spelling with the same operands.
-        source = (original / "main.omg").read_text()
-        assert source.count("requires value in Small") == 1
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            (directory / "main.omg").write_text(
-                source.replace("requires value in Small", "requires value in u16::Small")
-            )
+            tier = "fail" if mismatch else "pass"
+            qualified = (DOMAINS / tier / "qualified_scalar_contract/main.omg").read_bytes()
+            spelling = b"requires value in u16::Small"
+            assert qualified.count(spelling) == 1
+            assert qualified.replace(spelling, b"requires value in Small") == (original / "main.omg").read_bytes()
+            (directory / "main.omg").write_bytes(qualified)
             check(rust, omega, directory, mismatch)
 
-    for fixture in ("const_name", "field", "local", "match_join", "other_state", "parameter"):
-        check(rust, omega, CORE / "additional_input_domain_mutation" / fixture)
+    for name in ("const_name", "field", "local", "match_join", "other_state", "parameter"):
+        check(rust, omega, CORE / "additional_input_domain_mutation" / name)
 
-
-    # An identically shaped record projected from the same position still has
-    # its own nominal carrier. Check the valid and invalid programs in tandem.
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
-        for carrier in ("Cell", "Other"):
-            (directory / "main.omg").write_text(
-                "data Cell { value: u32; }\n"
-                "data Other { value: u32; }\n"
-                f"data Holder {{ item: {carrier}; }}\n"
-                "domain Cell::Before requires self.value == 0;\n"
-                f"machine overwrite(item: @write {carrier}) requires item in Before "
-                "{ item.value = 1; }\n"
-                "machine main() { let mutable h: Holder = Holder { item: "
-                f"{carrier} {{ value: 0 }} }}; overwrite(@write h.item); }}\n"
-            )
-            check(rust, omega, directory, mismatch=carrier != "Cell")
-
-    # The array's extent and its element type are part of the carrier.
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
-        for domain, formal, mismatch in (
-            ("[u8; 32]", "@mutable [u8; 32]", False),
-            ("[u8; 32]", "@mutable [u8; 3]", True),
-            ("[u8]", "@[u8]", False),
-            ("[u8; 32]", "@[u8]", True),
-        ):
-            (directory / "main.omg").write_text(
-                f"domain {domain}::Ascii; "
-                f"machine copy(buffer: {formal}) requires buffer in Ascii {{}} "
-                "machine main() {}"
-            )
-            check(rust, omega, directory, mismatch)
+    for group in (("projected_record_contract",), ("array_extent_contract", "slice_contract")):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for name in group:
+                for tier in ("pass", "fail"):
+                    (directory / "main.omg").write_bytes((DOMAINS / tier / name / "main.omg").read_bytes())
+                    check(rust, omega, directory, mismatch=tier == "fail")
 
 
 if __name__ == "__main__":

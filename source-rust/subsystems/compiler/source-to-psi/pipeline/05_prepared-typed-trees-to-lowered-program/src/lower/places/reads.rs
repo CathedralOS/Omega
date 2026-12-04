@@ -629,8 +629,33 @@ impl<'a> Lowering<'a> {
         if measure != crate::source_state::expression::CollectionMeasure::Length {
             return Err(self.internal("a collection measure has no canonical operation"));
         }
-        let at = continuing!(self.located(base));
+        let mut at = continuing!(self.located(base));
         self.measure_indexed_views(at.root, &at.path, source)?;
+        // A view stored in an element of another view, such as
+        // `partitions[selected].records`, is measured through its captured
+        // element, as a store through it is. Native code locates the
+        // descriptor from that element; it cannot lay out the outer
+        // view's open element sequence to project a field from it.
+        if !at.fresh
+            && self
+                .element_view_projection(at.root, &at.path)?
+                .is_some_and(|(_, _, position)| position + 1 < at.path.len())
+        {
+            let (root, path, place) = self.capture_view_element(
+                at.root,
+                at.path.clone(),
+                at.place,
+                StructuralAccess::SharedBorrow,
+                source,
+            )?;
+            at = Located {
+                root,
+                place,
+                path,
+                record: at.record,
+                fresh: false,
+            };
+        }
         let (_, _, length) = self.collection_length_at(&at, source)?;
         if at.fresh {
             self.retire_homes(&[at.root], source)?;

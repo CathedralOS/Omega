@@ -8,7 +8,7 @@ lifetime partitions (`lifetime_partition`), and type vocabulary descriptors
 
 pub mod package_applications;
 
-/// Encode a compiler type name from the canonical spelling of its atom.
+/// Encodes a built-in compiler type name from its atom string.
 pub fn compiler_type_name(atom: &str) -> String {
     encoding::compound(
         vocabulary::NameForm::CompilerType,
@@ -16,7 +16,7 @@ pub fn compiler_type_name(atom: &str) -> String {
     )
 }
 
-/// Encode the complete named type for that compiler atom.
+/// Encodes the full named type identity for a built-in compiler atom.
 pub fn compiler_type_identity(atom: &str) -> String {
     encoding::compound(
         vocabulary::TypeForm::Named,
@@ -27,8 +27,8 @@ pub fn compiler_type_identity(atom: &str) -> String {
     )
 }
 
-/// Read the inverse of `compiler_type_identity`. A user declaration whose
-/// last path component is a primitive spelling is still a nominal declaration.
+/// Inverse of `compiler_type_identity`. User types named after primitives
+/// stay nominal and return `None`.
 pub fn compiler_type_atom(identity: &str) -> Option<String> {
     use vocabulary::{Label, NameForm, TypeForm};
     let mut visitor = DeclarationIdentitySyntax::default();
@@ -47,8 +47,8 @@ pub fn compiler_type_atom(identity: &str) -> Option<String> {
     Some(atom)
 }
 
-/// Canonical identity framing shared by source producers and receiving checks.
-/// Moving an identity between owners must preserve these exact escaped bytes.
+/// Canonical identity framing shared by producers and validators.
+/// Passing an identity across crates must keep these escaped bytes intact.
 pub mod encoding;
 
 mod callable_display;
@@ -60,8 +60,7 @@ pub mod vocabulary;
 pub use callable_display::{callable_display_path, callable_display_signature, display_type};
 pub use lifetime_partition::normalize_requirement_lifetime_partition;
 
-/// Source publication and receiving checks must name a package declaration
-/// with the same package digest and declaration path.
+/// Formats a package declaration identity from its package digest and path.
 pub fn package_declaration_identity(
     package: semantic_vocabulary::PackageKeyIdentity,
     path: &str,
@@ -70,9 +69,8 @@ pub fn package_declaration_identity(
     format!("package:{owner}::{path}")
 }
 
-/// A closed declaration and its physical ABI retain the same complete static
-/// application in different existing identities. Match their template, owner
-/// and ordered operands without treating the template alone as the closed call.
+/// Checks that a closed requirement declaration and its calling ABI share the
+/// same template, declaring trait application, and ordered static arguments.
 pub fn closed_requirement_matches_calling_abi(
     declaration: &str,
     template: &str,
@@ -171,9 +169,8 @@ pub fn closed_requirement_matches_calling_abi(
         )?)
 }
 
-/// Compare the retained closed callable with the same original method and
-/// ordered ABI arguments during inert package review. Declaration custody
-/// remains with the caller; malformed or unsupported identities refuse.
+/// Checks that a closed callable matches the given method template and ABI
+/// arguments during package review. Rejects malformed or unsupported identities.
 pub fn closed_callable_matches_calling_abi(
     callable: &str,
     semantic_template: &str,
@@ -207,10 +204,9 @@ pub fn closed_callable_matches_calling_abi_with_callbacks(
     )
 }
 
-/// Compare a `CallingOperandKind::Machine` ABI operand (which carries the
-/// portable `static-application(const-name(nominal), const-name(entry),
-/// const-name(callable))` tuple) against a `ClosedReachArgument::Machine`
-/// semantic declaration (`package:<digest>::declaration(path(...),<callable>)`).
+/// Checks whether a `CallingOperandKind::Machine` ABI operand
+/// (`static-application(const-name(nominal), const-name(entry), const-name(callable))`)
+/// matches a `ClosedReachArgument::Machine` (`package:<digest>::declaration(path(...),<callable>)`).
 pub fn machine_operand_matches_declaration(
     operand: &str,
     semantic_declaration: &str,
@@ -284,8 +280,7 @@ fn trait_application(
     })
 }
 
-/// Check the complete callable framing and its nominal owner without requiring
-/// a concrete application or arguments for an open declaration.
+/// Checks that `callable` is well-framed and belongs to `nominal`.
 pub fn callable_belongs_to_declaration(callable: &str, nominal: &str) -> bool {
     callable_coordinates(callable, &mut DeclarationIdentitySyntax::default())
         .is_ok_and(|(path, _)| path == nominal)
@@ -336,8 +331,7 @@ fn closed_callable_matches(
             semantic_vocabulary::PackageKeyIdentity::from_digest(digest)
                 .ok_or(Error::MalformedIdentity)?
         }
-        // The semantic name alone does not carry the exact source revision
-        // of a toolchain declaration. Do not guess an owner correspondence.
+        // Semantic names omit toolchain source revisions; refuse rather than guess.
         _ => return Err(Error::UnsupportedEmbeddedName),
     };
     let declared_path =
@@ -380,8 +374,7 @@ fn closed_callable_matches(
             Ok(matched && abi_index == abi.operands.len())
         })?;
         reader.expect(b',')?;
-        // The existing declaration and calling geometry owners check runtime
-        // parameter types. Retain their complete framed payload here.
+        // Skip runtime parameter types here; declaration and ABI checks verify them.
         reader.opaque(CoordinateTag::Parameters, syntax)?;
         Ok(path == template_path
             && template == abi.requirement_identity
@@ -392,8 +385,7 @@ fn closed_callable_matches(
     Ok(matches)
 }
 
-// This query validates framing, not package authority. Bound recursive identity
-// syntax while leaving declaration custody with the caller's existing owner.
+// Validates identity syntax and recursion depth only; callers verify ownership.
 #[derive(Default)]
 struct DeclarationIdentitySyntax {
     depth: usize,
@@ -479,8 +471,8 @@ pub trait TypeIdentityPackageOwnerVisitor {
     fn package_owner(&mut self, digest: [u8; 32]) -> Result<(), TypeIdentityVisitError>;
     fn embedded_name(&mut self, name: &str) -> Result<(), TypeIdentityVisitError>;
 
-    /// Source descriptions can name a toolchain declaration before its exact
-    /// revision is joined. Ordinary portable identities must still refuse it.
+    /// Called for toolchain declarations without a pinned revision.
+    /// Portable identities reject these by default.
     fn descriptive_toolchain_owner(&mut self) -> Result<(), TypeIdentityVisitError> {
         Err(TypeIdentityVisitError::Unadmitted(
             vocabulary::Unadmitted::InvalidIdentity,
@@ -544,16 +536,14 @@ pub fn visit_type_identity_package_owners(
     reader.finish()
 }
 
-/// Check the syntax of a type description within one source compilation.
-/// The description may name the local toolchain without its revision. When
-/// matching declarations, the caller still checks their exact identities.
+/// Validates type-description syntax within a single compilation. Allows
+/// unpinned local toolchain names; callers must still verify exact identities.
 pub fn validate_source_type_description(description: &str) -> Result<(), TypeIdentityVisitError> {
     visit_type_identity_package_owners(description, &mut DeclarationIdentitySyntax::default())
 }
 
-/// Compare a closed callable type with the same type under exact source ownership.
-/// Only nominal owner nodes may acquire revisions. Paths, package digests, type
-/// structure and opaque constant payloads must remain byte-for-byte identical.
+/// Checks whether `exact` matches `declared` after stripping toolchain source
+/// revisions from nominal owners. Paths, digests, structure, and constants must match.
 pub fn exact_type_describes(declared: &str, exact: &str) -> bool {
     let mut reader = framing::Reader::new(exact);
     reader.project_owners(declared != exact);
@@ -570,9 +560,8 @@ pub fn exact_type_describes(declared: &str, exact: &str) -> bool {
 #[cfg(test)]
 mod exact_type_tests;
 
-/// Borrow the complete ordered arguments of a named generic application.
-/// The caller can compare two related carriers without dropping lifetime,
-/// machine or const operands, and malformed nested arguments never match.
+/// Returns the raw argument list slice of a named generic type application,
+/// keeping all lifetime, machine, and const arguments intact.
 pub fn named_application_arguments<'a>(
     description: &'a str,
     expected_name: &str,
@@ -580,8 +569,8 @@ pub fn named_application_arguments<'a>(
     visit_named_arguments(description, expected_name, false, |_| {})
 }
 
-/// Read each complete operand when comparing applications with different
-/// telescopes. Nested operands may themselves contain commas and applications.
+/// Splits a named generic application's top-level arguments, handling nested
+/// commas and applications.
 pub fn named_application_operands<'a>(
     description: &'a str,
     expected_name: &str,
@@ -589,7 +578,7 @@ pub fn named_application_operands<'a>(
     named_operands(description, expected_name, false)
 }
 
-/// Declared callable signatures carry bound region ordinals even after selection.
+/// Like `named_application_operands`, but allows bound signature regions.
 pub fn declared_application_operands<'a>(
     description: &'a str,
     expected_name: &str,
@@ -603,10 +592,9 @@ struct ErasedSchema {
     regions: Vec<(usize, u32)>,
 }
 
-/// Type arguments select code by their carrier. A declaration also retains
-/// each loan as a bound region. Only those grammar nodes may be omitted when
-/// comparing the two. When checking a specialization, verify its introduced
-/// binders in source order, including an outer borrow before its referent.
+/// Verifies that `declared` equals `carrier` after erasing bound borrow regions,
+/// and returns the region count. When `first_region` is set, requires region
+/// ordinals to run sequentially from it in source order.
 pub fn schema_carrier_region_count(
     declared: &str,
     carrier: &str,
@@ -703,7 +691,7 @@ fn visit_named_arguments<'a>(
     Ok(arguments)
 }
 
-/// Visit a declared service and all its binders using the receiver-application grammar.
+/// Walks a trait application identity and visits every package owner it names.
 pub fn visit_trait_application_package_owners(
     identity: &str,
     visitor: &mut impl TypeIdentityPackageOwnerVisitor,
@@ -717,9 +705,7 @@ pub fn validate_trait_application(identity: &str) -> Result<(), TypeIdentityVisi
     visit_trait_application_package_owners(identity, &mut DeclarationIdentitySyntax::default())
 }
 
-/// Read the same argument grammar used inside a canonical type application.
-/// Descriptions retain complete machine arguments; consumers compare them to
-/// checked declarations only after this whole traversal succeeds.
+/// Parses a static argument identity and visits every package owner it names.
 pub fn visit_static_argument_package_owners(
     identity: &str,
     visitor: &mut impl TypeIdentityPackageOwnerVisitor,

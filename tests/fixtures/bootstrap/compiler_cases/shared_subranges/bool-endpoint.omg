@@ -1,0 +1,7 @@
+data Buffer { bytes: [u8; 3]; }
+machine first(part: @[u8]) -> u8 {
+    transition part.length > 0 { true -> byte(part), _ -> 0 }
+    machine byte(part: @[u8]) -> u8 requires part.length > 0 { part[0] }
+}
+machine cut(source: @[u8], hi: bool) -> u8 { first(@source[0..hi]) }
+        machine main() -> u8 { let buffer: Buffer; cut(@buffer.bytes[..], true) }

@@ -29,9 +29,8 @@ pub(crate) mod closed_applications {
         owners: &mut Option<crate::expressions::operand_owners::CohortOperandOwners>,
     ) -> Result<(), Diagnostic> {
         let frontier = cohort.typed_type_references;
-        // A shared argument may appear in several receiving applications.
-        // Check each carrier while the selected declaration and any typed
-        // literal still exist, then publish the canonical keys together.
+        // A shared argument may appear in several applications. Check each target
+        // type while the declaration and literal still exist, then publish canonical keys.
         let mut applications = program
             .type_reference_table
             .type_reference_rows_from(frontier)
@@ -56,8 +55,8 @@ pub(crate) mod closed_applications {
                 ))
             })
             .collect::<Vec<_>>();
-        // A qualifier applies the selected domain's own telescope. Resolve it with
-        // the same carrier and source visibility that establish its semantic identity.
+        // A qualifier applies the selected domain's parameters; resolve it with the
+        // same base type and visibility that determine its semantic identity.
         let constrained_sites = program
             .type_reference_table
             .type_reference_rows_from(frontier)
@@ -253,9 +252,9 @@ pub(crate) mod closed_applications {
         }
     }
 
-    /// A cast or membership fact learns its receiving telescope when it
-    /// selects its domain. Normalize that occurrence with the same carrier
-    /// judgment as a type annotation, preserving the source of each index.
+    /// A cast or membership fact learns its target parameter list when it
+    /// selects a domain. Normalize it using the same base-type check as a type
+    /// annotation while preserving each index's source.
     pub(crate) fn selected_domain_application(
         program: &mut TypedTrees,
         declaration: SymbolHandle,
@@ -326,11 +325,9 @@ pub(crate) mod closed_applications {
         let mut replacements = Vec::new();
         for (declaration, arguments, owner) in applications {
             if let Some(sort) = program.symbols.universe_sort_for_symbol(declaration) {
-                // `core::Type<u>` and `core::Strict<u>` apply one universe
-                // level, which is not a constant argument: it has no
-                // carrier and no value to admit. Typing owns the arity;
-                // the level grammar and its constraints belong to sort
-                // formation in the proof kernel.
+                // `core::Type<u>` and `core::Strict<u>` take one universe level, not a
+                // const argument (no value type to check). Typing checks arity; the
+                // proof kernel checks level grammar and constraints.
                 if arguments.len() != 1 {
                     return Err(Diagnostic::error(format!(
                         "`{}` takes exactly one universe level, found {} arguments",
@@ -368,8 +365,7 @@ pub(crate) mod closed_applications {
                 }
                 continue;
             };
-            // This is retained supplying scope, not const admission. It
-            // also belongs to ordinary type arguments with no judgment.
+            // Record the supplying scope for ordinary type arguments too, not just const checks.
             for argument in &arguments {
                 if argument.arena_index() as usize > frontier
                     && owner.is_valid()
@@ -437,7 +433,7 @@ pub(crate) mod closed_applications {
         parameters: &[crate::source_state::data::TypeParameter],
         arguments: &[TypeReferenceHandle],
     ) -> Result<ConstArgument, Diagnostic> {
-        // Value binders also admit static arguments of their declared carrier.
+        // Value binders also accept static arguments of their declared type.
         let (TypeParameterKind::Const { type_reference }
         | TypeParameterKind::Value { type_reference }) = parameter.kind
         else {
@@ -470,8 +466,8 @@ pub(crate) mod closed_applications {
         Ok(ConstArgument::Unchanged)
     }
 
-    /// Read index identities under this declaration's binders. The authored
-    /// occurrences retain their own admission and any deferred obligations.
+    /// Reads index identities under this declaration's binders. Authored
+    /// occurrences keep their own checks and any deferred requirements.
     pub(crate) fn canonical_domain_indices<'a>(
         program: &mut TypedTrees,
         declaration: SymbolHandle,
@@ -518,8 +514,8 @@ pub(crate) mod closed_applications {
         Ok(indices)
     }
 
-    /// An alias can erase an argument. Keep its static-value judgment even
-    /// when no consumer of the expansion will ever read the argument again.
+    /// An alias can drop an argument; keep its static-value check even when
+    /// no consumer of the expansion reads it again.
     pub(crate) fn alias_const_argument_request(
         program: &TypedTrees,
         declaration: SymbolHandle,
@@ -559,9 +555,8 @@ pub(crate) mod closed_applications {
                     && builtin_carrier(program, type_reference, parameters, arguments)
                         .is_some() =>
             {
-                // Source preparation checks the call in its receiving carrier and replaces
-                // this exact expression with the resulting value. Other restrictions on
-                // the declaration remain independent of that evaluation.
+                // Source preparation checks the call in its target type and replaces this
+                // expression with the result; other declaration restrictions stay separate.
                 Ok(Some(DeferredRequest::TypeExpressionEvaluation))
             }
             TypeReferenceNode::ConstExpression(_) => {
@@ -576,10 +571,9 @@ pub(crate) mod closed_applications {
         }
     }
 
-    /// A selected constant already has a declared carrier. Compare it
-    /// against the complete receiving application before its name is
-    /// replaced by an index key. This types the argument; its declaration's
-    /// constructor and predicates remain the ordinary checker's work.
+    /// Compares a selected constant's declared type against the receiving
+    /// application before replacing its name with an index key. Ordinary
+    /// checking still verifies its constructor and predicates.
     fn named_argument_in_carrier(
         program: &TypedTrees,
         owner: symbols::SymbolHandle,
@@ -737,14 +731,10 @@ pub(crate) mod closed_applications {
         }
     }
 
-    /// Records a const argument typing does not admit on the
-    /// declarations that hold it. This pass sees the program with every
-    /// bundled library, so an application in a declaration nobody demands
-    /// must not stop the program: the argument stays as written, and its
-    /// declaration is refused where a reader demands it. The holders are
-    /// the retained owners of the application and the argument and every
-    /// declaration the argument is written in; an argument no declaration holds has no
-    /// reader to raise it and refuses here with `unheld`.
+    /// Records a const argument that typing does not accept on its holding
+    /// declarations. Because this pass sees bundled libraries, an unreferenced
+    /// application leaves the argument as written and fails only if demanded.
+    /// If no declaration holds the argument, fail immediately with `unheld`.
     pub(crate) fn defer_to_holders(
         program: &mut TypedTrees,
         cohort: &crate::lowerer::TypingCohort<'_>,
@@ -793,20 +783,17 @@ pub(crate) mod closed_applications {
         Ok(())
     }
 
-    /// The builtin scalar a const parameter is declared in.
+    /// Builtin scalar type of a const parameter.
     enum Carrier {
         Integer(numeric_literals::LandedIntegerType),
         Boolean,
     }
 
-    /// The builtin integer or `bool` that `carrier` names, directly or as
-    /// the type this application supplies for a type parameter of the
-    /// same header (`<T, const N: T>` applied at `<u8, 4>`).
+    /// Returns the builtin integer or `bool` named by `carrier`, directly or
+    /// via an earlier type parameter (`<T, const N: T>` applied at `<u8, 4>`).
     ///
-    /// `None` for every other carrier. A carrier with a domain or an
-    /// arithmetic policy asks whether the value is a member, which is a
-    /// proof question, and an alias or data carrier asks for a structured
-    /// value; neither is answered by reading a literal, so the argument
+    /// Returns `None` for domain-qualified, policy-qualified, alias, or data
+    /// types; those require proof or structured-value checks, so the argument
     /// stays as written.
     fn builtin_carrier(
         program: &TypedTrees,
@@ -833,10 +820,9 @@ pub(crate) mod closed_applications {
         })
     }
 
-    /// Normalize the known value of a scalar const argument in its
-    /// declared carrier. Leave calls and other unevaluated work for
-    /// source evaluation. An anonymous integer lands here, while a
-    /// typed operand keeps the exact carrier it already has.
+    /// Normalizes a scalar const literal in its declared type; leaves calls and
+    /// unevaluated work for source evaluation. Anonymous integers land here,
+    /// while typed literals keep their existing type.
     fn argument_in_carrier(
         program: &TypedTrees,
         declaration: symbols::SymbolHandle,
@@ -907,15 +893,11 @@ pub(crate) mod closed_applications {
             (None, ExpressionNode::Boolean(_), Carrier::Integer(_)) => {
                 Err(refuse("a Boolean literal".to_owned()))
             }
-            // `Buffer<capacity()>`: the evaluator gives the call its
-            // value, and that value is one of the type the machine
-            // returns. generics.md, "Applications and specialization": "`const N:
-            // u64` binds a static value of the declared carrier", and
-            // "Transparent type aliases": "A computed const value
-            // retains its declared carrier". A machine that returns
-            // another builtin scalar computes no value of this carrier,
-            // whatever the number is, so the argument is wrong as
-            // written. A result of any other type is not judged here.
+            // `Buffer<capacity()>`: the evaluator computes the call's value in the
+            // callee's return type (generics.md: "`const N: u64` binds a static value
+            // of the declared carrier", "A computed const value retains its declared
+            // carrier"). Reject a callee returning a different builtin scalar here;
+            // leave other return types for later.
             (None, ExpressionNode::Call(call), _) => {
                 let result = program
                     .machine_by_symbol(call.target_symbol)
@@ -1698,9 +1680,8 @@ pub(crate) mod closed_applications {
 
         #[test]
         fn membership_in_a_constrained_carrier_is_not_decided_by_typing() {
-            // 300 is outside `u8`, and whether it is a member of
-            // `u8 in Wrapping` is the checker's question: typing neither
-            // accepts nor rejects, and the argument stays unadmitted.
+            // 300 is outside `u8`, and checking `u8 in Wrapping` belongs to the
+            // checker: typing leaves the argument untouched.
             let (mut program, argument) = applied_alias("u8 in Wrapping", integer(300));
             let authored = program.clone();
             normalize(&mut program, 0).unwrap();

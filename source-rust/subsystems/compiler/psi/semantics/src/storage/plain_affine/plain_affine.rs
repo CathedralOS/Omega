@@ -1,9 +1,8 @@
-//! Ownership of plain affine storage, independently of its scalar contents.
+//! Ownership tracking for plain affine storage, separate from scalar contents.
 //!
-//! A value exists even when it has no scalar leaf (an empty case, for example).
-//! Moves therefore change an exact region's availability, while scalar reaching
-//! definitions remain a separate analysis. The producer uses the resulting
-//! edge schedule; a checker reconstructs it from the same unsealed operations.
+//! Values exist even without scalar fields (e.g. empty sum cases), so moves track
+//! region availability while scalar reaching definitions stay separate. Lowering uses
+//! the edge cleanup schedule; the checker reconstructs and verifies it from the same ops.
 
 mod transferred_inputs;
 pub use transferred_inputs::transferred_input_at;
@@ -28,10 +27,8 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape, TerminalAffineCleanupAction, TerminalMachine,
 };
 
-/// Plans only no-code affine storage, including each receiving region's store
-/// disposition. The producer installs these dispositions before verification.
-/// Selected owned consumers require the module-aware entry point. Conserved
-/// claims and borrowed extraction retain their independent contracts.
+/// Plans cleanup and store dispositions for no-code affine storage. Use the
+/// module-aware entry point for owned cleanup calls; claims and borrows stay separate.
 pub fn plan(machine: &TerminalMachine, types: &[StructuralTypeDeclaration]) -> Result<Plan, Error> {
     analyze(machine, types, false, None, None, None)
 }
@@ -53,9 +50,8 @@ pub fn plan_reference_ends(
     MachineAffine::new(module, identity)?.plan_reference_ends(candidates)
 }
 
-/// Reconstructs the canonical schedule without trusting the supplied actions.
-/// The producer's actual output bounds residual enumeration before allocation.
-/// Exact equality then checks root/path/type identity, maximality and order.
+/// Reconstructs and verifies the canonical cleanup schedule without trusting the
+/// supplied actions, checking root/path/type identity, maximality, and order.
 pub fn verify(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
@@ -100,30 +96,26 @@ pub struct Unavailable {
     pub reason: UnavailableReason,
 }
 
-/// Why the storage at `Unavailable::place` cannot be used at its site.
+/// Why storage at `Unavailable::place` cannot be used at its site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnavailableReason {
-    /// The site observes storage whose value was transferred or consumed.
+    /// Storage was already moved or consumed.
     Use,
-    /// The site returns custody of a borrowed region while an owned move
-    /// still leaves part of it vacant. This includes descriptor release and
-    /// cleanup as well as normal handback of incoming storage.
+    /// Borrowed storage is returned, released, or cleaned up while an owned move
+    /// still leaves part of it vacant.
     Unrestored,
-    /// A read or scope exit observes a constructor with omitted fields still vacant.
+    /// Read or scope exit observes a constructor with uninitialized omitted fields.
     Uninitialized,
-    /// The site calls code whose contract does not rule out observing or
-    /// exposing the incomplete owner while an owned move leaves borrowed
-    /// storage vacant (`fences`). `place` is the storage holding the vacancy.
+    /// Site calls code whose contract could observe or expose the vacant borrowed
+    /// storage (`fences`). `place` is the root holding the vacancy.
     FencedCall(CallFence),
-    /// The site stores into an indexed element while another element of the
-    /// same collection is vacant, and the two indices are neither proved equal
-    /// (to restore the vacancy) nor proved distinct (to replace another slot).
+    /// Indexed store targets a collection with a vacancy and the index is neither
+    /// proved equal (restoring it) nor proved distinct (replacing another slot).
     AmbiguousIndexStore,
 }
 
 impl Unavailable {
-    /// The ownership walk knows why the storage is unavailable at its site;
-    /// every consumer reports that reason.
+    /// Returns the standard error message for this unavailable-storage reason.
     pub const fn message(&self) -> &'static str {
         match self.reason {
             UnavailableReason::Use => {
@@ -148,24 +140,18 @@ impl Unavailable {
 
 #[derive(Debug, Clone)]
 pub enum Error {
-    /// A supported ownership check found unavailable storage at an exact site.
+    /// Ownership check found unavailable storage at a specific site.
     Unavailable(Unavailable),
-    /// A store would discard an occupied linear value.
+    /// Store would overwrite an occupied linear value.
     LinearReplacement(OperationId),
-    /// A linear value is still live where a normal edge ends its storage, or
-    /// is live on only some of the paths that meet at a join. ownership.md:
-    /// "Every normal path accounts for each live linear obligation by
-    /// transfer or an authorized terminal disposition", and "At an actual
-    /// reconvergence, predecessor paths must agree on the live ownership
-    /// frontier". This is the program's error, never a limit of the check.
+    /// Linear value is still live at scope exit or on only some paths at a join (`ownership.md`).
     Unconsumed {
-        /// The storage root that still holds the linear value.
+        /// Storage root that still holds the linear value.
         place: PlaceId,
         at_join: bool,
         site: Option<Site>,
     },
-    /// Disposing a sum or mixed component on an edge requires an active case,
-    /// which lowering can establish by branching on that sum first.
+    /// Disposing a sum or mixed component on an edge requires an established active case.
     MissingActiveCase {
         place: PlaceId,
         path: Vec<StructuralPathSegment>,
@@ -191,9 +177,7 @@ impl Error {
         Self::Malformed { detail, site: None }
     }
 
-    /// Preserve the actual operation/edge that failed, so the stage boundary
-    /// can use its existing source correspondence rather than blaming a whole
-    /// machine or guessing a neighboring source construct.
+    /// Attaches the failing operation or edge so diagnostics map to the exact source site.
     fn at(self, at: Site) -> Self {
         match self {
             error @ (Self::Unavailable(_) | Self::LinearReplacement(_)) => error,
@@ -247,7 +231,7 @@ impl Error {
         "component disposition needs an established active case"
     }
 
-    /// What every consumer reports for an unconsumed linear value.
+    /// Returns the standard error message for an unconsumed linear value.
     pub const fn unconsumed_message(at_join: bool) -> &'static str {
         if at_join {
             "a linear value is still held on one path that reaches this join but not on \
@@ -264,28 +248,19 @@ impl Error {
 #[derive(Debug, Default)]
 pub struct Plan {
     pub affine_roots: IdSet<PlaceId>,
-    /// Homes whose cleanup is reconstructed from the ownership walk. This
-    /// includes copyable descriptors whose explicit release vacates the root.
+    /// Roots whose cleanup comes from the ownership walk (including released descriptors).
     pub scheduled_roots: IdSet<PlaceId>,
-    /// Owned copyable storage with trivial cleanup may retire its binding.
-    /// It owns no affine contents to discard.
+    /// Owned copyable roots with trivial cleanup that can retire their binding.
     pub copyable_owned_roots: IdSet<PlaceId>,
     pub cleanup: Vec<(EdgeId, Vec<TerminalAffineCleanupAction>)>,
-    /// Exact receiving regions determine whether a store fills a vacancy or
-    /// replaces intact discardable contents. Sorted by operation identity.
+    /// Per-store disposition (filling a vacancy vs. replacing occupied storage), sorted by op ID.
     pub stores: Vec<(OperationId, StructuralStoreDisposition)>,
     pub unavailable: Vec<Unavailable>,
     pub reference_ends: Vec<ReferenceEnd>,
-    /// Fully restored borrowed names that the settled ownership walk ends
-    /// on this edge. The loan checker still accounts for their resources.
+    /// Fully restored borrowed block headers ending on each edge (loan checker still checks them).
     pub borrowed_header_ends: Vec<(EdgeId, PlaceId)>,
     pub claims: Option<ClaimsPlan>,
-    /// The other machines whose blocks the walk read: the members of the
-    /// descriptor graph built from this machine
-    /// (`terminal_borrowed_storage_graph_from`), sorted. Empty when the walk
-    /// needed no graph. Of any other machine the walk reads only its
-    /// parameters, result and contract (a call's callee, an owned cleanup's
-    /// target), never its blocks.
+    /// Sorted IDs of other machines whose blocks the descriptor graph read (empty if unused).
     pub graphed_machines: Vec<semantic_vocabulary::MachineId>,
 }
 
@@ -296,10 +271,9 @@ pub struct ReferenceEnd {
     pub structural_type: StructuralTypeId,
 }
 
-/// `base` describes children not overridden in the trie. A partially moved
-/// ancestor stays unavailable whole while disjoint established siblings remain
-/// readable. Stored child counts make each mutation proportional to path depth,
-/// rather than scanning every earlier move on every later observation.
+/// `base` gives the default state for children not in the trie. Partially moved
+/// ancestors stay unavailable whole while intact siblings remain readable. Child
+/// counts keep mutations O(path depth).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Value,
@@ -330,8 +304,7 @@ impl AffineSegment {
     }
 }
 
-/// A case selects its payload roster. Only the complete member path names
-/// the storage observed, transferred or replenished by a field operation.
+/// Appends `field` (if present) to `path` on `root`, validating that the type declares it.
 fn field_path(
     types: &[StructuralTypeDeclaration],
     root: StructuralTypeId,
@@ -386,8 +359,7 @@ struct Region {
     children: Vec<(AffineSegment, Region)>,
 }
 
-/// Whole-value restrictions stay with their wrapper. Nested restrictions stay
-/// with the exact fields they qualify when a containing record is opened.
+/// Tracks whether restrictions apply to the whole wrapper or specific nested fields.
 #[derive(Clone, Debug, Default)]
 enum Decomposition {
     #[default]
@@ -396,36 +368,28 @@ enum Decomposition {
     QualifiedRoot,
 }
 
-/// A qualification below a reference belongs to its backing. A consuming
-/// pattern partitions only the wrapper's owned components. The ordinary
-/// loan and handback checks still apply to its reference fields.
+// Qualifications below a reference stay on its backing; decomposition splits only owned fields.
 
 #[derive(Debug, Clone)]
 struct Root {
     structural_type: StructuralTypeId,
     owned: bool,
-    /// A reference-bearing home participates in the availability walk even
-    /// when it holds an unrestricted value. Its contract still determines
-    /// which disposal the home owes.
+    /// Tracked in availability walks (even for copyable reference-bearing types).
     affine: bool,
     multiplicity: terminal_psi::StructuralMultiplicity,
-    /// The root's own contract is nonlinear, unqualified and claim-free.
-    /// This is a static storage restriction, never authority to use a loan.
+    /// True when the root is nonlinear, unqualified, and claim-free (grants no loan access).
     whole_restoration: bool,
-    /// Decomposition may end a linear wrapper, but cannot settle qualifications
-    /// or independent content custody attached to its storage.
+    /// Tracks whether decomposition can end a wrapper or must keep qualifications/claims.
     decomposition: Decomposition,
     parameter: bool,
-    /// A machine or block header lent with `@mutable`. A block's incoming edges
-    /// authenticate the requested access; renaming storage grants none.
+    /// True for machine or block headers lent with `@mutable`.
     exclusive: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct State {
     regions: Vec<Option<Region>>,
-    // Establishment order of the currently allocated owned homes. Normal-edge
-    // disposal walks this frontier, not every root ever produced by the body.
+    // Allocation order of live owned homes; normal-edge disposal walks this frontier.
     active: Vec<PlaceId>,
     claims: claims::ClaimsState,
     residents: resident::Contents,
@@ -440,7 +404,7 @@ enum FrontierPass<'a> {
 
 struct Arrival {
     edge: EdgeId,
-    /// `None` for an edge that leaves the machine.
+    /// `None` for edges leaving the machine.
     target: Option<semantic_vocabulary::BlockId>,
     outgoing: State,
     actions: Vec<TerminalAffineCleanupAction>,
@@ -461,7 +425,7 @@ type BackingPath = (PlaceId, Vec<StructuralPathSegment>);
 
 enum WindowBacking {
     Exact(BackingPath),
-    /// Every active origin addresses a placed extent outside this frame.
+    /// All active origins point to a placed extent outside this frame.
     Resident(Option<resident::Location>),
     Alternatives(Vec<BackingPath>),
 }
@@ -470,7 +434,7 @@ struct Analysis<'a> {
     placed_transfers: bool,
     resolving_formations: Vec<OperationId>,
     module: Option<&'a terminal_psi::TerminalModule>,
-    /// The call fences of `module`; `None` exactly when `module` is.
+    /// Call fences for `module`; `None` iff `module` is `None`.
     fences: Option<&'a fences::CallFences<'a>>,
     types: &'a [StructuralTypeDeclaration],
     dispositions: Vec<Option<bool>>,
@@ -482,9 +446,7 @@ struct Analysis<'a> {
     verify_stores: bool,
     references: Option<crate::descriptor_results::DescriptorAnalysis<'a>>,
     body: Option<&'a TerminalMachine>,
-    /// Residence demand comes from actual descriptor dispositions. It only
-    /// keeps captured homes allocated; `State::regions` remains the single
-    /// owner of exact initialization and restoration availability.
+    /// Keeps captured homes allocated for live descriptors; `State::regions` tracks availability.
     residences: Vec<Vec<Residence>>,
     position: Option<crate::descriptor_lifetimes::DescriptorPosition>,
     successor: Option<(usize, EdgeId)>,

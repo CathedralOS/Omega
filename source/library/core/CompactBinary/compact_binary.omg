@@ -4,9 +4,9 @@ use {omega}/language/core/reflect/reflect.omg;
 use {omega}/language/core/wire.omg;
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-// The compact binary grammar is implemented by ordinary checked library
-// machines. Reflection supplies typed member calls; these machines own byte
-// framing and canonical unsigned LEB128, independently of the compiler.
+// Compact binary wire encoder and decoder written in ordinary Omega.
+// Reflection supplies typed field traversal; this module implements byte
+// framing and canonical unsigned LEB128 encoding.
 
 public machine write_unsigned(out: @mutable [u8], start: u64, value: u64) -> |wire|::EncodeResult {
     group(out, start, value, 10u64)
@@ -81,8 +81,8 @@ public machine read_unsigned(bytes: @[u8], start: u64) -> |wire|::UnsignedRead {
     }
 }
 
-// The owner supplies traversal explicitly. This library cannot enumerate T
-// merely because T is carried through this generic entry.
+// Caller-provided visitor that writes each field of `T` into `context`;
+// generic `encode` cannot inspect `T`'s fields on its own.
 public data EncodeVisitor<T> = machine(value: @T, context: @mutable |wire|::EncodeContext);
 
 public machine encode<T, const Visit: EncodeVisitor<T>>(
@@ -98,8 +98,8 @@ public machine encode<T, const Visit: EncodeVisitor<T>>(
         false -> |wire|::EncodeResult::Exhausted
     }
  }
-// Framing consumes the staged document only; it carries no value-type or
-// visitor telescope, and runs after the owner's traversal has completed.
+// Writes the era header and flushes staged fields in stable-number order after
+// `Visit` finishes populating `context`.
 machine frame_fields(context: @|wire|::EncodeContext, out: @mutable [u8], remaining_steps: u64) -> |wire|::EncodeResult
     requires context.count <= context.fields.length && context.used <= context.storage.length && remaining_steps > 0u64
     {
@@ -109,9 +109,8 @@ machine frame_fields(context: @|wire|::EncodeContext, out: @mutable [u8], remain
         }
     }
 
-// Pure byte-word conversion on the exact admitted unsigned scalar types.
-// The Boolean branch has its own checked parameter; no layout-based cast or
-// metadata key supplies a type or a read permission.
+// Converts a supported scalar (`bool`, signed, or unsigned integer) into its
+// encoded `u64` wire word (zigzag for signed types, `0`/`1` for `bool`).
 machine compact_scalar_word<Kind>(value: @Kind) -> u64
 requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool
     || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64
@@ -190,8 +189,8 @@ requires remaining_steps > 0u64
     }
 }
 
-// Stable-number order is library policy. The bounded search rejects duplicate
-// numbers and malformed frame ranges, and reports sponsorship exhaustion.
+// Emits staged fields in ascending `stable_number` order. Rejects duplicate
+// field numbers, invalid scratch ranges, or an exhausted step budget.
 machine flush_fields(bytes: @[u8], fields: @[|wire|::EncodedField], count: u64, out: @mutable [u8], cursor: u64, remaining_steps: u64) -> |wire|::EncodeResult
 terminates by remaining_steps
 requires count <= fields.length && remaining_steps > 0u64
@@ -304,8 +303,8 @@ public machine read_blob<'input>(bytes: @'input [u8], start: u64) -> |wire|::Blo
     }
 }
 
-// A caller selects the schema's exact identity. Reading a tag only checks
-// grammar correspondence; it cannot establish a destination field's domain.
+// Reads a tagged unsigned scalar field matching `number`. Only verifies wire
+// tag and LEB128 syntax; callers validate any domain invariants.
 public machine read_scalar_field(bytes: @[u8], start: u64, number: u64) -> |wire|::UnsignedRead {
     transition read_unsigned(bytes, start) {
         |wire|::UnsignedRead::Read { value, next } -> tag(bytes, number, value, next),
@@ -345,8 +344,8 @@ public machine read_blob_field<'input>(bytes: @'input [u8], start: u64, number: 
     }
 }
 
-// UTF-8 is validated over the actual borrowed bytes by ordinary source code.
-// Successful validation describes text; it supplies no owned authority.
+// Checks whether `bytes` contains valid UTF-8 (rejecting overlong encodings,
+// surrogates, and out-of-range code points).
 public machine valid_utf8(bytes: @[u8]) -> bool {
     transition bytes.length == 0u64 {
         true -> true,
@@ -443,8 +442,8 @@ machine compact_unsigned_maximum<Kind>() -> u64 {
     }
 }
 
-// Only the owner invokes this callback through its authorized declaration
-// query. No future value, field reference or constructor authority is supplied.
+// Records one scalar field's tag and bounds in `context` during schema
+// planning.
 public machine plan_scalar<Kind>(context: @mutable |wire|::ScalarPlanContext, field: @|reflect|::FieldInfo)
 requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool
     || Kind == i8 || Kind == i16 || Kind == i32 || Kind == i64
@@ -473,9 +472,9 @@ requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool
     machine invalid(context: @mutable |wire|::ScalarPlanContext) { context.valid = false; }
 }
 
-// Decode canonical era-zero scalar fields in stable-number order. Caller
-// storage and remaining_steps bound all work. Duplicate tags, unknown tags, malformed
-// words, carrier overflow and exhausted sponsorship fail before construction.
+// Decodes an era-0 record's fields in ascending `stable_number` order into
+// `fields`, bounded by `remaining_steps`. Duplicate or unknown tags, invalid
+// varints, integer range overflow, or step exhaustion return `Invalid`.
 public machine read_scalar_fields(bytes: @[u8], fields: @mutable [|wire|::ScalarSlot], count: u64, start: u64, remaining_steps: u64) -> |wire|::FrameRead
 requires count <= fields.length && remaining_steps > 0u64
 {
@@ -492,8 +491,8 @@ requires count <= fields.length && remaining_steps > 0u64
         }
     }
 }
-// Nested record payloads contain the same sorted tagged fields, with no
-// second era discriminator. They still require their exact enclosing bound.
+// Decodes sorted tagged fields for a nested record payload (no leading era
+// byte) within the caller's slice and step budget.
 public machine read_payload_fields(bytes: @[u8], fields: @mutable [|wire|::ScalarSlot], count: u64, cursor: u64, remaining_steps: u64) -> |wire|::FrameRead
 requires count <= fields.length && remaining_steps > 0u64
 {
@@ -604,9 +603,9 @@ requires count <= fields.length && remaining_steps > 0u64
     }
 }
 
-// Staged decoding exposes a descriptive document without constructing T.
-// Owners with input-borrowing values can establish them directly in their own
-// scope after validating these regions, retaining the original input loan.
+// Staged record decoder that fills `slots` without constructing `T`, so
+// callers whose types borrow from `bytes` can validate and construct them in
+// their own scope.
 public data ScalarPlanVisitor = machine(context: @mutable |wire|::ScalarPlanContext);
 
 public machine read_record<const Plan: ScalarPlanVisitor>(bytes: @[u8], slots: @mutable [|wire|::ScalarSlot], remaining_steps: u64) -> |wire|::FrameRead
@@ -623,9 +622,9 @@ requires remaining_steps > 0u64
     { read_scalar_fields(bytes, @mutable context.slots[..], context.count, 0u64, remaining_steps) }
 }
 
-// The constructor is an explicitly supplied owner operation. Parsing produces
-// a scalar document; only that checked operation establishes the semantic T.
-// A rejected constructor leaves the caller's committed cursor unchanged.
+// Caller-supplied constructor that validates staged `ScalarSlot` values and
+// builds `T`. If `Construct` returns `Invalid`, `decode_record` leaves `next`
+// unchanged.
 public data RecordConstructor<'input, T> = machine(bytes: @'input [u8], fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<T>;
 
 public machine decode_record<'input, T, const Plan: ScalarPlanVisitor, const Construct: RecordConstructor<'input, T>>(bytes: @'input [u8], slots: @mutable [|wire|::ScalarSlot], next: @mutable u64, remaining_steps: u64) -> |wire|::DecodeResult<T>
@@ -659,9 +658,9 @@ requires remaining_steps > 0u64
     }
 }
 
-// Array and borrowed-slice adapters share the same two-pass packed grammar.
-// The complete reflected Kind remains an explicit equality obligation; element
-// and capacity matching never discard a qualification from the field type.
+// Two-pass packed encoders for fixed arrays and borrowed slices. Each
+// requires exact equality on the reflected `Kind` so domain qualifications on
+// the field type are not silently dropped.
 public machine packed_field<Kind, Element, const N: u64>(context: @mutable |wire|::EncodeContext, info: @|reflect|::FieldInfo, value: @[Element; N])
 requires Kind == [Element; N]
     && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool
@@ -887,9 +886,9 @@ requires Kind == u8 || Kind == u16 || Kind == u32 || Kind == u64 || Kind == bool
     machine invalid(bound: @mutable |wire|::ScalarBound) { bound.valid = false; }
 }
 
-// A payload plan describes a bounded wire region. Its contents establish no
-// semantic type: the explicitly supplied owner constructor selects recursive
-// decoding, packed values, text validation, or a raw input-buffer view.
+// Records a length-prefixed payload field in `context`. Decoding only checks
+// the byte range; the caller's constructor interprets the payload as nested
+// data, packed elements, UTF-8 text, or raw bytes.
 public machine plan_payload<Kind>(context: @mutable |wire|::ScalarPlanContext, field: @|reflect|::FieldInfo) {
     let slot: |wire|::ScalarSlot = |wire|::ScalarSlot {
         number: field.stable_number, is_signed: false, is_payload: true,
@@ -909,8 +908,8 @@ public machine plan_payload<Kind>(context: @mutable |wire|::ScalarPlanContext, f
     }
     machine invalid(context: @mutable |wire|::ScalarPlanContext) { context.valid = false; }
 }
-// Parsing into explicit caller storage neither constructs T nor trusts a
-// descriptive region. The owner supplies the exact bounded payload view.
+// Decodes packed scalar elements from a bounded payload slice into caller-
+// provided `out` storage.
 public machine read_packed(bytes: @[u8], words: @mutable [u64], remaining_steps: u64) -> |wire|::PackedRead
 requires remaining_steps > 0u64
 {
@@ -949,15 +948,15 @@ requires remaining_steps > 0u64
     }
 }
 
-// Signed interpretation consumes an already validated unsigned wire word.
+// Reverses zigzag encoding on a decoded unsigned wire word to recover `i64`.
 public machine signed_from_word(word: u64) -> i64 {
     let sign: u64 = ((0u64 as + |numeric_policy|::Wrapping) - ((word & 1u64) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     let bits: u64 = (word >> 1u64) ^ sign;
     |numeric_conversion|::narrow_u64_to_i64_wrapping(bits)
 }
 
-// Fixed-capacity sequences expose only their live prefix. Capacity is an
-// ordinary generic extent, and an invalid live length fails closed.
+// Encodes only the initialized prefix (`0..length`) of a `FixedVec`; marks
+// `context` invalid if `length` exceeds capacity `N`.
 public machine fixed_vec_field<Kind, Element, const N: u64>(context: @mutable |wire|::EncodeContext, info: @|reflect|::FieldInfo, value: @|fixed_vec|::FixedVec<Element, N>)
 requires Kind == |fixed_vec|::FixedVec<Element, N>
     && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool

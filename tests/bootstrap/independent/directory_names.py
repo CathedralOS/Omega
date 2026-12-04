@@ -24,36 +24,19 @@ def authored_cases(suite):
 
 def cases():
     encode = runpy.run_path(str(ROOT / "tests/bootstrap/independent/construct.py"))["encode"]
-    # Only the selected file can supply answer. A sibling with the same name
-    # remains present when the selected declaration is renamed.
-    file_caller = b"use two.omg;machine main()->u8{|two|::answer()}"
-    sibling_answer = b"public machine answer()->u8{42}"
-    for name, declaration_name in [("exact-file-member", b"answer"), ("missing-file-member", b"other")]:
-        selected_source = b"public machine " + declaration_name + b"()->u8{7}"
-        wire, _, _, rows = encode([("app", 0)], [], [(0, file_caller), (0, sibling_answer), (0, selected_source)],
-                                  0, b"main", paths=["main.omg", "one.omg", "two.omg"])
-        expected = 7 if declaration_name == b"answer" else struct.pack(
-            "<BII", 0, 1, rows[0][1] + file_caller.index(b"|two|"))
-        yield name, wire, expected
+    # Select members from the chosen file, and allow copy as a file alias.
+    yield from authored_cases("directory_members")
 
     select = b"use first/x.omg as first; machine main() -> u8 { |first|::score() }"
     constant = b"machine main() -> u8 { 42 }"
     score = b"public machine score() -> u8 { 42 }"
     other = b"public machine score() -> u8 { 7 }"
-    array_caller = b"use later/api.omg; machine main()->u8{let x:[u8;2]=[1,42];|api|::read(@x)}"
-    array_reader = b"public machine read(x:@[u8;2])->u8{x[1]}"
     cases_source = (ROOT / "tests/bootstrap/conformance/omega/payload_bindings.omg").read_bytes()
 
     def packet(sources, paths):
         data, _, _, rows = encode([("app", 0)], [], [(0, src) for src in sources],
                                   0, b"main", paths=paths)
         return data, rows
-
-    # The contextual [copy] property also works as an ordinary file alias.
-    copied = b"public data Pair [copy] { value:u8; } public machine score()->u8{let p:Pair=Pair {value:42};p.value}"
-    for name, selected in [("copy-stem", b"use copy.omg;"), ("copy-alias", b"use copy.omg as copy;")]:
-        caller = selected + b"machine main()->u8{|copy|::score()}"
-        yield name, packet([caller, copied], ["main.omg", "copy.omg"])[0], 42
 
     yield from authored_cases("data_lifetime")
     yield from authored_cases("trait_static_parameter")
@@ -68,46 +51,17 @@ def cases():
 
     yield from quoted_byte_cases(packet)
 
-    # A callee in another file owns its parameter's element type and count.
-    paths = ["main.omg", "later/api.omg"]
-    wire, _ = packet([array_caller, array_reader], paths)
-    yield "shared-array-forward", wire, 42
-    wire, rows = packet([array_caller, array_reader.replace(b"[u8;2]", b"[u8;3]")], paths)
-    borrow = rows[0][1] + array_caller.index(b"@x")
-    yield "shared-array-wrong-extent", wire, struct.pack("<BII", 0, 1, borrow)
+    # Preserve each directory layout and the callee's array type and extent.
+    yield from authored_cases("directory_layouts")
 
-    for name, sources, paths in [
-        ("directory-import", [select, score, other], ["main.omg", "first/x.omg", "second/x.omg"]),
-        ("renamed-and-reordered", [select.replace(b"x.omg", b"b.omg"), other, score],
-         ["new.omg", "second/a.omg", "first/b.omg"]),
-        ("same-directory", [select.replace(b"first/x.omg", b"first/s.omg"), other, score],
-         ["first/m.omg", "second/s.omg", "first/s.omg"]),
-        ("nested-directory", [select.replace(b"first/x.omg", b"outer/first/x.omg"), score],
-         ["main.omg", "outer/first/x.omg"]),
-        ("static-case", [cases_source], ["example/cases.omg"]),
-        ("package-root-file", [constant], ["main.omg"]),
-    ]:
-        yield name, packet(sources, paths)[0], 42
+    # Read the complete product example from its maintained source.
+    yield "static-case", packet([cases_source], ["example/cases.omg"])[0], 42
+    yield "package-root-file", packet([constant], ["main.omg"])[0], 42
 
-    # Same first, middle and last byte. Both names land in one declaration
-    # bucket. Reversing declaration order must still choose the exact spelling.
-    caller = b"use api.omg;machine main()->u8{|api|::mabz()}"
-    wanted = b"public machine mabz()->u8{42}"
-    neighbor = b"public machine mcbz()->u8{7}"
-    for name, members in [("forward", wanted + neighbor), ("reverse", neighbor + wanted)]:
-        yield "member-name-collision-" + name, packet([caller, members], ["main.omg", "api.omg"])[0], 42
-
+    # Both member names share their first, middle and last byte.
+    # Reversing declaration order must keep exact member selection.
     # Each file can assign the same alias to a different declaration.
-    main = (b"use first/x.omg as api; use helper.omg; machine main()->u8 {"
-            b"match |api|::score()==42 && |helper|::score()==7 {true->42,_->1}}")
-    helper = b"use second/x.omg as api; public machine score()->u8 {|api|::score()}"
-    paths = ["main.omg", "helper.omg", "first/x.omg", "second/x.omg"]
-    wire, _ = packet([main, helper, score, other], paths)
-    yield "same-alias-independent-files", wire, 42
-    duplicate = b"use first/x.omg as api; " + helper
-    wire, rows = packet([main, duplicate, score, other], paths)
-    yield "repeated-alias-in-second-file", wire, struct.pack(
-        "<BII", 0, 1, rows[1][1] + duplicate.index(b"use second"))
+    yield from authored_cases("directory_aliases")
 
     imported = select.replace(b"first/x.omg", b"{lib}/first/x.omg")
     data, _, _, _ = encode([("app", 0), ("dep", 0)], [(0, 1, "lib")],
@@ -265,25 +219,8 @@ def quoted_byte_cases(packet):
     # Read through the descriptor at runtime, including an empty view with no byte to read.
     first = (b"machine first(s:@[u8])->u8{transition s.length>0{true->yes(s),_->0}"
              b"machine yes(s:@[u8])->u8 requires s.length>0{s[0]}}")
-    for name, literal, expected in [
-        ("ascii", b'"."', 46), ("empty", b'""', 0), ("nul", br'"\0"', 0),
-        ("tab", br'"\t"', 9), ("hex", br'"\xFF"', 255), ("utf8", '"é"'.encode(), 195),
-        ("escaped-quote", br'"\""', 34), ("backslash", br'"\\"', 92),
-        ("carriage-return", br'"\r"', 13), ("newline", br'"\n"', 10),
-    ]:
-        source = b"machine main()->u8{first(" + literal + b")}" + first
-        yield "quoted-image-" + name, packet([source], ["main.omg"])[0], expected
-
-    # The descriptor and bytes of a literal can outlive its producer. Select a
-    # different literal in each activation and consume both returned views.
-    pair = (b'machine choose(left:@[u8],right:@[u8])->u8{'
-            b'match first(left)==42 && first(right)==65 {true->42,_->7}}')
-    main = b'use api.omg;machine main()->u8{choose(|api|::label(0),|api|::label(1))}' + pair + first
-    label = b'public machine label(n:u8)->@[u8]{transition n {0->"*",_->"A"}}'
-    yield "returned-image-distinct", packet([main, label], ["main.omg", "api.omg"])[0], 42
-    nested = (b'machine main()->u8{first(label())}machine label()->@[u8]{transition true{'
-              b'true->choose(0),_->""} machine choose(n:u8)->@[u8]{match n==0 {true->"*",_->"A"}}}')
-    yield "returned-image-transfer", packet([nested + first], ["main.omg"])[0], 42
+    # Returned literals remain readable after their producer returns or transfers.
+    yield from authored_cases("directory_quoted")
 
     messages = (ROOT / "source/application/diagnostics.omg").read_bytes()
     table = declaration(messages, b"public machine chk_message(")

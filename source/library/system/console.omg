@@ -6,11 +6,12 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 use {omega}/language/core/process_authority.omg as process;
 use {omega}/language/core/sandbox/streams.omg as sandbox;
 
-// Portable console operations. Build selects a complete ordinary implementation;
-// shared checked adapters perform text I/O through its explicit byte operations.
-// Physical target directories share this package's logical namespace.
+// Portable console I/O trait and shared line/byte helpers.
+// `system/build.omg` selects a target implementation of `Console`; the shared
+// helpers build line and slice I/O on top of per-target byte operations.
 
-// Eof is the zero-initialized value. Error reports a failed read; Byte carries 0 through 255.
+// `Eof` is the zero-initialized default. `Error` reports a failed read;
+// `Byte` holds a byte value from 0 to 255.
 public data ByteRead
     requires (self in ByteRead::Eof) || (self in ByteRead::Error) || ((self in ByteRead::Byte) && (self.value >= 0 && self.value <= 255))
 {
@@ -19,8 +20,8 @@ public data ByteRead
     case Error;
 }
 
-// Counts describe only the prefix written during this invocation. Invalid is
-// the zero-initialized value, never a normal reader completion or an I/O error.
+// `count` is the number of bytes written into `out_line` by this call.
+// `Invalid` is the zero-initialized default and is never returned by `read_line`.
 public data LineReadResult {
     case Invalid;
     case LineComplete(count: u64);
@@ -38,17 +39,16 @@ public boundary trait Console {
     reaches
         |process|::StandardOutput
 ;
-    // Fill the existing writable extent without resizing it. Preserve every
-    // byte, including CR and the terminating LF; callers interpret the prefix.
-    // A failed read returns Error with the length of the prefix already stored.
-    // Callers acknowledge the wait for hosted input with `block`.
+    // Read into `out_line` without resizing it, preserving all bytes including
+    // CR and trailing LF. On error, returns `Error` with the count of bytes
+    // already written. Callers must acknowledge blocking with `blocks?`.
     machine read_line(out_line: @mutable [u8]) -> LineReadResult
     reaches
         |process|::StandardInput
     blocks?
     terminates?;
-    // read_byte yields a byte, Eof at end of input, or Error on a failed read.
-    // write_byte appends one byte to standard output.
+    // `read_byte` returns a byte, `Eof`, or `Error`.
+    // `write_byte` writes one byte to standard output.
     machine read_byte() -> ByteRead
     reaches
         |process|::StandardInput
@@ -60,7 +60,7 @@ public boundary trait Console {
 ;
 }
 
-// Text adapters take an exact ordinary implementation of these byte operations.
+// Per-target single-byte console operations used by the shared text helpers.
 trait ConsoleByteOperations {
     machine read_byte() -> ByteRead
     reaches |process|::StandardInput blocks?;
@@ -68,7 +68,8 @@ trait ConsoleByteOperations {
     reaches |process|::StandardOutput;
 }
 
-// Shared checked POSIX adaptation depends on an explicit ordinary raw map.
+// Low-level POSIX `read`/`write` operations used by the shared POSIX console
+// provider.
 trait PosixConsoleRawOperations {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
@@ -406,10 +407,10 @@ reaches |process|::StandardOutput {
     let written: i64 = Raw::write(1, @mutable cell, 1);
 }
 
-// Shared bounded input uses this exact provider's byte leaf, not recursive
-// service redispatch. Check capacity before reading: Full consumes no lookahead
-// and an empty destination returns Full(0). LF in the last slot still completes
-// the line. Finite storage does not promise a bound on waiting for host input.
+// Read up to `out_line.length` bytes using the provider's `read_byte` helper.
+// Checks capacity before reading, so `Full` consumes no extra input and an
+// empty buffer returns `Full(0)`. An LF in the final slot completes the line.
+// A bounded buffer does not bound how long reading from stdin may wait.
 machine console_read_line<const Bytes: ConsoleByteOperations>(out_line: @mutable [u8]) -> LineReadResult
 reaches |process|::StandardInput blocks? terminates? {
     transition { _ -> blocks? scan(out_line, 0) }
@@ -444,12 +445,7 @@ reaches |process|::StandardInput blocks? terminates? {
     machine complete(count: u64) -> LineReadResult { LineReadResult::LineComplete { count: count } }
 }
 
-// Friendly output is checked Omega code over the byte-level boundary leaf.
-// The writer belongs to this concrete provider closure and calls its byte leaf
-// directly; it does not receive or manufacture a separate service authority.
-// The private writer walks a borrowed byte view as one measured machine
-// cycle. Each guarded edge stages the head byte and tail slice; the helper's
-// body performs the byte effect only after that edge was selected.
+// Write each byte of `bytes` (and optionally a trailing LF) via `Bytes::write_byte`.
 machine console_write_bytes<const Bytes: ConsoleByteOperations>(bytes: @[u8], newline: bool)
 terminates by bytes -> Slice::Length
 reaches

@@ -1,0 +1,1 @@
+machine choose(code:i32)->u8 {match code {- /* gap */ 0x10->42,_->7}} machine main()->u8 {choose(-16)}

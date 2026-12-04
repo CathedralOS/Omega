@@ -1,39 +1,38 @@
-// The raw Windows filesystem service: the Windows family of the
-// platform-services filesystem split (TASKS.md FILESYSTEM-PLATFORM-SERVICES,
-// wiki/spec/build/platform_services.md). Where PosixFilesystemHost speaks in
-// descriptors and negated errno, this family speaks in HANDLEs and negated
-// Win32 error codes (`GetLastError`). The trait covers synchronous Windows
-// file handles and their native namespace and timestamp operations. Operations
-// that exist only on POSIX stay on PosixFilesystemHost.
+// Raw Windows filesystem trait (`wiki/spec/build/platform_services.md`).
+// Whereas `PosixFilesystemHost` uses file descriptors and negated `errno`,
+// this trait uses Windows `HANDLE` values and negated Win32 error codes
+// (`GetLastError`). It covers synchronous file handles plus native namespace
+// and timestamp operations; POSIX-only operations stay on `PosixFilesystemHost`.
 //
 // Conventions:
-// - Paths are NUL-free bytes (`Path`, shared with the POSIX family); the
-//   provider decodes UTF-8 to NUL-terminated UTF-16 for the `W` imports.
-// - `create_file` returns the HANDLE; 0 means failure (the provider maps the
-//   sentinel INVALID_HANDLE_VALUE to 0, so 0 is the only failure value).
-// - `create_file` rejects FILE_FLAG_OVERLAPPED: these transfers complete before
-//   returning and never leave the caller's buffer with an asynchronous request.
-// - Unrepresentable extents and paths that cannot be encoded refuse with
-//   ERROR_INVALID_PARAMETER; a handle refusal also sets GetLastError.
-// - Read/write operations return byte counts or negated Win32 errors.
-// - `close_handle` returns 0, or the negated Win32 error.
-// - Status-only i32 results use -ERROR_GEN_FAILURE if the native error is zero
-//   or cannot be negated in i32; last_error retains the original u32 code.
-// - `last_error` reads the thread's `GetLastError` for callers that need the
-//   code behind a failed `create_file` or `duplicate_handle`.
+// - Paths are NUL-free UTF-8 byte slices (`Path`); the provider converts them
+//   to NUL-terminated UTF-16 for Win32 `W` APIs.
+// - `create_file` returns a `HANDLE` or `0` on failure (`INVALID_HANDLE_VALUE`
+//   is mapped to `0` so `0` is the single failure value).
+// - `create_file` rejects `FILE_FLAG_OVERLAPPED` so all I/O completes
+//   synchronously before returning, never leaving an async operation using the
+//   caller's buffer.
+// - Out-of-range sizes or invalid UTF-8 paths fail with
+//   `ERROR_INVALID_PARAMETER` (and set `GetLastError` on handle-returning ops).
+// - Read and write operations return byte counts or negated Win32 error codes.
+// - `close_handle` returns `0` on success or the negated Win32 error code.
+// - Status-only `i32` results return `-ERROR_GEN_FAILURE` if the Win32 error is
+//   `0` or cannot be negated in `i32`; `last_error` returns the original `u32`.
+// - `last_error` reads thread-local `GetLastError` after a failed `create_file`
+//   or `duplicate_handle`.
 use filesystem_host.omg as paths;
 use {omega}/language/core/filesystem_authority.omg as authority;
 
-// An untouched result is an error. Timestamp zero remains a valid FILETIME.
+// Zero-initialized value is `Error(0)`; timestamp `0` is a valid `FILETIME`.
 public data WindowsFileTimeResult {
     case Error(code: u32);
     case Value(access_time: u64, write_time: u64);
 }
 
-// Native Windows facts, not fabricated POSIX identities. Timestamps retain
-// their FILETIME bit pattern; the portable adapter owns epoch conversion.
-// This is one pinned object observed by several queries, not an atomic snapshot
-// against another writer changing that object's size or attributes.
+// Raw Windows file metadata (not synthesized POSIX fields). Timestamps keep
+// their `FILETIME` 100-ns tick values; the portable adapter converts epochs.
+// Fields come from several queries on one open handle, so they are not an
+// atomic snapshot if another writer modifies the file concurrently.
 public data WindowsFileMetadata [copy] {
     length: i64;
     links: u32;
@@ -49,15 +48,14 @@ public data WindowsMetadataResult {
     case Value(metadata: WindowsFileMetadata);
 }
 
-// Directory counts use the full unsigned range. Native failures carry their
-// Win32 error code independently.
+// Directory entry count (full `u64` range) or Win32 error code.
 public data WindowsDirectoryCountResult {
     case Error(code: u32);
     case Count(count: u64);
 }
 
-// The raw directory entry retains native attributes. Bounded UTF-8 spelling
-// failure is explicit; a long or unrepresentable name is never truncated.
+// Raw directory entry with native Win32 attributes. Names that are too long or
+// invalid UTF-8 return an explicit error instead of being truncated.
 public data WindowsDirectoryEntry [copy] {
     name: [u8; 765];
     name_len: u64;
@@ -69,27 +67,29 @@ public data WindowsDirectoryEntryResult {
     case Entry(entry: WindowsDirectoryEntry);
 }
 
-// Operation capabilities are independent of the raw family's selection identity.
-// Cursor, durability, handle custody and last-error access have no content,
-// metadata or namespace reach; physical authority is still admitted separately.
-// In particular, empty source reach on CloseHandle proves no ordinary-release
-// classification for an arbitrary HANDLE or its close-triggered behavior.
+// Each operation declares only the filesystem reach it needs. Cursor, sync,
+// handle management, and `last_error` declare `reaches none` (they do not
+// read/write file content or mutate the namespace); note that `reaches none` on
+// `close_handle` does not itself guarantee that an arbitrary `HANDLE` has no
+// side effects on close.
 public boundary trait WindowsFilesystemHost {
-    // Traverse exact retained directory objects. Never follow a reparse child;
-    // refuse a reparse root. A failed native operation stops removal and
-    // releases each private handle once, preserving the original failure.
+    // Recursively remove a directory tree using open directory handles. Never
+    // follows reparse points and rejects a reparse root. On failure, stops
+    // immediately, closes every open handle once, and returns the first error.
     machine remove_tree(path: @[u8] in |paths|::Path) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks? terminates?
 ;
-    // Stored target bytes, not the display PrintName. Writes at most count,
-    // excludes NUL, and returns that byte count; a full buffer may be a prefix.
-    // Zero or out-of-buffer count refuses before opening the path.
+    // Read the stored symlink target (not the display `PrintName`) as UTF-8
+    // without a trailing NUL. Writes at most `count` bytes and returns the
+    // count written; a full buffer may be truncated. Rejects `count == 0` or
+    // `count > output.length` before opening the path.
     machine read_link(path: @[u8] in |paths|::Path, output: @mutable [u8], count: u64) -> i64
     reaches |authority|::FilesystemMetadataQuery blocks?
 ;
-    // Same-object synchronous whole-file range locking, including future
-    // growth. Try conflicts return -33; repeated locks/unmatched unlocks keep
-    // native semantics. No cursor movement, access upgrade or reopening.
+    // Synchronous whole-file lock (including future file growth) on `handle`.
+    // Non-blocking lock contention returns `-33` (`-ERROR_LOCK_VIOLATION`);
+    // repeated locks and unmatched unlocks follow native Win32 behavior. Does
+    // not move the cursor, change access rights, or reopen the handle.
     machine lock_file(handle: u64, exclusive: bool, nonblocking: bool) -> i32 reaches none blocks?
 ;
     machine unlock_file(handle: u64) -> i32 reaches none blocks?
@@ -100,17 +100,17 @@ public boundary trait WindowsFilesystemHost {
     machine canonicalize(path: @[u8] in |paths|::Path, output: @mutable [u8]) -> i32
     reaches |authority|::FilesystemMetadataQuery blocks?
 ;
-    // Counts every non-dot native name without UTF-8 decoding or metadata
-    // queries. A private synchronous directory object owns the complete scan.
+    // Count non-dot entries in `path` without decoding UTF-8 names or querying
+    // per-entry metadata, using a temporary synchronous directory handle.
     machine directory_count(path: @[u8] in |paths|::Path) -> WindowsDirectoryCountResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? terminates?
 ;
-    // Returns one after the first non-dot name, or zero at the native end.
+    // Return 1 as soon as a non-dot entry is found, or 0 if the directory is empty.
     machine directory_has_entry(path: @[u8] in |paths|::Path) -> WindowsDirectoryCountResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? terminates?
 ;
-    // Reopen an independent synchronous file object without increasing the
-    // pinned original's granted data rights. The original cursor is untouched.
+    // Read at `offset` via a reopened synchronous handle without widening the
+    // original handle's granted rights or moving its cursor.
     machine read_at(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64
     reaches |authority|::FilesystemContentRead blocks?
 ;
@@ -130,8 +130,8 @@ public boundary trait WindowsFilesystemHost {
     reaches |authority|::FilesystemMetadataQuery
     blocks?
 ;
-    // OPEN_EXISTING with FILE_READ_ATTRIBUTES only. Unlike a general creating
-    // open, this operation has no content or namespace mutation reach.
+    // `OPEN_EXISTING` with `FILE_READ_ATTRIBUTES` only; unlike `create_file`,
+    // this needs no content or namespace mutation reach.
     machine read_metadata(path: @[u8] in |paths|::Path, no_follow: bool) -> WindowsMetadataResult
     reaches |authority|::FilesystemMetadataQuery
     blocks?
@@ -148,8 +148,8 @@ public boundary trait WindowsFilesystemHost {
     machine write_file(handle: u64, bytes: @[u8]) -> i64 reaches |authority|::FilesystemContentWrite
     blocks?
 ;
-    // Byte counts must fit DWORD and the caller's live buffer. Invalid extents
-    // refuse with -ERROR_INVALID_PARAMETER before entering the OS.
+    // `count` must fit in `DWORD` and `buffer.length`; invalid counts fail
+    // with `-ERROR_INVALID_PARAMETER` before calling the OS.
     machine read_file(handle: u64, buffer: @mutable [u8], count: u64) -> i64 reaches |authority|::FilesystemContentRead
     blocks?
 ;
@@ -161,13 +161,14 @@ public boundary trait WindowsFilesystemHost {
     machine set_file_attributes(path: @[u8] in |paths|::Path, attributes: u32) -> i32 reaches |authority|::FilesystemMetadataMutation
     blocks?
 ;
-    // Flags include MOVEFILE_COPY_ALLOWED: cross-volume moves can copy data
-    // and attributes before deleting, so this raw ceiling is not rename-only.
+    // `flags` may include `MOVEFILE_COPY_ALLOWED`, which copies file data and
+    // attributes across volumes before deleting, so this requires read, write,
+    // metadata, and namespace reach.
     machine move_file(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, flags: u32) -> i32 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
 ;
-    // Same-volume replacement only: no copy fallback or delayed deletion.
-    // A constant at a call of move_file cannot narrow its declared reach.
+    // Same-volume rename only (no copy fallback or delayed deletion). Separate
+    // from `move_file` so callers need only `FilesystemNamespaceMutation`.
     machine rename_file(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path) -> i32
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
@@ -185,9 +186,9 @@ public boundary trait WindowsFilesystemHost {
     machine delete_file(path: @[u8] in |paths|::Path) -> i32 reaches |authority|::FilesystemNamespaceMutation
     blocks?
 ;
-    // FILETIME values are unsigned 100-ns ticks since 1601. Creation time stays
-    // unchanged; access/write retain Win32's zero (unchanged) and all-ones
-    // (suppress automatic updates through this handle) special values.
+    // `FILETIME` values are unsigned 100-ns ticks since 1601. Creation time is
+    // unchanged; `0` leaves a timestamp unchanged and `u64::MAX` suppresses
+    // automatic timestamp updates on this handle (standard Win32 semantics).
     machine set_file_time(handle: u64, access_time: u64, write_time: u64) -> i32 reaches |authority|::FilesystemMetadataMutation
     blocks?
 ;

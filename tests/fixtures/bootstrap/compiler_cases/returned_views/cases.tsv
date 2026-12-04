@@ -1,0 +1,11 @@
+two-live-results	exit	42
+transitive-return	exit	42
+subrange	exit	43
+loan-ends-after-consumer	exit	42
+unrelated-mutation	exit	42
+retained-caller-frame	exit	42
+overlapping-mutation	refuse	1
+local-result	refuse	1
+unrelated-result	refuse	1
+terminal-escape	refuse	1
+ambiguous-source	refuse	2

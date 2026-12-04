@@ -325,7 +325,13 @@ impl StaticContracts {
                                     .signature
                                     .as_ref()
                                     .map(Signature::static_signature),
-                                envelope: requirement.envelope.publish(context, services)?,
+                                // An instance read at a call's type arguments
+                                // publishes its reach at those arguments, as its
+                                // ceiling row does.
+                                envelope: requirement.envelope.publish(
+                                    requirement.instance.map_or(context, |(machine, _)| machine),
+                                    services,
+                                )?,
                             })
                         })
                         .collect::<Checked<Vec<_>>>()?,

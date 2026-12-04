@@ -1,25 +1,26 @@
 # Chapter 3: The Lowered-Form Checker (Pass 3)
 
-**Purpose:** Define how Pass 3 verifies one machine's `FlatIR` inside
+**Purpose:** Show how Pass 3 verifies one machine's `FlatIR` inside
 `ScratchArena` — checking ownership, loans, bounds, arithmetic safety,
-contracts, and termination in a single fail-closed pass without ever touching
-`ScratchAST[]` or `Tokens[]`.
+contracts, and termination in one fail-closed pass without reading `ScratchAST[]`
+or `Tokens[]`.
 
 **Status:** Draft (part of the [MARK III Architecture Plan](README.md)).
 
 ## Core Rules (Inherited From MARK II)
 
-1. **One checker, one verdict.** Pass 3 runs strictly on `FlatIR` (`Places[]`,
-   `Vals[]`, `Insts[]`, `Blocks[]`) + frozen `ProgramArena`. It returns either
+1. **One checker, one verdict.** Pass 3 reads only `FlatIR` (`Places[]`,
+   `Vals[]`, `Insts[]`, `Blocks[]`) and the frozen `ProgramArena`, returning
    `Verdict::Ok` or `Verdict::Reject { kind, inst_id, src_tok }`.
-2. **Fail-closed.** If an obligation cannot be proved from known facts, **reject**.
-   Never silently weaken a check or fall back to an unchecked runtime trap.
-3. **Storage (`PlaceId`) and Values (`ValId`) stay separate.** Every `ValId` is
+2. **Fail-closed.** If Pass 3 cannot prove a requirement from known facts, it
+   **rejects** the machine. It never weakens a proof or inserts an unchecked
+   runtime trap.
+3. **Separate storage (`PlaceId`) and values (`ValId`).** Every `ValId` is
    immutable SSA. A later `Store(Place[2], new_val)` updates `PlaceState[2]`
-   (and invalidates its enclosing aggregate), *never* the facts already proved
-   about an earlier `ValId`, and *never* sibling fields (`Place[3]`).
-4. **No AST re-walking, no caching.** All checker working tables live linearly
-   at the tail of `ScratchArena` and vanish on `pos = 0`.
+   and invalidates its enclosing aggregate, *never* facts already proved about
+   an earlier `ValId` or sibling fields (`Place[3]`).
+4. **No AST re-walking, no caching.** Checker tables sit linearly at the tail
+   of `ScratchArena` and disappear on `pos = 0`.
 
 ## Two Flat Sub-Engines Inside `ScratchArena`
 
@@ -89,70 +90,70 @@ Zone (flat N × N array of i64 in ScratchArena):
 ## Step-by-Step Execution Over `Blocks[]` (Forward Dataflow)
 
 1. **Seed entry state (`Block[1]`):**
-   - Each parameter `Place` starts `status = Live` with a fresh entry `ValId`.
-   - Each entry `ValId` gets its `TypeId`'s carrier interval (`u32` → `[0, 4_294_967_295]`).
-   - Assume the machine's own `requires` clauses into `Interval[]` and `Zone[]`.
+   - Start each parameter `Place` with `status = Live` and a fresh `ValId`.
+   - Give each entry `ValId` the full range of its `TypeId` (`u32` → `[0, 4_294_967_295]`).
+   - Assume the machine's `requires` clauses into `Interval[]` and `Zone[]`.
 2. **Walk `Insts[]` linearly inside each reachable `Block`:**
    - **`Read(place)` → `Val[v]`:**
-     - Engine A: Verify `place` is `Live` and has no conflicting `WriteOnly` / incompatible exclusive loan.
-     - Engine B: Copy `Interval` from `PlaceState[place].current_val` (if known) to `Val[v]`, else seed from `place.type_id`.
+     - Engine A: check that `place` is `Live` with no conflicting `WriteOnly` or exclusive loan.
+     - Engine B: copy `Interval` from `PlaceState[place].current_val` if known, else seed from `place.type_id`.
    - **`Store(place, val)`:**
-     - Engine A: Verify `place` is mutable and has **zero** active loans (`loan_bits == 0` on `place`, its ancestors, and its descendants).
-     - Engine B: Set `PlaceState[place].current_val = val`. Clear `current_val` on ancestors (`p`), **keep** sibling fields (`p.b`) intact!
+     - Engine A: check that `place` is mutable and has **zero** active loans (`loan_bits == 0` on `place`, its ancestors, and its descendants).
+     - Engine B: set `PlaceState[place].current_val = val`. Clear `current_val` on ancestors (`p`), keeping sibling fields (`p.b`) intact.
    - **`Add[Trapping](v1, v2)` → `Val[v3]`:**
-     - Engine B: Compute exact sum bounds `[lo1 + lo2, hi1 + hi2]`.
-     - **Obligation:** Must prove `lo1 + lo2 >= type.min` AND `hi1 + hi2 <= type.max`. If not → **Reject (`ArithmeticOverflow`, `inst.src_tok`)**.
+     - Engine B: compute exact sum bounds `[lo1 + lo2, hi1 + hi2]`.
+     - Prove `lo1 + lo2 >= type.min` and `hi1 + hi2 <= type.max`, or **Reject (`ArithmeticOverflow`, `inst.src_tok`)**.
    - **`IndexProj(slice, idx)`:**
-     - Engine B: Must prove `Interval[idx].lo >= 0` AND `Zone[idx, slice_len] <= -1`. If not → **Reject (`IndexOutOfBounds`, `inst.src_tok`)**.
+     - Engine B: prove `Interval[idx].lo >= 0` and `Zone[idx, slice_len] <= -1`, or **Reject (`IndexOutOfBounds`, `inst.src_tok`)**.
    - **`Call(callee, args)`:**
-     - Engine A: Verify no overlapping exclusive borrows among `args`; invalidate only `callee`'s published write frame below each `@mutable` arg.
-     - Engine B: Prove every `requires` clause of `callee` against `args`; assume `callee`'s `ensures` clauses on the result `ValId`.
+     - Engine A: reject overlapping exclusive borrows among `args`; invalidate only `callee`'s published write frame under each `@mutable` arg.
+     - Engine B: prove each `requires` clause of `callee` against `args`, then assume `callee`'s `ensures` clauses on the result `ValId`.
    - **`Branch(cond, true_blk, false_blk)`:**
-     - Clone the small `Interval[]` + `Zone[]` state onto `true_blk` (tightened by `cond == true`) and `false_blk` (tightened by `cond == false`). At block joins, take the conservative hull (`min(lo)`, `max(hi)`, `max(zone[i,j])`).
+     - Copy `Interval[]` and `Zone[]` to `true_blk` (tightened by `cond == true`) and `false_blk` (tightened by `cond == false`). At joins, take the conservative hull (`min(lo)`, `max(hi)`, `max(zone[i,j])`).
    - **`Return(val)`:**
-     - Engine A: Verify no loan of local storage escapes in `val`, and all linear values are consumed/dropped.
-     - Engine B: Prove every `ensures` postcondition of the current machine.
+     - Engine A: verify no loan of local storage escapes in `val`, and every linear value was consumed or dropped.
+     - Engine B: prove every `ensures` postcondition of the current machine.
 
 ## Cross-Machine Rules & Full-Spec Proof Kernel (From MARK II Audit)
 
-Per [00_mark2_audit.md](00_mark2_audit.md), two requirements sit alongside
-Engines A and B:
+Per [00_mark2_audit.md](00_mark2_audit.md), two mechanisms sit beside Engines A
+and B:
 
 1. **Callees-First (SCC) Order + `MachineSummary[]`:**
    - Private helpers in the same package can omit `requires`/`ensures` and let
-     callers rely on their body-derived result bounds, `reaches`, `crashes`,
-     and write-frames.
+     callers use their body-derived result bounds, `reaches`, `crashes`, and
+     write-frames.
    - Pass 3 checks machines in callees-first topological order (grouping
      mutually recursive machines into SCCs for `terminates by` ranking) and
      writes one 64-byte `MachineSummary` per machine into `ProgramArena`.
-     Callers read only that summary — never the callee's body.
+     Callers read only that summary, never the callee's body.
 2. **Mathematical Stratum & Proof Kernel (Full MARK III `omega1` Only):**
-   - Self-referential mathematical data (`Nat`, `Seq<T>`, indexed families like
+   - Self-referential math data (`Nat`, `Seq<T>`, indexed families like
      `Vector<Length, Total>`, and quotients `Rep % rel`) have no runtime
-     storage and are never sent to Pass 4 emission.
-   - Full MARK III (`omega1`) checks their laws by induction/rewriting inside
+     storage and never reach Pass 4 emission.
+   - Full MARK III (`omega1`) checks their laws by induction and rewriting in
      its proof kernel (predicative sMLTT: `Id`, `W`, quotients).
-   - **Gen-0 Bootstrap Subset does not need the proof kernel** — `source-mark3/`
-     uses only flat runtime data and scalar contracts — so Gen-0 stays tiny
-     while `omega1` implements the complete spec.
+   - **Gen-0's Bootstrap Subset needs no proof kernel:** `source-mark3/` uses
+     only flat runtime data and scalar contracts, keeping Gen-0 small while
+     `omega1` implements the full spec.
 
 ## Positive / Negative Twin: `add_pair`
 
 - **Negative twin (no `requires`):**
   - `Val[1]` (`p.a`) has `Interval = [0, 4_294_967_295]`.
   - `Val[2]` (`p.b`) has `Interval = [0, 4_294_967_295]`.
-  - At `Inst[3]: Add[Trap](Val[1], Val[2])`: `hi1 + hi2 = 8_589_934_590 > 4_294_967_295` → **REJECTED at `tok=4` (`+`)!**
+  - At `Inst[3]: Add[Trap](Val[1], Val[2])`: `hi1 + hi2 = 8_589_934_590 > 4_294_967_295` → **REJECTED at `tok=4` (`+`)**.
 - **Positive twin (`requires p.a <= 1000, p.b <= 1000`):**
   - Entry `requires` tightens `Val[1]` → `[0, 1000]` and `Val[2]` → `[0, 1000]`.
-  - At `Inst[3]: Add[Trap](Val[1], Val[2])`: `hi1 + hi2 = 2000 <= 4_294_967_295` → **PROVED!** `Val[3]` gets `Interval = [0, 2000]`.
-  - `Inst[4]: Return(Val[3])` → **`Verdict::Ok`** → hand off to Pass 4!
+  - At `Inst[3]: Add[Trap](Val[1], Val[2])`: `hi1 + hi2 = 2000 <= 4_294_967_295` → **PROVED**. `Val[3]` gets `Interval = [0, 2000]`.
+  - `Inst[4]: Return(Val[3])` → **`Verdict::Ok`** → proceed to Pass 4.
 
 ## Profiling & Testing Hook for Pass 3
 
-- **Test:** Feed `(frozen ProgramArena, FlatIR)` directly to `check_machine` —
-  including **mutated/synthetic `FlatIR`** (e.g., removing a `requires` or
-  injecting an overlapping `@mutable` loan) to verify every refusal path
-  independently of the parser.
+- **Test:** Feed `(frozen ProgramArena, FlatIR)` directly to `check_machine`,
+  including **mutated/synthetic `FlatIR`** (such as dropping a `requires` or
+  injecting an overlapping `@mutable` loan), to verify every refusal path
+  without the parser.
 - **Profile:** Repetition-test `check_machine` over `ScratchArena`, recording
   `cycles/inst`, `cycles/obligation`, and `zone_matrix_bytes` (watching for L1
-  32 KiB spill on huge machines).
+  32 KiB spills on large machines).

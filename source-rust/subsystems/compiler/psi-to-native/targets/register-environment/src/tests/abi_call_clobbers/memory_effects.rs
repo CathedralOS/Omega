@@ -429,9 +429,9 @@ fn expected_size(
                 resolved(width * 8 + (width - 1) * 7, width * 9 + (width - 1) * 7)
             }
             StorePacked => resolved(32, 83),
-            Store => resolved(7, 9),
-            AddressOffset | Load32 | Load64 => resolved(7, 8),
-            Load8 | Load16 => resolved(8, 9),
+            Store => resolved(3, 9),
+            AddressOffset | Load32 | Load64 => resolved(3, 8),
+            Load8 | Load16 => resolved(4, 9),
             Load8Indexed => MachineSizeKnowledge::ExactBytes(9),
             // REX, opcode, ModRM and SIB, plus a zero disp8 for an rbp or r13
             // base; the 16-bit form adds the 0F escape byte.

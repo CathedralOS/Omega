@@ -1561,7 +1561,7 @@ machine lower_contract_cmp(
         }
         machine check_carrier(prog: @|arena|::ProgramArena, carrier: u16, bit: u8, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult
         requires bit < 64 terminates? {
-            // Name lookup can return a domain with another carrier for diagnostics.
+            // Name lookup may return a domain on another type for diagnostics.
             let matches: bool = match bit == |arena|::DOM_BIT_FINITE {
                 true -> |fir|::is_float_type(carrier),
                 _ -> |fir|::domain_carrier_matches(prog, prog.domains[bit as u64].carrier_ty, carrier)
@@ -6319,7 +6319,7 @@ data OrdArgRes [copy] {
 }
 
 machine parse_atomic_ord_arg(src: @[u8], ts: @|lex|::TokenStream, i: u64, base: u64) -> OrdArgRes terminates? {
-    // Allow optional `Ordering::` / `FenceOrdering::` prefix before canonical ordering name.
+    // Allow optional `Ordering::` / `FenceOrdering::` prefix before the ordering name.
     let has_cc: bool = i < 4092 && tok_kind(ts, i) == |lex|::TOK_IDENT && tok_kind(ts, i + 1) == |lex|::TOK_COLON2 && tok_kind(ts, i + 2) == |lex|::TOK_IDENT;
     let oi: u64 = match has_cc { true -> i + 2, _ -> i };
     transition oi < 4094 && tok_kind(ts, oi) == |lex|::TOK_IDENT {
@@ -8304,7 +8304,7 @@ requires i < 4093 terminates? {
 }
 
 // Full M9 postfix cast emitter:
-//   - Carrier cast: `expr as T [+D1 +D2 ...]` (requires src.domain_mask == 0)
+//   - Base-type cast: `expr as T [+D1 +D2 ...]` (requires src.domain_mask == 0)
 //   - Domain-only cast: `expr as (=D | -D | +D)+` (exact accounting, ancestor/cleanup/policy checks, erased OP_DOMAIN_ASSERT)
 data DomCastScan [copy] {
     ok: bool;
@@ -9197,7 +9197,7 @@ requires i < 4089 terminates? {
             }
         }
         machine do_ref_visit(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
-            // Elaborate `|reflect|::visit_runtime_fields(val, visitor)` into ordinary OP_FIELD_READ + OP_CALL per non-erased field!
+            // Expand `|reflect|::visit_runtime_fields(val, visitor)` into OP_FIELD_READ + OP_CALL per non-erased field.
             transition arg_i < 4091
                 && tok_kind(ts, arg_i) == |lex|::TOK_IDENT
                 && tok_kind(ts, arg_i + 1) == |lex|::TOK_COMMA
@@ -16701,7 +16701,7 @@ public machine lower_machine(src: @[u8], prog: @mutable |arena|::ProgramArena, d
     lower_machine_mono(src, prog, @mutable mono, decl_id, @sub, 0, ts, ir)
 }
 
-// --- M16 Leaf-Frame Hermetic Compile-Time Constant Evaluator (~4.5 KiB iterative ConstPsiState) ---
+// --- M16 leaf-frame pure compile-time constant evaluator (~4.5 KiB iterative ConstPsiState) ---
 
 public data ConstEvalResult [copy] {
     ok: bool;
@@ -16738,7 +16738,7 @@ data ConstPsiState {
     ok: bool;
 }
 
-// Check hermetic semantic-evaluation admission for a target machine DeclId (evaluation.md).
+// Check if machine DeclId is pure for compile-time evaluation (evaluation.md).
 public machine is_machine_hermetic(prog: @|arena|::ProgramArena, mdid: u64) -> bool terminates? {
     transition mdid > 0 && mdid <= prog.decl_count && mdid < 512 {
         true -> chk(prog, mdid),
@@ -16757,7 +16757,7 @@ public machine is_machine_hermetic(prog: @|arena|::ProgramArena, mdid: u64) -> b
     }
 }
 
-// Evaluate a DECL_CONST initializer in a dedicated leaf frame with deterministic work budget (strict 2-state iterative loop).
+// Evaluate a DECL_CONST initializer in a leaf frame with a fixed step budget (strict 2-state loop).
 public machine eval_const_decl(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,

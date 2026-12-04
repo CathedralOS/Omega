@@ -1,5 +1,5 @@
-// Retained provider plans and canonical direct-boundary data. Source declaration
-// discharge objects have no producer after the old checker connection is cut.
+// Provider plans and canonical direct-boundary inputs. Source declaration
+// proof records are no longer produced now that the old checker is gone.
 use build_providers::plans::ProviderPlan;
 use diagnostics::Diagnostic;
 
@@ -44,8 +44,8 @@ impl DirectBoundaryInput {
         })
     }
 
-    /// Keep the exact external declaration the checker admitted. This adapter
-    /// describes a native leaf; receiving execution still admits its binding.
+    /// Preserves the checked external declaration for a native leaf; receiving
+    /// execution still verifies its binding.
     pub(crate) fn from_checked(
         source: &terminal_psi::ExternalProviderConformance,
         identities: &terminal_psi::TerminalIdentityTable,
@@ -93,9 +93,8 @@ impl DirectBoundaryInput {
         let satisfied_schema = original.schema.clone();
         let mut plan = original.clone();
         plan.rows = vec![row.clone()];
-        // Ordinary direct callables retain no separate external realization
-        // declaration; target-realized checked float machines keep their
-        // authenticated candidate declaration.
+        // Direct callables carry no external provider declaration; target-bound
+        // checked float machines keep their verified candidate declaration.
         plan.provider_declaration = self.provider_declaration.clone();
         plan.row_numeric_realizations = vec![None];
         std::sync::Arc::make_mut(&mut plan.schema.declaration)
@@ -122,9 +121,8 @@ impl DirectBoundaryInput {
             )
             .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid));
         };
-        // An ABI-selected native instance still implements the original
-        // method. A concrete realization without that instance keeps its
-        // existing private callable projection instead.
+        // An ABI-selected native instance still implements the original method;
+        // a concrete binding without one keeps its private callable projection.
         if plan.rows[0].calling_signature.is_none() {
             method.requirement_identity = declaration.identities.intern(&self.callable_identity);
         }
@@ -153,11 +151,11 @@ impl DirectBoundaryInput {
     }
 }
 
-/// Realize the checked core primitive at its own callable coordinate, retaining
-/// the canonical requirement's complete schema as its semantic owner.
-/// No source callback or provider-name classification supplies execution here.
-/// Only requested declarations acquire a target realization; unused library
-/// declarations remain available for source checking without being deployed.
+/// Builds native leaf bindings for requested core primitives while keeping each
+/// canonical requirement schema as its semantic owner.
+///
+/// Only requested declarations receive target bindings; unused library
+/// declarations remain available for checking without being deployed.
 pub fn direct_compiler_primitive_leaves(
     module: &terminal_psi::TerminalModule,
     schemas: &[build_providers::plans::ServiceSchema],
@@ -322,8 +320,8 @@ pub fn direct_compiler_primitive_leaves(
                     callable_identity: text(declaration.source.callable)?.to_owned(),
                     provider_declaration: None,
                     realization_owner: text(declaration.source.machine.identity())?.to_owned(),
-                    // Receiving has already authenticated both declarations as exact
-                    // core members; the canonical schema retains that package custody.
+                    // Receiving already verified both declarations as core
+                    // members; the canonical schema keeps their package identity.
                     realization_package: original.schema.declaration.trait_package_identity,
                 };
                 (
@@ -392,9 +390,8 @@ pub fn direct_compiler_primitive_leaves(
     Ok(leaves)
 }
 
-// The tests check that target preparation and native publication consult the
-// same canonical table, and that a declaration no selected root reaches
-// imposes no target obligation.
+// Verify target preparation and native publication use the same canonical
+// table, and unreachable declarations impose no target requirement.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,8 +399,8 @@ mod tests {
     use build_providers::plans::{ProviderBinding, ServiceMethod, ServiceSchema, ServiceSurface};
     use semantic_vocabulary::{BoundaryCompletion, ExternalCompletionKind};
 
-    /// Isolate contract projection, not source admission or execution authority.
-    /// Changing any part of the original exit contract must break custody.
+    /// Tests contract projection alone: mutating any part of the exit contract
+    /// must fail validation.
     #[test]
     fn direct_projection_preserves_completion_nominal_result_and_progress() {
         let mut surface = ServiceSurface::default();

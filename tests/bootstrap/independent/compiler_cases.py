@@ -32,7 +32,17 @@ def package_sources(case_directory, manifest):
         if not record["name"] or Path(record["name"]).name != record["name"] or record["name"] == "..":
             raise ValueError(f"{manifest}: invalid package name {record['name']!r}")
         for dependency in record.get("uses", []):
-            edges.append((owner, indices[dependency], dependency))
+            if isinstance(dependency, str):
+                name = alias = dependency
+            elif isinstance(dependency, dict) and dependency.keys() == {"package", "as"}:
+                name, alias = dependency["package"], dependency["as"]
+            else:
+                raise ValueError(f"{manifest}: invalid dependency {dependency!r}")
+            if not isinstance(name, str) or name not in indices:
+                raise ValueError(f"{manifest}: unknown package {name!r}")
+            if not isinstance(alias, str) or not alias or not alias.isascii():
+                raise ValueError(f"{manifest}: expected a nonempty ASCII import spelling for {name}")
+            edges.append((owner, indices[name], alias))
         if "root" in record:
             base = (ROOT / record["root"]).resolve()
             base.relative_to(ROOT)
@@ -42,6 +52,11 @@ def package_sources(case_directory, manifest):
             path = base / name
             if Path(name).is_absolute() or ".." in Path(name).parts or path.suffix != ".omg":
                 raise ValueError(f"{manifest}: invalid Omega source {name}")
+            local = case_directory / record["name"] / name
+            if "root" in record and local in local_sources:
+                if path.exists():
+                    raise ValueError(f"{manifest}: both a fixture and maintained source for {name}")
+                path = local
             units.append((owner, path.read_bytes()))
             paths.append(name)
             local_sources.discard(path)

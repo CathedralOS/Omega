@@ -1,22 +1,20 @@
 use {omega}/language/core/foundation.omg as proof;
 use algebra.omg;
 
-// Core natural-number ranking surface.
+// Natural-number termination rankings.
 //
 // `Nat::Descending` is the default well-founded ranking for unsigned natural
-// values in termination proofs. It is an exact compiler primitive: a bare
-// bodyless machine signature supplied by the closed ranking-view catalog
-// because this sealed toolchain source declares it with exactly this path and
-// shape, and the termination checker consults the declaration at this path
-// rather than the spelling alone. Merely naming a declaration
-// `Nat::Descending` elsewhere grants no primitive or ranking authority.
+// values in termination proofs. It is a compiler primitive recognized by its
+// path in this core module; declaring a machine with the same name elsewhere
+// does not create a built-in ranking.
 //
-// Public surface:
-// - plain `terminates by value` resolves here when the value has an unambiguous
-//   natural-number ranking
-// - `terminates by value -> |nat|::Nat::Descending` spells the ranking explicitly
-// - custom numeric-like domains define their own named `measure` rankings
-//   instead of pretending every ordering belongs directly to the data type
+// Usage:
+// - `terminates by value` uses this ranking automatically when `value` has an
+//   unambiguous natural-number order.
+// - `terminates by value -> |nat|::Nat::Descending` names the ranking
+//   explicitly.
+// - Custom numeric domains should define their own named `measure` rankings
+//   rather than overloading the data type's default order.
 
 public machine Nat::Descending(value: u64) -> u64;
 
@@ -26,29 +24,25 @@ public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;
 // The cursor approaches the same bound on every recursive transfer.
 public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;
 
-// The core algebraic conformance surface: Nat EARNS ring canonicalization
-// (rearrange-mode) by conforming `CommutativeSemiring` machine-by-machine
-// below -- ops via `satisfies |algebra|::CommutativeSemiring<Nat>::<op>`, laws via the lemma
-// machines binding the law slots (each proof machine-checked against the
-// declared law, forall-to-forall).
+// `Nat` implements `|algebra|::CommutativeSemiring<Nat>` below by binding each
+// operation with `satisfies` and proving each algebraic law as a checked
+// lemma. Conforming to `CommutativeSemiring` enables the proof checker's
+// ring rearrangement rules for `Nat` expressions.
 
-// Nat is ordinary recursive data, proof-only by the computed classification:
-// recursive data has no layout, and every runtime consumption refuses with the
-// classification named. The exact engine evaluates Nat facts, and a proof
-// machine may induct over guarded unsigned `n - 1` while its recursive result
-// and contract stay in this structural Nat world.
+// `Nat` is a proof-only recursive data type with no runtime layout, so
+// attempting to use it in runtime code is rejected. The proof checker can
+// still evaluate `Nat` facts directly, and proof machines may induct over
+// guarded unsigned `n - 1` while keeping their results and contracts in `Nat`.
 public data Nat {
     case Zero;
     case Succ(prev: Nat);
 }
 
-// Natural order and exact subtraction are free operator machines: each
-// token-bound machine binds its operator and owns its body, with no separate
-// `satisfies` provider pair. Both are public, so a program outside core may
-// import them and select them by their `Nat` operands. `<=` is true exactly
-// when `saturating_sub(left, right)` is zero. Subtraction is partial: its
-// `requires` makes every `a - b` prove `b <= a` first. Its body is the same
-// recursion as `saturating_sub`, which stays the separate clamping operation.
+// Natural order (`<=`) and exact subtraction (`-`) are public free operator
+// machines that any importer can use on `Nat` operands. `left <= right` holds
+// when `saturating_sub(left, right)` is zero. Exact subtraction requires
+// `right <= left` at every call site; `saturating_sub` remains a separate
+// named operation so bare `-` never clamps silently.
 public machine <= less_or_equal(left: Nat, right: Nat) -> bool
 {
     transition (saturating_sub(left, right)) {
@@ -64,13 +58,9 @@ requires
     transition { _ -> (saturating_sub(left, right)) }
 }
 
-// The Peano ring surface as ordinary
-// PROOF MACHINES -- free machines over proof-only data (machine-stratum
-// contagion), structurally recursive, every self-call descending by the
-// arm-bound case-payload subterm. `mul` composes `add` by an ordinary
-// cross-machine call (no cycle; only self-calls need the measure).
-// The extraction lemmas (add_zero, add_succ, commutativity) are discharged
-// by ensures extraction.
+// Peano arithmetic operations written as structurally recursive proof
+// machines. Every self-call decreases on the matched `Succ` payload; `mul`
+// calls `add` without forming a mutual cycle.
 public machine add(a: Nat, b: Nat) -> Nat
 satisfies |algebra|::CommutativeSemiring<Nat>::add
 terminates by a
@@ -91,8 +81,8 @@ terminates by a
     }
 }
 
-// The semiring constants -- trivial one-transition machines (the settle's
-// zero/one rule: no constructor-binding surface).
+// Semiring constants written as one-transition machines so they can satisfy
+// `CommutativeSemiring::zero` and `CommutativeSemiring::one`.
 machine zero() -> Nat
 satisfies |algebra|::CommutativeSemiring<Nat>::zero
 {
@@ -120,13 +110,10 @@ machine five() -> Nat {
     transition { _ -> (Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Succ { prev: Nat::Zero } } } } }) }
 }
 
-// Extraction lemmas: proven library lemmas -- the structural entailment
-// judge discharges each ensures at
-// compile time, so every program importing this module carries machine-
-// checked Peano facts. add_zero_left unfolds add's Zero arm
-// (compute-mode); add_zero_right is STRUCTURAL INDUCTION on `a` (its step
-// arm cites the smaller theorem application and consumes that checked
-// `ensures` as the inductive hypothesis, licensed by exact-edge descent).
+// Proven Peano arithmetic lemmas checked at compile time so importers can
+// rely on them directly. `add_zero_left` follows by unfolding `add`'s `Zero`
+// case; `add_zero_right` proves right identity by structural induction on `a`,
+// citing itself on `prev` as the inductive hypothesis.
 machine add_zero_left(b: Nat) -> Nat
 ensures
     |proof|::Identity::<Nat>(result, b)
@@ -134,10 +121,9 @@ ensures
     transition { _ -> (add(Nat::Zero, b)) }
 }
 
-// Right identity by resultless structural induction. The step-state citation
-// is the induction edge: exact recursion checking proves `prev` descends from
-// `a`, then the citation contributes `add(prev, Zero) == prev` to that arm.
-// Consumers cite the theorem as a statement; it never computes a dummy Nat.
+// Right identity of `add` proved by structural induction on `a`. The `Succ`
+// step cites `add_zero_right(prev)` for `add(prev, Zero) == prev` without
+// returning a dummy value.
 public machine add_zero_right(a: Nat)
 satisfies |algebra|::CommutativeSemiring<Nat>::add_identity
 terminates by a
@@ -157,11 +143,9 @@ ensures
     }
 }
 
-// add's one-step successor: add(a, Succ(Zero)) == Succ(a) -- structural
-// induction on `a`, the add_zero_right pattern shifted by one (the Zero
-// arm computes; each Succ arm's ensures is the inductive hypothesis).
-// Bridges length_append's trailing `add(length(s), Succ(Zero))` to
-// `Succ(length(s))` in seq.omg's length_snoc. Lean analog: `Nat.add_one`.
+// One-step successor law: `add(a, Succ(Zero)) == Succ(a)`, proved by
+// structural induction on `a`. Used to simplify trailing `+ 1` terms such as
+// `seq.omg`'s `length_snoc`. Lean analog: `Nat.add_one`.
 machine add_one_right(a: Nat) -> Nat
 terminates by a
 ensures
@@ -182,14 +166,10 @@ ensures
     transition { _ -> (mul(Nat::Zero, b)) }
 }
 
-// The successor-shift LAW: add(a, Succ(b)) == Succ(add(a, b)), by
-// induction on `a` -- an ensures that is an EQUATION BETWEEN
-// APPLICATIONS (not `result == term`), each arm discharged by unfolding
-// add plus this machine's own ensures as the inductive hypothesis. This
-// and add_zero_right are the rewrite material COMMUTATIVITY needs; the
-// missing rung is a global PATTERN-MATCHING rewrite theory (each proven
-// `lhs == rhs` law rewriting matching applications everywhere), not the
-// laws themselves.
+// Successor-shift law: `add(a, Succ(b)) == Succ(add(a, b))`, proved by
+// structural induction on `a` using unfolding and the inductive hypothesis.
+// Together with `add_zero_right`, this supplies the rewrites needed to prove
+// commutativity.
 machine add_succ_law(a: Nat, b: Nat) -> Nat
 terminates by a
 ensures
@@ -201,15 +181,10 @@ ensures
     }
 }
 
-// COMMUTATIVITY: induction on `a` with PER-ARM
-// SUB-STATE proofs -- each case arm transitions to its own state carrying
-// exactly the citations that case needs (ch10 "Citing Proofs", explicit
-// fact injection). The base case cites add_zero_right's law at `b`; the
-// step case cites add_succ_law AT THE CASE PAYLOAD (a frame only the
-// sub-state sees) and cites the smaller theorem application as its
-// inductive hypothesis, whose descent flows through the sub-state parameter
-// (provenance: every transition into comm_step binds it from `a`'s Succ
-// payload).
+// Commutativity of `add`: induction on `a` with per-arm sub-states so each
+// branch cites only the lemmas it needs (ch10 "Citing Proofs"). The `Zero`
+// case cites `add_zero_right(b)`; the `Succ` case cites `add_succ_law` at the
+// `Succ` payload and cites `add_comm(prev, b)` as its inductive hypothesis.
 public machine add_comm(a: Nat, b: Nat)
 satisfies |algebra|::CommutativeSemiring<Nat>::add_comm
 terminates by a
@@ -231,8 +206,8 @@ ensures
     }
 }
 
-// ASSOCIATIVITY: pure induction on `a`, no citations -- both sides
-// normalize by unfolding plus the inductive hypothesis.
+// Associativity of `add`: induction on `a` using unfolding and the inductive
+// hypothesis, with no extra lemma citations.
 public machine add_assoc(a: Nat, b: Nat, c: Nat)
 satisfies |algebra|::CommutativeSemiring<Nat>::add_assoc
 terminates by a
@@ -252,8 +227,8 @@ ensures
     }
 }
 
-// mul's RIGHT annihilator (the left one is compute-mode; this one is the
-// induction).
+// Right zero law for `mul` (`mul(a, Zero) == Zero`), proved by induction on
+// `a` (the left zero law follows directly from unfolding).
 machine mul_zero_right(a: Nat) -> Nat
 terminates by a
 ensures
@@ -285,9 +260,8 @@ ensures
     }
 }
 
-// Multiplicative identity in SLOT vocabulary. `one()` computes to Succ Zero;
-// the three cited constructor-form laws reduce mul(a, one()) through
-// add(a, mul(a, Zero)) to a.
+// Right multiplicative identity using `one()` (`Succ(Zero)`), proved by
+// reducing `mul(a, one())` through `add(a, mul(a, Zero))` to `a`.
 machine mul_identity(a: Nat)
 satisfies |algebra|::CommutativeSemiring<Nat>::mul_identity
 ensures
@@ -298,14 +272,11 @@ ensures
     add_zero_right(a);
 }
 
-// DISTRIBUTIVITY -- citation-free: induction on `a`, no sub-states, no cited instances. The
-// step case unfolds mul/add and applies the inductive hypothesis, leaving a
-// four-addend shuffle (`add(b, add(c, X))` against `add(add(b, X'), ...)`)
-// that the engine's REARRANGE tier discharges: Nat's explicit
-// `CommutativeSemiring` conformance (add_comm + add_assoc proven above)
-// licenses flattening both sides into addend multisets and comparing --
-// exactly Lean's `ring` discipline, license by declared instance, never by
-// imports in scope.
+// Left distributivity (`mul(a, add(b, c)) == add(mul(a, b), mul(a, c))`),
+// proved by induction on `a` without extra lemma citations. After unfolding
+// and applying the inductive hypothesis, the proof checker's ring
+// rearrangement rules close the remaining addend reorder using `Nat`'s
+// `CommutativeSemiring` conformance (analogous to Lean's `ring` tactic).
 machine mul_distributes(a: Nat, b: Nat, c: Nat)
 satisfies |algebra|::CommutativeSemiring<Nat>::mul_distributes
 terminates by a
@@ -325,11 +296,9 @@ ensures
     }
 }
 
-// RIGHT distributivity -- CITATION-FREE like its left twin: induction on
-// `a`; the step case unfolds mul/add and applies the inductive
-// hypothesis, leaving a three-addend shuffle (`add(c, add(X, Y))` against
-// `add(add(c, X), Y)`) the rearrange tier discharges under the
-// CommutativeSemiring conformance.
+// Right distributivity, proved by induction on `a` without extra citations.
+// The proof checker's ring rearrangement rules close the remaining addend
+// reorder using `Nat`'s `CommutativeSemiring` conformance.
 machine mul_distributes_right(a: Nat, b: Nat, c: Nat) -> Nat
 terminates by a
 ensures
@@ -341,13 +310,10 @@ ensures
     }
 }
 
-// MULTIPLICATION ASSOCIATES -- the last CommutativeSemiring law slot for
-// Nat. Induction on `a`; the base case is compute-mode (both sides
-// unfold to Zero); the step case cites RIGHT distributivity at
-// (b, mul(prev, b), c) -- rewriting the unfolded left side
-// `mul(add(b, mul(prev, b)), c)` into `add(mul(b, c), mul(mul(prev, b), c))`
-// -- and takes the inductive hypothesis from its smaller citation, after
-// which both sides meet at `add(mul(b, c), mul(prev, mul(b, c)))`.
+// Associativity of `mul`, completing `Nat`'s `CommutativeSemiring` laws.
+// Proved by induction on `a`: the `Zero` case unfolds to `Zero`, and the
+// `Succ` case cites `mul_add_right(b, mul(prev, b), c)` plus the inductive
+// hypothesis.
 machine mul_assoc(a: Nat, b: Nat, c: Nat)
 satisfies |algebra|::CommutativeSemiring<Nat>::mul_assoc
 terminates by a
@@ -368,10 +334,8 @@ ensures
     }
 }
 
-// mul's left identity: mul(Succ(Zero), b) == b -- compute unfolds the
-// Succ arm to add(b, mul(Zero, b)), the Zero arm annihilates, and ONE
-// citation of add_zero_right collapses the trailing add. Lean analog:
-// `Nat.one_mul`.
+// Left multiplicative identity (`mul(Succ(Zero), b) == b`), proved by
+// unfolding `mul` once and citing `add_zero_right`. Lean analog: `Nat.one_mul`.
 machine mul_one_left(b: Nat) -> Nat
 ensures
     |proof|::Identity::<Nat>(mul(Nat::Succ { prev: Nat::Zero }, b), b)
@@ -380,11 +344,8 @@ ensures
     transition { _ -> (b) }
 }
 
-// mul's right identity: mul(a, Succ(Zero)) == a -- structural induction:
-// the Zero arm computes; each Succ arm unfolds to
-// add(Succ(Zero), mul(prev, Succ(Zero))), the head add computes one Succ,
-// and the machine's own ensures is the inductive hypothesis. Lean analog:
-// `Nat.mul_one`.
+// Right multiplicative identity (`mul(a, Succ(Zero)) == a`), proved by
+// structural induction on `a`. Lean analog: `Nat.mul_one`.
 machine mul_one_right(a: Nat) -> Nat
 terminates by a
 ensures
@@ -396,8 +357,8 @@ ensures
     }
 }
 
-// MULTIPLICATION COMMUTES: base cites mul_zero_right; step cites
-// mul_succ_right at (b, prev) plus the inductive hypothesis.
+// Commutativity of `mul`: base case cites `mul_zero_right`; step case cites
+// `mul_succ_right(b, prev)` and the inductive hypothesis.
 public machine mul_comm(a: Nat, b: Nat)
 satisfies |algebra|::CommutativeSemiring<Nat>::mul_comm
 terminates by a
@@ -419,13 +380,10 @@ ensures
     }
 }
 
-// CANCELLATION (requires-bearing induction): add is left-
-// cancellative. Induction on c: the Zero arm's requires unfolds to a == b
-// outright; the Succ arm's requires unfolds to Succ-wrapped sides whose
-// injectivity yields the prev-level equation -- exactly the inductive
-// hypothesis's PREMISE, so the IH discharges and closes the arm. This is
-// the lemma quotient transitivity stands on (comm+assoc alone cannot
-// cancel).
+// Left cancellation for `add`: `add(c, a) == add(c, b)` implies `a == b`.
+// Proved by induction on `c`: the `Zero` case unfolds directly to `a == b`,
+// and the `Succ` case strips `Succ` by constructor injectivity to feed the
+// inductive hypothesis.
 machine add_cancel(c: Nat, a: Nat, b: Nat) -> Nat
 terminates by c
 requires
@@ -448,9 +406,9 @@ ensures
 }
 
 
-// PREDECESSOR: pred(Zero) = Zero,
-// pred(Succ a') = a' -- the single-transition shape the structural judge
-// unfolds. Lean analog: Nat.pred.
+// Predecessor (`pred(Zero) = Zero`, `pred(Succ(a')) = a'`). Kept as a single
+// transition so the proof checker can unfold it directly. Lean analog:
+// `Nat.pred`.
 machine pred(a: Nat) -> Nat
 {
     transition a {
@@ -459,14 +417,10 @@ machine pred(a: Nat) -> Nat
     }
 }
 
-// TRANSITIONAL TRUNCATED SUBTRACTION: saturating_sub(a, Zero) = a; saturating_sub(a, Succ b') =
-// pred(saturating_sub(a, b')) -- Lean's Nat.sub spelling, recursion on `b` composing
-// `pred` cross-machine (the mul-over-add pattern; every machine here stays
-// single-transition so lemma facts unfold). `saturating_sub(a, b) == Zero` is the
-// roster's spelling of `a <= b`, which the laws below keep using. Ordinary
-// `Nat - Nat` is the exact `subtract` above and requires `b <= a` at each
-// use. This named monus and its proof corpus remain distinct from that
-// operator rather than silently routing bare `-` to clamping.
+// Truncated subtraction (monus): `saturating_sub(a, Zero) = a` and
+// `saturating_sub(a, Succ(b')) = pred(saturating_sub(a, b'))`. Kept distinct
+// from exact `Nat - Nat` (`subtract`), which requires `b <= a`. The order
+// lemmas below express `a <= b` as `saturating_sub(a, b) == Zero`.
 public machine saturating_sub(a: Nat, b: Nat) -> Nat
 terminates by b
 {
@@ -569,9 +523,9 @@ ensures
 }
 
 
-// ORDER AS MONUS: the spelling is `a <= b` := saturating_sub(a, b) == Zero and
-// `a < b` := saturating_sub(Succ a, b) == Zero -- no new predicate, the monus IS the
-// order carrier until an order surface lands.
+// Order lemmas encoded via truncated subtraction: `a <= b` is
+// `saturating_sub(a, b) == Zero` and `a < b` is
+// `saturating_sub(Succ(a), b) == Zero`.
 
 // Stripping a Succ from the LEFT preserves <=: saturating_sub(Succ r, a) == Zero
 // entails saturating_sub(r, a) == Zero. Case on `a`: the Zero arm's premise unfolds
@@ -667,11 +621,10 @@ ensures
     }
 }
 
-// The SYMBOLIC strict fact, positivity via a premise instead of Succ
-// shape: Succ pb <= a entails saturating_sub(a, Succ pb) < a. The Zero arm is
-// vacuous (Succ pb <= Zero clashes); the Succ arm strips the pair twice
-// with succ_sub_succ and closes on sub_le -- no induction, the premise
-// only serves the vacuity.
+// Strict descent for a positive subtrahend given `Succ(pb) <= a`:
+// `saturating_sub(a, Succ(pb)) < a`. The `Zero` arm contradicts the premise;
+// the `Succ` arm strips two `Succ` layers with `succ_sub_succ` and finishes
+// with `sub_le`.
 machine sub_lt_of_le(pb: Nat, a: Nat) -> Nat
 requires
     |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: pb }, a), Nat::Zero)
@@ -788,11 +741,9 @@ ensures
     }
 }
 
-// THE MONUS CONVERSION (repeated-subtraction modulo's ensures workhorse): a positive difference
-// the other way entails strict order -- saturating_sub(b, a) == Succ w entails
-// saturating_sub(Succ a, b) == Zero (`a < b`). Flat: sub_eq_add reconstructs
-// b == add(a, Succ w), le_add bounds Succ a by exactly that sum, and the
-// goal rewrites through the reconstruction.
+// Strict order from a positive difference: `saturating_sub(b, a) == Succ(w)`
+// implies `a < b` (`saturating_sub(Succ(a), b) == Zero`). Reconstructs
+// `b == add(a, Succ(w))` with `sub_eq_add` and applies `le_add`.
 public machine lt_of_sub_pos(a: Nat, b: Nat, w: Nat) -> Nat
 requires
     |proof|::Identity::<Nat>(saturating_sub(b, a), Nat::Succ { prev: w })
@@ -831,11 +782,9 @@ ensures
     }
 }
 
-// TRUNCATED SUBTRACTION BELOW A SUCCESSOR: for r < k, subtracting r leaves
-// one more than subtracting Succ(r) -- saturating_sub(k, r) ==
-// Succ(saturating_sub(k, Succ r)). Division's countdown takes one step
-// with it. `sub_succ_left` is the same fact with the successor on the left
-// of the subtraction, by induction on `r`.
+// For `r < k`, subtracting `r` leaves one more than subtracting `Succ(r)`:
+// `saturating_sub(k, r) == Succ(saturating_sub(k, Succ(r)))`. `sub_succ_left`
+// proves the matching step when the successor is on the left.
 machine sub_succ_left(j: Nat, r: Nat) -> Nat
 terminates by r
 requires
@@ -882,14 +831,13 @@ ensures
     }
 }
 
-// CORE UNARY NATURAL DIVISION (numeric_values.md, "Core unary natural
-// division"): one structural helper computes both results. For the divisor
-// Succ(k), `divide_step(n, k, q, c)` consumes the `n` successors still left
-// of the dividend with the quotient `q` accumulated so far and the countdown
-// `c`. Each successor either counts the countdown down or, at zero, adds one
-// to the quotient and resets the countdown to `k`. With the dividend
-// exhausted, the quotient is `q` and the remainder `k - c`. The recursion is
-// on `n` alone, so no fuel and no descent proof is needed.
+// Unary natural division (`numeric_values.md`, "Core unary natural
+// division"). For divisor `Succ(k)`, `divide_step(n, k, q, c)` consumes the
+// remaining `n` successors of the dividend with accumulated quotient `q` and
+// countdown `c`. Each step decrements `c` or, at zero, increments `q` and
+// resets `c` to `k`. When `n` reaches zero, the quotient is `q` and the
+// remainder is `k - c`. Recursing on `n` alone avoids needing fuel or a
+// separate termination proof.
 public data Division {
     quotient: Nat;
     remainder: Nat;
@@ -991,11 +939,10 @@ ensures
     }
 }
 
-// QUOTIENT and REMAINDER for a positive divisor: the two projections of
-// one `divide_step` that starts with quotient zero and countdown `k` for
-// b = Succ(k). The divisor-zero arm is excluded by the premise. `mod`
-// states its strict bound, mod(a, b) < b; `div_mod_reconstruction` states
-// div(a, b) * b + mod(a, b) == a. Lean analog: Nat.div, Nat.mod.
+// Quotient and remainder for a positive divisor `b = Succ(k)`, computed from
+// `divide_step` starting at quotient `Zero` and countdown `k`. `mod` ensures
+// `mod(a, b) < b`, and `div_mod_reconstruction` proves
+// `div(a, b) * b + mod(a, b) == a`. Lean analogs: `Nat.div`, `Nat.mod`.
 public machine div(a: Nat, b: Nat) -> Nat
 requires
     |proof|::Identity::<Nat>(saturating_sub(Nat::Succ { prev: Nat::Zero }, b), Nat::Zero)
@@ -1089,14 +1036,12 @@ ensures
     }
 }
 
-// EUCLID: gcd(a, Zero) == a and gcd(a, Succ pb) == gcd(Succ pb, mod(a,
-// Succ pb)). The remainder is strictly below the divisor, so a divisor `b`
-// bounds the number of steps. `gcd_within(n, a, b)` takes at most `n`
-// steps and recurses on `n` alone, so no fuel is needed; `gcd(a, b)` is
-// gcd_within(b, a, b). With no steps left it answers `a`, which is right
-// only for b == Zero; `gcd_within_agrees` shows that any bound `n` with
-// b <= n gives the same answer, so the bound always suffices. Lean analog:
-// Nat.gcd.
+// Euclidean GCD: `gcd(a, Zero) == a` and `gcd(a, Succ(pb)) == gcd(Succ(pb),
+// mod(a, Succ(pb)))`. Because the remainder is strictly smaller than the
+// divisor, `b` bounds the step count. `gcd_within(n, a, b)` recurses on `n`
+// alone for up to `n` steps, and `gcd(a, b)` calls `gcd_within(b, a, b)`.
+// `gcd_within_agrees` proves that any bound `n >= b` produces the same
+// result. Lean analog: `Nat.gcd`.
 machine gcd_within(n: Nat, a: Nat, b: Nat) -> Nat
 terminates by n
 {
@@ -1209,11 +1154,8 @@ ensures
     }
 }
 
-// ANTISYMMETRY OF NATURAL ORDER: x <= y and y <= x entail x == y. Induction
-// on `x`, then cases on `y`: a Zero against a successor is a premise that
-// computes to a constructor clash, and two successors strip the pair with
-// succ_sub_succ on both premises before the inductive hypothesis. Lean
-// analog: Nat.le_antisymm.
+// Antisymmetry of `<=`: `x <= y` and `y <= x` imply `x == y`. Proved by
+// induction on `x` and case analysis on `y`. Lean analog: `Nat.le_antisymm`.
 machine le_antisymm(x: Nat, y: Nat) -> Nat
 terminates by x
 requires
@@ -1241,11 +1183,10 @@ ensures
     }
 }
 
-// THE FUEL BOUND'S STEP: a value above `k` and at most `Succ k` is `Succ k`.
-// The compiler cites it, recognized by this statement, when it proves that
-// any sufficient fuel gives a machine on fuel the same result
-// (`wiki/drafts/designs/computed_descent_recursion.md`): a unit of fuel that
-// does not yet reach the ranked argument is the last one it needs.
+// Helper lemma for fuel-bounded recursion
+// (`wiki/drafts/designs/computed_descent_recursion.md`): a value greater than
+// `k` and at most `Succ(k)` equals `Succ(k)`. The compiler matches this
+// statement when proving that any sufficient fuel yields the same result.
 public machine succ_of_sub_between(a: Nat, k: Nat, w: Nat) -> Nat
 requires
     |proof|::Identity::<Nat>(saturating_sub(a, k), Nat::Succ { prev: w }),
@@ -1264,13 +1205,12 @@ ensures
     }
 }
 
-// THE FUEL EQUATION'S STEPS. The compiler cites these, each recognized by
-// its statement, when it proves that a machine on fuel satisfies its own
-// recursive equation (`wiki/drafts/designs/computed_descent_recursion.md`).
+// Helper lemmas recognized by the compiler when proving that a fuel-bounded
+// recursive machine satisfies its own recursive equation
+// (`wiki/drafts/designs/computed_descent_recursion.md`).
 //
-// No successor is at most its predecessor: `Succ p ∸ p` is never zero. A
-// unit of fuel at the machine's own ranked argument never spends itself
-// doing nothing.
+// No successor is at most its predecessor (`Succ(p) ∸ p != 0`), so a unit of
+// fuel at the ranked argument always makes progress.
 public machine not_succ_le_self(p: Nat) -> Nat
 terminates by p
 requires
@@ -1319,13 +1259,11 @@ ensures
     }
 }
 
-// THE FUEL INDUCTION'S STEPS. The compiler cites these, each recognized by
-// its statement, when it proves a law that cites itself at a computed
-// natural by induction on fuel that reaches its ranked argument
-// (`wiki/drafts/designs/computed_descent_recursion.md`).
+// Helper lemmas recognized by the compiler when proving a recursive law by
+// induction on fuel (`wiki/drafts/designs/computed_descent_recursion.md`).
 //
-// Nothing is below zero: with `a ∸ 0 = 0`, a call strictly below `a` is
-// absurd, so with no fuel no such call is reached.
+// Nothing is below zero: with `a ∸ 0 == 0`, no recursive call strictly below
+// `a` can happen when no fuel remains.
 public machine not_lt_of_le_zero(e: Nat, a: Nat) -> Nat
 requires
     |proof|::Identity::<Nat>(saturating_sub(a, Nat::Zero), Nat::Zero),

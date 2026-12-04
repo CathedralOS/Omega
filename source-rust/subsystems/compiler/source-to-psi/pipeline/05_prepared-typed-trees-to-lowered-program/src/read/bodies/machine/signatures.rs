@@ -11,7 +11,7 @@ impl<'t> Program<'t> {
         self.served(id, symbol)?;
         self.machine_shape(id, machine, reading)?;
         let mut carrier_width_binders = Vec::new();
-        // What each type parameter stands for while this machine is read.
+        // Map each type parameter to its active type while reading this machine.
         self.scope = match reading {
             Reading::Implementation if self.rigid => self.generic_scope(id, machine)?,
             Reading::Closed | Reading::Implementation | Reading::Provider => Vec::new(),
@@ -95,10 +95,8 @@ impl<'t> Program<'t> {
             Reading::GenericEntry | Reading::Provider | Reading::Alternative(_)
         ) || (self.rigid && matches!(reading, Reading::Implementation))
         {
-            // Definition arguments belong to this preceding scope. Keep their
-            // const binders and carrier-family type binders here before adding
-            // any definition frame; actual scalar input identities are still
-            // allocated by const_inputs.
+            // Record rigid const and type-family parameters in `source_scope`
+            // before assuming type equations; `const_inputs` allocates value IDs later.
             let mut source = (*self.source_scope).clone();
             source
                 .rigid_parameters
@@ -142,9 +140,8 @@ impl<'t> Program<'t> {
             self.source_scope = std::sync::Arc::new(source);
             self.assume_type_equations(id, machine)?;
         }
-        // A generic check form's requirements are what its body may assume
-        // of its rigid type parameters' carrier families; every other
-        // machine's requirements over them are obligations.
+        // In a generic check form, `requires` clauses act as assumptions on
+        // rigid type families; elsewhere they are proof checks.
         self.premise_reading = matches!(reading, Reading::GenericEntry);
         if self.premise_reading {
             let mut requirements = Vec::new();
@@ -170,10 +167,8 @@ impl<'t> Program<'t> {
             }
             self.assume_premises(id, &requirements)?;
         }
-        // A dependent carrier needs its width's real input identity before
-        // either its formal or result type can be read. Shape preparation
-        // emits no storage, regions or types; the one ordinary read below
-        // must reproduce this exact allocation.
+        // Width-dependent types need width input IDs before reading parameter
+        // or result types; `contract` below must match this prepared layout.
         let prepared = if matches!(
             reading,
             Reading::GenericEntry | Reading::Alternative(_) | Reading::Applied(_)
@@ -183,8 +178,7 @@ impl<'t> Program<'t> {
         } else {
             None
         };
-        // A computed length this form leaves open, such as `[u8; Count + Bias]`
-        // under a rigid `Count`, is an input after the width binders.
+        // Open array lengths like `[u8; Count + Bias]` become inputs after width binders.
         let open_extents = if prepared.is_some() {
             self.open_extent_identities(state)
         } else {
@@ -272,9 +266,8 @@ impl<'t> Program<'t> {
         if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
             || (self.rigid && matches!(reading, Reading::Implementation))
         {
-            // Equality does not establish the formation of either operand.
-            // Read each definition through ordinary storage/type formation
-            // before its identity can simplify the written requirement.
+            // Validate each type-equation RHS through `value_type` before
+            // binding its rigid parameter in `self.scope`.
             for equation in self
                 .typed
                 .declared_type_equations
@@ -296,15 +289,12 @@ impl<'t> Program<'t> {
         if !self.contracts_restate_formal_domains(state) {
             return Err(refuse_at(id, Unserved::Contract("contracts on a state")));
         }
-        // A theorem over indexed data is read from its own body
-        // (`families`), not as a body of lets and one value.
+        // Indexed-data theorems are read via `families`, not as ordinary bodies.
         self.reading_template = (self.mathematical_template(machine)
             && !self.is_family_theorem(machine))
         .then_some(machine.symbol);
-        // A theorem over a family indexed by data states its contract over
-        // values that are no formals of it: the mathematical signature
-        // reads that contract from the theorem (`families`), and the
-        // machine's own signature states nothing.
+        // Family theorems express contracts over indexed data rather than
+        // machine parameters, so `families` reads their contracts instead.
         let contracts = if self.mathematical
             && (self.named_law_clause(machine).is_some()
                 || (self.is_family_theorem(machine) && self.has_data_values(id, machine)))
@@ -352,9 +342,8 @@ impl<'t> Program<'t> {
         if !synthetic_width_values.is_empty() {
             let width_integer = semantic_vocabulary::IntegerType::width_binder();
             let width_scalar = semantic_vocabulary::ScalarType::Integer(width_integer);
-            // Prepend width positivity before formal domain predicates and
-            // authored `requires` so contract term formation can rely on
-            // `0 < width` when proving literal fit at parameterized widths.
+            // Prepend `0 < width` so later domain predicates and `requires`
+            // clauses can prove literal fit at parameterized widths.
             let mut prefix = Vec::with_capacity(synthetic_width_values.len());
             for width_value in &synthetic_width_values {
                 prefix.push(semantic_vocabulary::Proposition::LessThan(
@@ -381,8 +370,8 @@ impl<'t> Program<'t> {
                 Unserved::Machine("dependent signature differs from its prepared input shapes"),
             ));
         }
-        // Under `question-mark-operational-modality`, omission uniformly means
-        // Never on private and public machines alike.
+        // Omitting suspension/blocking means Never on both private and public
+        // machines (`question-mark-operational-modality`).
         signature.operational = crate::body::OperationalCeilings {
             suspension: Some(machine.suspends),
             blocking: Some(machine.blocks),
@@ -395,8 +384,7 @@ impl<'t> Program<'t> {
         self.with_member_conformance(machine.symbol, |program| {
             program.inherit_requirement_contract(id, machine, &mut signature, &mut names)
         })?;
-        // A machine's header clauses belong to the machine declaration; its
-        // formals belong to its one state, which `contract` was given.
+        // Header clauses belong to `machine`; parameters belong to `state`.
         signature.reaches = self.reach_ceiling(id, machine.symbol, machine.service_reach_row)?;
         signature.invokes = self.entry_ceiling(
             id,
@@ -409,8 +397,7 @@ impl<'t> Program<'t> {
             )?,
             false,
         )?;
-        // Diagnostics name the declaration the author wrote, not a clone
-        // stage 04 generated from it.
+        // Diagnostics use the authored declaration name, not a stage 04 clone.
         let authored = crate::template_of(self.typed, symbol)
             .and_then(|template| self.typed.machine_by_symbol(template))
             .unwrap_or(machine);
@@ -432,8 +419,7 @@ impl<'t> Program<'t> {
             } else {
                 self.conformer_value_bindings(id, machine, requirement)?
             };
-            // The requirement's clauses name the rows of this member's
-            // implementation, as the member's own clauses do.
+            // Read requirement clauses in this implementation's conformance scope.
             let (routed, routed_names) =
                 self.with_member_conformance(machine.symbol, |program| {
                     program.with_boundary_provider_requirement(requirement.symbol, |program| {
@@ -477,14 +463,9 @@ impl<'t> Program<'t> {
                 })?;
             self.same_conformer_shape(id, &signature, &routed, machine.symbol)?;
             self.retain_requirement_policy(id, requirement, machine.symbol)?;
-            // There is one executable entry: its caller-facing contract is
-            // the requirement's. The member's own clauses remain owed by
-            // the independent root-scoped conformance witness.
-            // Calls expose the requirement's contracts. The independent
-            // witness checks the member under its own contract; abstract
-            // reach additionally needs the selected installation below.
-            // The member's own guarantees still reach the other members of
-            // its implementation (`RealizedGuarantee`).
+            // Expose the requirement's contract to external callers while keeping
+            // the member's own guarantees for sibling members (`RealizedGuarantee`).
+            // The separate conformance proof checks the member's own contract.
             if !signature.ensures.is_empty()
                 && !self
                     .realized_ensures
@@ -501,12 +482,9 @@ impl<'t> Program<'t> {
             signature.content_ensures = routed.content_ensures;
             names.requires = routed_names.requires;
             names.ensures = routed_names.ensures;
-            // A requirement's written reach is a ceiling on admitted
-            // implementations (`effects.md`, `conformances.md`). The member
-            // keeps its own authored ceiling or inferred body reach, and the
-            // conformance witness checks that it fits within `routed.reaches`.
-            // Boundary calls still publish the slot's requirement ceiling on
-            // `BoundaryMachineDeclaration`, never a narrower provider body.
+            // Keep the member's own reach here; the conformance proof checks it
+            // fits within `routed.reaches` (`effects.md`, `conformances.md`).
+            // `BoundaryMachineDeclaration` still publishes the slot's ceiling.
             signature.invokes = routed.invokes;
             signature.operational = routed.operational;
             signature.termination = routed.termination;

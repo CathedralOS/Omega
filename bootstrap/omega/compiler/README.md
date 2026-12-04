@@ -96,6 +96,23 @@ Every arm and the fallback must meet that bound. When a predicate selects
 an arm, the checker may use its truth value to bound that arm's result.
 A literal-pattern comparison introduces no predicate fact. [Match bounds](../../../tests/fixtures/bootstrap/compiler_cases/match_bounds)
 
+Inside a transition block, `env.depth > 0` can justify
+`env.depth = env.depth - 1`. The guard applies while the assignment evaluates
+its operands. A write ends a guard over mutable storage, and an effectful
+operand ends it before the operand runs. Guards over immutable scalar inputs
+survive later writes. [Block guard cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_block_guards)
+
+In a guard such as `end > start && marker(tag)`, the true arm can use
+`end - start` when both offsets are immutable. The marker runs normally.
+It can invalidate a comparison over mutable storage. A false disjunction
+likewise establishes that both operands were false.
+[Compound guard cases](../../../tests/fixtures/bootstrap/compiler_cases/compound_guard_facts)
+
+A guard on an exact unsigned sum can justify a narrower result when the
+same operands are added in the selected arm. For example, a source span
+can add its offsets in `u64`, check the sum against 4294967295, and return
+the checked endpoint as `u32`. [Guarded sum casts](../../../tests/fixtures/bootstrap/compiler_cases/guarded_sum_casts)
+
 ### Private helper arrivals
 
 A private nested helper with no authored `requires` can infer one unsigned
@@ -170,10 +187,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,808,835 bytes with SHA-256
-`5b605a6ec9972f2f8fdd6b91221d17dc430d85ab8cd9144a0d9f1f4a3c39faa5`.
-The manifest itself is 11,099 bytes, SHA-256
-`472e371d046661c74ea7e4fbc5ab5e576fd058e3d36d8c0fb60813808d9b117d`;
+The manifest materializes 1,815,338 bytes with SHA-256
+`497061a8dba066f5079ab27f422ad6fd369a5d39621a521cf98bd6a07c821472`.
+The manifest itself is 11,445 bytes, SHA-256
+`79e910295a83e7289370877cfd95248dd5e4b7d090e3c475cab03a565b15ba8b`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -435,7 +452,7 @@ expression. A signed pattern retains the minus and operand spans. The subject
 carrier determines whether the value fits. The POSIX network provider uses
 negative error codes in transition arms. The math kernel dispatches on term tags in
 `term_subterm_count` and `whnf_focus_slot`.
-[Integer match regressions](../../../tests/bootstrap/independent/integer_matches.py)
+[Integer match regressions](../../../tests/fixtures/bootstrap/compiler_cases/integer_matches)
 
 Named case patterns in a value match use the same syntax record as transition
 guards. Each arm owns its qualified case name, payload bindings, waivers and
@@ -789,8 +806,9 @@ element type, layout stride, array length, collection, selector, access mode,
 parent backing and bounds evidence. A call returning a copy record or an indexed record can supply a named field
 in an rvalue. Each field suffix retains its base expression and name span. The
 compiler resolves the field against that record declaration and applies its
-checked field offset. Whole-record stores copy exactly one element while the
-loan covers the parent array. Explicit shared or mutable removal of the array
+checked field offset. Fields of statically indexed records can also be borrowed or written. Each
+field keeps its declared bounds and writability. A literal selector borrows the
+selected element. A computed selector conservatively borrows its backing array. Explicit shared or mutable removal of the array
 shell's `Trapping` domain preserves element types
 and closes its empty restoration debt. Reads use shared views and writes use
 mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. Bare fixed arrays of supported plain integers, Booleans and copy records
@@ -873,12 +891,19 @@ Exclusive locals and results still need backing-lifetime support. Effectful
 or inclusive endpoints and bounds relating arbitrary dynamic subrange
 lengths also remain outside this profile.
 
-`tests/bootstrap/independent/shared_subranges.py CONSTRUCTOR NEW_DIRECTORY`
-runs normal closed-set requests, then executes accepted tapes on Alpha. It
-covers endpoint order, backing identity, empty/open ranges, argument staging,
-tail reuse and refusal twins. `--product-helpers` additionally requires all
-three unchanged Build-path helper callers to execute; this remains a separate
-acceptance while later guard/call coverage is unfinished.
+The [shared subrange cases](../../../tests/fixtures/bootstrap/compiler_cases/shared_subranges/)
+cover endpoint order, backing identity, empty and open ranges, argument staging
+and tail reuse. Run the suite through the constructor and execute the accepted
+tapes on Alpha. The second command separately exercises the live Build-path
+helpers on a valid path, a traversal and an empty path component.
+
+```sh
+python3 tests/bootstrap/independent/compiler_cases.py \
+  tests/fixtures/bootstrap/compiler_cases/shared_subranges "$constructor" "$output"
+python3 tests/bootstrap/independent/directory_names.py "$constructor" \
+  --case quoted-image-original-valid-path --case quoted-image-original-traversal \
+  --case quoted-image-original-empty-component
+```
 
 The storage test runs the production `path_length` on two nonzero `SourceRange`
 elements of the production `SourceSet`. It checks a copy taken before a write,
@@ -1259,6 +1284,12 @@ the declared result type and exit predicates, including arms skipped at
 runtime. A transfer to another machine with an outstanding exit proof
 still reports incomplete.
 [Transition checking](checking/transition_blocks.epsilon)
+
+A transition arm can call a Unit machine before yielding its result. A call
+such as `reset(kernel);` resolves its target, checks arguments and effects,
+and executes only when its arm runs. A call can invalidate a guard over
+mutable storage. [Statement calls](checking/statement_calls.epsilon) ·
+[Regression cases](../../../tests/fixtures/bootstrap/compiler_cases/transition_statement_calls)
 
 A state that owes a value rejects an empty-brace target. Entry selection grants no
 stream or exit service. [Product entry result](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/scalar.omg)

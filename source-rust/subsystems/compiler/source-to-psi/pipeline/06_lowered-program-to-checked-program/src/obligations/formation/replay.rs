@@ -52,6 +52,7 @@ pub fn prepare_replay<'source>(
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<ReplayScope<'source>> {
     crate::nominal_calls::validate(elaboration)?;
+    crate::calls::content_summaries::infer(elaboration)?;
     crate::theorems::validate_parameters(&elaboration.module)?;
     crate::theorems::finalize_citations(&mut elaboration.module, activity)?;
     crate::theorems::check_evidence_field_citations(

@@ -1,6 +1,6 @@
-// These bodyless observations have exact closed-catalog supply. Their ordinary
-// signatures do not authorize a same-spelled declaration in another source.
-// Results describe the currently observed bytes; they grant no owned access.
+// Compiler primitives for reading raw bytes and scalar values from slices.
+// Recognized by their exact path in this core module; returned values copy
+// the observed bytes and grant no ownership of the source slice.
 public machine valid_utf8<'input>(bytes: @'input [u8]) -> bool
 reaches none
 ;

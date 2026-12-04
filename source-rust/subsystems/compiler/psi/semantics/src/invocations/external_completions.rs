@@ -1,37 +1,30 @@
-//! A checked machine that realizes a requirement whose completion ends the
-//! process must end it with the caller's own arguments.
+//! Checks that a machine implementing a process-exiting requirement passes the
+//! caller's arguments through unchanged.
 //!
-//! A call of such a requirement is "a terminal transfer retaining the exact
-//! requirement and ordered arguments" (`wiki/spec/terminal-psi/calls_and_outcomes.md`,
-//! "External process exit"), and "the exact exit argument survive[s]"
-//! (`wiki/spec/language/process_exit.md`). A requirement that never returns
-//! has no `ensures` to state this, so contract refinement cannot see a
-//! provider that passes a different status to the primitive. This judgment
-//! reads the realizing body instead: every external completion it reaches
-//! has the requirement's kind and passes the machine's formals, in order, as
-//! the very values it received. A value computed in the body,
-//! even one that would equal the argument, is not the argument: the rule is
-//! identity of values, which needs no proof search.
+//! Because a process-exiting requirement never returns, it has no `ensures`
+//! clause to detect a provider substituting another exit status
+//! (`wiki/spec/terminal-psi/calls_and_outcomes.md`, `wiki/spec/language/process_exit.md`).
+//! This check inspects the body directly: every external completion must use
+//! the requirement's kind and forward the machine's parameters in order by
+//! value identity, requiring no proof search.
 //!
-//! Which machine realizes which requirement comes from the module's provider
-//! candidate rows, the rows provider settlement and native admission bind
-//! through.
+//! Provider candidate rows identify which machines implement which requirements.
 
 use semantic_vocabulary::{
     BlockId, BoundaryCompletion, EdgeId, ExternalCompletionKind, MachineId, ValueId,
 };
 use terminal_psi::{TerminalMachine, TerminalModule, Terminator};
 
-/// How a realizing body departs from its requirement's terminal transfer.
+/// How an implementing body violates its requirement's external completion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExternalRealizationFault {
-    /// The completion passes other values than the machine's own arguments.
+    /// Passes values other than the machine's own parameters.
     ChangedArguments { edge: EdgeId },
-    /// The completion is of another kind than the requirement's.
+    /// Uses a different completion kind than the requirement declares.
     OtherKind { edge: EdgeId },
-    /// A path returns although the requirement has no normal completion.
+    /// Returns normally even though the requirement never returns.
     Returns { block: BlockId },
-    /// The body ends through a form this judgment does not follow.
+    /// Exits via a terminator this check does not follow.
     Unfollowed { block: BlockId },
 }
 
@@ -41,10 +34,8 @@ pub struct ExternalRealizationError {
     pub fault: ExternalRealizationFault,
 }
 
-/// The external completion kind of a requirement `machine` realizes, if any.
-/// A provider candidate row is the published statement that its machine
-/// stands for its boundary requirement; settlement and native admission
-/// choose a checked provider only from these rows.
+/// Returns the external completion kind of the requirement `machine`
+/// implements via a provider candidate row, if any.
 pub(crate) fn realized_external_completion(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -62,7 +53,7 @@ pub(crate) fn realized_external_completion(
         )
 }
 
-/// Judge one machine. A machine that realizes no such requirement passes.
+/// Checks one machine; passes if it implements no external-completion requirement.
 pub fn validate_machine(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -74,8 +65,7 @@ pub fn validate_machine(
         machine: machine.id,
         fault,
     };
-    // Scalar arguments only: the judgment compares value identities, and a
-    // structural argument has none to compare.
+    // Only scalar arguments have value IDs to compare; reject structural parameters.
     if !machine.contract.structural_parameters.is_empty() {
         return Err(fault(ExternalRealizationFault::Unfollowed {
             block: machine.entry,
@@ -111,8 +101,7 @@ pub fn validate_machine(
                     }));
                 }
             }
-            // Control flow inside the body, and a crash, which the crash
-            // refinement of the conformance witness judges.
+            // Internal control flow and crashes (checked separately by crash refinement).
             Terminator::Jump { .. }
             | Terminator::Conditional { .. }
             | Terminator::StructuralCase { .. }
@@ -133,9 +122,8 @@ pub fn validate_machine(
     Ok(())
 }
 
-/// The formal of `machine` that `value` is. A value handed from block to
-/// block stays the same value when every arrival at a block passes it in the
-/// same parameter position; anything an operation computed is another value.
+/// Traces `value` back to a machine parameter if every incoming block edge
+/// forwards it unchanged; returns `None` for computed values or cycles.
 fn received_value(machine: &TerminalMachine, value: ValueId, budget: usize) -> Option<ValueId> {
     if machine
         .contract
@@ -152,7 +140,7 @@ fn received_value(machine: &TerminalMachine, value: ValueId, budget: usize) -> O
             .position(|parameter| parameter.id == value)
             .map(|position| (block, position))
     })?;
-    // One step per block bounds any chain; a cycle of arrivals runs out.
+    // Cap traversal at the block count to break cycles.
     let budget = budget.checked_sub(1)?;
     let mut origin = None;
     for source in &machine.blocks {
@@ -169,7 +157,7 @@ fn received_value(machine: &TerminalMachine, value: ValueId, budget: usize) -> O
                 .filter(|edge| edge.target == block.id)
                 .map(|edge| edge.arguments.as_slice())
                 .collect(),
-            // A case edge binds payload fields, not the caller's arguments.
+            // Case edges bind payload fields, not forwarded parameters.
             Terminator::StructuralCase { cases, .. }
                 if cases.iter().any(|case| case.target == block.id) =>
             {
@@ -188,7 +176,7 @@ fn received_value(machine: &TerminalMachine, value: ValueId, budget: usize) -> O
     origin
 }
 
-/// Judge every machine of a module, for artifact ingress.
+/// Checks every machine in a module during artifact validation.
 pub fn validate(module: &TerminalModule) -> Result<(), ExternalRealizationError> {
     module
         .machines

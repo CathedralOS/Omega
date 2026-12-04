@@ -4,10 +4,10 @@
 **Governing Spec:** `wiki/spec/proofs/foundation.md`, `wiki/spec/proofs/mathematical_bindings.md`, `wiki/spec/proofs/contracts.md`, `wiki/spec/proofs/inductive_profile.md`, `wiki/spec/language/numeric_values.md`, `wiki/spec/terminal-psi/mathematical_values.md`.
 
 > **Spec alignment note:** Omega adds **no** `theorem`, `forall`, `exists`, `implies`, `claim`, or `proposition` keywords (`mathematical_bindings.md#scope`, `contracts.md#machines-and-bundles`). Instead:
-> - **Theorems & lemmas** are ordinary resultless `machine` declarations with `requires`/`ensures` (plus `terminates [by ...]` when recursive/inductive); **mathematical functions & predicates** are top-level parameterized `let f(x: A): R = expr;` definitions (`boundary let` for named assumptions).
-> - **Strict propositions (`Prop`)** are spelled `|proof|::Strict<v>` imported from `{omega}/language/core/foundation.omg as proof;` (alongside `Level`, `Type`, `Squash`, `Box`, `Identity`).
-> - **Universal quantification / logical hypotheses** use explicit generic parameters typed by named structural callable aliases (`data H = machine(x: A) requires P(x) ensures Q(x);`) and dependent arrows `(x: A) -> B(x)`.
-> - **Existential quantification** uses constrained witness records (`data Witness<...> requires P(value) { value: A; }`) and `|proof|::Squash<Witness<...>>` for witness-hidden existence.
+> - **Theorems and lemmas** are resultless `machine` declarations with `requires`/`ensures` (and `terminates [by ...]` if recursive). **Math functions and predicates** are top-level `let f(x: A): R = expr;` definitions (`boundary let` for assumptions).
+> - **Strict propositions (`Prop`)** use `|proof|::Strict<v>` from `{omega}/language/core/foundation.omg as proof;` (with `Level`, `Type`, `Squash`, `Box`, `Identity`).
+> - **Universal hypotheses** use generic parameters typed by callable aliases (`data H = machine(x: A) requires P(x) ensures Q(x);`) and dependent arrows `(x: A) -> B(x)`.
+> - **Existentials** use witness records (`data Witness<...> requires P(value) { value: A; }`), or `|proof|::Squash<Witness<...>>` to hide the witness.
 
 ---
 
@@ -15,35 +15,35 @@
 
 ### 1.1 `[erased]` Bindings & Strict Erasure Boundary
 - **Spec:** `wiki/spec/proofs/contracts.md#explicit-erased-bindings`, `#identity-availability-and-erasure`; `wiki/spec/proofs/foundation.md#logical-proofs-and-mathematical-witnesses`, `#mathematical-values-are-not-executable-promises`.
-- **Syntax:** `[erased]` marks a binding occurrence on record fields (`proof [erased]: Valid<T>;`), machine parameters (`w [erased]: Int`), and locals (`let k [erased]: Int = embed(x);`).
+- **Syntax:** `[erased]` marks record fields (`proof [erased]: Valid<T>;`), machine parameters (`w [erased]: Int`), and locals (`let k [erased]: Int = embed(x);`).
 - **Semantics:**
-  - An `[erased]` binding remains in checking, semantic identity, and ownership/multiplicity/custody tracking (erased affine/linear Type witnesses still obey move/use rules; strict proofs are irrelevant).
-  - **Strict one-way boundary:** `[erased]` values may flow into `requires`/`ensures`, other `[erased]` bindings, `OP_LEMMA_CALL` arguments, and `OP_PROOF_ASSERT` goals. They **cannot** flow into executable branch conditions (`if`/`transition`/`match` scrutinees), runtime `OP_STORE` / `OP_FIELD_WRITE`, non-erased call arguments, or runtime `OP_RETURN` -> reject `CHK_ERASED_FLOW_TO_RUNTIME`.
-  - **Reverse direction:** Pure executable values (and immutable borrows of stable data per `contracts.md#borrowed-proof-inputs`) may flow into erased proofs; computational integers cross into mathematical `Int` via `embed(x)`.
-  - **Zero runtime representation:** `[erased]` fields occupy **0 bytes** and are excluded from record layout and ABI classification; `[erased]` parameters are excluded from Win64/SysV64 ABI registers/stack slots; fact-only proof machines emit **0 bytes**.
+  - The checker tracks `[erased]` bindings for identity, ownership, multiplicity, and custody: erased affine/linear Type witnesses obey move/use rules; strict proofs are proof-irrelevant.
+  - **Strict one-way boundary:** `[erased]` values may flow into `requires`/`ensures`, other `[erased]` bindings, `OP_LEMMA_CALL` arguments, and `OP_PROOF_ASSERT` goals. They **cannot** reach executable branches (`if`/`transition`/`match` scrutinees), runtime `OP_STORE` / `OP_FIELD_WRITE`, non-erased call args, or runtime `OP_RETURN` (else `CHK_ERASED_FLOW_TO_RUNTIME`).
+  - **Reverse direction:** Pure runtime values (and immutable borrows of stable data, `contracts.md#borrowed-proof-inputs`) may enter erased proofs; computational integers enter `Int` via `embed(x)`.
+  - **Zero runtime representation:** `[erased]` fields take **0 bytes** (omitted from record layouts and ABI). `[erased]` params take no Win64/SysV64 registers or stack slots; proof machines emit **0 bytes**.
 
 ### 1.2 Proof-Only Mathematical Types (`|proof|::Strict`, `Int`, `Nat`, `Rat`) & `embed`
 - **Spec:** `wiki/spec/proofs/contracts.md#total-arithmetic`; `wiki/spec/language/numeric_values.md#unbounded-computational-integers`, `#mathematical-division`; `wiki/spec/terminal-psi/mathematical_values.md#integer-terms`, `#computational-and-rational-arithmetic`.
 - **Types (all `TYF_ERASED`, 0 runtime bytes, proof-only):**
-  - `|proof|::Strict<v>` (`TY_PROP`): strict logical proposition sort (proof-irrelevant: `p ≡ q : P`).
-  - `Int` (`TY_INT`): exact unbounded signed mathematical integer (`+`, `-`, `*` never overflow).
-  - `Nat` (`TY_NAT`): exact unbounded nonnegative mathematical integer (`>= 0`; `Nat - Nat` requires `rhs <= lhs`; `|nat|::saturating_sub` is total).
-  - `Rat` (`TY_RAT`): exact mathematical rational. Core mathematical `/` on `Nat`, `Int`, `Rat` requires `rhs != 0` before formation and **always** returns `Rat` (never truncating integer division).
-- **Runtime exclusion:** Any non-erased parameter, field, local, return, or executable expression with type `TY_PROP`/`TY_INT`/`TY_NAT`/`TY_RAT` (or any use of `embed(...)` in non-erased mode) rejects with `CHK_MATH_TYPE_IN_RUNTIME`.
-- **`embed(x)`:** Projects any computational integer (`u8..u64`, `i8..i64`, `u<N>`, `i<N>`, `u`, `i`) into `TY_INT`, preserving its exact carrier bounds (`[MIN, MAX]`, and `>= 0` for unsigned). Exact narrowing `Int -> Nat` requires `x >= 0`.
+  - `|proof|::Strict<v>` (`TY_PROP`): strict logical proposition (proof-irrelevant: `p ≡ q : P`).
+  - `Int` (`TY_INT`): unbounded signed integer (`+`, `-`, `*` never overflow).
+  - `Nat` (`TY_NAT`): unbounded nonnegative integer (`>= 0`; `Nat - Nat` requires `rhs <= lhs`; `|nat|::saturating_sub` is total).
+  - `Rat` (`TY_RAT`): exact rational. Core `/` on `Nat`, `Int`, `Rat` requires `rhs != 0` and **always** returns `Rat` (never truncates).
+- **Runtime exclusion:** Any non-erased param, field, local, return, or runtime expression of type `TY_PROP`/`TY_INT`/`TY_NAT`/`TY_RAT`—or non-erased `embed(...)`—fails with `CHK_MATH_TYPE_IN_RUNTIME`.
+- **`embed(x)`:** Maps any computational integer (`u8..u64`, `i8..i64`, `u<N>`, `i<N>`, `u`, `i`) into `TY_INT`, keeping its bounds (`[MIN, MAX]`, `>= 0` if unsigned). Narrowing `Int -> Nat` requires `x >= 0`.
 
 ### 1.3 Proof Machines (Theorems/Lemmas), Named Mathematical `let`, & Lemma Citation
 - **Spec:** `wiki/spec/proofs/contracts.md#machines-and-bundles`, `#citation-and-induction`, `#data-identity-in-facts`; `wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions`, `#logical-hypotheses-and-machine-use`.
-- **Proof machine ("theorem"/"lemma"):** A resultless `machine` (`ret_type == TY_UNIT`, `reaches none`, `crashes none`, no `@mutable` params) with `ensures` (or `[erased]`/`TYF_ERASED` params). Its body must prove every `ensures` clause under its `requires` clauses (`CHK_THEOREM_UNPROVED`).
-- **Named mathematical definitions:** Top-level `let name(p1: T1, ...): R = expr;` defines a transparent pure mathematical function/predicate (prefix application supported). `boundary let name(...): R;` declares an explicit mathematical assumption (recorded in assumption closure; cannot materialize runtime bits).
-- **Lemma citation (`foo(a, b);` inside a proof or contract-checked machine):** Establishes every `requires` of `foo` under exact operand substitution (`CHK_LEMMA_PRECOND`), then imports `foo`'s `ensures` facts into the current proof state with **0 runtime cost** (`OP_LEMMA_CALL` with `INST_ERASED`). Imports never install global rewrite rules.
-- **Identity:** `|proof|::Identity::<T>(a, b)` forms intensional `Id T a b` (reflexive, congruent, field-decomposable for concrete records per `contracts.md#record-identity-from-field-identities`; for same-type computational integers, `a == b` bridges to/from `Identity`).
+- **Proof machine ("theorem"/"lemma"):** Resultless `machine` (`ret_type == TY_UNIT`, `reaches none`, `crashes none`, no `@mutable` params) with `ensures` (or `[erased]`/`TYF_ERASED` params). Its body must prove every `ensures` from its `requires` (else `CHK_THEOREM_UNPROVED`).
+- **Named mathematical definitions:** Top-level `let name(p1: T1, ...): R = expr;` defines a pure math function/predicate (prefix calls allowed). `boundary let name(...): R;` declares an assumption (tracked in the assumption set; emits no runtime bits).
+- **Lemma citation (`foo(a, b);` inside a proof or contract-checked machine):** Proves `foo`'s `requires` by exact operand substitution (else `CHK_LEMMA_PRECOND`), then adds `foo`'s `ensures` to the proof state at **0 runtime cost** (`OP_LEMMA_CALL` with `INST_ERASED`). Never installs global rewrites.
+- **Identity:** `|proof|::Identity::<T>(a, b)` states intensional equality `Id T a b` (reflexive, congruent, field-wise for concrete records per `contracts.md#record-identity-from-field-identities`; for same-type computational integers, `a == b` converts both ways).
 
 ### 1.4 Quantification (`Step: Alias`, `Witness`, `Squash`) & Induction
 - **Spec:** `wiki/spec/proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use`, `#witnesses-existence-and-proof-construction`; `wiki/spec/proofs/contracts.md#citation-and-induction`; `wiki/spec/proofs/inductive_profile.md#native-inductive-declarations`.
-- **Universal hypotheses:** A generic parameter `H: Alias` where `data Alias = machine(x: A) requires P(x) ensures Q(x);` behaves as `∀ x: A. P(x) => Q(x)`. Calling `H(t)` inside a proof checks `P(t)` (`CHK_LEMMA_PRECOND`) and introduces `Q(t)`. Passing a theorem `thm` for `H` checks that `thm` proves `Alias`'s full contract over fresh symbolic parameters (`CHK_QUANTIFIER_FAIL`).
-- **Existential witnesses & `Squash`:** Constructing `Witness { value: v }` proves `P(v)` (`CHK_QUANTIFIER_FAIL`). `|proof|::Squash<Witness<...>>` hides the witness; eliminating a `Squash` is permitted **only** when the goal is in `|proof|::Strict` (`CHK_QUANTIFIER_FAIL` / `CHK_ERASED_FLOW_TO_RUNTIME` if witness escapes into a runtime or relevant `Type` result).
-- **Induction (Natural & Structural Sum):** A recursive proof machine over `Nat` or a recursive `data`+`case` sum declares `terminates by <subject>`. Case-splitting on `n == 0` / `n > 0` (with recursive lemma call on `n - 1`) or `match s { Sum::Base -> ..., Sum::Step { prev } -> rec(prev) }` discharges the base case directly and discharges the inductive step by verifying: (1) recursive call premises hold, (2) strict descent via M10's `OP_RANK_CHECK` (or structural subterm relation `prev <_{struct} s`), and (3) `ensures` holds after importing the inductive hypothesis -> else `CHK_INDUCTION_STEP_FAIL`.
+- **Universal hypotheses:** Generic parameter `H: Alias` where `data Alias = machine(x: A) requires P(x) ensures Q(x);` acts as `∀ x: A. P(x) => Q(x)`. Calling `H(t)` checks `P(t)` (`CHK_LEMMA_PRECOND`) and adds `Q(t)`. Passing theorem `thm` for `H` checks that `thm` proves `Alias`'s contract over fresh symbolic params (else `CHK_QUANTIFIER_FAIL`).
+- **Existential witnesses & `Squash`:** Constructing `Witness { value: v }` proves `P(v)` (else `CHK_QUANTIFIER_FAIL`). `|proof|::Squash<Witness<...>>` hides the witness; unpacking is allowed **only** for a `|proof|::Strict` goal, and witness escape into runtime code or a relevant `Type` fails with `CHK_QUANTIFIER_FAIL` / `CHK_ERASED_FLOW_TO_RUNTIME`.
+- **Induction (Natural & Structural Sum):** A recursive proof machine over `Nat` or a recursive `data`+`case` sum declares `terminates by <subject>`. Splitting on `n == 0` / `n > 0` (recursing on `n - 1`) or `match s { Sum::Base -> ..., Sum::Step { prev } -> rec(prev) }` proves the base case directly and verifies the inductive step: (1) recursive call premises hold, (2) strict descent via M10's `OP_RANK_CHECK` (or subterm `prev <_{struct} s`), and (3) `ensures` holds with the inductive hypothesis (else `CHK_INDUCTION_STEP_FAIL`).
 
 ---
 
@@ -129,68 +129,68 @@ public const CHK_QUANTIFIER_FAIL: u8        = 62; // Hypothesis alias contract m
 ## 3. Pass-by-Pass Implementation Plan
 
 ### 3.1 `lex/lexer.omg`
-- **Zero new reserved keywords** (aligned with `mathematical_bindings.md#scope`):
-  - `erased` (inside `[erased]`), `embed`, `Int`, `Nat`, `Rat`, and core-imported `Level`, `Type`, `Strict`, `Squash`, `Box`, `Identity` remain `TOK_IDENT` matched contextually via `span_eq` (or resolved via `{omega}/language/core/foundation.omg` import alias).
+- **Zero new reserved keywords** (matching `mathematical_bindings.md#scope`):
+  - `erased` (inside `[erased]`), `embed`, `Int`, `Nat`, `Rat`, and core-imported `Level`, `Type`, `Strict`, `Squash`, `Box`, `Identity` stay `TOK_IDENT`, matched by `span_eq` or resolved through the `{omega}/language/core/foundation.omg` import alias.
   - Existing tokens `TOK_LET`, `TOK_DATA`, `TOK_MACHINE`, `TOK_BOUNDARY`, `TOK_REQUIRES`, `TOK_ENSURES`, `TOK_LBRACKET`, `TOK_RBRACKET`, `TOK_ARROW`, `TOK_BAR` already cover all proof syntax.
 
 ### 3.2 `pass1_index/index.omg`
-1. **Core foundation recognition:** When `use {omega}/language/core/foundation.omg as <alias>;` is scanned, record `prog.proof_import_id` so `|<alias>|::{Level, Type, Strict, Squash, Box, Identity}` resolves to canonical proof types/constructors without polluting ordinary identifier namespaces.
+1. **Core foundation recognition:** When Pass 1 scans `use {omega}/language/core/foundation.omg as <alias>;`, it records `prog.proof_import_id` so `|<alias>|::{Level, Type, Strict, Squash, Box, Identity}` resolves to core proof types and constructors without polluting ordinary namespaces.
 2. **Scanning `[erased]`:**
-   - In `scan_params`: allow optional `[erased]` between param name and `:` (`x [erased]: T`), setting `Param.flags |= PARAM_ERASED`.
-   - In `scan_data` fields: allow optional `[erased]` between field name and `:`, setting `Member.flags |= MEMBER_ERASED`.
+   - In `scan_params`, allow optional `[erased]` between the parameter name and `:` (`x [erased]: T`), setting `Param.flags |= PARAM_ERASED`.
+   - In `scan_data` fields, allow optional `[erased]` between the field name and `:`, setting `Member.flags |= MEMBER_ERASED`.
 3. **Scanning `DECL_MATH_DEF` & `DECL_CALLABLE_ALIAS`:**
-   - Top-level `[public] [boundary] let name(params): Ret [= expr];`: emit `DECL_MATH_DEF` (set `FLAG_IS_AXIOM` if `boundary`), storing params in `params[]` and body span in `body_start..body_len`.
-   - `data Alias<...> = machine(params) requires ... ensures ...;`: emit `DECL_CALLABLE_ALIAS`, storing its formal params and `ContractSpan`s.
+   - Top-level `[public] [boundary] let name(params): Ret [= expr];` emits `DECL_MATH_DEF` (with `FLAG_IS_AXIOM` for `boundary`), storing parameters in `params[]` and the body span in `body_start..body_len`.
+   - `data Alias<...> = machine(params) requires ... ensures ...;` emits `DECL_CALLABLE_ALIAS`, storing its formal parameters and `ContractSpan`s.
 4. **Classifying proof machines (`FLAG_IS_THEOREM`):**
-   - In `scan_machine`: if `ret_type == TY_UNIT`, no `@mutable` params, `reaches none`, `crashes none`, and (`contract_count > 0` or any param has `PARAM_ERASED`/`TYF_ERASED`), set `Decl.flags |= FLAG_IS_THEOREM`.
+   - In `scan_machine`, set `Decl.flags |= FLAG_IS_THEOREM` when `ret_type == TY_UNIT`, no `@mutable` params exist, `reaches none`, `crashes none`, and either `contract_count > 0` or any param has `PARAM_ERASED`/`TYF_ERASED`.
 5. **Layout resolution (`resolve_layouts`):**
-   - Skip every `Member` with `(m.flags & MEMBER_ERASED) != 0` or `(types[m.type_id].flags & TYF_ERASED) != 0` when computing `byte_offset`, `byte_size`, and `align` (set `m.byte_offset = 0`, 0 bytes contributed).
-   - If a non-erased `Member` has `TYF_ERASED`, record a deferred error (caught in Pass 2/3 as `CHK_MATH_TYPE_IN_RUNTIME`).
+   - Skip every `Member` with `(m.flags & MEMBER_ERASED) != 0` or `(types[m.type_id].flags & TYF_ERASED) != 0` when computing `byte_offset`, `byte_size`, and `align` (set `m.byte_offset = 0`, 0 bytes added).
+   - If a non-erased `Member` has `TYF_ERASED`, record a deferred error so Pass 2/3 rejects it with `CHK_MATH_TYPE_IN_RUNTIME`.
 
 ### 3.3 `pass2_lower/lower.omg`
 1. **Erased mode & boundary tracking:**
-   - For `DECL_MACHINE` with `FLAG_IS_THEOREM`, enter `lower_machine` with `ir.erased_mode = 1` for the entire body.
-   - For ordinary machines, `ir.erased_mode = 0` during runtime statements and flips to `1` while lowering `requires`/`ensures`, `[erased]` local initializers (`let w [erased]: T = ...;`), `[erased]` field initializers, `[erased]` call arguments, and `OP_LEMMA_CALL` statements.
-   - Track per-`Val` taint `val_erased[v]: u8` (`1` if produced while `ir.erased_mode == 1`, read from a `PLACE_ERASED` place, or typed `TYF_ERASED`).
-   - Reject immediately (or tag for Pass 3 `CHK_MATH_TYPE_IN_RUNTIME`) if `TY_PROP`/`TY_INT`/`TY_NAT`/`TY_RAT` or `embed(...)` appears when `ir.erased_mode == 0`.
+   - For `DECL_MACHINE` with `FLAG_IS_THEOREM`, `lower_machine` runs with `ir.erased_mode = 1` for the entire body.
+   - For ordinary machines, `ir.erased_mode = 0` during runtime statements and switches to `1` while lowering `requires`/`ensures`, `[erased]` local initializers (`let w [erased]: T = ...;`), `[erased]` field initializers, `[erased]` call arguments, and `OP_LEMMA_CALL` statements.
+   - Record per-`Val` erasure in `val_erased[v]: u8` (`1` when produced in `ir.erased_mode == 1`, read from a `PLACE_ERASED` place, or typed `TYF_ERASED`).
+   - Reject (or flag for Pass 3 `CHK_MATH_TYPE_IN_RUNTIME`) any `TY_PROP`/`TY_INT`/`TY_NAT`/`TY_RAT` or `embed(...)` used when `ir.erased_mode == 0`.
 2. **Lowering mathematical expressions & propositions:**
-   - Lower `requires`/`ensures` into `ProofArena` nodes (`PROP_CMP`, `PROP_AND`, `PROP_OR`, `PROP_NOT`, `PROP_IMPLIES`, `PROP_CALL_PRED`, `PROP_FORALL`, `PROP_EXISTS`), emitting `OP_PROOF_ASSUME` at entry/post-call and `OP_PROOF_ASSERT` at pre-call/exit (all `INST_ERASED`).
-   - Lower `embed(e)` to `OP_EMBED` (`TY_INT`, `INST_ERASED`); lower mathematical `+`/`-`/`*`/`/` and `|proof|::Identity::<T>(a, b)` to `OP_MATH_BINOP` (`INST_ERASED`).
+   - Lower `requires`/`ensures` into `ProofArena` nodes (`PROP_CMP`, `PROP_AND`, `PROP_OR`, `PROP_NOT`, `PROP_IMPLIES`, `PROP_CALL_PRED`, `PROP_FORALL`, `PROP_EXISTS`), emitting `OP_PROOF_ASSUME` at entry and post-call and `OP_PROOF_ASSERT` at pre-call and exit (all `INST_ERASED`).
+   - Lower `embed(e)` to `OP_EMBED` (`TY_INT`, `INST_ERASED`), and lower mathematical `+`/`-`/`*`/`/` and `|proof|::Identity::<T>(a, b)` to `OP_MATH_BINOP` (`INST_ERASED`).
 3. **Lowering lemma calls, hypothesis calls, & induction:**
-   - Statement call to a `FLAG_IS_THEOREM` machine or a generic hypothesis `Step: Alias` lowers in `ir.erased_mode = 1`: evaluate actuals, emit `OP_PROOF_ASSERT(precond)` for each substituted `requires`, emit `OP_LEMMA_CALL`, emit `OP_PROOF_ASSUME(concl)` for each substituted `ensures`.
-   - If the lemma call is recursive within the same SCC, reuse M10's `OP_RANK_CHECK` (for `Nat` `terminates by n` or structural sum depth) right before `OP_LEMMA_CALL`.
-   - Lower `|proof|::Squash` construction/elimination to `OP_SQUASH_INTRO` / `OP_SQUASH_ELIM` (`INST_ERASED`).
+   - Lower statement calls to a `FLAG_IS_THEOREM` machine or a generic hypothesis `Step: Alias` in `ir.erased_mode = 1`: evaluate arguments, emit `OP_PROOF_ASSERT(precond)` for each substituted `requires`, emit `OP_LEMMA_CALL`, and emit `OP_PROOF_ASSUME(concl)` for each substituted `ensures`.
+   - For a recursive lemma call in the same SCC, emit M10's `OP_RANK_CHECK` (for `Nat` `terminates by n` or structural sum depth) directly before `OP_LEMMA_CALL`.
+   - Lower `|proof|::Squash` construction and elimination to `OP_SQUASH_INTRO` and `OP_SQUASH_ELIM` (`INST_ERASED`).
 
 ### 3.4 `pass3_check/check.omg`
 1. **`CheckState` additions (flat 1D SoA, zero heap):**
-   - `val_erased: [u8; 128];` (taint bit: `1` = erased/proof-only/squash-derived)
-   - `assumed_props: [u16; 64]; assumed_prop_count: u8;` (active `PropId`s assumed along the current path, copied in `CfgStates` joins via intersection)
+   - `val_erased: [u8; 128];` (`1` = erased, proof-only, or squash-derived)
+   - `assumed_props: [u16; 64]; assumed_prop_count: u8;` (active `PropId`s on the current path, intersected at `CfgStates` joins)
    - `struct_subterm_of: [u16; 128];` (maps payload `ValId` from `OP_CASE_PAYLOAD` to its parent sum `ValId` for structural induction)
 2. **Erasure boundary enforcement (on every non-`INST_ERASED` instruction when `cs.blk_dead == 0`):**
-   - If any operand `v` of a runtime instruction (`OP_BRANCH`, `OP_SELECT`, `OP_STORE` to non-erased place, `OP_FIELD_WRITE` to non-erased field, non-erased `OP_CALL` arg, or runtime `OP_RETURN`) has `val_erased[v] == 1` -> reject `CHK_ERASED_FLOW_TO_RUNTIME`.
-   - If any non-erased `Place` or runtime `Val` has `(types[ty].flags & TYF_ERASED) != 0` -> reject `CHK_MATH_TYPE_IN_RUNTIME`.
-   - Propagate `val_erased[dst] = 1` across any instruction reading a `PLACE_ERASED` or consuming a `val_erased` operand.
+   - Reject with `CHK_ERASED_FLOW_TO_RUNTIME` if any operand `v` of a runtime instruction (`OP_BRANCH`, `OP_SELECT`, `OP_STORE` to a non-erased place, `OP_FIELD_WRITE` to a non-erased field, a non-erased `OP_CALL` arg, or runtime `OP_RETURN`) has `val_erased[v] == 1`.
+   - Reject with `CHK_MATH_TYPE_IN_RUNTIME` if any non-erased `Place` or runtime `Val` has `(types[ty].flags & TYF_ERASED) != 0`.
+   - Set `val_erased[dst] = 1` for any instruction reading a `PLACE_ERASED` or consuming a `val_erased` operand.
 3. **Mathematical arithmetic & `OP_EMBED`:**
-   - `OP_EMBED(dst, src)`: copy `src`'s sign-magnitude `[lo, hi]` interval into `dst` (for unsigned `src`, `lo >= 0` is preserved); `dst` has `TY_INT` and no finite overflow obligation.
-   - `OP_MATH_BINOP`: `ADD`/`SUB`/`MUL` on `TY_INT` are always defined (propagate unbounded sign-magnitude intervals where representable, else widen to unbounded); `SUB` on `TY_NAT` requires `prove_val_le(rhs, lhs)` (`CHK_THEOREM_UNPROVED`); `DIV` requires `rhs != 0` (`lo > 0 || hi < 0`) and produces `TY_RAT`.
-4. **Propositional & quantifier discharge (`check_prop(cs, ir, pa, prop_id, depth)` — bounded iterative/depth <= 8):**
-   - `PROP_TRUE` -> OK; `PROP_FALSE` -> fail (unless `cs.blk_dead == 1` or contradictory `assumed_props`).
-   - `PROP_CMP`: discharge via existing sign-magnitude interval + relational `val_eq_val` / `rel_*` solver, plus congruence (`f(a) == f(b)` when `Identity(a, b)` holds) and record field-identity decomposition (`contracts.md#record-identity-from-field-identities`).
-   - `PROP_AND(a, b)`: prove both `a` and `b`; `PROP_OR(a, b)`: prove `a` or `b` (or match an assumed `PROP_OR` by case-split); `PROP_IMPLIES(a, b)`: temporarily push `a` into `assumed_props` and prove `b`.
-   - `PROP_CALL_PRED`: check direct structural match in `assumed_props` (congruent under `val_eq_val`), or unfold `DECL_MATH_DEF` body once (bounded by `depth < 4`, never unfolding `FLAG_IS_AXIOM`!).
-   - `PROP_FORALL` / hypothesis instantiation: match against `assumed_props` or explicit `OP_LEMMA_CALL` instantiation with exact argument substitution (no unbounded E-matching; depth <= 4) -> else `CHK_QUANTIFIER_FAIL`.
-   - `PROP_EXISTS` / `OP_SQUASH_ELIM`: `OP_SQUASH_ELIM` verifies enclosing goal is `TY_PROP` (`|proof|::Strict`) and taints `val_erased[dst] = 1`; escaping a squash-extracted witness to a relevant `Type` or runtime return rejects with `CHK_QUANTIFIER_FAIL` / `CHK_ERASED_FLOW_TO_RUNTIME`.
+   - `OP_EMBED(dst, src)`: copies `src`'s sign-magnitude `[lo, hi]` interval into `dst` (preserving `lo >= 0` for unsigned `src`). `dst` has type `TY_INT` and needs no finite overflow check.
+   - `OP_MATH_BINOP`: `ADD`/`SUB`/`MUL` on `TY_INT` always succeed (propagating unbounded sign-magnitude intervals when representable, else widening to unbounded). `SUB` on `TY_NAT` requires `prove_val_le(rhs, lhs)` (else `CHK_THEOREM_UNPROVED`); `DIV` requires `rhs != 0` (`lo > 0 || hi < 0`) and returns `TY_RAT`.
+4. **Propositional & quantifier checking (`check_prop(cs, ir, pa, prop_id, depth)` — bounded iterative/depth <= 8):**
+   - `PROP_TRUE` passes; `PROP_FALSE` fails unless `cs.blk_dead == 1` or `assumed_props` is contradictory.
+   - `PROP_CMP` uses the sign-magnitude interval and relational `val_eq_val` / `rel_*` solver, plus congruence (`f(a) == f(b)` when `Identity(a, b)` holds) and field-by-field record equality (`contracts.md#record-identity-from-field-identities`).
+   - `PROP_AND(a, b)` proves both `a` and `b`; `PROP_OR(a, b)` proves `a` or `b` (or splits on an assumed `PROP_OR`); `PROP_IMPLIES(a, b)` temporarily pushes `a` into `assumed_props` and proves `b`.
+   - `PROP_CALL_PRED` checks for a direct match in `assumed_props` (congruent under `val_eq_val`), or unfolds the `DECL_MATH_DEF` body once (bounded by `depth < 4`; never unfolds `FLAG_IS_AXIOM`).
+   - `PROP_FORALL` / hypothesis instantiation matches `assumed_props` or an explicit `OP_LEMMA_CALL` with exact argument substitution (no unbounded E-matching; depth <= 4), or fails with `CHK_QUANTIFIER_FAIL`.
+   - `PROP_EXISTS` / `OP_SQUASH_ELIM`: `OP_SQUASH_ELIM` requires the enclosing goal to be `TY_PROP` (`|proof|::Strict`) and sets `val_erased[dst] = 1`; letting a squash-extracted witness reach a relevant `Type` or runtime return fails with `CHK_QUANTIFIER_FAIL` / `CHK_ERASED_FLOW_TO_RUNTIME`.
 5. **Lemma calls & induction (`OP_LEMMA_CALL`, `OP_PROOF_ASSERT`, `OP_PROOF_ASSUME`):**
-   - `OP_PROOF_ASSERT`: call `check_prop`; on failure, map `imm` to `CHK_THEOREM_UNPROVED` (`0`), `CHK_LEMMA_PRECOND` (`1`), `CHK_INDUCTION_STEP_FAIL` (`2`), or `CHK_QUANTIFIER_FAIL` (`3`).
-   - `OP_PROOF_ASSUME`: append `PropId` to `cs.assumed_props[]` (and if `PROP_CMP`, refine intervals/relations via existing M3 tightening).
-   - **Structural induction:** On `OP_CASE_PAYLOAD(dst, sum_place, tag, f_idx)` where `dst` has the same recursive sum `TypeId` as `sum_place`, record `cs.struct_subterm_of[dst] = val_of(sum_place)`. In `OP_RANK_CHECK` for a recursive proof machine on a sum, accept `next_v` as strictly decreasing if `struct_subterm_of[next_v] == entry_rank_val[0]`, else `CHK_INDUCTION_STEP_FAIL`.
+   - `OP_PROOF_ASSERT` calls `check_prop` and maps failures by `imm` to `CHK_THEOREM_UNPROVED` (`0`), `CHK_LEMMA_PRECOND` (`1`), `CHK_INDUCTION_STEP_FAIL` (`2`), or `CHK_QUANTIFIER_FAIL` (`3`).
+   - `OP_PROOF_ASSUME` appends `PropId` to `cs.assumed_props[]` and, for `PROP_CMP`, tightens intervals and relations using M3's narrowing.
+   - **Structural induction:** On `OP_CASE_PAYLOAD(dst, sum_place, tag, f_idx)` where `dst` has the same recursive sum `TypeId` as `sum_place`, record `cs.struct_subterm_of[dst] = val_of(sum_place)`. In `OP_RANK_CHECK` for a recursive proof machine on a sum, accept `next_v` as strictly decreasing when `struct_subterm_of[next_v] == entry_rank_val[0]`; otherwise reject with `CHK_INDUCTION_STEP_FAIL`.
 
 ### 3.5 `pass4_emit/emit.omg`
 - **Complete erasure (0 bytes emitted):**
-  1. Skip any `Decl` with `DECL_MATH_DEF`, `DECL_CALLABLE_ALIAS`, or `(Decl.flags & FLAG_IS_THEOREM) != 0` — emit **0 bytes** and no symbol table entry.
+  1. Skip every `Decl` with `DECL_MATH_DEF`, `DECL_CALLABLE_ALIAS`, or `(Decl.flags & FLAG_IS_THEOREM) != 0`; emit **0 bytes** and no symbol table entry.
   2. Skip all `INST_ERASED` instructions (`OP_EMBED`, `OP_MATH_BINOP`, `OP_LEMMA_CALL`, `OP_PROOF_ASSERT`, `OP_PROOF_ASSUME`, `OP_SQUASH_INTRO`, `OP_SQUASH_ELIM`, plus M3/M10 erased ops).
-  3. **ABI filtering (Win64 `rcx/rdx/r8/r9` & SysV64 `rdi/rsi/rdx/rcx/r8/r9` + stack args):** When computing physical register/stack slot indices for machine prologues and `OP_CALL` argument moves, skip every `Param` with `(p.flags & PARAM_ERASED) != 0` or `(types[ty].flags & TYF_ERASED) != 0`. Physical ABI arg index increments **only** for runtime parameters.
-  4. **Record layout:** Because `resolve_layouts` skips `[erased]` fields, `OP_FIELD_READ`/`OP_FIELD_WRITE` and struct copies automatically see only runtime fields with 0-byte overhead.
+  3. **ABI filtering (Win64 `rcx/rdx/r8/r9` & SysV64 `rdi/rsi/rdx/rcx/r8/r9` + stack args):** When assigning physical registers or stack slots for machine prologues and `OP_CALL` argument moves, skip every `Param` with `(p.flags & PARAM_ERASED) != 0` or `(types[ty].flags & TYF_ERASED) != 0`. Increment the physical ABI arg index **only** for runtime parameters.
+  4. **Record layout:** Because `resolve_layouts` skips `[erased]` fields, `OP_FIELD_READ`/`OP_FIELD_WRITE` and struct copies see only runtime fields with 0-byte overhead.
 
 ---
 
@@ -198,22 +198,22 @@ public const CHK_QUANTIFIER_FAIL: u8        = 62; // Hypothesis alias contract m
 
 | # | Axis / Rule | Positive Twin (Must Pass & Agree Native/Psi, 0 Emitted Proof Bytes) | Negative Twin (Must Reject with Exact Code) |
 | --- | --- | --- | --- |
-| **T1** | `[erased]` param & ABI erasure | `machine add_ok(x: u64, w [erased]: u64) -> u64 requires x == w && x <= 100 { x + 1 }` (emitted Win64/SysV64 takes only `rcx`/`rdi`) | Same signature returning `w` or branching `if w == 0 { ... }` -> `CHK_ERASED_FLOW_TO_RUNTIME` |
-| **T2** | `[erased]` record field (0-byte layout) | `data Cert { val: u32; tag [erased]: Int; }` has `byte_size == 4`, `align == 4`; reads `c.val` at runtime | Reading `c.tag` into a runtime `let y: u32 = ...` or runtime `if` -> `CHK_ERASED_FLOW_TO_RUNTIME` |
-| **T3** | `Int`/`Nat`/`Rat` + `embed` in specs | `machine sum_safe(a: u32, b: u32) -> u64 ensures embed(result) == embed(a) + embed(b) { (a as u64) + (b as u64) }` | `machine bad(x: Int) -> u64 { 0 }` (non-erased `Int` param) or runtime `let z: u64 = embed(a);` -> `CHK_MATH_TYPE_IN_RUNTIME` |
-| **T4** | Mathematical `Nat` subtraction & `Rat` division | Proof machine `requires n >= 1` forming `Nat` `n - 1` and `requires d != 0` forming `embed(a) / embed(d)` (`TY_RAT`) | Proof machine forming `Nat` `n - 1` without `n >= 1`, or `embed(a) / embed(d)` without `d != 0` -> `CHK_THEOREM_UNPROVED` |
-| **T5** | Proof machine ("theorem") + lemma citation | `machine mono(x: u64) requires x < 10 ensures x + 1 <= 10 {}` cited via `mono(k);` in caller to prove `k + 1 <= 10` (0 bytes emitted for `mono`) | Caller cites `mono(k)` without proving `k < 10` -> `CHK_LEMMA_PRECOND` |
-| **T6** | Unproved theorem `ensures` | `machine inc_gt(x: u64) requires x < 100 ensures x + 1 > x {}` | `machine false_law(x: u64) requires x < 100 ensures x + 1 < x {}` -> `CHK_THEOREM_UNPROVED` |
-| **T7** | Universal hypothesis (`Step: Alias`) | `data Pos = machine(x: u8) requires x != 0 ensures x > 0; machine use_pos<Step: Pos>(n: u8) requires n != 0 ensures n > 0 { Step(n); }` instantiated with valid `nz_pos` | Instantiating `use_pos` with a theorem whose `requires` is stronger (`x > 5`) or calling `Step(n)` without `n != 0` -> `CHK_QUANTIFIER_FAIL` / `CHK_LEMMA_PRECOND` |
-| **T8** | Existential `Witness` + `Squash` elimination | Eliminating `|proof|::Squash<Witness<...>>` inside a proof machine whose `ensures` is `|proof|::Squash<...>` (`Strict`) | Returning the unpacked `Witness.value` from a runtime machine or non-strict `Type` result -> `CHK_QUANTIFIER_FAIL` / `CHK_ERASED_FLOW_TO_RUNTIME` |
-| **T9** | `Nat` induction (`terminates by n`) | Recursive proof machine `sum_bound(n [erased]: Nat) terminates by n ensures ...` splitting `n == 0` vs `n >= 1` calling `sum_bound(n - 1)` | Recursive call `sum_bound(n)` (no decrease) or missing `n == 0` base case -> `CHK_INDUCTION_STEP_FAIL` |
-| **T10** | Structural sum induction (`data` + `case`) | Recursive proof machine over `data Peano { case Zero; case Succ { prev: Peano }; }` matching `Zero` and recursing on `prev` (`struct_subterm_of[prev] == p`) | Recursing on the original `p` instead of `prev` (not a strict subterm) -> `CHK_INDUCTION_STEP_FAIL` |
+| **T1** | `[erased]` param & ABI erasure | `machine add_ok(x: u64, w [erased]: u64) -> u64 requires x == w && x <= 100 { x + 1 }` (emitted Win64/SysV64 takes only `rcx`/`rdi`) | Same signature returning `w` or branching `if w == 0 { ... }` fails with `CHK_ERASED_FLOW_TO_RUNTIME` |
+| **T2** | `[erased]` record field (0-byte layout) | `data Cert { val: u32; tag [erased]: Int; }` has `byte_size == 4`, `align == 4`; runtime reads `c.val` | Reading `c.tag` into a runtime `let y: u32 = ...` or runtime `if` fails with `CHK_ERASED_FLOW_TO_RUNTIME` |
+| **T3** | `Int`/`Nat`/`Rat` + `embed` in specs | `machine sum_safe(a: u32, b: u32) -> u64 ensures embed(result) == embed(a) + embed(b) { (a as u64) + (b as u64) }` | `machine bad(x: Int) -> u64 { 0 }` (non-erased `Int` param) or runtime `let z: u64 = embed(a);` fails with `CHK_MATH_TYPE_IN_RUNTIME` |
+| **T4** | Mathematical `Nat` subtraction & `Rat` division | Proof machine with `requires n >= 1` forming `Nat` `n - 1` and `requires d != 0` forming `embed(a) / embed(d)` (`TY_RAT`) | Forming `Nat` `n - 1` without `n >= 1`, or `embed(a) / embed(d)` without `d != 0`, fails with `CHK_THEOREM_UNPROVED` |
+| **T5** | Proof machine ("theorem") + lemma citation | `machine mono(x: u64) requires x < 10 ensures x + 1 <= 10 {}` cited via `mono(k);` to prove `k + 1 <= 10` (0 bytes emitted for `mono`) | Caller cites `mono(k)` without proving `k < 10`, failing with `CHK_LEMMA_PRECOND` |
+| **T6** | Unproved theorem `ensures` | `machine inc_gt(x: u64) requires x < 100 ensures x + 1 > x {}` | `machine false_law(x: u64) requires x < 100 ensures x + 1 < x {}` fails with `CHK_THEOREM_UNPROVED` |
+| **T7** | Universal hypothesis (`Step: Alias`) | `data Pos = machine(x: u8) requires x != 0 ensures x > 0; machine use_pos<Step: Pos>(n: u8) requires n != 0 ensures n > 0 { Step(n); }` instantiated with valid `nz_pos` | Instantiating `use_pos` with a theorem requiring `x > 5` or calling `Step(n)` without `n != 0` fails with `CHK_QUANTIFIER_FAIL` / `CHK_LEMMA_PRECOND` |
+| **T8** | Existential `Witness` + `Squash` elimination | Unpacking `|proof|::Squash<Witness<...>>` inside a proof machine whose `ensures` is `|proof|::Squash<...>` (`Strict`) | Returning unpacked `Witness.value` from a runtime machine or non-strict `Type` result fails with `CHK_QUANTIFIER_FAIL` / `CHK_ERASED_FLOW_TO_RUNTIME` |
+| **T9** | `Nat` induction (`terminates by n`) | Recursive proof machine `sum_bound(n [erased]: Nat) terminates by n ensures ...` splitting `n == 0` vs `n >= 1` and calling `sum_bound(n - 1)` | Calling `sum_bound(n)` without decreasing or omitting the `n == 0` base case fails with `CHK_INDUCTION_STEP_FAIL` |
+| **T10** | Structural sum induction (`data` + `case`) | Recursive proof machine over `data Peano { case Zero; case Succ { prev: Peano }; }` matching `Zero` and recursing on `prev` (`struct_subterm_of[prev] == p`) | Recursing on `p` instead of `prev` (not a strict subterm) fails with `CHK_INDUCTION_STEP_FAIL` |
 
 ---
 
 ## 5. Checker Performance Guardrails (for `source-rust` Psi 05/06)
 
-1. **Flat 1D SoA `ProofArena`:** Fixed-capacity `prop_kind[256]`, `prop_aux[256]`, `prop_a[256]`, `prop_b[256]` in `ScratchArena` (reset `prop_count = 0` per machine; ~3 KiB total, stays in L1 cache) with sentinel `0` and zero nested arrays or pointers.
-2. **2-State Loops & Hard Depth Caps:** `check_prop` uses a bounded iterative worklist (or strict depth cap `depth <= 4` for `DECL_MATH_DEF` unfolding / quantifier instantiation) with explicit loop bounds (`i < 64`, `prop_id < 256`) so `source-rust` proves termination and array bounds in $O(1)$ per helper.
-3. **Zero Global Rewrite Search:** Lemmas and universal hypotheses (`Step: Alias`) are applied **only** at explicit `OP_LEMMA_CALL` sites; `assumed_props` is a flat 64-entry array checked by linear scan in $O(k)$ with no E-graph or backtracking search.
-4. **Zero Runtime / CFG / ABI Bloat:** All proof opcodes (`59..=65`) carry `INST_ERASED`, theorem machines (`FLAG_IS_THEOREM`) and `[erased]` fields/params produce **0 emitted bytes**, and `CfgStates` adds only a small fixed `assumed_props` mask/array without adding runtime CFG blocks.
+1. **Flat 1D SoA `ProofArena`:** Fixed-capacity `prop_kind[256]`, `prop_aux[256]`, `prop_a[256]`, and `prop_b[256]` live in `ScratchArena` (reset `prop_count = 0` per machine; ~3 KiB total, L1-resident) with sentinel `0` and no nested arrays or pointers.
+2. **2-State Loops & Hard Depth Caps:** `check_prop` uses a bounded iterative worklist (or strict `depth <= 4` cap for `DECL_MATH_DEF` unfolding and quantifier instantiation) with explicit loop bounds (`i < 64`, `prop_id < 256`) so `source-rust` proves termination and array bounds in $O(1)$ per helper.
+3. **Zero Global Rewrite Search:** Lemmas and universal hypotheses (`Step: Alias`) apply **only** at explicit `OP_LEMMA_CALL` sites; `assumed_props` is a flat 64-entry array scanned linearly in $O(k)$ with no E-graph or backtracking search.
+4. **Zero Runtime / CFG / ABI Bloat:** All proof opcodes (`59..=65`) carry `INST_ERASED`, theorem machines (`FLAG_IS_THEOREM`) and `[erased]` fields/params emit **0 bytes**, and `CfgStates` adds only a small fixed `assumed_props` mask/array without adding runtime CFG blocks.

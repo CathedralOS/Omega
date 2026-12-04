@@ -91,12 +91,19 @@ several files uses a directory with the case name. The runner packages its
 
 For cases that exercise package boundaries, `packages.json` records the ordered
 packages, their source files, dependencies (`uses`), and optional numeric package
-roles. The first file in the first package supplies the entry. Each package reads
+roles. A string in `uses` imports a package under its own name. An entry such
+as `{"package": "provider_free_library", "as": "dep"}` lets the source import
+that package with `use {dep}/read.omg;`, as in the [service identity cases](../../fixtures/bootstrap/compiler_cases/service_identity/).
+The first file in the first package supplies the entry. Each package reads
 files from its own directory under the case, or from an explicit repository
-`root` when the test compiles maintained source. A suite can share its package
+`root` when the test compiles maintained source. A local driver can join a
+maintained package to exercise its package-private machines. Each listed file
+must exist in exactly one of those directories. A suite can share its package
 list across cases. For example, the [math-kernel tests](../../fixtures/bootstrap/compiler_cases/math_kernel/)
 read the current kernel modules on every run. Pass `--case kernel-typing` to run
 just the typechecker test.
+
+Some suites also test declarations taken from the current compiler or system library. For example, the [typed slice runner](typed_slices.py) runs the [authored slice cases](../../fixtures/bootstrap/compiler_cases/typed_slices/) and checks that changing the index in the kernel’s own lookup produces a refusal. Run the suite-specific command to exercise both.
 
 For example, run the floating-literal controls with the native constructor
 built above and a new output directory:

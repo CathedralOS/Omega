@@ -1,60 +1,53 @@
-// Canonical wait/wake boundary (task-runtime contract "Library and foreign
-// providers"; language guide "Waitable Contracts: Retained Substrate
-// Direction").
+// Shared wait/wake boundary (see the task-runtime contract and language guide
+// section on waitable contracts).
 //
-// The shared substrate is a small word/value wait plus wake-one/wake-many
-// boundary. Libraries build completion waits, locks, barriers, queues, and
-// I/O waits over it where the selected target supports that contract. It is
-// an engineering direction, not permission to merge unlike host mechanisms
-// under false guarantees.
+// This module defines a minimal word-based wait and wake-one/wake-many
+// interface. Higher-level libraries build locks, barriers, queues, completion
+// waits, and I/O waits on top of it wherever the target supports it, without
+// pretending unlike host mechanisms share guarantees they do not have.
 //
-// `wait` observes the caller-supplied word at its stable address and releases
-// the caller only once a wake edge on that exact word reaches it. A word that
-// already differs from `expected` completes without the caller ever waiting:
-// the contract compares, it does not park first. The substrate is BLOCKING,
-// not suspending: a parked-continuation wait would impose pinning and carry
-// evidence on every live borrow at the crossing, which is the task-runtime's
-// contract family, not this word substrate's. Suspension, blocking, and
-// positive progress stay independent explicit premises; this surface
-// publishes blocking and implies no finite wait ceiling. `wake_*` never
-// parks.
+// `wait` reads the caller's word at its address and blocks until a matching
+// wake on that same word arrives. If the word already differs from `expected`,
+// `wait` returns immediately without blocking. This interface is blocking, not
+// suspending: a suspending wait would require pinning and tracking live borrows
+// across suspension points, which belongs to the task runtime instead.
+// Suspension, blocking, and progress guarantees remain separate explicit
+// contracts; this trait declares blocking and promises no bounded wait time.
+// `wake_one` and `wake_many` never block.
 //
-// The word itself is ordinary caller storage taken by shared borrow. The
-// substrate owns only the wait/wake edges: protocols that mutate the word
-// between edges (release marks, sequence counts, queue heads) establish their
-// own atomicity and publication guarantees through the atomic vocabulary.
+// The waited word is ordinary caller memory passed by shared borrow. The
+// provider manages only wait and wake operations; callers that modify the word
+// between waits must use atomic operations for ordering and visibility.
 
-// Terminal observation of one `WaitWake::wait` call. `Woken` means an exact
-// wake edge on the word released the established wait. `Mismatched` means the
-// first observation already disagreed with `expected`, so the call completed
-// without waiting — the caller's own stale snapshot, never a lost wakeup.
+// Result of a `WaitWake::wait` call. `Woken` means a wake on the word released
+// the wait. `Mismatched` means the initial read already differed from
+// `expected`, so `wait` returned without waiting (the caller saw a stale value,
+// not a lost wakeup).
 public data WaitOutcome {
     case Woken;
     case Mismatched;
 }
 
-// The one shared substrate capability. `reaches WaitWake` is the reach row
-// every provider binds its realization beneath; admission of a concrete
-// provider remains a per-target selection, not a consequence of naming this
-// contract.
+// Shared wait/wake provider capability. Providers implement this trait under
+// `reaches WaitWake`; choosing which provider is available remains a per-target
+// build decision.
 public boundary trait WaitWake {
-    // Release the caller when the wait established on `word` is woken.
-    // Completes `Mismatched` immediately if the first observation differs
-    // from `expected`. Blocking is the published premise; no finite wait
-    // ceiling is implied.
+    // Block until a wake arrives on `word`, or return `Mismatched` immediately
+    // if the initial read differs from `expected`. Declares blocking with no
+    // upper bound on wait time.
     machine wait(word: @u64, expected: u64) -> WaitOutcome
     reaches WaitWake
     blocks?
     crashes? Trap crashes? Abort;
 
-    // Release at most one activation waiting on `word`; returns how many
-    // wakes the provider actually delivered (0 or 1).
+    // Wake at most one caller waiting on `word`; returns how many waiters were
+    // actually woken (0 or 1).
     machine wake_one(word: @u64) -> u64
     reaches WaitWake
     crashes? Trap crashes? Abort;
 
-    // Release up to `limit` activations waiting on `word`; returns the count
-    // actually released. `limit` 0 is a legal no-wake query.
+    // Wake up to `limit` callers waiting on `word`; returns how many waiters
+    // were actually woken. Passing `limit` 0 is valid and wakes no one.
     machine wake_many(word: @u64, limit: u64) -> u64
     reaches WaitWake
     crashes? Trap crashes? Abort;

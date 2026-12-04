@@ -1838,3 +1838,44 @@ fn operator_independent_domain_composition_accepts_multiple_owners_and_requires_
         "combined qualification must select the exact combined operator"
     );
 }
+
+// A boundary trait's token-bearing requirement is the operator slot its
+// Build-selected provider supplies: `a == b` selects that requirement as
+// `Comparison::equal(a, b)` does, and two such slots for one operand tuple
+// leave the token ambiguous.
+#[test]
+fn a_boundary_trait_token_selects_its_requirement() {
+    use crate::source_state::expression::ExpressionNode;
+
+    let source = r#"
+domain i32::Compared;
+boundary trait Comparison {
+    machine == equal(left: i32 in Compared, right: i32 in Compared) -> bool reaches none;
+}
+machine same(left: i32 in Compared, right: i32 in Compared) -> bool { left == right }
+"#;
+    let program = typed(&[("main.omg", source)]);
+    let targets = program
+        .expression_table
+        .iter_backing_expressions()
+        .filter_map(|(_, node)| match node {
+            ExpressionNode::Call(call) => Some(call.target.as_str().to_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(targets, ["equal"]);
+
+    let twice = source.replace(
+        "machine same",
+        "boundary trait Other {\n    machine == other(left: i32 in Compared, right: i32 in Compared) -> bool reaches none;\n}\nmachine same",
+    );
+    let error = checked_diagnostic(&[("main.omg", &twice)])
+        .expect_err("two boundary slots cannot supply one token");
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::OperatorAmbiguous
+        )),
+        "{error:?}"
+    );
+}

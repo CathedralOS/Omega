@@ -593,6 +593,63 @@ fn a_wrapper_composes_conserving_calls_and_reopens_their_result() {
     assert!(!accepted, "{report}");
 }
 
+/// Nested states that write no law of their own. Their enclosing machines
+/// may still rely on the content each body conserves (a local call summary).
+const NESTED_STATES: &str = r#"machine hand_over(left: Region in Owned, right: Region in Owned) -> Parts
+requires embed(left.base) + embed(left.length) == embed(right.base)
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    separate(Owned::content(old(@left)), Owned::content(old(@right))),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{
+    transition { _ -> carry(left, right) }
+    machine carry(left: Region in Owned, right: Region in Owned) -> Parts
+    requires embed(left.base) + embed(left.length) == embed(right.base)
+    { Parts { left: left, right: right } }
+}
+machine split_later(whole: Region in Owned, cut: u64) -> Parts
+requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
+ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    Owned::content(old(@whole)),
+    separate(Owned::content(@result.left), Owned::content(@result.right)))
+{
+    transition { _ -> cut_now(whole, cut) }
+    machine cut_now(whole: Region in Owned, cut: u64) -> Parts
+    requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
+    {
+        let left: Region in Owned = Region { base: whole.base, length: cut } as +Owned;
+        let right: Region in Owned = Region { base: whole.base + cut, length: whole.length - cut } as +Owned;
+        |drop|::drop(whole);
+        Parts { left: left, right: right }
+    }
+}
+machine main() {}"#;
+
+fn with_nested_states() -> String {
+    AUTHORED_INTERVAL_LAWS.replace("machine main() {}", NESTED_STATES)
+}
+
+#[test]
+fn a_nested_state_conserves_the_content_its_body_returns() {
+    let source = with_nested_states();
+    for machine in ["hand_over", "split_later"] {
+        let (accepted, report) = check_authored_law(&source, machine);
+        assert!(accepted, "{machine}: {report}");
+    }
+
+    // A gap between the rebuilt pieces leaves the nested state without a
+    // law, so nothing transfers the content its casts rebuild.
+    let gapped = source.replace(
+        "Region { base: whole.base + cut, length: whole.length - cut } as +Owned;\n        |drop|",
+        "Region { base: whole.base + cut + 1, length: whole.length - cut } as +Owned;\n        |drop|",
+    );
+    assert_ne!(gapped, source);
+    let (accepted, report) = check_authored_law(&gapped, "split_later");
+    assert!(
+        !accepted && report.contains("needs a proved transfer of this exact content projection"),
+        "{report}"
+    );
+}
+
 fn with_transfer_contract() -> String {
     let transfer = r#"use {omega}/language/core/foundation.omg as proof;
 public boundary trait Transfer {

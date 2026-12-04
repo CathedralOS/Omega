@@ -1,72 +1,71 @@
 # What each stage may trust
 
-A compiler stage consumes its predecessor's declared output instead of rebuilding
-its decisions. That does not make the compiler infallible or a digest a proof.
+Each compiler stage reads its predecessor's output instead of re-deriving its
+decisions. That does not make any stage infallible, and a digest is not a proof.
 [Verification placement](../../../source-rust/subsystems/compiler/README.md#verification-placement)
-owns the current checks; this note explains the distinctions at their handoffs.
+lists where each check lives; this note explains what holds at each boundary.
 
 ## The decision
 
 | Boundary | Required treatment |
 | --- | --- |
-| A stage's output within one compilation | Consume its representation and exact retained identities. Do not reconstruct selections from source spelling or call the same producer again as an alleged independent validator. |
-| A source proof obligation | The lowered-form checker establishes it on the module being checked. Proof search supplies evidence to the proof-admission kernel; an unproved obligation rejects, not a slower guarded-native fallback. Structural ownership and loan judgments keep their own checks. |
-| A separately received artifact | Decode its current canonical structure under bounded resource limits. Reuse judgments only under receiving-host authorization of the exact artifact and producer. A hash or successful decoding grants no execution authority. |
-| An installed provider or external entry | Establish actual calling, storage, authority, lifetime and resource obligations. A signature or provider selection does not manufacture backing or permission. |
+| A stage's output within one compilation | Read its data structures and resolved IDs directly. Never re-derive selections from source text or re-run the same producer as a fake independent validator. |
+| A source proof obligation | The lowered-form checker discharges it on the module being checked, supplying certificates to the proof kernel. Unproved obligations fail to compile rather than falling back to slow runtime checks. Ownership and loan rules keep their own structural checks. |
+| A separately received artifact | Decode its canonical format under resource limits, and reuse its judgments only when the host explicitly trusts that exact artifact and producer. A valid hash or clean decode grants no execution permission. |
+| An installed provider or external entry | Verify actual calling, storage, authority, lifetime, and resource contracts. Matching a signature or selecting a provider creates neither backing memory nor permission. |
 
-The backend consumes accepted judgments under the selected installation contracts;
-it does not repeat source proof search. Trusted-artifact reuse does not require
-certificate replay merely because evidence bytes are present. See
-[publication and separate consumption](../../spec/terminal-psi/product.md#publication-and-separate-consumption).
+The backend trusts accepted judgments under the selected installation contracts
+and never repeats source proof search. Reusing a trusted artifact does not
+require replaying certificates just because certificate bytes exist (see
+[publication and separate consumption](../../spec/terminal-psi/product.md#publication-and-separate-consumption)).
 
 ## Evidence, seals and validation
 
-A seal commits to bytes and identities. A consistency check compares related
-producer records. An independent validator derives its checked property without
-using the producer's builder as its expected answer. Name the actual check and
-its coverage; none of these descriptions substitutes for another.
+A seal binds bytes and identities. A consistency check compares related records
+from the same producer. An independent validator re-checks a property without
+calling the producer to generate its expected answer. Name the actual check and
+its scope; none of these replaces another.
 
-Default compilation does not independently revalidate every stage output.
-Focused tests and explicit
+Normal builds do not run independent validators on every stage. Focused tests
+and explicit
 [validator requests](../../spec/build/command_line.md#independent-stage-validators)
-exercise those validators. Required source checking, artifact admission and
-installation checks are not optional stage validators.
+run them instead. Mandatory source checking, artifact admission, and
+installation checks are never optional.
 
-The checker's obligations must correspond to the checked module's operations
-and control flow. Proving every item in a producer-written list is insufficient
-if that list omitted an obligation or assigned it to another value. Tests must
-expose removed, weakened and misassociated obligations, not merely count verdicts.
-The [lowered-form design](check_on_lowered_form.md#the-gate) describes these controls.
+The checker's obligations must match the checked module's actual operations and
+control flow. Proving every item on a producer's list means nothing if the
+producer dropped an obligation or attached it to the wrong value. Tests must
+catch missing, weakened, and misattached obligations, not just count verdicts
+(see [lowered-form design](check_on_lowered_form.md#the-gate)).
 
-An absent result, unsupported construct or declined validation is not success.
-Retain its reason and source occurrence. A generated operation without a source
-position reports that absence rather than guessing a nearby declaration.
+A missing result, unsupported feature, or skipped validation is never a pass.
+Record the reason and source location; if a generated operation has no source
+location, report that instead of guessing a nearby declaration.
 
 ## What execution comparisons establish
 
-`omega build --compare-tests` compares registered test observations from
-interpretation and execution of compiled artifacts. Agreement is evidence for the inputs, paths and observations that
-actually ran. Both routes can share an upstream source-meaning error.
+`omega build --compare-tests` compares registered test outputs between the Psi
+interpreter and native binaries. Agreement proves they match only on the inputs,
+paths, and outputs actually exercised — both can share an upstream semantic bug.
 
-A semantic repair therefore needs its own expected-result and rejection tests,
-plus the applicable independent boundary checks. Publication repairs exercise the
-actual source-independent consumer, without live producer source objects as an
-accidental fallback. A modified claim or broken association must fail at the
-boundary responsible for it.
+Semantic fixes therefore need their own positive and negative tests plus any
+relevant boundary checks. Publication fixes must test the real
+source-independent consumer without accidentally falling back to live producer
+objects. Tampering with a claim or breaking an association must fail at the
+boundary that owns it.
 
-A missing engine, timeout, skipped comparison or unavailable validator remains
-distinguishable from success. These are coverage limits, not alternative ways
-to satisfy the [release gates](../reference/rust_compiler_completion.md).
+A missing engine, timeout, skipped comparison, or unavailable validator is never
+success; they are coverage gaps, not shortcuts past the
+[release gates](../reference/rust_compiler_completion.md).
 
 ## Lessons to preserve
 
-Trust belongs to a checked judgment and its exact subject, not a label such as
-`source_checked`, a fingerprint or a matching record count. Two consumers agreeing
-on the same wrongly produced input do not establish that input's correctness.
-Discarded identity makes later consumers guess; retain the relationship at its
-owner instead.
+Trust a checked judgment for its exact subject — never a flag like
+`source_checked`, a hash, or matching row counts. Two consumers agreeing on
+corrupt input do not prove the input right. Dropping resolved IDs forces later
+stages to guess; keep each relationship with its owner.
 
-Implementation gaps belong in [TASKS.md](../../../TASKS.md), and concrete
-cross-cutting defects in the [repair queue](../../../OWNER_CODE_CONCERNS.md).
-Superseded audits, traces, measurements and fallback designs live in Git history,
-not alongside the current instructions.
+Track missing features in [TASKS.md](../../../TASKS.md) and cross-cutting code
+defects in [repair queue](../../../OWNER_CODE_CONCERNS.md). Retired audits,
+traces, measurements, and fallback designs belong in Git history, not beside
+active docs.

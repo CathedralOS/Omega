@@ -1,14 +1,11 @@
-// Explicit total ordering for the language's IEEE binary32/64 carriers.
+// IEEE-754 `totalOrder` comparators for `f32` and `f64`.
 //
-// Arithmetic `<` remains the format's partial order and therefore returns
-// false on NaN.  Algorithms that require a total order select one of these
-// named satisfiers explicitly, for example `sort_by<F64::TotalOrder>(...)`.
-// The implementation maps IEEE sign-magnitude bits into monotonically ordered
-// unsigned keys: invert every negative encoding, and flip only the sign bit on
-// non-negative encodings.  Unsigned integer comparison then implements IEEE
-// totalOrder, including NaN sign/payload order and `-0.0 < +0.0`, without
-// performing a floating-point operation or observing an operation-produced
-// NaN payload.
+// Ordinary `<` is a partial order (false for NaN). Algorithms that need a
+// total order pass one of these explicitly, e.g. `sort_by<F64::TotalOrder>`.
+// Each maps IEEE sign-magnitude bits into a monotonic unsigned integer key
+// (inverting all bits for negative encodings and flipping only the sign bit
+// for non-negative ones), giving exact IEEE `totalOrder` including `-0.0 <
+// +0.0` and NaN sign/payload ordering without executing float instructions.
 
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
@@ -24,8 +21,8 @@ machine f32_total_order_key(bits: @u32) -> u32 {
 }
 
 machine f64_total_order_key(bits: @u64) -> u64 {
-    // Bind the u64-magnitude constant to a typed place before using it in an
-    // expression; this keeps the literal's landing width explicit.
+    // Bind the `u64` sign-bit mask to a typed local so the literal width is
+    // explicit.
     let raw: u64 in |numeric_policy|::Wrapping = ($bits) as + |numeric_policy|::Wrapping;
     let sign: u64 in |numeric_policy|::Wrapping = 9223372036854775808 as u64 + |numeric_policy|::Wrapping;
     let zero: u64 in |numeric_policy|::Wrapping = 0 as u64 + |numeric_policy|::Wrapping;
