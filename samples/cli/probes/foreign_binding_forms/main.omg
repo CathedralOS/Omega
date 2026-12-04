@@ -5,14 +5,22 @@
 // `NativeTable::via_vtable` — target-scoped to macos_arm64, checked every
 // compile.
 //
-// Compile-checked only: no standard-library dependency, no
-// ProcessExit provider.
+// A syscall binding needs a calling policy whose entry control is
+// `SupervisorCall`, so the syscall leaf sits on its own trait with the
+// `{system}` Linux x86-64 byte-view policy.
+//
+// Compile-checked only: no ProcessExit provider.
 
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
+use {system}/calling.omg;
+use {system}/posix_byte_view_calling.omg as byte_views;
 public data NativeTable { reserved0: address; reserved1: address; via_vtable: address; }
 
+public boundary trait SyscallLeaf: |calling|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine via_syscall() reaches SyscallLeaf;
+}
+
 public boundary trait Mixed {
-    machine via_syscall() reaches Mixed;
     machine via_import() reaches Mixed;
     machine via_vtable(table: @NativeTable) reaches Mixed;
 }
