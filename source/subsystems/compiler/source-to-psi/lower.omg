@@ -951,6 +951,7 @@ requires true terminates? {
         ir.insts[iid] = |fir|::Inst { op: op, type_id: ty, dst: vid, arg0: a0, arg1: a1, imm: imm, src_tok: pos };
         ir.inst_flags[iid] = ir.erased_mode;
         ir.inst_contract[iid] = 0;
+        ir.field_borrow_carriers[iid] = |fir|::TY_NONE;
         ir.inst_invoke_bit[iid] = 0;
         ir.inst_count = iid;
         match op == |fir|::OP_BORROW || op == |fir|::OP_BORROW_FIELD || op == |fir|::OP_REBORROW || op == |fir|::OP_MAKE_SLICE || op == |fir|::OP_MAKE_SUBSLICE || op == |fir|::OP_RECAST || op == |fir|::OP_BYTE_VIEW_EST {
@@ -1494,9 +1495,13 @@ machine lower_contract_cmp(
     }
     machine domain_membership(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::SmallTokenStream, i: u64, next_i: u64, pos: u64, base: u64, name_start: u64, name_len: u64, subst_did: u64, subst_ca: u64, res_vid: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let subject: ExprResult = lower_contract_leaf(src, prog, ts, i, base, |fir|::TY_NONE, subst_did, subst_ca, res_vid, ir);
-        let carrier: u16 = |fir|::strip_domains(prog, subject.type_id);
+        let base_ty: u16 = |fir|::strip_domains(prog, subject.type_id);
+        let carrier: u16 = match |fir|::is_borrow_type(base_ty) {
+            true -> |fir|::strip_domains(prog, infer_borrow_pointee_ty(ir, subject.val_id, |fir|::TY_NONE)),
+            _ -> base_ty
+        };
         let bit: u8 = |fir|::lookup_domain_bit(src, prog, carrier, name_start, name_len);
-        transition subject.val_id > 0 && bit > 0 && bit < 64 {
+        transition subject.val_id > 0 && carrier != |fir|::TY_NONE && bit > 0 && bit < 64 {
             true -> check_carrier(prog, carrier, bit, next_i, pos, ir),
             _ -> err_expr(ir, pos)
         }
@@ -2966,7 +2971,7 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
         let pid: u64 = lookup_place(src, ir, tok_abs_start(ts, var_i, base), tok_len(ts, var_i));
         let cur_ic: u64 = ir.inst_count;
         transition pid > 0 && pid < 128 && access <= 3 && |fir|::is_borrow_type(ir.places[pid].type_id) && cur_ic < 1023 {
-            true -> emit_op(var_i + 1, |fir|::OP_REBORROW, bty, pid, |fir|::FIELD_WHOLE, access << 32, cur_ic + 1, pos, ir),
+            true -> emit_op(var_i + 1, |fir|::OP_REBORROW, bty, |fir|::TY_NONE, pid, |fir|::FIELD_WHOLE, access << 32, cur_ic + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -2997,7 +3002,7 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
             fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023
                 -> emit_fb_subslice(src, prog, ts, fp.next_tok + 1, op, pid, rec_ty, fp, access, pos, base, ir),
             fp.ok && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023
-                -> emit_op(fp.next_tok, op, bty, pid, fp.leaf_slot, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir),
+                -> emit_op(fp.next_tok, op, bty, fp.type_id, pid, fp.leaf_slot, (access << 32) | fp.byte_off, cur_ic + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
@@ -3075,18 +3080,21 @@ machine lower_borrow_expr(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::
         let bimm: u64 = match access == |fir|::ACCESS_MUT { true -> 1, _ -> match access == |fir|::ACCESS_WRITE { true -> 2, _ -> 0 } };
         let already_br: bool = pid > 0 && pid < 128 && |fir|::is_borrow_type(ir.places[pid].type_id);
         transition pid > 0 && pid < 128 && !already_br && cur_ic < 1023 {
-            true -> emit_op(var_i + 1, |fir|::OP_BORROW, bty, pid, 0, bimm, cur_ic + 1, pos, ir),
+            true -> emit_op(var_i + 1, |fir|::OP_BORROW, bty, |fir|::TY_NONE, pid, 0, bimm, cur_ic + 1, pos, ir),
             _ -> err_expr(ir, pos)
         }
     }
-    machine emit_op(next_i: u64, op: u8, bty: u16, a0: u64, a1: u64, imm: u64, next_inst_id: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+    machine emit_op(next_i: u64, op: u8, bty: u16, field_ty: u16, a0: u64, a1: u64, imm: u64, next_inst_id: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: bty, def_inst: next_inst_id, src_tok: pos }, pos);
         let iid: u64 = match vid > 0 {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: bty, dst: vid, arg0: a0, arg1: a1, imm: imm, src_tok: pos }, pos),
             _ -> 0
         };
-        transition iid > 0 {
-            true -> ExprResult { val_id: vid, type_id: bty, next_tok: next_i },
+        transition iid > 0 && iid < 1024 {
+            true -> {
+                ir.field_borrow_carriers[iid] = field_ty;
+                ExprResult { val_id: vid, type_id: bty, next_tok: next_i }
+            },
             _ -> ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
         }
     }
@@ -5287,6 +5295,36 @@ machine lower_call_by_id(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, callee_id, 0, false, pos, base, expected_ty, ir)
 }
 
+machine infer_borrow_pointee_ty(ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16) -> u16 terminates? {
+    transition vid > 0 && vid < 1024 {
+        true -> chk_def(ir, ir.vals[vid].def_inst, fallback_ty),
+        _ -> fallback_ty
+    }
+    machine chk_def(ir: @|fir|::FlatIR, iid: u64, fallback_ty: u16) -> u16 terminates? {
+        transition iid > 0 && iid < 1024 {
+            true -> chk_op(ir, iid, fallback_ty),
+            _ -> fallback_ty
+        }
+    }
+    machine chk_op(ir: @|fir|::FlatIR, iid: u64, fallback_ty: u16) -> u16
+    requires iid < 1024 terminates? {
+        let ins: |fir|::Inst = ir.insts[iid];
+        let pid: u64 = ins.arg0;
+        transition pid > 0 && pid < 128 {
+            true -> match {
+                ins.op == |fir|::OP_BORROW -> ir.places[pid].type_id,
+                ins.op == |fir|::OP_BORROW_FIELD || (ins.op == |fir|::OP_REBORROW && ins.arg1 != |fir|::FIELD_WHOLE) -> match ir.field_borrow_carriers[iid] != |fir|::TY_NONE {
+                    true -> ir.field_borrow_carriers[iid],
+                    _ -> fallback_ty
+                },
+                (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_REBORROW) && ir.places[pid].elem_type != |fir|::TY_NONE -> ir.places[pid].elem_type,
+                _ -> fallback_ty
+            },
+            _ -> fallback_ty
+        }
+    }
+}
+
 // Generic call with omitted `::<...>` — lowers actual arguments, infers generic args, instantiates callee, emits OP_CALL.
 machine lower_inferred_generic_call(
     src: @[u8],
@@ -5376,34 +5414,6 @@ requires callee_id < 512 terminates? {
             transition b == 105 || b == 117 {
                 true -> false,
                 _ -> scan_suf(src, cur + 1, end_p)
-            }
-        }
-    }
-
-    machine infer_borrow_pointee_ty(ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16) -> u16 terminates? {
-        transition vid > 0 && vid < 1024 {
-            true -> chk_def(ir, ir.vals[vid].def_inst, fallback_ty),
-            _ -> fallback_ty
-        }
-        machine chk_def(ir: @|fir|::FlatIR, iid: u64, fallback_ty: u16) -> u16 terminates? {
-            transition iid > 0 && iid < 1024 {
-                true -> chk_op(ir, iid, fallback_ty),
-                _ -> fallback_ty
-            }
-        }
-        machine chk_op(ir: @|fir|::FlatIR, iid: u64, fallback_ty: u16) -> u16
-        requires iid < 1024 terminates? {
-            let ins: |fir|::Inst = ir.insts[iid];
-            let pid: u64 = ins.arg0;
-            transition pid > 0 && pid < 128 {
-                true -> match ins.op == |fir|::OP_BORROW {
-                    true -> ir.places[pid].type_id,
-                    _ -> match (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_REBORROW) && ir.places[pid].elem_type != |fir|::TY_NONE {
-                        true -> ir.places[pid].elem_type,
-                        _ -> fallback_ty
-                    }
-                },
-                _ -> fallback_ty
             }
         }
     }
@@ -9422,6 +9432,7 @@ machine emit_val_inst(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, pos: u64, ir:
         ir.insts[iid] = |fir|::Inst { op: op, type_id: ty, dst: vid, arg0: a0, arg1: a1, imm: imm, src_tok: pos };
         ir.inst_flags[iid] = ir.erased_mode;
         ir.inst_contract[iid] = 0;
+        ir.field_borrow_carriers[iid] = |fir|::TY_NONE;
         ir.inst_invoke_bit[iid] = 0;
         ir.inst_count = iid;
         match op == |fir|::OP_BORROW || op == |fir|::OP_BORROW_FIELD || op == |fir|::OP_REBORROW || op == |fir|::OP_MAKE_SLICE || op == |fir|::OP_MAKE_SUBSLICE || op == |fir|::OP_RECAST || op == |fir|::OP_BYTE_VIEW_EST {
