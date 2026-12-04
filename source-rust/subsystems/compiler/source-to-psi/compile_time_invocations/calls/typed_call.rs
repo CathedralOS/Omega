@@ -335,6 +335,7 @@ pub(super) fn declaration_call(target: SymbolHandle, name: Identifier) -> TableC
         runtime_call: None,
         authored_call_selection: None,
         authored_call_binding: None,
+        authored_operator: None,
         authored_machine_application: Default::default(),
         requirement_application: Default::default(),
         exact_coercion_target: TypeReferenceHandle::invalid(),
