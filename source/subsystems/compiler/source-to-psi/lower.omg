@@ -11293,10 +11293,23 @@ machine pratt_after_atom(
     let bp: u8 = infix_bp(k);
     let sp: u64 = stk.sp;
     transition {
-        k == |lex|::TOK_IN && st.tok < 4090 && |fir|::is_data_type(|fir|::strip_domains(prog, st.type_id))
-            -> lower_in_after_atom(src, prog, ts, st, base, ir),
+        k == |lex|::TOK_IN && st.tok < 4090 -> membership_operand(src, prog, ts, st, base, stk, ir),
         sp > 0 && sp <= 64 -> with_top(src, prog, ts, st, k, bp, sp - 1, outer_exp, base, stk, ir),
         _ -> empty_stack(prog, ts, st, k, bp, base, stk, ir)
+    }
+
+    // Membership tests a completed arithmetic operand, before comparison and logic.
+    machine membership_operand(src: @[u8], prog: @mutable |arena|::ProgramArena, ts: @|lex|::TokenStream, st: PrattState, base: u64, stk: @mutable ExprStack, ir: @mutable |fir|::FlatIR) -> PrattState
+    requires st.tok < 4090 terminates? {
+        let sp: u64 = stk.sp;
+        transition sp > 0 && sp <= 64 && stk.frames[sp - 1].kind != FRM_PAREN && stk.frames[sp - 1].bp > 3 {
+            true -> {
+                let frame: ExprFrame = stk.frames[sp - 1];
+                stk.sp = sp - 1;
+                pratt_reduce_frame(prog, frame, st, ir)
+            },
+            _ -> lower_in_after_atom(src, prog, ts, st, base, ir)
+        }
     }
 
     machine lower_in_after_atom(
@@ -11329,8 +11342,55 @@ machine pratt_after_atom(
         let v_tok: u64 = match is_q { true -> in_i + 7, _ -> in_i + 3 };
         let next_t: u64 = match is_q { true -> in_i + 8, _ -> in_i + 4 };
         let lhs_did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, st.type_id));
-        transition (is_q || is_plain) && did > 0 && did < 512 && did == lhs_did && is_sum_decl(prog, did) {
-            true -> emit_in_cmp(src, prog, ts, st, did, v_tok, next_t, pos, base, ir),
+        transition {
+            (is_q || is_plain) && did > 0 && did < 512 && did == lhs_did && is_sum_decl(prog, did)
+                -> emit_in_cmp(src, prog, ts, st, did, v_tok, next_t, pos, base, ir),
+            is_int_type(|fir|::strip_domains(prog, st.type_id))
+                -> executable_membership(src, prog, ts, st, cur_fid, base, pos, ir),
+            _ -> fail_st(ir, pos)
+        }
+    }
+
+    machine executable_membership(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, subject: PrattState, file: u64, base: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> PrattState
+    requires subject.tok < 4090 terminates? {
+        let first: u64 = subject.tok + 1;
+        let next: u64 = scan_domain_path_end(ts, first);
+        let qualified: bool = tok_kind(ts, first) == |lex|::TOK_PIPE;
+        let scope: u64 = match qualified {
+            true -> |arena|::resolve_file_alias(src, prog, file, tok_abs_start(ts, first + 1, base), tok_len(ts, first + 1)),
+            _ -> file
+        };
+        let start: u64 = tok_abs_start(ts, first, base);
+        let tail: u64 = match next > first { true -> tok_abs_start(ts, next - 1, base), _ -> 0 };
+        let len: u64 = match next > first { true -> tok_len(ts, next - 1), _ -> 0 };
+        let carrier: u16 = |fir|::strip_domains(prog, subject.type_id);
+        let bit: u8 = match next > first && start <= tail && tail <= src.length && len <= src.length - tail && (!qualified || scope > 0) {
+            true -> |fir|::lookup_domain_bit_in_file(src, prog, carrier, start, (tail - start) + len, scope),
+            _ -> 0
+        };
+        transition bit >= |arena|::DOM_FIRST_USER_BIT && bit < 64 {
+            true -> test_domain(src, prog, subject, carrier, prog.domains[bit as u64], scope, qualified, prog.access_policies.has_policy[bit as u64] == 0, next, pos, ir),
+            _ -> fail_st(ir, pos)
+        }
+    }
+
+    machine test_domain(src: @[u8], prog: @|arena|::ProgramArena, subject: PrattState, carrier: u16, de: |arena|::DomainEntry, scope: u64, qualified: bool, plain_access: bool, next: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
+        let did: u64 = de.decl_id;
+        let visible: bool = did > 0 && did < 512 && prog.decls[did].file_id == scope
+            && (!qualified || (prog.decls[did].flags & |arena|::FLAG_PUBLIC) != 0);
+        transition {
+            !visible -> fail_st(ir, pos),
+            !|fir|::domain_carrier_matches(prog, de.carrier_ty, carrier) -> {
+                _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
+                PrattState { mode: 3, tok: 0, val_id: 0, type_id: |fir|::TY_NONE }
+            },
+            de.pred_len > 0 && de.parent_bit == 0 && de.is_alias == 0 && plain_access -> {
+                let result: ExprResult = lower_predicate_membership(src, prog, de, subject.val_id, subject.type_id, 0, pos, ir);
+                match result.val_id > 0 && result.type_id == |fir|::TY_BOOL {
+                    true -> PrattState { mode: 1, tok: next, val_id: result.val_id, type_id: result.type_id },
+                    _ -> fail_st(ir, pos)
+                }
+            },
             _ -> fail_st(ir, pos)
         }
     }
