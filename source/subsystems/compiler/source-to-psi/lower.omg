@@ -11363,21 +11363,22 @@ machine pratt_after_atom(
         let start: u64 = tok_abs_start(ts, first, base);
         let tail: u64 = match next > first { true -> tok_abs_start(ts, next - 1, base), _ -> 0 };
         let len: u64 = match next > first { true -> tok_len(ts, next - 1), _ -> 0 };
+        let external: bool = qualified && file < 64 && scope < 64 && prog.mods.file_pkg_id[file] != prog.mods.file_pkg_id[scope];
         let carrier: u16 = |fir|::strip_domains(prog, subject.type_id);
         let bit: u8 = match next > first && start <= tail && tail <= src.length && len <= src.length - tail && (!qualified || scope > 0) {
             true -> |fir|::lookup_domain_bit_in_file(src, prog, carrier, start, (tail - start) + len, scope),
             _ -> 0
         };
         transition bit >= |arena|::DOM_FIRST_USER_BIT && bit < 64 {
-            true -> test_domain(src, prog, subject, carrier, prog.domains[bit as u64], scope, qualified, prog.access_policies.has_policy[bit as u64] == 0, next, pos, ir),
+            true -> test_domain(src, prog, subject, carrier, prog.domains[bit as u64], scope, external, prog.access_policies.has_policy[bit as u64] == 0, next, pos, ir),
             _ -> fail_st(ir, pos)
         }
     }
 
-    machine test_domain(src: @[u8], prog: @|arena|::ProgramArena, subject: PrattState, carrier: u16, de: |arena|::DomainEntry, scope: u64, qualified: bool, plain_access: bool, next: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
+    machine test_domain(src: @[u8], prog: @|arena|::ProgramArena, subject: PrattState, carrier: u16, de: |arena|::DomainEntry, scope: u64, external: bool, plain_access: bool, next: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
         let did: u64 = de.decl_id;
         let visible: bool = did > 0 && did < 512 && prog.decls[did].file_id == scope
-            && (!qualified || (prog.decls[did].flags & |arena|::FLAG_PUBLIC) != 0);
+            && (!external || (prog.decls[did].flags & |arena|::FLAG_PUBLIC) != 0);
         transition {
             !visible -> fail_st(ir, pos),
             !|fir|::domain_carrier_matches(prog, de.carrier_ty, carrier) -> {
