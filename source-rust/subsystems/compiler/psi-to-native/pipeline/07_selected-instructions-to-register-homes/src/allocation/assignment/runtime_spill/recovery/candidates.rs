@@ -81,6 +81,8 @@ pub(crate) struct BatchFunctionIndex {
     neighbor_offsets: Vec<u32>,
     neighbor_targets: Vec<VirtualRegisterId>,
     pub(super) live_points: Vec<u64>,
+    pub(super) occurrence_counts: Vec<u32>,
+    pub(super) zero_relief: Vec<bool>,
     loop_use_index: LoopUseIndex,
 }
 
@@ -288,10 +290,18 @@ fn loop_depth_weight(depth: u32) -> u64 {
     }
 }
 
-/// Identifies blocks inside backward-branch intervals `[target..=source]` where
-/// `target <= source`, returning per-`SelectedBlockId` loop nesting depths.
-/// Multiple back-edges targeting the same header merge into one interval
-/// `[header..=max_latch]` so `continue` edges do not inflate nesting depth.
+/// Computes per-`SelectedBlockId` loop nesting depths.
+///
+/// When the full `SelectedFunction` CFG is available, counts exact dominator
+/// natural loops (grouping all back-edges `latch -> header` where `header`
+/// dominates `latch` into one natural loop per header) and floors every block
+/// in a non-trivial Tarjan SCC to depth 1 so irreducible multi-state Omega
+/// state machines are recognized as loops without inflating depth across
+/// sibling states.
+///
+/// When only `FunctionLiveRanges` is available (synthetic tests without a
+/// `SelectedFunction`), falls back to merging backward-branch intervals
+/// `[target..=max_latch]`.
 pub(super) fn compute_loop_block_depths(
     ranges: &FunctionLiveRanges,
     body: Option<&SelectedFunction>,
@@ -312,42 +322,34 @@ pub(super) fn compute_loop_block_depths(
                 body.block_index(id)
             }
         };
-        let mut max_latch = vec![u32::MAX; block_count];
-        let mut has_back_edge = false;
+        let mut adj: Vec<Vec<usize>> = Vec::with_capacity(block_count);
+        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
         for src_pos in 0..block_count {
+            let mut succs = Vec::new();
             for successor in terminator_successors(&body.blocks[src_pos].terminator) {
                 if let Some(tgt_pos) = position(successor.block)
-                    && tgt_pos <= src_pos
+                    && !succs.contains(&tgt_pos)
                 {
-                    has_back_edge = true;
-                    let slot = &mut max_latch[tgt_pos];
-                    let src_u32 = src_pos as u32;
-                    if *slot == u32::MAX || src_u32 > *slot {
-                        *slot = src_u32;
-                    }
+                    succs.push(tgt_pos);
+                    preds[tgt_pos].push(src_pos);
                 }
             }
+            adj.push(succs);
         }
-        if !has_back_edge {
+        let dominance = crate::allocation::BlockDominance::of_function(0, body).ok();
+        let depths_by_pos =
+            compute_natural_and_scc_loop_depths(block_count, &adj, &preds, dominance.as_ref());
+        if depths_by_pos.iter().all(|&d| d == 0) {
             return Vec::new();
-        }
-        let mut diff = vec![0i32; block_count + 1];
-        for (header, &latch) in max_latch.iter().enumerate() {
-            if latch != u32::MAX {
-                diff[header] += 1;
-                diff[latch as usize + 1] -= 1;
-            }
         }
         let max_block_id = (0..block_count)
             .map(|pos| body.blocks[pos].id.0 as usize)
             .max()
             .unwrap_or(0);
         let mut depths = vec![0u32; max_block_id + 1];
-        let mut active = 0i32;
-        for pos in 0..block_count {
-            active += diff[pos];
-            if active > 0 {
-                depths[body.blocks[pos].id.0 as usize] = active as u32;
+        for (pos, &depth) in depths_by_pos.iter().enumerate() {
+            if depth > 0 {
+                depths[body.blocks[pos].id.0 as usize] = depth;
             }
         }
         return depths;
@@ -413,6 +415,114 @@ pub(super) fn compute_loop_block_depths(
         active += diff[id];
         if active > 0 {
             depths[id] = active as u32;
+        }
+    }
+    depths
+}
+
+pub(super) fn compute_natural_and_scc_loop_depths(
+    block_count: usize,
+    adj: &[Vec<usize>],
+    preds: &[Vec<usize>],
+    dominance: Option<&crate::allocation::BlockDominance>,
+) -> Vec<u32> {
+    let mut depths = vec![0u32; block_count];
+
+    // 1. Exact natural loops: group every back-edge `latch -> header` where
+    //    `header` dominates `latch` into one natural loop per header.
+    if let Some(dom) = dominance {
+        let mut latches_by_header: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+        for (latch, succs) in adj.iter().enumerate() {
+            for &header in succs {
+                if dom.dominates(header, latch) {
+                    latches_by_header[header].push(latch);
+                }
+            }
+        }
+        let mut seen_stamp = vec![0u32; block_count];
+        let mut stamp = 0u32;
+        let mut stack: Vec<usize> = Vec::new();
+        for (header, latches) in latches_by_header.iter().enumerate() {
+            if latches.is_empty() {
+                continue;
+            }
+            stamp += 1;
+            seen_stamp[header] = stamp;
+            depths[header] += 1;
+            for &latch in latches {
+                if seen_stamp[latch] != stamp {
+                    seen_stamp[latch] = stamp;
+                    depths[latch] += 1;
+                    stack.push(latch);
+                }
+            }
+            while let Some(node) = stack.pop() {
+                for &pred in &preds[node] {
+                    if seen_stamp[pred] != stamp {
+                        seen_stamp[pred] = stamp;
+                        depths[pred] += 1;
+                        stack.push(pred);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Single-pass Tarjan SCC floor: every block in any cycle (including
+    //    irreducible multi-state Omega state machines) has depth >= 1.
+    let mut index_of = vec![u32::MAX; block_count];
+    let mut lowlink = vec![0u32; block_count];
+    let mut on_stack = vec![false; block_count];
+    let mut tarjan_stack: Vec<usize> = Vec::new();
+    let mut call_stack: Vec<(usize, usize)> = Vec::new();
+    let mut next_idx = 0u32;
+    for start in 0..block_count {
+        if index_of[start] != u32::MAX {
+            continue;
+        }
+        index_of[start] = next_idx;
+        lowlink[start] = next_idx;
+        next_idx += 1;
+        tarjan_stack.push(start);
+        on_stack[start] = true;
+        call_stack.push((start, 0));
+        while let Some((u, edge_i)) = call_stack.last_mut() {
+            let u = *u;
+            if *edge_i < adj[u].len() {
+                let v = adj[u][*edge_i];
+                *edge_i += 1;
+                if index_of[v] == u32::MAX {
+                    index_of[v] = next_idx;
+                    lowlink[v] = next_idx;
+                    next_idx += 1;
+                    tarjan_stack.push(v);
+                    on_stack[v] = true;
+                    call_stack.push((v, 0));
+                } else if on_stack[v] {
+                    lowlink[u] = lowlink[u].min(index_of[v]);
+                }
+            } else {
+                call_stack.pop();
+                if let Some(&(parent, _)) = call_stack.last() {
+                    lowlink[parent] = lowlink[parent].min(lowlink[u]);
+                }
+                if lowlink[u] == index_of[u] {
+                    let mut scc = Vec::new();
+                    while let Some(w) = tarjan_stack.pop() {
+                        on_stack[w] = false;
+                        scc.push(w);
+                        if w == u {
+                            break;
+                        }
+                    }
+                    let is_loop = scc.len() > 1 || adj[scc[0]].contains(&scc[0]);
+                    if is_loop {
+                        for &node in &scc {
+                            depths[node] = depths[node].max(1);
+                        }
+                    }
+                }
+            }
         }
     }
     depths
@@ -631,6 +741,13 @@ impl BatchFunctionIndex {
             None => compute_loop_block_depths(ranges, body),
         };
         let mut live_points = vec![0u64; max_reg_id + 1];
+        let mut occurrence_counts = vec![0u32; max_reg_id + 1];
+        let mut zero_relief = vec![false; max_reg_id + 1];
+        let mut in_edge_transfer = vec![false; max_reg_id + 1];
+        for transfer in &ranges.edge_transfers {
+            in_edge_transfer[transfer.argument.0 as usize] = true;
+            in_edge_transfer[transfer.parameter.0 as usize] = true;
+        }
         let mut reg_to_range = if depths.is_empty() {
             Vec::new()
         } else {
@@ -644,6 +761,17 @@ impl BatchFunctionIndex {
                 .map(|fragment| u64::from(fragment.end.0 - fragment.start.0))
                 .sum();
             live_points[reg_idx] = points;
+            occurrence_counts[reg_idx] = u32::try_from(range.occurrences.len()).unwrap_or(u32::MAX);
+            // A single-fragment, single-step live range (`points <= 2`, e.g.,
+            // adjacent def -> use with no intervening instructions and no edge
+            // transfers/connectors) cannot break any interference edge when
+            // spilled; spilling it emits FrameAddress + Store + FrameAddress +
+            // Load in place, adding pressure and an immediate STLF stall.
+            zero_relief[reg_idx] = points > 0
+                && points <= 2
+                && range.fragments.len() == 1
+                && range.edge_connectors.is_empty()
+                && !in_edge_transfer[reg_idx];
             if !reg_to_range.is_empty() {
                 reg_to_range[reg_idx] = range_idx as u32;
             }
@@ -654,6 +782,8 @@ impl BatchFunctionIndex {
             neighbor_offsets,
             neighbor_targets,
             live_points,
+            occurrence_counts,
+            zero_relief,
             loop_use_index,
         }
     }
