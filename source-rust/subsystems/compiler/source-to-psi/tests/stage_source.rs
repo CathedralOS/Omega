@@ -1179,7 +1179,7 @@ fn selected_members_keep_the_callable_type_they_share() {
     let package = PackageKeyIdentity::from_digest([0x61; 32]).unwrap();
     let (files, root) = captured(
         package,
-        include_str!("../../../../../samples/cli/facts/core/dynamic_trait_dispatch/local/main.omg"),
+        include_str!("../../../../../samples/spec/language/dynamic_trait_dispatch/local/main.omg"),
     );
     compile(product(files, root, package, &[]).unwrap(), None).unwrap();
 }
@@ -3068,9 +3068,9 @@ fn migrated_issued_by_probes_compile_cleanly() {
         .nth(4)
         .expect("workspace root");
     for (index, probe) in [
-        "samples/cli/probes/established_by_domains/main.omg",
-        "samples/cli/probes/domain_erasure_established/main.omg",
-        "samples/cli/probes/domain_grant_erasure/main.omg",
+        "samples/spec/language/established_by_domains/main.omg",
+        "samples/spec/language/domain_erasure_established/main.omg",
+        "samples/spec/language/domain_grant_erasure/main.omg",
     ]
     .into_iter()
     .enumerate()
@@ -3082,8 +3082,8 @@ fn migrated_issued_by_probes_compile_cleanly() {
             .unwrap_or_else(|errors| panic!("probe {probe} failed: {errors:?}"));
     }
     for (index, probe) in [
-        "samples/cli/probes/borrowed_handle/main.omg",
-        "samples/cli/probes/borrowed_stream_window/main.omg",
+        "samples/spec/resources/borrowed_handle/main.omg",
+        "samples/spec/resources/borrowed_stream_window/main.omg",
     ]
     .into_iter()
     .enumerate()

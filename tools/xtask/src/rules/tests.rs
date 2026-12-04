@@ -454,20 +454,16 @@ fn validates_commit_titles_and_provenance() {
 }
 
 #[test]
-fn retired_corpus_and_frozen_facts_accept_no_new_files() {
+fn retired_corpus_accepts_no_new_files() {
     let added = |path: &str| diff_hygiene_violations(&[('A', path.to_owned())]);
     assert_eq!(added("tests/omega/pass/a/x/main.omg").len(), 1);
     assert_eq!(added("tests/omega/corpus_outcomes.txt").len(), 1);
-    assert_eq!(added("samples/cli/facts/a/local/main.omg").len(), 1);
+    assert!(added("samples/spec/language/a/valid/main.omg").is_empty());
     assert!(added("tests/fixtures/pass/a/x/main.omg").is_empty());
     // Deleting from the retired tree is how it goes away.
     assert!(
         diff_hygiene_violations(&[('D', "tests/omega/pass/a/x/main.omg".to_owned())]).is_empty()
     );
-    let additions: Vec<_> = (0..10)
-        .map(|index| ('A', format!("samples/cli/a/x{index}/main.omg")))
-        .collect();
-    assert!(diff_hygiene_violations(&additions).is_empty());
 }
 
 #[test]
@@ -484,30 +480,6 @@ fn moving_scripts_under_tools_only_admits_the_removed_paths() {
     let violations = diff_hygiene_violations(&changes);
     assert_eq!(violations.len(), 1);
     assert!(violations[0].contains("tools/atlas/new_tool.py"));
-}
-
-#[test]
-fn frozen_facts_may_move_but_not_grow() {
-    // A twin moved out of the program that contains it: one deletion
-    // and one addition inside the set.
-    let moved = [
-        ('D', "samples/cli/facts/a/local/invalid/main.omg".to_owned()),
-        ('A', "samples/cli/facts/a/invalid_local/main.omg".to_owned()),
-    ];
-    assert!(diff_hygiene_violations(&moved).is_empty());
-    // An addition beside a move still grows the set.
-    let grown = [
-        moved[0].clone(),
-        moved[1].clone(),
-        ('A', "samples/cli/facts/a/extra/main.omg".to_owned()),
-    ];
-    assert_eq!(diff_hygiene_violations(&grown).len(), 2);
-    // A deletion outside the set makes no room inside it.
-    let elsewhere = [
-        ('D', "tests/fixtures/pass/a/main.omg".to_owned()),
-        ('A', "samples/cli/facts/a/extra/main.omg".to_owned()),
-    ];
-    assert_eq!(diff_hygiene_violations(&elsewhere).len(), 1);
 }
 
 #[test]
