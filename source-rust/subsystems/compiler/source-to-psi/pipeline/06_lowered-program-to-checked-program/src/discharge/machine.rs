@@ -146,7 +146,7 @@ fn check_prepared_machine(
         })?
         .into_iter()
         .peekable();
-    let mut target_ranges = terminal_semantics::target_scalar_ranges_in(analyses, lowered, types)
+    let target_ranges = terminal_semantics::target_scalar_ranges_in(analyses, lowered, types)
         .map_err(|detail| {
             refusal(
                 RefusalReason::ForeignIdentity,
@@ -155,8 +155,17 @@ fn check_prepared_machine(
                 detail,
             )
         })?
-        .into_iter()
-        .peekable();
+        .into_iter();
+    let mut exit_ranges = std::collections::BTreeMap::new();
+    let mut operation_ranges = Vec::new();
+    for range in target_ranges {
+        if let Some(edge) = range.return_edge {
+            exit_ranges.insert((edge, range.obligation), range);
+        } else {
+            operation_ranges.push(range);
+        }
+    }
+    let mut target_ranges = operation_ranges.into_iter().peekable();
     let content_returns =
         terminal_semantics::content_transformations::forwarding::checked_returns_in(
             analyses, lowered,
@@ -294,6 +303,16 @@ fn check_prepared_machine(
                     "target arithmetic range names a different obligation",
                 ));
             }
+            decided[index] = Some(Ok(Discharged::TargetCondition(Box::new(
+                TargetCondition::Range(range),
+            ))));
+            continue;
+        }
+        if let ObligationKind::NormalGuarantee {
+            exit, published, ..
+        } = row.kind
+            && let Some(range) = exit_ranges.remove(&(exit, published))
+        {
             decided[index] = Some(Ok(Discharged::TargetCondition(Box::new(
                 TargetCondition::Range(range),
             ))));
@@ -767,7 +786,10 @@ fn check_prepared_machine(
             decided[index] = Some(Err(unproved));
         }
     }
-    if layout_conditions.next().is_some() || target_ranges.next().is_some() {
+    if layout_conditions.next().is_some()
+        || target_ranges.next().is_some()
+        || !exit_ranges.is_empty()
+    {
         return Err(refusal(
             RefusalReason::ForeignIdentity,
             id,

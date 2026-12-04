@@ -6,6 +6,7 @@ pub use calls::{
     layout_call_conditions_in,
 };
 mod guards;
+mod returns;
 mod storage;
 
 use bignum::BigInt;
@@ -31,17 +32,27 @@ type Step = IntegerBoundStep<ScalarRangeObservation>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetScalarRange {
+    /// For a return this is the declared guarantee, realized on the named exit.
     pub obligation: ObligationId,
+    pub return_edge: Option<semantic_vocabulary::EdgeId>,
     pub owner: ProofDeclarationId,
     requirement: ScalarRangeRequirement,
     steps: Vec<Step>,
 }
 
 impl TargetScalarRange {
+    fn role(&self) -> ScalarConditionRole {
+        if self.return_edge.is_some() {
+            ScalarConditionRole::Result
+        } else {
+            ScalarConditionRole::Prerequisite
+        }
+    }
+
     pub fn retain(&self, conditions: &mut ScalarConditions) -> Result<(), &'static str> {
         conditions.retain_range(
             ScalarConditionSubject::Declaration(self.owner),
-            ScalarConditionRole::Prerequisite,
+            self.role(),
             self.requirement.clone(),
             self.steps.clone(),
         )
@@ -50,10 +61,10 @@ impl TargetScalarRange {
     pub fn matches(&self, conditions: &ScalarConditions, actual: &ScalarRangeCondition) -> bool {
         matches!(actual, ScalarRangeCondition::Range {
             subject: ScalarConditionSubject::Declaration(owner),
-            role: ScalarConditionRole::Prerequisite,
+            role,
             requirement,
             ..
-        } if *owner == self.owner && *requirement == self.requirement)
+        } if *owner == self.owner && *role == self.role() && *requirement == self.requirement)
             && conditions.steps(actual) == Ok(self.steps.as_slice())
     }
 }
@@ -116,6 +127,18 @@ fn target_scalar_ranges_from(
     let storage = OnceCell::new();
     let dominators = OnceCell::new();
     let branches = OnceCell::new();
+    let ground_range = || GroundRange {
+        module,
+        rows,
+        index: &index,
+        storage: &storage,
+        dominators: &dominators,
+        branches: &branches,
+        allow_interval_bounds: true,
+        active: Default::default(),
+        steps: Vec::new(),
+        remaining: 4096,
+    };
     for block in &machine.blocks {
         let guard_steps = OnceCell::new();
         let positive_guard_steps = OnceCell::new();
@@ -198,18 +221,7 @@ fn target_scalar_ranges_from(
                 }
                 CanonicalScalarGoal::ExactShiftLeftRepresentable { .. } => continue,
             };
-            let mut ground = GroundRange {
-                module,
-                rows,
-                index: &index,
-                storage: &storage,
-                dominators: &dominators,
-                branches: &branches,
-                allow_interval_bounds: true,
-                active: Default::default(),
-                steps: Vec::new(),
-                remaining: 4096,
-            };
+            let mut ground = ground_range();
             if ground.term(expression, (block.id, position), 0).is_none()
                 || !ground.steps.iter().any(|step| {
                     matches!(
@@ -241,17 +253,18 @@ fn target_scalar_ranges_from(
             }
             ranges.push(TargetScalarRange {
                 obligation: semantics.obligation(),
+                return_edge: None,
                 owner: owner.ok_or("target arithmetic has no exact declaration owner")?,
                 requirement,
                 steps: ground.steps,
             });
         }
+        returns::collect(machine, block, owner, &ground_range, &mut ranges)?;
     }
-    ranges.sort_unstable_by_key(|range| range.obligation);
-    if ranges
-        .windows(2)
-        .any(|pair| pair[0].obligation == pair[1].obligation)
-    {
+    ranges.sort_unstable_by_key(|range| (range.obligation, range.return_edge));
+    if ranges.windows(2).any(|pair| {
+        (pair[0].obligation, pair[0].return_edge) == (pair[1].obligation, pair[1].return_edge)
+    }) {
         return Err("target arithmetic reuses an obligation identity");
     }
     Ok(ranges)
