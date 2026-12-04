@@ -40,7 +40,7 @@ New-Item -ItemType Directory -Force build/bench-out | Out-Null
   tools/bench/build.omg -- run --runs 3 --out /out/results.tsv
 ```
 
-The work budget applies to the interpreted runner. A full build-mode report includes native stages and can exhaust the default budget while formatting its rows.
+The default mode measures checking. Add `--mode build` after the `run` subcommand to include native stages. The work budget applies to the interpreted runner, which can exhaust its default budget while formatting all 13 build-mode reports.
 
 ## Subcommands (after `--`)
 

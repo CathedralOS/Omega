@@ -31,6 +31,7 @@ const MAX_RUNS: u64 = 15;
 const CAPTURE_STDERR_CAP: u64 = 65536;
 // One TSV header plus at most one serialized TextBuf per frozen workload.
 const DIFF_FILE_CAP: u64 = 24 + |wl|::WORKLOAD_COUNT * |text|::TEXT_BUF_CAP;
+// One extra byte distinguishes an exactly full report from a truncated prefix.
 const DIFF_READ_CAP: u64 = DIFF_FILE_CAP + 1;
 
 data Token [copy] {
@@ -936,8 +937,9 @@ terminates? {
 
     machine read_chunk(file: |fs|::File, dst: @mutable [u8], used: u64, out_len: @mutable u64) -> bool
     requires used < dst.length blocks? terminates? {
-        let remaining: u64 = dst.length - used;
-        let result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable dst[used..dst.length], remaining);
+        let end: u64 = dst.length;
+        let remaining: u64 = end - used;
+        let result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable dst[used..end], remaining);
         match result {
             |fs|::IoResult::Ok { count } -> {
                 transition count == 0 {
