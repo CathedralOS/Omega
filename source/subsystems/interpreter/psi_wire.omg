@@ -3765,7 +3765,7 @@ public data PsiPublicDeclSummary [copy] {
 public data PsiInterfaceSummary {
     pkg_name_hash: u64;
     abi_hash: u64;
-    content_sha256: [u8; 32];
+    content_blake3: [u8; 32];
     decl_count: u64;
     decls: [PsiPublicDeclSummary; 64];
     err_code: u8;
@@ -3787,7 +3787,7 @@ public machine reset_psi_summary(s: @mutable PsiInterfaceSummary) terminates? {
     }
     machine step_z(s: @mutable PsiInterfaceSummary, i: u64)
     requires i < 32 terminates? {
-        s.content_sha256[i] = 0;
+        s.content_blake3[i] = 0;
         transition { _ -> zero_hash(s, i + 1) }
     }
 }
@@ -3841,7 +3841,7 @@ public machine encode_psi_with_summary(
     }
     machine step_sha(summary: @PsiInterfaceSummary, i: u64, out: @mutable PsiBuffer) -> bool
     requires i < 32 terminates? {
-        transition w_u8(out, summary.content_sha256[i]) {
+        transition w_u8(out, summary.content_blake3[i]) {
             true -> write_sha(summary, i + 1, out),
             _ -> false
         }
@@ -3951,7 +3951,7 @@ public machine load_psi_interface_summary(
     }
     machine put_rsha(buf: @mutable PsiBuffer, i: u64, v: u8, out_summary: @mutable PsiInterfaceSummary) -> bool
     requires i < 32 terminates? {
-        out_summary.content_sha256[i] = v;
+        out_summary.content_blake3[i] = v;
         transition { _ -> read_sha(buf, i + 1, out_summary) }
     }
     machine read_cnt(buf: @mutable PsiBuffer, out_summary: @mutable PsiInterfaceSummary) -> bool terminates? {

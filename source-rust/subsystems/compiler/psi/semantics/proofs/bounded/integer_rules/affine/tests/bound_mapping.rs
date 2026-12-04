@@ -631,7 +631,13 @@ mod direct {
                     Proposition::LessOrEqual(literal(i128_type, i128::MIN), i128_right,),
                 ]),
             ),
-            Err(IntegerAffineBoundConversionError::DirectAddBoundOverflow),
+            Ok(Proposition::IntegerMathLessOrEqual(
+                IntegerMathTerm::big_literal(&bignum::BigInt::from_i128(i128::MIN).shl_bits(1)),
+                IntegerMathTerm::Add(
+                    Box::new(math_value!(i128_type => ValueId::new(4).unwrap())),
+                    Box::new(math_value!(i128_type => ValueId::new(5).unwrap())),
+                ),
+            )),
         );
     }
 

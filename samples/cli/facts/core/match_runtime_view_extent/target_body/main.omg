@@ -43,8 +43,8 @@ X86Apply satisfies SelectedApply {
     {
         SelectedBodyCheck::require_tag(17u64);
         let selected: @mutable [i64] = match choose(visits, flag) {
-            true -> @mutable chosen,
-            false -> @mutable other
+            true -> @mutable chosen[..],
+            false -> @mutable other[..]
         };
         let last: u64 = selected.length - 1;
         selected[last] = 41;
@@ -58,8 +58,8 @@ ArmApply satisfies SelectedApply {
     {
         SelectedBodyCheck::require_tag(29u64);
         let selected: @mutable [i64] = match choose(visits, flag) {
-            true -> @mutable chosen,
-            false -> @mutable other
+            true -> @mutable chosen[..],
+            false -> @mutable other[..]
         };
         let last: u64 = selected.length - 1;
         selected[last] = 41;

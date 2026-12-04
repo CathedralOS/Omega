@@ -1,2 +1,1 @@
-write-only
-never observation
+cannot read stored contents through write-only access

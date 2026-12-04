@@ -1,0 +1,6 @@
+{
+  "role": "intended-invalid",
+  "rejection_contains": [
+    "opaque carrier contains independent ownership or cleanup"
+  ]
+}

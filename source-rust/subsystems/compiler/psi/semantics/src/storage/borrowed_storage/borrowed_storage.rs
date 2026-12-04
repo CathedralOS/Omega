@@ -643,7 +643,12 @@ enum AddressStep {
     ErasedElement {
         captured: bool,
     },
-    /// A runtime window whose bounds were stripped.
+    /// A runtime window whose bounds were stripped. It selects some part of
+    /// the storage the steps before it name, so that storage bounds it:
+    /// "unresolved callee-local range coordinates retain the whole enclosing
+    /// backing conservatively" (byte_views.md). `interval` keeps bounds that
+    /// were constants at the window's producer, for the readers that can
+    /// use an exact range.
     ErasedWindow {
         interval: Option<(u64, u64)>,
     },
@@ -872,7 +877,9 @@ impl Projection {
                 {
                     path.extend_from_slice(segments);
                 }
-                AddressStep::Window { .. } => window_depth = Some(path.len()),
+                AddressStep::Window { .. } | AddressStep::ErasedWindow { .. } => {
+                    window_depth = Some(path.len())
+                }
                 _ => return None,
             }
         }
@@ -880,8 +887,10 @@ impl Projection {
     }
 
     /// Validate the complete retained address without erasing dynamic
-    /// capture coordinates. A window is complete but not a single path;
-    /// erased or forgotten addresses never form a complete storage family.
+    /// capture coordinates. A window is complete but not a single path. An
+    /// erased window is one too: it lies in the storage named before it,
+    /// whichever part it selects. An erased element selector or a forgotten
+    /// address never forms a complete storage family.
     pub fn validate_captured_storage_address(
         &self,
         mut position_exists: impl FnMut(Position) -> bool,
@@ -909,8 +918,9 @@ impl Projection {
                     }
                     window = true;
                 }
-                AddressStep::ErasedElement { .. } | AddressStep::ErasedWindow { .. } => {
-                    return Err("captured storage address has erased runtime coordinates");
+                AddressStep::ErasedWindow { .. } => window = true,
+                AddressStep::ErasedElement { .. } => {
+                    return Err("captured storage address has an erased element selector");
                 }
             }
         }

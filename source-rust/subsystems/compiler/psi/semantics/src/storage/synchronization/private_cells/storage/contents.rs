@@ -328,7 +328,7 @@ impl Stored {
             (Self::LiteralBytes(a), Self::LiteralBytes(b)) if Rc::ptr_eq(a, b) || a == b => {}
             (Self::View(left), Self::View(right)) => {
                 let mut views = left.clone();
-                views.join(right, borrow, arrival);
+                views.join(right, borrow, paths, arrival);
                 *self = Self::View(views);
             }
             (Self::Guard(a), Self::Guard(b)) if a == b => {}
@@ -555,7 +555,9 @@ impl Stored {
             Self::Alternatives {
                 pending_provider: false,
                 values,
-            } if !values.is_empty() => Location::from_indices(values, |word| element(Some(*word))),
+            } if !values.is_empty() => {
+                Location::from_alternatives(values, |word| element(Some(*word)))
+            }
             _ => element(None),
         }
     }

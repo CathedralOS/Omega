@@ -20,11 +20,10 @@ machine reseal(input: |seal|::Seal) -> |seal|::Seal {
     input
 }
 
-machine exercise(main: @mutable Main) {
+// Opaque data has no zero value, so the caller supplies both carriers.
+machine exercise(main: @mutable Main, token_value: |token|::Token, seal_value: |seal|::Seal) {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
-    let token_value: |token|::Token;
     main.held = relay(token_value);
-    let seal_value: |seal|::Seal;
     main.sealed = reseal(seal_value);
     main.hits = 1i32 as + |numeric_policy|::Wrapping;
 }

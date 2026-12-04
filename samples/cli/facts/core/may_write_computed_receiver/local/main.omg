@@ -1,48 +1,38 @@
 // Choosing one of two mutable inputs through a computed receiver and writing through that result preserves the disjoint index-bound fact on the other input.
 // Expected exit: 0
 // Place: local.
+use {omega}/language/core/access/access.omg;
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg;
 
 public data Cell { held: u64; }
+public domain Cell::Placed access CellAccess;
+public data CellStorage = |layout|::LayoutStorage<Cell, CellLayout>;
 
-public data CellPlacement {}
+public CellLayout satisfies |layout|::FixedLayout<Cell> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 1, size_fixed: 8, size_is_dynamic: false, align: 8 }
+    }
+}
 
-machine plan(schema: Schema) -> AccessPlan {
-    let mutable entries: [FieldEntry; 64];
-    entries[0] = FieldEntry {
-        key: schema.fields[0].key,
-        representation: FieldPlan::At { offset: 0 },
-    };
-    let layout: LayoutPlan = LayoutPlan {
-            entries: entries,
-            entry_count: 1,
-            size_fixed: 8,
-            size_is_dynamic: false,
-            align: 8,
-        };
-    let mutable services: [u64; 32];
-    services[0] = 7;
-    AccessPlan::with_reach(
-        AccessPlan::with(
-            AccessPlan::inaccessible(layout),
-            schema.fields[0].key,
-            FieldAccess::External {
-                read: ExternalRead::Read,
-                write: true,
-                exposure: Exposure::Exported,
-            },
-        ),
-        BoundaryReach {
-            services: services,
-            service_count: 0,
-        }
-    )
+public CellAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Cell::held),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        plan
+    }
 }
 
 machine choose<'storage>(
-    chosen: @'storage mutable Access<CellPlacement, Cell>,
-    other: @'storage mutable Access<CellPlacement, Cell>,
+    chosen: @'storage mutable CellStorage in Cell::Placed,
+    other: @'storage mutable CellStorage in Cell::Placed,
     pick_chosen: bool
-) -> @'storage mutable Access<CellPlacement, Cell> {
+) -> @'storage mutable CellStorage in Cell::Placed {
     transition pick_chosen {
         true -> chosen,
         _ -> other
@@ -53,11 +43,11 @@ machine main() crashes? Trap {
     let mutable chosen: Cell = Cell { held: 0 };
     let mutable other: Cell = Cell { held: 1 };
     let items: [u8; 4] = [4, 7, 8, 9];
-    let chosen_view: @mutable Access<CellPlacement, Cell> = Access::view_mut::<CellPlacement, Cell>(@mutable chosen);
-    let other_view: @mutable Access<CellPlacement, Cell> = Access::view_mut::<CellPlacement, Cell>(@mutable other);
-    let selected: @mutable Access<CellPlacement, Cell> = choose(chosen_view, other_view, true);
-    selected.held.write(@mutable selected.held, 9);
-    transition chosen.held == 9 && items[other.held] == 7 {
+    let chosen_view: @mutable CellStorage in Cell::Placed = |access|::view_mut::<Cell, CellStorage in Cell::Placed>(@mutable chosen);
+    let other_view: @mutable CellStorage in Cell::Placed = |access|::view_mut::<Cell, CellStorage in Cell::Placed>(@mutable other);
+    let selected: @mutable CellStorage in Cell::Placed = choose(chosen_view, other_view, true);
+    |layout|::write::<|layout|::Accessor<u64>, u64>(@mutable selected.held, 9u64);
+    transition items[other.held] == 7 && chosen.held == 9 {
         true -> done(),
         _ -> bad()
     }

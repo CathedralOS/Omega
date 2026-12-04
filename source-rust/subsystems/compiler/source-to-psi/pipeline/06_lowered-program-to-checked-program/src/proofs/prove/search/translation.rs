@@ -316,22 +316,14 @@ impl<'a> Prover<'a> {
             right_proof.conclusion.clone(),
         ]);
         let mapped = map_integer_affine_bound(&form, &evidence).ok()?;
-        let literal = match (&mapped, direction) {
-            (
-                Proposition::IntegerMathLessOrEqual(_, IntegerMathTerm::IntegerLiteral(literal)),
-                Direction::Upper,
-            )
-            | (
-                Proposition::IntegerMathLessOrEqual(IntegerMathTerm::IntegerLiteral(literal), _),
-                Direction::Lower,
-            ) => literal.as_integer_value(integer)?,
+        let limit = match (&mapped, direction) {
+            (Proposition::IntegerMathLessOrEqual(_, limit), Direction::Upper)
+            | (Proposition::IntegerMathLessOrEqual(limit, _), Direction::Lower) => limit,
             _ => return None,
         };
-        let conclusion = Self::oriented(
-            subject,
-            ScalarTerm::integer(integer, literal).ok()?,
-            direction,
-        );
+        let scalar = proof_admission::lower_integer_math_literal(limit, integer)?;
+        let literal = BoundLiteral::from_scalar(&scalar)?;
+        let conclusion = Self::oriented(subject, scalar, direction);
         let rule = if add {
             ProofRule::IntegerExactAddDefinitionBound {
                 left_bound: Box::new(left_proof),
@@ -346,7 +338,7 @@ impl<'a> Prover<'a> {
             }
         };
         Some(Bound {
-            literal: literal.into(),
+            literal,
             proof: node(conclusion, rule),
         })
     }

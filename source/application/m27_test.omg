@@ -541,10 +541,10 @@ machine test_g9_saved_psi_trust_and_batch_run(mem: @mutable |pmem|::PsiMemArena,
 
     // Compute exact SHA-256 hex64 of a saved `.psi` byte payload
     let psi_payload: [u8; 16] = "PSITERM\0V1_TEST!";
-    let mutable ctx: |pkey|::Sha256Ctx;
-    |pkey|::sha256_init(@mutable ctx);
-    |pkey|::sha256_update_bytes(@mutable ctx, @psi_payload[..]);
-    let expected_dig: |pkey|::Digest32 = |pkey|::sha256_final(@mutable ctx);
+    let mutable ctx: |pkey|::Blake3Ctx;
+    |pkey|::blake3_init(@mutable ctx);
+    |pkey|::blake3_update_bytes(@mutable ctx, @psi_payload[..]);
+    let expected_dig: |pkey|::Digest32 = |pkey|::blake3_final(@mutable ctx);
     let mutable hex64: [u8; 64];
     digest_to_hex64(expected_dig, @mutable hex64);
 

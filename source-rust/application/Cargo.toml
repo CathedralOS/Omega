@@ -377,6 +377,10 @@ name = "core_indexing_contracts"
 path = "tests/library/core_indexing_contracts.rs"
 
 [[test]]
+name = "core_blake3_digest"
+path = "tests/library/core_blake3_digest.rs"
+
+[[test]]
 name = "core_sha256_digest"
 path = "tests/library/core_sha256_digest.rs"
 

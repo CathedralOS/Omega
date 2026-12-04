@@ -4,13 +4,12 @@ subject commitment, and artifact emission of a built Omega request application."
 from __future__ import annotations
 from pathlib import Path
 import argparse
-import hashlib
 import struct
 import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tests/bootstrap"))
-from conformance.vectors import ocreq_lineage_cases, ocreq_request
+from conformance.vectors import blake3_digest, ocreq_lineage_cases, ocreq_request
 
 OCOUT_HEADER = b"\xffOCOUT\x01\x00"
 
@@ -28,19 +27,20 @@ def hash_field(payload: bytes) -> bytes:
 
 
 def workspace_lineage(ws_label: bytes, member: bytes) -> bytes:
-    ws_digest = hashlib.sha256(ws_label).digest()
+    ws_digest = blake3_digest(ws_label)
     return field(b"\x03" + ws_digest + field(member))
 
 
 def workspace_pkg_key(name: bytes, ws_label: bytes, member: bytes) -> bytes:
-    ws_digest = hashlib.sha256(ws_label).digest()
-    h = hashlib.sha256()
-    h.update(hash_field(b"omega-package-key-identity-v1"))
-    h.update(hash_field(name))
-    h.update(hash_field(b"workspace"))
-    h.update(hash_field(ws_digest))
-    h.update(hash_field(member))
-    return h.digest()
+    ws_digest = blake3_digest(ws_label)
+    payload = (
+        hash_field(b"omega-package-key-identity-v1")
+        + hash_field(name)
+        + hash_field(b"workspace")
+        + hash_field(ws_digest)
+        + hash_field(member)
+    )
+    return blake3_digest(payload)
 
 
 def snap_dir(path: bytes) -> bytes:
@@ -87,7 +87,7 @@ def build_ocreq(
         + u32(root_pkg)
         + u32(root_role)
     )
-    commitment = hashlib.sha256(b"omega.ocreq.subject.sha256.v1\x00" + subject).digest()
+    commitment = blake3_digest(b"omega.ocreq.subject.blake3.v1\x00" + subject)
     if corrupt_commitment:
         commitment = bytes([commitment[0] ^ 0xFF]) + commitment[1:]
     invocation = u32(product) + field(target_profile) + u32(0) + commitment
@@ -196,19 +196,19 @@ def main() -> None:
 
     # 3b. Spec-pinned GitHub & Git-SSH PackageKeyIdentity vectors
     #     (`wiki/spec/build/compiler_request.md#shared-package-identity`):
-    #     ssh://git@git.example:2222/org/pkg -> 1611dce5... < b920e334... (https://github.com/example/pkg)
+    #     https://github.com/example/pkg -> 42be2ebb... < f4bbd557... (ssh://git@git.example:2222/org/pkg)
     gh_lin = field(b"\x00" + field(b"example") + field(b"pkg"))
     ssh_lin = field(b"\x02\x01\x01" + field(b"git") + field(b"git.example") + b"\x01" + struct.pack("<H", 2222) + field(b"org/pkg"))
-    ssh_pkg = build_package_row(b"program", ssh_lin, 2, [snap_file(b"main.omg", src_ok)])
-    gh_pkg = build_package_row(b"program", gh_lin, 1, [snap_file(b"lib.omg", b"public machine one() -> u8 { 1 }")])
+    gh_pkg = build_package_row(b"program", gh_lin, 2, [snap_file(b"main.omg", src_ok)])
+    ssh_pkg = build_package_row(b"program", ssh_lin, 1, [snap_file(b"lib.omg", b"public machine one() -> u8 { 1 }")])
     check_complete_psi(
         program,
-        build_ocreq([ssh_pkg, gh_pkg], [build_edge_row(0, 1, b"dep", 1)], 0, 2, product=2),
+        build_ocreq([gh_pkg, ssh_pkg], [build_edge_row(0, 1, b"dep", 1)], 0, 2, product=2),
         "spec-vectors-canonical-order",
     )
     check_reject(
         program,
-        build_ocreq([gh_pkg, ssh_pkg], [build_edge_row(1, 1, b"dep", 0)], 1, 2, product=2),
+        build_ocreq([ssh_pkg, gh_pkg], [build_edge_row(1, 1, b"dep", 0)], 1, 2, product=2),
         "spec-vectors-reversed-order",
         expected_code=1,
     )

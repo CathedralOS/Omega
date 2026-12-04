@@ -147,7 +147,7 @@ ensures result in Owned,
     result.base == whole.base, result.length == whole.length,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), Owned::content(@result))
 {
-    let returned: Region in Owned = rejoin_state(whole, requested);
+    let returned: Region in Owned = rejoin_state(whole, requested) as +Owned;
     let parts: Parts = partition(returned, requested);
     let joined: Region in Owned = merge(parts.left, parts.right);
     let finished: Region in Owned = finish_reunion(joined);
@@ -186,13 +186,13 @@ ensures result in Owned,
 machine exercise(requested: u64) -> bool
 requires requested <= 48
 {
-    let local: Region in Owned = rejoin_local(issue(), requested);
-    let field: Region in Owned = rejoin_field(issue(), requested);
-    let state_result: Region in Owned = rejoin_state(issue(), requested);
-    let nested: Region in Owned = rejoin_nested(issue(), requested);
-    let composed: Region in Owned = rejoin_call_result(issue(), requested);
-    let returned_local: Region in Owned = rejoin_return_local(issue(), requested);
-    let anonymous: Region in Owned = rejoin_anonymous(issue(), requested);
+    let local: Region in Owned = rejoin_local(issue(), requested) as +Owned;
+    let field: Region in Owned = rejoin_field(issue(), requested) as +Owned;
+    let state_result: Region in Owned = rejoin_state(issue(), requested) as +Owned;
+    let nested: Region in Owned = rejoin_nested(issue(), requested) as +Owned;
+    let composed: Region in Owned = rejoin_call_result(issue(), requested) as +Owned;
+    let returned_local: Region in Owned = rejoin_return_local(issue(), requested) as +Owned;
+    let anonymous: Region in Owned = rejoin_anonymous(issue(), requested) as +Owned;
     let correct: bool = local.base == 10 && local.length == 48 &&
         field.base == 10 && field.length == 48 &&
         state_result.base == 10 && state_result.length == 48 &&
