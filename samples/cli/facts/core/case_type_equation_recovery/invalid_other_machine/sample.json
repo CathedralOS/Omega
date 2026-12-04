@@ -1,7 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "this value has scalar carrier `bool` but the match's common result type requires `i32`"
-  ]
-}

@@ -17,15 +17,16 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |process_exit|::ProcessExit::exit_process(64);
     }
     machine validate(main: @mutable Main) {
+        let steps: f64 = main.protocol.fields[6];
         transition main.protocol.fields[0] > 0.0 && main.protocol.fields[0] <= 1000000.0
             && main.protocol.fields[1] >= -1000000.0 && main.protocol.fields[1] <= 1000000.0
             && main.protocol.fields[2] >= -1000000.0 && main.protocol.fields[2] <= 1000000.0
             && main.protocol.fields[3] >= -1000000.0 && main.protocol.fields[3] <= 1000000.0
             && main.protocol.fields[4] >= -1000000.0 && main.protocol.fields[4] <= 1000000.0
             && main.protocol.fields[5] > 0.0 && main.protocol.fields[5] <= 1.0
-            && main.protocol.fields[6] == main.protocol.fields[6]
-            && main.protocol.fields[6] >= 1.0 && main.protocol.fields[6] <= 4096.0 {
-            true -> count(main, main.protocol.fields[6]), false -> range(main)
+            && steps == steps
+            && steps >= 1.0 && steps <= 4096.0 {
+            true -> count(main, steps), false -> range(main)
         }
     }
     machine range(main: @mutable Main) {
@@ -44,8 +45,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.orbit.x = main.protocol.fields[1]; main.orbit.y = main.protocol.fields[2];
         main.orbit.vx = main.protocol.fields[3]; main.orbit.vy = main.protocol.fields[4];
         main.orbit.timestep = main.protocol.fields[5]; main.orbit.collision = false;
-        transition main.orbit.x * main.orbit.x + main.orbit.y * main.orbit.y > 0.0 {
-            true -> coordinates(main, main.orbit.x, main.orbit.y), false -> range(main)
+        let x: f64 = main.orbit.x;
+        let y: f64 = main.orbit.y;
+        transition x * x + y * y > 0.0 {
+            true -> coordinates(main, x, y), false -> range(main)
         }
     }
     machine coordinates(main: @mutable Main, x: f64, y: f64) {

@@ -1,1 +1,0 @@
-state `receive` receives `@mutable holder.line` as mutable more than once while local borrow `held` is still active

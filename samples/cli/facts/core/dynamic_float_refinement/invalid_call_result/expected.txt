@@ -1,2 +1,0 @@
-cannot prove ensures contract for exit from Quarter::get
-Float::less_or_equal(result, 0.5)

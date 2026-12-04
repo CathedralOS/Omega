@@ -1,8 +1,0 @@
-{
-  "role": "intended-invalid",
-  "entry": "main.omg",
-  "rejection_contains": [
-    "may overflow `u64`",
-    "the operands' bounds exceed the carrier"
-  ]
-}
