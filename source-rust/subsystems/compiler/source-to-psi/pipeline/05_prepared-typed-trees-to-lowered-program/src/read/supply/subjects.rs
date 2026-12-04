@@ -939,14 +939,28 @@ impl Program<'_> {
         use crate::source_state::data::{DataMember, TypeParameterKind};
         let typed = self.typed;
         let unserved = |what| refuse_at(entry, Unserved::Type(what));
-        if data.generic_instance.is_some()
-            || data.supply_mode != language_core::DataSupplyMode::CheckedShape
-            || data.quotient.is_some()
-            || !data.retired_identities.is_empty()
-        {
+        if data.generic_instance.is_some() {
             return Err(unserved(
-                "generic data with a quotient, opaque shape or retired members",
+                "generic data that is itself an application of generic data",
             ));
+        }
+        // A quotient of data with storage has its own formation rules
+        // (`quotients::executable_quotient_record`), which serve a
+        // declaration without binders only.
+        if data.quotient.is_some() {
+            return Err(unserved("generic quotient of data with storage"));
+        }
+        // `retired #N` reserves a schema number and declares no member
+        // (plans.md, "retired #N; reserves removed identities"), so the
+        // roster read below is the whole declaration.
+        //
+        // Opaque data leaves its representation to the crossing that
+        // supplies it (authority.md, "Establishment routes"), so it has a
+        // header and no member to form.
+        if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
+            && !typed.data_members(data).is_empty()
+        {
+            return Err(unserved("opaque data with declared members"));
         }
         crate::read::places::lifetime_binders(
             entry,
