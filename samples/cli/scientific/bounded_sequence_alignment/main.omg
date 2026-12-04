@@ -12,21 +12,21 @@ use {system}/console.omg;
 
 data Main { }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? crashes? Trap {
     let mutable first: |sequence|::Sequence;
     let mutable second: |sequence|::Sequence;
     let mutable result: |local|::Alignment;
     let status: i32 = blocks? |sequence|::read_sequence(@mutable first);
     transition status == 0 { true -> blocks? read_second(main, @first, @mutable second, @mutable result), false -> diagnostic(main, status) }
-    machine read_second(main: @mutable Main, first: @|sequence|::Sequence, second: @mutable |sequence|::Sequence, result: @mutable |local|::Alignment) blocks? {
+    machine read_second(main: @mutable Main, first: @|sequence|::Sequence, second: @mutable |sequence|::Sequence, result: @mutable |local|::Alignment) blocks? terminates? crashes? Trap {
         let status: i32 = blocks? |sequence|::read_sequence(second);
         transition status == 0 { true -> compute(main, first, second, result), false -> diagnostic(main, status) }
     }
-    machine compute(main: @mutable Main, first: @|sequence|::Sequence, second: @|sequence|::Sequence, result: @mutable |local|::Alignment) {
+    machine compute(main: @mutable Main, first: @|sequence|::Sequence, second: @|sequence|::Sequence, result: @mutable |local|::Alignment) terminates? {
         let valid: bool = |local|::align(first, second, result);
         transition valid { true -> emit(main, result), false -> internal(main) }
     }
-    machine emit(main: @mutable Main, result: @|local|::Alignment) {
+    machine emit(main: @mutable Main, result: @|local|::Alignment) terminates? {
         |report|::report(result);
         |process_exit|::ProcessExit::exit_process(0);
     }
@@ -41,7 +41,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? crashes? Trap {
     let mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }
