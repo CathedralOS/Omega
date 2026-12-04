@@ -24,6 +24,32 @@ pub fn lift_fixed_integer_relation(proposition: &Proposition) -> Option<Proposit
     })
 }
 
+/// Spell a mathematical literal in an integer carrier, checking that it fits.
+/// Wide literals are embedded scalar terms, while compact ones have a math atom.
+pub fn lower_integer_math_literal(
+    term: &IntegerMathTerm,
+    integer: IntegerType,
+) -> Option<ScalarTerm> {
+    let value = match term {
+        IntegerMathTerm::IntegerLiteral(literal) => {
+            if let Some(compact) = literal.as_integer_value(integer) {
+                return ScalarTerm::integer(integer, compact).ok();
+            }
+            crate::big_integer_literal(*literal)
+        }
+        IntegerMathTerm::Embed(term)
+            if matches!(
+                term.as_ref(),
+                semantic_vocabulary::scalar_integer_literal!()
+            ) =>
+        {
+            term.integer_big()?.1
+        }
+        _ => return None,
+    };
+    ScalarTerm::integer_literal(integer, value).ok()
+}
+
 pub fn lower_integer_math_relation(proposition: &Proposition) -> Option<Proposition> {
     let (kind, left, right) = match proposition {
         Proposition::IntegerMathEqual(left, right) => (0, left, right),

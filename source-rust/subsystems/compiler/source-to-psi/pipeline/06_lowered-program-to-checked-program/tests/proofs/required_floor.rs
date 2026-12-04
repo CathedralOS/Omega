@@ -458,6 +458,32 @@ machine main() { _ = doubled(1u257, 2u257); }";
 }
 
 #[test]
+fn an_intermediate_sum_keeps_a_bound_above_128_bits() {
+    let one = bignum::BigInt::from_u64(1);
+    let increment = one.shl_bits(128);
+    let cutoff = one.shl_bits(257).sub(&one).sub(&increment.shl_bits(1));
+    let program = |limit| {
+        format!(
+            "machine step(x: u257) -> u257
+requires x <= {limit}u257
+{{ let n: u257 = x + {increment}u257; n + {increment}u257 }}
+machine main() {{ _ = step(1u257); }}"
+        )
+    };
+    Program::of(&program(cutoff.clone()))
+        .judged_floor_only()
+        .accepted();
+    let refusal = Program::of(&program(cutoff.add(&one)))
+        .judged_floor_only()
+        .rejected();
+    assert_eq!(refusal.unproved.len(), 1, "{refusal:?}");
+    assert!(
+        refusal.unproved[0].starts_with("OperationSafety"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
 fn second_multiplication_refuses_the_first_overflowing_input() {
     let cutoff = bignum::BigInt::from_u64(1).shl_bits(255);
     let program = |limit| {

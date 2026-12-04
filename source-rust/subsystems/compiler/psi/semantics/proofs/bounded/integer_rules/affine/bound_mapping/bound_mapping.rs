@@ -693,9 +693,11 @@ fn map_direct_add_bound(
         }
         _ => return Err(IntegerAffineBoundConversionError::DirectAddEvidenceMismatch),
     };
-    let left_bound = left_endpoint.literal(form.integer_type(), lower)?;
-    let right_bound = right_endpoint.literal(form.integer_type(), lower)?;
+    let left_literal = left_endpoint.literal(form.integer_type(), lower);
+    let right_literal = right_endpoint.literal(form.integer_type(), lower);
     if saturating {
+        let left_bound = left_literal?;
+        let right_bound = right_literal?;
         let clamped = saturating_add_math_literals(left_bound, right_bound, scalar_type)?;
         return carrier_bound_proposition(
             form.target(),
@@ -705,7 +707,14 @@ fn map_direct_add_bound(
             IntegerAffineBoundConversionError::DirectAddBoundOverflow,
         );
     }
-    let bound = add_math_literals(left_bound, right_bound)?;
+    let bound = match left_literal.and_then(|left| add_math_literals(left, right_literal?)) {
+        Ok(bound) => IntegerMathTerm::IntegerLiteral(bound),
+        Err(_) => {
+            let left_bound = left_endpoint.big(form.integer_type(), lower)?;
+            let right_bound = right_endpoint.big(form.integer_type(), lower)?;
+            IntegerMathTerm::big_literal(&left_bound.add(&right_bound))
+        }
+    };
     let sum = directed_op_term(
         form,
         left,
@@ -713,11 +722,7 @@ fn map_direct_add_bound(
         IntegerAffineBoundConversionError::DirectAddEvidenceMismatch,
         |left, right| IntegerMathTerm::Add(Box::new(left), Box::new(right)),
     )?;
-    Ok(literal_endpoint_image(
-        sum,
-        IntegerMathTerm::IntegerLiteral(bound),
-        lower,
-    ))
+    Ok(literal_endpoint_image(sum, bound, lower))
 }
 
 fn map_direct_subtract_bound(
@@ -806,9 +811,11 @@ fn map_direct_subtract_bound(
         }
         _ => return Err(IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch),
     };
-    let left_bound = left_endpoint.literal(form.integer_type(), lower)?;
-    let right_bound = right_endpoint.literal(form.integer_type(), !lower)?;
+    let left_literal = left_endpoint.literal(form.integer_type(), lower);
+    let right_literal = right_endpoint.literal(form.integer_type(), !lower);
     if saturating {
+        let left_bound = left_literal?;
+        let right_bound = right_literal?;
         let clamped = saturating_subtract_math_literals(left_bound, right_bound, scalar_type)?;
         return carrier_bound_proposition(
             form.target(),
@@ -818,7 +825,14 @@ fn map_direct_subtract_bound(
             IntegerAffineBoundConversionError::DirectSubtractBoundOverflow,
         );
     }
-    let bound = subtract_math_literals(left_bound, right_bound)?;
+    let bound = match left_literal.and_then(|left| subtract_math_literals(left, right_literal?)) {
+        Ok(bound) => IntegerMathTerm::IntegerLiteral(bound),
+        Err(_) => {
+            let left_bound = left_endpoint.big(form.integer_type(), lower)?;
+            let right_bound = right_endpoint.big(form.integer_type(), !lower)?;
+            IntegerMathTerm::big_literal(&left_bound.sub(&right_bound))
+        }
+    };
     let difference = directed_op_term(
         form,
         left,
@@ -826,11 +840,7 @@ fn map_direct_subtract_bound(
         IntegerAffineBoundConversionError::DirectSubtractEvidenceMismatch,
         |left, right| IntegerMathTerm::Subtract(Box::new(left), Box::new(right)),
     )?;
-    Ok(literal_endpoint_image(
-        difference,
-        IntegerMathTerm::IntegerLiteral(bound),
-        lower,
-    ))
+    Ok(literal_endpoint_image(difference, bound, lower))
 }
 
 fn map_direct_multiply_bound(
