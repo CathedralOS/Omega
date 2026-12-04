@@ -108,8 +108,8 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - 43 samples: "dependency … exceeds its reach ceiling with service …". Families: `opaque_closed_carrier_exchange` 40, `principal_component_row` 1, `process_exit_binding` 1, `range_only_localization` 1.
   - 39 samples: "this call's declared result-domain set does not equal its expected result-domain set; without an expected result, a call selects the empty set: declar". Families: `foreign_retained_shared_borrow` 9, `foreign_nested_record_backing` 8, `foreign_retained_mutable_borrow` 8, `selected_provider_issuance` 8, `case_store_shapes` 1, `const_extent_node_ordinal` 1, and 4 more.
 
-- **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 62 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
-  - 62 samples: "cannot prove requires contract for call ...". Families: `match_reference_referent` 13, `match_computed_root` 10, `machine_tuple_dispatch` 9, `skipped_short_circuit_call` 9, `nested_array_element_projection` 8, and 10 more.
+- **SAMPLE-SECTOR-REQUIRES-CONTRACT.** 59 failing samples. A session claimed this sector (requires-contract by family) on 2026-12-04. The families fail on different unproved facts, so work this one family at a time.
+  - 59 samples: "cannot prove requires contract for call ...". Families: `match_reference_referent` 13, `match_computed_root` 10, `machine_tuple_dispatch` 9, `skipped_short_circuit_call` 9, `nested_array_element_projection` 8, and 7 more.
 
 - **SAMPLE-SECTOR-BITWISE-DISPATCH-ENTRY.** 59 failing samples. A session claimed this sector (bitwise, dispatch and hosted entry) on 2026-12-04.
   - 29 samples: "not supported yet: cannot prove requires contract for call ...". Families: `signed_64bit_bitwise_and_mask_bound` 10, `unsigned_64bit_bitwise_or_bound` 10, `checked_asm_add_carry` 3, `signed_8bit_division_remainder_bound` 3, `checked_asm_flag_snapshot` 2, `runtime_count_index` 1.

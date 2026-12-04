@@ -261,6 +261,12 @@ pub(super) fn describe(
                     Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition)
                         if (matches!(subject.scalar_type(), ScalarType::Boolean | ScalarType::Integer(_))
                             || matches!(definition, ScalarTerm::IeeeFloatLiteral(_))
+                            // A float read back from storage is the stored
+                            // value's exact bits, so it may take that name.
+                            || matches!(
+                                (subject.scalar_type(), definition),
+                                (ScalarType::IeeeFloat(_), ScalarTerm::Value { .. })
+                            )
                             || entry_content(definition))
                             && !visible_as_itself(subject, proposition)
                 )
