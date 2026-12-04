@@ -738,3 +738,95 @@ machine entry() {{
         "a provider callback tying its result to an outer method lifetime instead of its invocation lifetime must be refused: {refused}"
     );
 }
+
+#[test]
+fn a_provider_conformance_witness_infers_private_helper_inputs() {
+    let source = |native_body: &str, sibling_body: &str| {
+        format!(
+            r#"
+machine compute(counter: @mutable u64) -> u64
+requires $counter == 0
+{{
+    $counter = $counter + 1;
+    0
+}}
+machine apply(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64 {{
+    let selected: @mutable i64 = match chosen[compute(visits)] {{
+        17 -> @mutable chosen[0],
+        _ -> @mutable other[0]
+    }};
+    $selected = 41;
+    $selected
+}}
+boundary trait ComputedRootWrite {{
+    machine write(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64
+    requires $visits == 0
+    reaches none;
+}}
+Native satisfies ComputedRootWrite {{
+    machine write(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64
+    requires $visits == 0
+    reaches none {{
+        {native_body}
+    }}
+}}
+OtherTarget satisfies ComputedRootWrite {{
+    machine write(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @mutable u64) -> i64
+    requires $visits == 0
+    reaches none {{
+        {sibling_body}
+    }}
+}}
+machine entry() {{
+    let mutable chosen: [i64; 2] = [17, 5];
+    let mutable other: [i64; 2] = [0, 8];
+    let mutable visits: u64 = 0;
+    let _written: i64 = ComputedRootWrite::write(@mutable chosen, @mutable other, @mutable visits);
+}}
+"#
+        )
+    };
+
+    let subjects = [Some(crate::tests::build_purpose::package())];
+    let accepted = supplied_with_subjects(
+        &source(
+            "apply(chosen, other, visits)",
+            "apply(chosen, other, visits)",
+        ),
+        "ComputedRootWrite",
+        &subjects,
+    )
+    .expect(
+        "provider conformance witness should infer private helper inputs from its implementation",
+    );
+    assert!(
+        accepted.iter().any(|machine| machine == "apply"),
+        "{accepted:?}"
+    );
+
+    let broken_active = supplied_with_subjects(
+        &source(
+            "$visits = 1; apply(chosen, other, visits)",
+            "apply(chosen, other, visits)",
+        ),
+        "ComputedRootWrite",
+        &subjects,
+    );
+    assert!(
+        broken_active.is_err(),
+        "provider breaking the helper's required condition must be rejected: {broken_active:?}"
+    );
+
+    let broken_sibling = supplied_with_subjects(
+        &source(
+            "apply(chosen, other, visits)",
+            "$visits = 1; apply(chosen, other, visits)",
+        ),
+        "ComputedRootWrite",
+        &subjects,
+    );
+    assert!(
+        broken_sibling.is_err(),
+        "sibling provider breaking the shared helper's required condition must be rejected: {broken_sibling:?}"
+    );
+}

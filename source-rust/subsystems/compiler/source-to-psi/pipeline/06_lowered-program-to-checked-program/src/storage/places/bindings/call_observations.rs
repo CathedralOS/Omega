@@ -473,6 +473,11 @@ impl<'a> CallObservations<'_, 'a> {
                     {
                         leaves.push((path, Read::Extent))
                     }
+                    Some(StructuralTypeShape::PrimitiveScalar(
+                        scalar_type @ (ScalarType::Integer(_) | ScalarType::Boolean),
+                    )) => {
+                        leaves.push((path, Read::Scalar(*scalar_type)));
+                    }
                     _ => continue,
                 }
                 for (leaf_path, read) in leaves {
