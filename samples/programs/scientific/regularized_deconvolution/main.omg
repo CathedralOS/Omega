@@ -94,22 +94,23 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         transition application.index >= 0 && application.index < application.length && application.index < 32 && application.length >= 8 && application.length <= 32 { true -> neighbors(application), _ -> step(application) }
     }
     machine neighbors(application: @mutable Application)
-    requires application.length >= 8 && application.length <= 32 terminates? {
+    requires application.index >= 0 && application.index < 32 && application.length >= 8 && application.length <= 32 terminates? {
         let before: i32 in |numeric_policy|::Wrapping = (application.index + application.length - 1) % application.length;
         let after: i32 in |numeric_policy|::Wrapping = (application.index + 1) % application.length;
         transition before >= 0 && before < 32 && after >= 0 && after < 32 { true -> laplacian(application, before, after), _ -> failed(application) }
     }
     machine laplacian(application: @mutable Application, before: i32 in |numeric_policy|::Wrapping, after: i32 in |numeric_policy|::Wrapping)
-    requires before >= 0 && before < 32 && after >= 0 && after < 32 terminates? {
+    requires application.index >= 0 && application.index < 32 && before >= 0 && before < 32 && after >= 0 && after < 32 terminates? {
         let value: f64 = application.product[application.index as - |numeric_policy|::Wrapping] + application.regularization * (2.0 * application.direction[application.index as - |numeric_policy|::Wrapping] - application.direction[before as - |numeric_policy|::Wrapping] - application.direction[after as - |numeric_policy|::Wrapping]);
         application.product[application.index as - |numeric_policy|::Wrapping] = value;
         application.previous = application.previous + application.direction[application.index as - |numeric_policy|::Wrapping] * value; application.index = application.index + 1;
         transition { _ -> penalty(application) }
     }
     machine step(application: @mutable Application) terminates? {
-        transition application.previous > 0.0 { true -> update_start(application, application.squared / application.previous), _ -> failed(application) }
+        transition application.previous > 0.0 { true -> update_start(application), _ -> failed(application) }
     }
-    machine update_start(application: @mutable Application, alpha: f64) terminates? {
+    machine update_start(application: @mutable Application) terminates? {
+        let alpha: f64 = application.squared / application.previous;
         application.index = 0 as + |numeric_policy|::Wrapping; application.previous = application.squared; application.squared = 0.0;
         transition { _ -> update(application, alpha) }
     }
@@ -124,7 +125,8 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine direction_start(application: @mutable Application) terminates? {
         application.index = 0 as + |numeric_policy|::Wrapping; application.iterations = application.iterations + 1;
-        transition { _ -> direction(application, application.squared / application.previous) }
+        let beta: f64 = application.squared / application.previous;
+        transition { _ -> direction(application, beta) }
     }
     machine direction(application: @mutable Application, beta: f64) terminates? {
         transition application.index >= 0 && application.index < application.length && application.index < 32 { true -> directed(application, beta), _ -> iterate(application) }
@@ -145,12 +147,12 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         transition application.index >= 0 && application.index < application.length && application.index < 32 && application.length >= 8 && application.length <= 32 { true -> report_position(application), _ -> totals(application) }
     }
     machine report_position(application: @mutable Application)
-    requires application.length >= 8 && application.length <= 32 terminates? {
+    requires application.index >= 0 && application.index < 32 && application.length >= 8 && application.length <= 32 terminates? {
         let after: i32 in |numeric_policy|::Wrapping = (application.index + 1) % application.length;
         transition after >= 0 && after < 32 { true -> report_value(application, after), _ -> failed(application) }
     }
     machine report_value(application: @mutable Application, after: i32 in |numeric_policy|::Wrapping)
-    requires after >= 0 && after < 32 terminates? {
+    requires application.index >= 0 && application.index < 32 && after >= 0 && after < 32 terminates? {
         |report|::field(@mutable application.reader, "reconstruction=", application.solution[application.index as - |numeric_policy|::Wrapping]);
         |report|::field(@mutable application.reader, "reconvolution=", application.temporary[application.index as - |numeric_policy|::Wrapping]);
         let error: f64 = application.temporary[application.index as - |numeric_policy|::Wrapping] - application.measurements[application.index as - |numeric_policy|::Wrapping];

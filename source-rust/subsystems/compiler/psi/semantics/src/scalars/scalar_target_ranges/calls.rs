@@ -109,6 +109,192 @@ fn layout_call_conditions_from(
     Ok(conditions)
 }
 
+/// Reconstruct pending scalar return-guarantee conditions (`ensures`) when a
+/// machine returns a target-dependent scalar application (such as a derived
+/// `size_of` constant) and the clause is ground after substituting `result`.
+pub fn layout_return_conditions(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+) -> Result<Vec<(semantic_vocabulary::EdgeId, u32, ScalarPredicateCondition)>, &'static str> {
+    layout_return_conditions_from(&DescriptorRowSource::new(module), machine)
+}
+
+/// `layout_return_conditions`, reading borrowed-storage rows from the module's
+/// shared analyses.
+pub fn layout_return_conditions_in(
+    analyses: &crate::ModuleAnalyses<'_>,
+    machine: &TerminalMachine,
+) -> Result<Vec<(semantic_vocabulary::EdgeId, u32, ScalarPredicateCondition)>, &'static str> {
+    layout_return_conditions_from(&DescriptorRowSource::of(analyses), machine)
+}
+
+fn layout_return_conditions_from(
+    rows: &DescriptorRowSource<'_, '_>,
+    machine: &TerminalMachine,
+) -> Result<Vec<(semantic_vocabulary::EdgeId, u32, ScalarPredicateCondition)>, &'static str> {
+    let module = rows.module();
+    let applications = &module.scalars.scalar_applications;
+    if applications.declarations().is_empty() || machine.contract.ensures.is_empty() {
+        return Ok(Vec::new());
+    }
+    let terminal_psi::TerminalMachineResult::Scalar(declared_result) = &machine.result else {
+        return Ok(Vec::new());
+    };
+    let owner = applications
+        .proof_scope
+        .callable_declaration(TargetMachineCallable::Machine(machine.id));
+    let index = OnceCell::new();
+    let dominators = OnceCell::new();
+    let storage = OnceCell::new();
+    let branches = OnceCell::new();
+    let mut conditions = Vec::new();
+    for block in &machine.blocks {
+        let terminal_psi::Terminator::Return { edge, value, .. } = &block.terminator else {
+            continue;
+        };
+        let cut = (block.id, block.operations.len());
+        let returned = {
+            let mut trace = GroundRange {
+                module,
+                rows,
+                index: index.get_or_init(|| MachineScalarIndex::new(machine)),
+                storage: &storage,
+                dominators: &dominators,
+                branches: &branches,
+                allow_interval_bounds: false,
+                active: Vec::new(),
+                steps: Vec::new(),
+                remaining: 4096,
+            };
+            trace.exact_operand(*value, cut)
+        };
+        let Some(returned) = returned else {
+            continue;
+        };
+        let paths = OnceCell::new();
+        for (clause_index, clause) in machine.contract.ensures.iter().enumerate() {
+            let Ok(clause_ordinal) = u32::try_from(clause_index) else {
+                continue;
+            };
+            let Some(substituted) =
+                substitute_scalar_value(&clause.proposition, declared_result.id, &returned)
+            else {
+                continue;
+            };
+            if is_reflexive_tautology(&substituted)
+                || clause_observes_symbolic_layout(module, &substituted)
+            {
+                continue;
+            }
+            let condition = applications.layout_predicate(
+                owner,
+                || {
+                    format!(
+                        "layout-dependent ensures clause {} at return edge {}",
+                        clause_ordinal,
+                        edge.get()
+                    )
+                },
+                &substituted,
+                || {
+                    paths
+                        .get_or_init(|| {
+                            let mut trace = GroundRange {
+                                module,
+                                rows,
+                                index: index.get_or_init(|| MachineScalarIndex::new(machine)),
+                                storage: &storage,
+                                dominators: &dominators,
+                                branches: &branches,
+                                allow_interval_bounds: false,
+                                active: Vec::new(),
+                                steps: Vec::new(),
+                                remaining: 4096,
+                            };
+                            trace.call_guards(
+                                block.id,
+                                branches.get_or_init(|| guards::branches(machine)),
+                            )
+                        })
+                        .as_slice()
+                },
+            )?;
+            if let Some(condition) = condition {
+                conditions.push((*edge, clause_ordinal, condition));
+            }
+        }
+    }
+    Ok(conditions)
+}
+
+fn is_reflexive_tautology(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::Truth => true,
+        Proposition::Equal(left, right) | Proposition::LessOrEqual(left, right) => left == right,
+        Proposition::Conjunction(parts) => {
+            !parts.is_empty() && parts.iter().all(is_reflexive_tautology)
+        }
+        _ => false,
+    }
+}
+
+fn substitute_scalar_value(
+    proposition: &Proposition,
+    target: ValueId,
+    replacement: &ScalarTerm,
+) -> Option<Proposition> {
+    Some(match proposition {
+        Proposition::Truth => Proposition::Truth,
+        Proposition::Falsehood => Proposition::Falsehood,
+        Proposition::Equal(left, right) => Proposition::Equal(
+            substitute_scalar_term(left, target, replacement)?,
+            substitute_scalar_term(right, target, replacement)?,
+        ),
+        Proposition::LessThan(left, right) => Proposition::LessThan(
+            substitute_scalar_term(left, target, replacement)?,
+            substitute_scalar_term(right, target, replacement)?,
+        ),
+        Proposition::LessOrEqual(left, right) => Proposition::LessOrEqual(
+            substitute_scalar_term(left, target, replacement)?,
+            substitute_scalar_term(right, target, replacement)?,
+        ),
+        Proposition::Conjunction(parts) => Proposition::Conjunction(
+            parts
+                .iter()
+                .map(|part| substitute_scalar_value(part, target, replacement))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        Proposition::Disjunction(parts) => Proposition::Disjunction(
+            parts
+                .iter()
+                .map(|part| substitute_scalar_value(part, target, replacement))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => Proposition::Implication {
+            premise: Box::new(substitute_scalar_value(premise, target, replacement)?),
+            conclusion: Box::new(substitute_scalar_value(conclusion, target, replacement)?),
+        },
+        _ => return None,
+    })
+}
+
+fn substitute_scalar_term(
+    term: &ScalarTerm,
+    target: ValueId,
+    replacement: &ScalarTerm,
+) -> Option<ScalarTerm> {
+    Some(match term {
+        ScalarTerm::Value { id, .. } if *id == target => replacement.clone(),
+        ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_) | ScalarTerm::Application { .. } => {
+            term.clone()
+        }
+        _ => return None,
+    })
+}
+
 /// Reconstruct pending extent-equality conditions for array literals whose
 /// target type has a target-dependent `ArrayExtent::Application`.
 pub fn array_extent_literal_conditions(

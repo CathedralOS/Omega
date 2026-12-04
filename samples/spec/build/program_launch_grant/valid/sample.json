@@ -1,0 +1,4 @@
+{
+  "package_workflow": "staged",
+  "cli_args": ["--allow", "ProgramLaunch"]
+}

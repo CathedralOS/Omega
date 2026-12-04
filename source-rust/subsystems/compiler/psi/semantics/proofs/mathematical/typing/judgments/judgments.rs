@@ -10,7 +10,7 @@ use super::{Context, CoreError, box_body_type, infer_leaf_type, inferred_sort};
 use crate::conversion::{Budget, weak_head_normalize};
 use crate::substitution::{FastHashMap, shift, substitute};
 use crate::term::{Sort, Term, TermArena, TermHandle};
-use driver::drive_in_context;
+use driver::{drive_in_context, drive_in_mut_context};
 
 pub(super) fn infer(
     arena: &mut TermArena,
@@ -67,29 +67,48 @@ fn drive<'a>(
     )
 }
 
-pub(crate) fn infer_sort_cached(
+#[derive(Default)]
+pub(crate) struct JudgmentStack(Vec<Pending<'static>>);
+
+impl JudgmentStack {
+    pub(crate) fn new() -> Self {
+        Self(Vec::new())
+    }
+}
+
+pub(crate) fn infer_sort_cached_in(
     arena: &mut TermArena,
-    context: &Context,
+    context: &mut Context,
+    stack: &mut JudgmentStack,
     term: TermHandle,
     budget: &mut Budget,
     inferred: &mut InferredTypes,
 ) -> Result<Sort, CoreError> {
-    let ty = drive_in_context(arena, context, Operation::Infer(term), budget, inferred)?
-        .require_inferred();
+    let ty = drive_in_mut_context(
+        arena,
+        context,
+        &mut stack.0,
+        Operation::Infer(term),
+        budget,
+        inferred,
+    )?
+    .require_inferred();
     inferred_sort(arena, context, term, ty, budget)
 }
 
-pub(crate) fn check_cached(
+pub(crate) fn check_cached_in(
     arena: &mut TermArena,
-    context: &Context,
+    context: &mut Context,
+    stack: &mut JudgmentStack,
     term: TermHandle,
     expected: TermHandle,
     budget: &mut Budget,
     inferred: &mut InferredTypes,
 ) -> Result<(), CoreError> {
-    drive_in_context(
+    drive_in_mut_context(
         arena,
         context,
+        &mut stack.0,
         Operation::Check { term, expected },
         budget,
         inferred,
@@ -128,15 +147,24 @@ pub(crate) fn check_certificate_context_with_cache(
 ) -> Result<(), CoreError> {
     // Each binding and the final proof use the same checked signature.
     // The scope key distinguishes terms under different binder prefixes.
+    let mut pending = Vec::new();
     for &binding in bindings {
-        let ty = drive_in_context(arena, &context, Operation::Infer(binding), budget, inferred)?
-            .require_inferred();
+        let ty = drive_in_mut_context(
+            arena,
+            &mut context,
+            &mut pending,
+            Operation::Infer(binding),
+            budget,
+            inferred,
+        )?
+        .require_inferred();
         inferred_sort(arena, &context, binding, ty, budget)?;
         context.bindings.push(binding);
     }
-    drive_in_context(
+    drive_in_mut_context(
         arena,
-        &context,
+        &mut context,
+        &mut pending,
         Operation::Check { term, expected },
         budget,
         inferred,
@@ -450,7 +478,7 @@ enum Pending<'a> {
     },
     CheckActual {
         expected: TermHandle,
-        shared_type: TermHandle,
+        expected_sort: Sort,
     },
     CheckPairSecond {
         first: TermHandle,

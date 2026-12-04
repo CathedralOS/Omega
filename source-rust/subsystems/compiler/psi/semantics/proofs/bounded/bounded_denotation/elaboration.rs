@@ -13,12 +13,12 @@ pub(super) struct Elaboration<'a> {
     pub(super) ambient: usize,
     pub(super) context_bindings: Vec<TermHandle>,
     pub(super) expected: TermHandle,
-    pub(super) roster: Vec<Proposition>,
-    pub(super) positions: Vec<u32>,
+    pub(super) local_roster: Vec<Proposition>,
+    pub(super) local_positions: Vec<u32>,
     pub(super) depth: u32,
     pub(super) scope_id: u64,
     pub(super) next_scope: u64,
-    pub(super) syntax_terms: HashMap<Term, TermHandle>,
+    pub(super) prevalidated: bool,
     pub(super) steps: u64,
     pub(super) rules: BTreeSet<AcceptedProofRule>,
     pub(super) assumptions: PremiseRoster,
@@ -276,34 +276,34 @@ impl Scope {
     fn current(e: &Elaboration<'_>) -> Self {
         Self {
             depth: e.depth,
-            roster: e.roster.len(),
-            positions: e.positions.len(),
+            roster: e.local_roster.len(),
+            positions: e.local_positions.len(),
             scope_id: e.scope_id,
         }
     }
     fn restore(self, e: &mut Elaboration<'_>) {
         e.depth = self.depth;
-        e.positions.truncate(self.positions);
-        e.roster.truncate(self.roster);
+        e.local_positions.truncate(self.positions);
+        e.local_roster.truncate(self.roster);
         e.scope_id = self.scope_id;
     }
     fn close_hypothesis(self, e: &mut Elaboration<'_>) {
         assert_eq!(
-            (e.depth, e.roster.len(), e.positions.len()),
+            (e.depth, e.local_roster.len(), e.local_positions.len()),
             (self.depth + 1, self.roster + 1, self.positions + 1)
         );
         self.restore(e);
     }
     fn close_intermediate(self, e: &mut Elaboration<'_>) {
         assert_eq!(
-            (e.depth, e.roster.len(), e.positions.len()),
+            (e.depth, e.local_roster.len(), e.local_positions.len()),
             (self.depth + 1, self.roster, self.positions)
         );
         self.restore(e);
     }
     fn assert_current(self, e: &Elaboration<'_>) {
         assert_eq!(
-            (e.depth, e.roster.len(), e.positions.len()),
+            (e.depth, e.local_roster.len(), e.local_positions.len()),
             (self.depth, self.roster, self.positions)
         );
     }
@@ -334,14 +334,17 @@ impl<'a> Elaboration<'a> {
         assumptions: &'a [Proposition],
         semantic_axioms: &'a [Proposition],
         machine_parameter_values: &'a BTreeSet<ValueId>,
+        prevalidated: bool,
     ) -> Result<Self, BoundedDenotationError> {
-        for prop in std::iter::once(goal)
-            .chain(assumptions)
-            .chain(semantic_axioms)
-        {
-            context
-                .validate(prop)
-                .map_err(|e| cert_err!(ProofError::MalformedProposition(e)))?;
+        if !prevalidated {
+            for prop in std::iter::once(goal)
+                .chain(assumptions)
+                .chain(semantic_axioms)
+            {
+                context
+                    .validate(prop)
+                    .map_err(|e| cert_err!(ProofError::MalformedProposition(e)))?;
+            }
         }
         let mut context_bindings = Vec::with_capacity(assumptions.len() + semantic_axioms.len());
         for prop in assumptions.iter().chain(semantic_axioms) {
@@ -350,9 +353,6 @@ impl<'a> Elaboration<'a> {
         let expected = denotation.denote(goal)?;
         let depth = u32::try_from(assumptions.len() + semantic_axioms.len())
             .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
-        let positions = (0..assumptions.len())
-            .map(|i| u32::try_from(i).expect("fits"))
-            .collect();
         Ok(Self {
             denotation,
             context,
@@ -362,12 +362,12 @@ impl<'a> Elaboration<'a> {
             ambient: assumptions.len(),
             context_bindings,
             expected,
-            roster: assumptions.to_vec(),
-            positions,
+            local_roster: Vec::new(),
+            local_positions: Vec::new(),
             depth,
             scope_id: 0,
             next_scope: 1,
-            syntax_terms: HashMap::new(),
+            prevalidated,
             steps: 0,
             rules: BTreeSet::new(),
             assumptions: PremiseRoster::default(),
@@ -375,20 +375,24 @@ impl<'a> Elaboration<'a> {
         })
     }
 
+    fn position_at(&self, index: usize) -> u32 {
+        if index < self.ambient {
+            u32::try_from(index).expect("ambient index fits in u32")
+        } else {
+            self.local_positions[index - self.ambient]
+        }
+    }
+
     pub(super) fn proof_term(&mut self, term: Term) -> TermHandle {
-        let arena = &mut self.denotation.arena;
-        *self
-            .syntax_terms
-            .entry(term)
-            .or_insert_with_key(|t| arena.insert(t.clone()))
+        self.denotation.arena.insert(term)
     }
     pub(super) fn variable(&mut self, pos: u32) -> TermHandle {
         self.proof_term(Term::Variable(self.depth - 1 - pos))
     }
     pub(super) fn push_hypothesis(&mut self, prop: &Proposition) -> Scope {
         let s = Scope::current(self);
-        self.roster.push(prop.clone());
-        self.positions.push(self.depth);
+        self.local_roster.push(prop.clone());
+        self.local_positions.push(self.depth);
         self.depth += 1;
         self.scope_id = self.next_scope;
         self.next_scope += 1;
@@ -399,7 +403,15 @@ impl<'a> Elaboration<'a> {
         if self.steps > MAX_ELABORATION_NODES {
             return Err(BoundedDenotationError::DepthLimitExceeded);
         }
-        if crate::proof::cites_validated_premise(proof, &self.roster, self.axioms) {
+        if self.prevalidated {
+            return Ok(());
+        }
+        if crate::proof::cites_validated_premise_split(
+            proof,
+            self.ambient_assumptions,
+            &self.local_roster,
+            self.axioms,
+        ) {
             return Ok(());
         }
         self.context
@@ -451,8 +463,9 @@ impl<'a> Elaboration<'a> {
         // same de Bruijn `TermHandle`. Nodes that cite only ambient premises
         // (`!uses_local`) are also reusable across sibling and deeper scopes
         // by shifting their free de Bruijn variables when `self.depth` grows.
-        let mut scoped_terms: HashMap<(u64, usize), (TermHandle, bool)> = HashMap::new();
-        let mut ambient_terms: HashMap<usize, (u32, TermHandle)> = HashMap::new();
+        let mut scoped_terms: HandleKeyMap<(u64, usize), (TermHandle, bool)> =
+            HandleKeyMap::default();
+        let mut ambient_terms: HandleKeyMap<usize, (u32, TermHandle)> = HandleKeyMap::default();
         'drive: loop {
             let (mut val, mut val_uses_local) = match cur {
                 W::Node(p) => {
@@ -1532,7 +1545,12 @@ impl<'a> Elaboration<'a> {
         idx: usize,
         concl: &Proposition,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let Some(a) = self.roster.get(idx) else {
+        let a = if idx < self.ambient {
+            self.ambient_assumptions.get(idx)
+        } else {
+            self.local_roster.get(idx - self.ambient)
+        };
+        let Some(a) = a else {
             return Err(cert_err!(ProofError::UnknownAssumption(idx)));
         };
         if !propositions_match(a, concl) {
@@ -1544,9 +1562,9 @@ impl<'a> Elaboration<'a> {
         Self::same_denotation(&mut self.denotation, a, concl)?;
         self.rules.insert(AcceptedProofRule::Assumption);
         if idx < self.ambient {
-            self.assumptions.record(idx, a);
+            self.assumptions.record(idx, &self.ambient_assumptions[idx]);
         }
-        let pos = self.positions[idx];
+        let pos = self.position_at(idx);
         Ok(self.variable(pos))
     }
 
@@ -1572,14 +1590,11 @@ impl<'a> Elaboration<'a> {
         &mut self,
         idx: usize,
     ) -> Result<(Proposition, TermHandle), BoundedDenotationError> {
-        if idx >= self.ambient {
-            return Err(cert_err!(ProofError::UnknownAssumption(idx)));
-        }
-        let Some(p) = self.roster.get(idx).cloned() else {
+        let Some(p) = self.ambient_assumptions.get(idx).cloned() else {
             return Err(cert_err!(ProofError::UnknownAssumption(idx)));
         };
         self.assumptions.record(idx, &p);
-        let pos = self.positions[idx];
+        let pos = self.position_at(idx);
         Ok((p, self.variable(pos)))
     }
 

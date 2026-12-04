@@ -1,4 +1,4 @@
-"""Check integer-domain propositions with the Rust and Omega-written public CLIs."""
+"""Check domain propositions with the Rust and Omega-written public CLIs."""
 import argparse
 import subprocess
 import tempfile
@@ -47,6 +47,15 @@ def programs():
                 f"domain u16::Small requires {predicate}; " + INSPECT
                 + f"machine main() {{ inspect({value}u16); }}"
             ), accepted
+    for before, after, accepted in ((1, 0, True), (0, 1, False)):
+        yield f"record argument before health changes from {before} to {after}", (
+            "data Player [copy] { health: i32; } "
+            "domain Player::Alive requires self.health > 0; "
+            f"machine change(player: @mutable Player) -> u8 {{ player.health = {after}; 0 }} "
+            "machine inspect(player: Player, marker: u8) requires player in Player::Alive {} "
+            f"machine main() {{ let mutable player: Player = Player {{ health: {before} }}; "
+            "inspect(player, change(@mutable player)); }"
+        ), accepted
     for value, accepted in ((4, True), (14, False)):
         yield f"nested domain {value}", SMALL + (
             "domain u16::Little requires self in Small; machine f(v: u16) requires v in Little {} "
@@ -59,15 +68,15 @@ def programs():
         ), accepted
 
 
-def check(compilers, directory, entry, name, accepted):
+def check(compilers, directory, entry, name, accepted,
+          diagnostics=("cannot prove", "precondition not proved", "postcondition not proved")):
     for compiler in compilers:
         result = subprocess.run(
             [compiler, "--check", "--target", "windows_x86_64", entry],
             cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
         )
         if result.returncode != int(not accepted) or (
-            not accepted and not any(message in result.stderr for message in
-                                     ("cannot prove", "precondition not proved", "postcondition not proved"))
+            not accepted and not any(message in result.stderr for message in diagnostics)
         ):
             raise AssertionError(f"{name}, {compiler}: exit {result.returncode}\n{result.stdout}{result.stderr}")
 
@@ -78,6 +87,38 @@ def main():
     parser.add_argument("omega", type=Path)
     args = parser.parse_args()
     compilers = [args.rust.resolve(strict=True), args.omega.resolve(strict=True)]
+    repository = Path(__file__).resolve().parents[3]
+    fixtures = repository / "tests" / "fixtures" / "domains"
+    for tier, accepted in (("pass", True), ("fail", False)):
+        directory = fixtures / tier / "record_copy_field_bounds"
+        check(compilers, directory, "main.omg", f"{tier} record field overwrite", accepted)
+    language = repository / "samples/spec/language"
+    aliases = language / "alias_fact_transfer"
+    for name, accepted in (("local", True), ("invalid_local", False)):
+        check(compilers, aliases / name, "main.omg", name, accepted)
+
+    # Copying a record can discharge a field precondition on the way to a
+    # recursive call. The cycle must still strictly decrease its named measure.
+    ranks = language / "nested_machine_lexicographic_rank"
+    check(compilers, ranks / "local", "main.omg", "record rank decreases", True)
+    check(compilers, ranks / "invalid_local", "main.omg", "record rank preserved", False,
+          ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
+
+    termination = fixtures.parent / "termination"
+    for tier, accepted in (("pass", True), ("fail", False)):
+        directory = termination / tier / "record_rank_field_write"
+        check(compilers, directory, "main.omg", f"{tier} ranked field write", accepted,
+              ("cannot prove the `terminates by` measure decreases", "termination measure does not strictly decrease"))
+
+    # The self-host currently refuses standing data invariants through @write at
+    # the field read. A declared machine contract can observe its own parameters.
+    standing = language / "data_where_standing" / "write_only" / "controls"
+    for name in ("invalid_store", "relational_debt"):
+        invariant = "cannot prove that this write preserves invariant"
+        check([compilers[0]], standing / name, "main.omg", name, False, (invariant,))
+        check([compilers[1]], standing / name, "main.omg", name, False,
+              (invariant, "read through write-only borrow"))
+
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         for name, source, accepted in programs():

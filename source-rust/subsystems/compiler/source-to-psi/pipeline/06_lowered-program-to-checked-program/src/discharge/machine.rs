@@ -146,6 +146,15 @@ fn check_prepared_machine(
         })?
         .into_iter()
         .peekable();
+    let return_conditions = terminal_semantics::layout_return_conditions_in(analyses, lowered)
+        .map_err(|detail| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                id,
+                Construct::Machine,
+                detail,
+            )
+        })?;
     let mut target_ranges = terminal_semantics::target_scalar_ranges_in(analyses, lowered, types)
         .map_err(|detail| {
             refusal(
@@ -853,6 +862,26 @@ fn check_prepared_machine(
             Err(rejected) => Err(rejected),
         };
         decided[index] = Some(verdict);
+    }
+    // Any normal-return guarantee that could not be proved target-independently
+    // because it depends on a target-varying scalar application (such as a
+    // derived `size_of` constant) is deferred as a pending target condition.
+    if !return_conditions.is_empty() {
+        for (index, (_, row)) in tables.obligations.iter().enumerate() {
+            if let ObligationKind::NormalGuarantee { exit, clause, .. } = row.kind
+                && matches!(
+                    decided[index],
+                    Some(Err(ref refused)) if matches!(refused.reason, RefusalReason::Unproved(_))
+                )
+                && let Some((_, _, condition)) = return_conditions
+                    .iter()
+                    .find(|(edge, ordinal, _)| *edge == exit && *ordinal == clause)
+            {
+                decided[index] = Some(Ok(Discharged::TargetCondition(Box::new(
+                    TargetCondition::Predicate(condition.clone()),
+                ))));
+            }
+        }
     }
     // A return establishes a clause written over a closed member's call when
     // it establishes the same clause with the call unfolded to its body: a

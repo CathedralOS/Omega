@@ -25,9 +25,15 @@ machine quotient(numerator: u64 in |numeric_policy|::Wrapping, denominator: u64 
     requires denominator > 0 { numerator / denominator }
 }
 public machine table_weight(table: @|tables|::Table, total: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
-    let denominator: u64 in |numeric_policy|::Wrapping = factorial(table.cells[0]) * factorial(table.cells[1]) *
-        factorial(table.cells[2]) * factorial(table.cells[3]) * factorial(table.cells[4]) * factorial(table.cells[5]);
-    quotient(factorial(total), denominator)
+    let f0: u64 in |numeric_policy|::Wrapping = factorial(table.cells[0]);
+    let f1: u64 in |numeric_policy|::Wrapping = factorial(table.cells[1]);
+    let f2: u64 in |numeric_policy|::Wrapping = factorial(table.cells[2]);
+    let f3: u64 in |numeric_policy|::Wrapping = factorial(table.cells[3]);
+    let f4: u64 in |numeric_policy|::Wrapping = factorial(table.cells[4]);
+    let f5: u64 in |numeric_policy|::Wrapping = factorial(table.cells[5]);
+    let denominator: u64 in |numeric_policy|::Wrapping = f0 * f1 * f2 * f3 * f4 * f5;
+    let numerator: u64 in |numeric_policy|::Wrapping = factorial(total);
+    quotient(numerator, denominator)
 }
 public machine score_denominator(model: @|tables|::Model) -> u64 in |numeric_policy|::Wrapping {
     (model.rows[0] + model.rows[1]) * model.rows[0] * model.rows[1] *
@@ -38,15 +44,17 @@ machine contribution(cell: u64 in |numeric_policy|::Wrapping, row: u64 in |numer
     // Squaring a modular subtraction equals the ordinary signed square modulo 2^64.
     // Here the square and final sum are below 2^64, so this recovers the exact integer.
     let difference: u64 in |numeric_policy|::Wrapping = total * cell - row * column;
-    difference * difference * quotient(common, row * column)
+    let factor: u64 in |numeric_policy|::Wrapping = quotient(common, row * column);
+    difference * difference * factor
 }
 public machine association_score(model: @|tables|::Model, table: @|tables|::Table) -> u64 in |numeric_policy|::Wrapping {
     let total: u64 in |numeric_policy|::Wrapping = model.rows[0] + model.rows[1];
     let common: u64 in |numeric_policy|::Wrapping = model.rows[0] * model.rows[1] * model.columns[0] * model.columns[1] * model.columns[2];
-    contribution(table.cells[0], model.rows[0], model.columns[0], total, common) +
-    contribution(table.cells[1], model.rows[0], model.columns[1], total, common) +
-    contribution(table.cells[2], model.rows[0], model.columns[2], total, common) +
-    contribution(table.cells[3], model.rows[1], model.columns[0], total, common) +
-    contribution(table.cells[4], model.rows[1], model.columns[1], total, common) +
-    contribution(table.cells[5], model.rows[1], model.columns[2], total, common)
+    let c0: u64 in |numeric_policy|::Wrapping = contribution(table.cells[0], model.rows[0], model.columns[0], total, common);
+    let c1: u64 in |numeric_policy|::Wrapping = contribution(table.cells[1], model.rows[0], model.columns[1], total, common);
+    let c2: u64 in |numeric_policy|::Wrapping = contribution(table.cells[2], model.rows[0], model.columns[2], total, common);
+    let c3: u64 in |numeric_policy|::Wrapping = contribution(table.cells[3], model.rows[1], model.columns[0], total, common);
+    let c4: u64 in |numeric_policy|::Wrapping = contribution(table.cells[4], model.rows[1], model.columns[1], total, common);
+    let c5: u64 in |numeric_policy|::Wrapping = contribution(table.cells[5], model.rows[1], model.columns[2], total, common);
+    c0 + c1 + c2 + c3 + c4 + c5
 }

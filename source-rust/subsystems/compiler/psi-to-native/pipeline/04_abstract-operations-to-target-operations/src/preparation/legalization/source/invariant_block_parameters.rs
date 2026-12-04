@@ -1,0 +1,2657 @@
+//! Canonicalize loop- and state-invariant block parameters on `LegalizedScalarFunction`.
+//!
+//! Omega expresses loops and state machines as nested machines, so live borrows
+//! (`src: @[u8]`, `ts: @mutable TokenStream`, `st: @mutable SimdState`, etc.) and
+//! loop-invariant scalars (`iters`, `start`) are carried as explicit block
+//! parameters across every transition edge. When every reachable incoming path to
+//! a block-parameter component supplies the exact same strictly dominating root
+//! (whole, unprojected, with matching type, access, multiplicity, and
+//! qualifications), rewriting uses directly to that root eliminates redundant
+//! per-block stack slots, edge copies, reloads, and bridge blocks without
+//! changing observable values, aliasing, ownership, cleanup, effects, or proofs.
+
+use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
+
+use abstract_operations::{StructuralCopyPath, StructuralScalarStoreDestination};
+use calling_conventions::ValuePlacement;
+use legalized_operations::{
+    LegalizedDescriptorOrigin, LegalizedRuntimeIndexOperand, LegalizedScalarArgument,
+    LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarFunction, LegalizedScalarInstruction,
+    LegalizedScalarInstructionKind as Kind, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
+    LegalizedScalarTerminator as Terminator, LegalizedStructuralBinding,
+    LegalizedStructuralCaseSource, LegalizedStructuralContract,
+};
+use operation_evidence::provenance::ValueDefinitionSite;
+use semantic_vocabulary::{
+    BlockId, ClosedScalarType, OperationId, PlaceId, StructuralPlaceKind, StructuralTypeId, ValueId,
+};
+use target_vocabulary::TargetStructuralArgumentSource;
+use terminal_psi::{
+    RecordFieldValue, StructuralAccess, StructuralMultiplicity, StructuralOperationResult,
+    StructuralParameterDeclaration, StructuralPathSegment,
+};
+
+pub(crate) fn eliminate(function: &mut LegalizedScalarFunction) {
+    if function.blocks.len() <= 1 {
+        return;
+    }
+    let Some(cfg) = CfgDominance::compute(function) else {
+        return;
+    };
+    eliminate_structural(function, &cfg);
+    eliminate_scalar(function, &cfg);
+}
+
+struct CfgDominance {
+    entry_idx: usize,
+    reachable: Vec<bool>,
+    predecessors: Vec<Vec<usize>>,
+    dom_words: usize,
+    dom: Vec<Vec<u64>>,
+}
+
+impl CfgDominance {
+    fn compute(function: &LegalizedScalarFunction) -> Option<Self> {
+        let n = function.blocks.len();
+        let entry_idx = function.block_index(function.entry_block)?;
+        let mut successors = vec![Vec::<usize>::new(); n];
+        for (idx, block) in function.blocks.iter().enumerate() {
+            for target in terminator_targets(&block.terminator) {
+                let target_idx = function.block_index(target)?;
+                successors[idx].push(target_idx);
+            }
+        }
+
+        // Compute reachability and postorder via iterative DFS from entry.
+        let mut reachable = vec![false; n];
+        let mut postorder = Vec::with_capacity(n);
+        let mut stack: Vec<(usize, usize)> = vec![(entry_idx, 0)];
+        reachable[entry_idx] = true;
+        while let Some((node, next_edge)) = stack.pop() {
+            if next_edge < successors[node].len() {
+                stack.push((node, next_edge + 1));
+                let succ = successors[node][next_edge];
+                if !reachable[succ] {
+                    reachable[succ] = true;
+                    stack.push((succ, 0));
+                }
+            } else {
+                postorder.push(node);
+            }
+        }
+        postorder.reverse(); // reverse postorder
+
+        let mut predecessors = vec![Vec::<usize>::new(); n];
+        for (u, succs) in successors.iter().enumerate() {
+            if !reachable[u] {
+                continue;
+            }
+            for &v in succs {
+                predecessors[v].push(u);
+            }
+        }
+
+        let dom_words = n.div_ceil(64);
+        let mut all_reachable = vec![0u64; dom_words];
+        for (idx, &is_reach) in reachable.iter().enumerate() {
+            if is_reach {
+                all_reachable[idx / 64] |= 1u64 << (idx % 64);
+            }
+        }
+
+        let mut dom = vec![vec![0u64; dom_words]; n];
+        for (idx, &is_reach) in reachable.iter().enumerate() {
+            if !is_reach {
+                continue;
+            }
+            if idx == entry_idx {
+                dom[idx][idx / 64] = 1u64 << (idx % 64);
+            } else {
+                dom[idx].clone_from(&all_reachable);
+            }
+        }
+
+        let mut scratch = vec![0u64; dom_words];
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &b in &postorder {
+                if b == entry_idx {
+                    continue;
+                }
+                let preds = &predecessors[b];
+                if preds.is_empty() {
+                    continue;
+                }
+                scratch.copy_from_slice(&dom[preds[0]]);
+                for &p in &preds[1..] {
+                    for w in 0..dom_words {
+                        scratch[w] &= dom[p][w];
+                    }
+                }
+                scratch[b / 64] |= 1u64 << (b % 64);
+                if dom[b] != scratch {
+                    dom[b].copy_from_slice(&scratch);
+                    changed = true;
+                }
+            }
+        }
+
+        Some(Self {
+            entry_idx,
+            reachable,
+            predecessors,
+            dom_words,
+            dom,
+        })
+    }
+
+    fn dominates(&self, dominator: usize, node: usize) -> bool {
+        if !self.reachable[dominator] || !self.reachable[node] || self.dom_words == 0 {
+            return false;
+        }
+        (self.dom[node][dominator / 64] & (1u64 << (dominator % 64))) != 0
+    }
+
+    fn strictly_dominates(&self, dominator: usize, node: usize) -> bool {
+        dominator != node && self.dominates(dominator, node)
+    }
+}
+
+fn terminator_targets(terminator: &Terminator) -> Vec<BlockId> {
+    match terminator {
+        Terminator::Jump { successor, .. } => vec![successor.target],
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => vec![when_true.target, when_false.target],
+        Terminator::StructuralCase { cases, .. } => cases.iter().map(|case| case.target).collect(),
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Crash { .. }
+        | Terminator::Return(_)
+        | Terminator::ReturnCleanup { .. } => Vec::new(),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lattice<T: Copy + Eq> {
+    Top,
+    Candidate(T),
+    Bottom,
+}
+
+impl<T: Copy + Eq> Lattice<T> {
+    fn meet(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Top, x) | (x, Self::Top) => x,
+            (Self::Candidate(a), Self::Candidate(b)) if a == b => Self::Candidate(a),
+            _ => Self::Bottom,
+        }
+    }
+}
+
+// ============================================================================
+// Part 1: Invariant Borrowed Structural Block Parameters
+// ============================================================================
+
+#[derive(Clone)]
+enum StructuralRoot {
+    EntryParameter {
+        declaration: StructuralParameterDeclaration,
+        placement: ValuePlacement,
+    },
+    BlockParameter {
+        block_idx: usize,
+        block: BlockId,
+        declaration: StructuralParameterDeclaration,
+    },
+    OwnedHome {
+        block_idx: usize,
+        operation: OperationId,
+        result: StructuralOperationResult,
+    },
+    EstablishedByteView {
+        block_idx: usize,
+        operation: OperationId,
+        place: PlaceId,
+        structural_type: StructuralTypeId,
+    },
+}
+
+impl StructuralRoot {
+    fn def_block_idx(&self) -> usize {
+        match self {
+            Self::EntryParameter { .. } => usize::MAX, // Sentinel: always entry_idx
+            Self::BlockParameter { block_idx, .. }
+            | Self::OwnedHome { block_idx, .. }
+            | Self::EstablishedByteView { block_idx, .. } => *block_idx,
+        }
+    }
+
+    fn effective_def_block(&self, entry_idx: usize) -> usize {
+        match self {
+            Self::EntryParameter { .. } => entry_idx,
+            _ => self.def_block_idx(),
+        }
+    }
+
+    fn place(&self) -> PlaceId {
+        match self {
+            Self::EntryParameter { declaration, .. } | Self::BlockParameter { declaration, .. } => {
+                declaration.place
+            }
+            Self::OwnedHome { result, .. } => result.place,
+            Self::EstablishedByteView { place, .. } => *place,
+        }
+    }
+
+    fn is_owned_home(&self) -> bool {
+        matches!(self, Self::OwnedHome { .. })
+    }
+
+    fn compatible_with(&self, param: &StructuralParameterDeclaration) -> bool {
+        match self {
+            Self::EntryParameter { declaration, .. } | Self::BlockParameter { declaration, .. } => {
+                same_borrowed_contract(declaration, param)
+            }
+            Self::OwnedHome { result, .. } => {
+                result.structural_type == param.structural_type
+                    && matches!(
+                        param.access,
+                        StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                    )
+                    && param.multiplicity == StructuralMultiplicity::Unrestricted
+                    && param.qualifications.is_empty()
+                    && param.projected_qualifications.is_empty()
+                    && param.additional_input_qualifications.is_empty()
+            }
+            Self::EstablishedByteView {
+                structural_type, ..
+            } => {
+                *structural_type == param.structural_type
+                    && param.access == StructuralAccess::SharedBorrow
+                    && param.multiplicity == StructuralMultiplicity::Unrestricted
+                    && param.qualifications.is_empty()
+                    && param.projected_qualifications.is_empty()
+                    && param.additional_input_qualifications.is_empty()
+            }
+        }
+    }
+
+    fn call_source(&self) -> TargetStructuralArgumentSource {
+        match self {
+            Self::EntryParameter { placement, .. } => {
+                TargetStructuralArgumentSource::Placement(placement.clone())
+            }
+            Self::BlockParameter {
+                block, declaration, ..
+            } => TargetStructuralArgumentSource::BlockParameter {
+                block: *block,
+                place: declaration.place,
+            },
+            Self::OwnedHome { operation, .. } => TargetStructuralArgumentSource::StructuralHome {
+                psi_operation: *operation,
+            },
+            Self::EstablishedByteView { operation, .. } => {
+                TargetStructuralArgumentSource::EstablishedByteView {
+                    psi_operation: *operation,
+                }
+            }
+        }
+    }
+
+    fn store_destination(&self) -> Option<StructuralScalarStoreDestination> {
+        match self {
+            Self::EntryParameter { declaration, .. } => Some(
+                StructuralScalarStoreDestination::Parameter(declaration.clone()),
+            ),
+            Self::BlockParameter { declaration, .. }
+                if declaration.access != StructuralAccess::Owned =>
+            {
+                Some(StructuralScalarStoreDestination::Parameter(
+                    declaration.clone(),
+                ))
+            }
+            Self::BlockParameter { .. } => None,
+            Self::OwnedHome {
+                operation, result, ..
+            } => Some(StructuralScalarStoreDestination::OwnedResult {
+                producer: *operation,
+                result: result.clone(),
+            }),
+            Self::EstablishedByteView { .. } => None,
+        }
+    }
+
+    fn case_source(&self) -> Option<LegalizedStructuralCaseSource> {
+        match self {
+            Self::EntryParameter { declaration, .. } => {
+                if declaration.access == StructuralAccess::Owned {
+                    Some(LegalizedStructuralCaseSource::Parameter {
+                        declaration: declaration.clone(),
+                    })
+                } else {
+                    Some(LegalizedStructuralCaseSource::BorrowedParameter {
+                        declaration: declaration.clone(),
+                    })
+                }
+            }
+            Self::BlockParameter {
+                block, declaration, ..
+            } => Some(LegalizedStructuralCaseSource::BlockParameter {
+                block: *block,
+                declaration: declaration.clone(),
+            }),
+            Self::OwnedHome {
+                operation, result, ..
+            } => Some(LegalizedStructuralCaseSource::OperationResult {
+                operation: *operation,
+                result: result.clone(),
+            }),
+            Self::EstablishedByteView { .. } => None,
+        }
+    }
+}
+
+fn is_immutable_borrowed_or_view_parameter(
+    param: &StructuralParameterDeclaration,
+    contract: &LegalizedStructuralContract,
+) -> bool {
+    if param.multiplicity != StructuralMultiplicity::Unrestricted {
+        return false;
+    }
+    if param.access != StructuralAccess::Owned {
+        return true;
+    }
+    // Borrowed byte/element view descriptors (`@[u8]`, `@mutable [T]`) carry
+    // `access == Owned` on the 16-byte descriptor value while their referent
+    // is borrowed; the descriptor header (pointer, length) is immutable.
+    terminal_semantics::descriptor_parameter_access(param, contract.structural_types.iter())
+        .is_some()
+}
+
+fn same_borrowed_contract(
+    a: &StructuralParameterDeclaration,
+    b: &StructuralParameterDeclaration,
+) -> bool {
+    a.structural_type == b.structural_type
+        && a.access == b.access
+        && a.multiplicity == b.multiplicity
+        && a.qualifications == b.qualifications
+        && a.projected_qualifications == b.projected_qualifications
+        && a.additional_input_qualifications == b.additional_input_qualifications
+}
+
+fn collect_structural_roots(
+    function: &LegalizedScalarFunction,
+    contract: &LegalizedStructuralContract,
+    cfg: &CfgDominance,
+) -> DenseIdMap<PlaceId, StructuralRoot> {
+    let mut roots = DenseIdMap::new();
+    for param in &contract.parameters {
+        if is_immutable_borrowed_or_view_parameter(&param.semantic, contract) {
+            roots.insert(
+                param.semantic.place,
+                StructuralRoot::EntryParameter {
+                    declaration: param.semantic.clone(),
+                    placement: param.target.placement.clone(),
+                },
+            );
+        }
+    }
+
+    // Dominating owned local homes established once in an entry block with no
+    // backedges (e.g., `let tbl: [u8; 128] = "..."` or `let mutable st: S = ...`).
+    if cfg.predecessors[cfg.entry_idx].is_empty() {
+        let entry_block = &function.blocks[cfg.entry_idx];
+        for instr in &entry_block.instructions {
+            match &instr.kind {
+                Kind::EstablishRecord { result, .. }
+                | Kind::EstablishScalarArray { result, .. }
+                | Kind::EstablishStructuralArray { result, .. }
+                | Kind::EstablishZeroedStructural { result, .. }
+                | Kind::EstablishStructuralLocal { result, .. }
+                | Kind::EstablishCase { result, .. } => {
+                    if result.multiplicity == StructuralMultiplicity::Unrestricted
+                        && result.claims.is_empty()
+                        && result.qualifications.is_empty()
+                        && result.projected_qualifications.is_empty()
+                        && result.additional_input_qualifications.is_empty()
+                    {
+                        roots.insert(
+                            result.place,
+                            StructuralRoot::OwnedHome {
+                                block_idx: cfg.entry_idx,
+                                operation: instr.operation,
+                                result: result.clone(),
+                            },
+                        );
+                    }
+                }
+                Kind::EstablishByteSequenceLiteral {
+                    destination,
+                    structural_type,
+                    ..
+                } if structural_type.shape.is_borrowed_byte_view() => {
+                    roots.insert(
+                        destination.id,
+                        StructuralRoot::EstablishedByteView {
+                            block_idx: cfg.entry_idx,
+                            operation: instr.operation,
+                            place: destination.id,
+                            structural_type: structural_type.id,
+                        },
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        if block_idx == cfg.entry_idx || !cfg.reachable[block_idx] {
+            continue;
+        }
+        for param in block.structural_parameters.iter() {
+            if is_immutable_borrowed_or_view_parameter(param, contract) {
+                roots.insert(
+                    param.place,
+                    StructuralRoot::BlockParameter {
+                        block_idx,
+                        block: block.id,
+                        declaration: param.clone(),
+                    },
+                );
+            }
+        }
+    }
+    roots
+}
+
+fn collect_transparent_shared_view_copies(
+    function: &LegalizedScalarFunction,
+    contract: &LegalizedStructuralContract,
+    cfg: &CfgDominance,
+) -> DenseIdMap<PlaceId, (usize, PlaceId, StructuralTypeId)> {
+    let mut copies = DenseIdMap::new();
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        if !cfg.reachable[block_idx] {
+            continue;
+        }
+        for instr in &block.instructions {
+            if instr.result.is_some() {
+                continue;
+            }
+            let Kind::StructuralLeafCopy {
+                result,
+                source,
+                path,
+                byte_offset,
+                indices,
+                ..
+            } = &instr.kind
+            else {
+                continue;
+            };
+            let whole = matches!(path, StructuralCopyPath::Ordinary(segs) if segs.is_empty());
+            if !whole
+                || *byte_offset != 0
+                || !indices.is_empty()
+                || result.place == *source
+                || result.multiplicity != StructuralMultiplicity::Unrestricted
+                || !result.claims.is_empty()
+                || !result.qualification_establishments.is_empty()
+                || !result.qualifications.is_empty()
+                || !result.projected_qualifications.is_empty()
+                || !result.additional_input_qualifications.is_empty()
+            {
+                continue;
+            }
+            let is_shared_view = terminal_semantics::descriptor_results::descriptor_value_access(
+                contract.structural_types.iter(),
+                result.structural_type,
+                result.multiplicity,
+            ) == Some(StructuralAccess::SharedBorrow);
+            if is_shared_view {
+                copies.insert(result.place, (block_idx, *source, result.structural_type));
+            }
+        }
+    }
+    copies
+}
+
+fn unwrap_same_block_view_copy(
+    mut place: PlaceId,
+    pred_idx: usize,
+    expected_type: StructuralTypeId,
+    copies: &DenseIdMap<PlaceId, (usize, PlaceId, StructuralTypeId)>,
+) -> PlaceId {
+    let mut steps = 0usize;
+    while let Some(&(def_block_idx, src, ty)) = copies.get(&place) {
+        if def_block_idx != pred_idx || ty != expected_type || steps > copies.len() {
+            break;
+        }
+        place = src;
+        steps += 1;
+    }
+    place
+}
+
+fn eliminate_structural(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) {
+    let Some(contract) = function.structural.as_ref() else {
+        return;
+    };
+
+    // Collect non-entry reachable borrowed/view structural block parameters.
+    let mut candidates: DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)> =
+        DenseIdMap::new();
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        if block_idx == cfg.entry_idx || !cfg.reachable[block_idx] {
+            continue;
+        }
+        for param in block.structural_parameters.iter() {
+            if is_immutable_borrowed_or_view_parameter(param, contract) {
+                candidates.insert(param.place, (block_idx, block.id, param.clone()));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+
+    // Whole copies of immutable shared-view descriptors (`@[u8]`, `@[T]`) emitted
+    // in a predecessor block right before a state transition carry the exact same
+    // `(ptr, len)` descriptor bytes as their source.
+    let transparent_view_copies = collect_transparent_shared_view_copies(function, contract, cfg);
+
+    // Collect every reachable incoming binding for each candidate.
+    let mut incoming: DenseIdMap<PlaceId, Option<Vec<PlaceId>>> =
+        candidates.keys().map(|p| (p, Some(Vec::new()))).collect();
+
+    for (pred_idx, block) in function.blocks.iter().enumerate() {
+        if !cfg.reachable[pred_idx] {
+            continue;
+        }
+        let mut visit_edge = |target: BlockId, bindings: &[LegalizedStructuralBinding]| {
+            let Some(target_idx) = function.block_index(target) else {
+                return;
+            };
+            if target_idx == cfg.entry_idx || !cfg.reachable[target_idx] {
+                return;
+            }
+            for param in function.blocks[target_idx].structural_parameters.iter() {
+                let Some(entry) = incoming.get_mut(&param.place) else {
+                    continue;
+                };
+                let Some(list) = entry.as_mut() else {
+                    continue;
+                };
+                let mut found: Option<PlaceId> = None;
+                let mut valid = true;
+                for binding in bindings {
+                    if binding.semantic.parameter != param.place {
+                        continue;
+                    }
+                    if found.is_some()
+                        || !binding.indices.is_empty()
+                        || !binding.semantic.argument.path.is_empty()
+                        || binding.semantic.argument.access != param.access
+                    {
+                        valid = false;
+                        break;
+                    }
+                    let src = unwrap_same_block_view_copy(
+                        binding.semantic.argument.place,
+                        pred_idx,
+                        param.structural_type,
+                        &transparent_view_copies,
+                    );
+                    found = Some(src);
+                }
+                if valid && let Some(src) = found {
+                    list.push(src);
+                } else {
+                    *entry = None;
+                }
+            }
+        };
+
+        match &block.terminator {
+            Terminator::Jump { successor, .. } => {
+                visit_edge(successor.target, &successor.structural_bindings);
+            }
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                visit_edge(when_true.target, &when_true.structural_bindings);
+                visit_edge(when_false.target, &when_false.structural_bindings);
+            }
+            Terminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    visit_edge(case.target, &case.structural_bindings);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Pass 1: monotone lattice over candidate components to find roots outside the candidates.
+    let mut state: DenseIdMap<PlaceId, Lattice<PlaceId>> = DenseIdMap::new();
+    for (place, edges) in &incoming {
+        let init = match edges {
+            Some(list) if !list.is_empty() => Lattice::Top,
+            _ => Lattice::Bottom,
+        };
+        state.insert(place, init);
+    }
+
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (place, (_, _, decl)) in &candidates {
+            let cur = state.get(&place).copied().unwrap_or(Lattice::Bottom);
+            if cur == Lattice::Bottom {
+                continue;
+            }
+            let Some(Some(sources)) = incoming.get(&place) else {
+                continue;
+            };
+            let mut acc = Lattice::Top;
+            for &src in sources {
+                if src == place {
+                    continue;
+                }
+                let contrib = if let Some((_, _, src_decl)) = candidates.get(&src) {
+                    if same_borrowed_contract(src_decl, decl) {
+                        state.get(&src).copied().unwrap_or(Lattice::Bottom)
+                    } else {
+                        Lattice::Bottom
+                    }
+                } else {
+                    Lattice::Candidate(src)
+                };
+                acc = acc.meet(contrib);
+                if acc == Lattice::Bottom {
+                    break;
+                }
+            }
+            if acc != cur {
+                state.insert(place, acc);
+                changed = true;
+            }
+        }
+    }
+
+    // Pass 2: inner loops whose invariant root is a strictly dominating outer block parameter
+    // that stayed `Bottom` in Pass 1 (varies across the outer loop's own predecessors).
+    let mut pass2: DenseIdMap<PlaceId, Lattice<PlaceId>> = DenseIdMap::new();
+    for (place, &st) in &state {
+        if st == Lattice::Bottom
+            && incoming
+                .get(&place)
+                .is_some_and(|edges| edges.as_ref().is_some_and(|l| !l.is_empty()))
+        {
+            pass2.insert(place, Lattice::Top);
+        }
+    }
+    let mut changed2 = true;
+    while changed2 {
+        changed2 = false;
+        let keys: Vec<PlaceId> = pass2.keys().collect();
+        for place in keys {
+            let cur = pass2.get(&place).copied().unwrap_or(Lattice::Bottom);
+            if cur == Lattice::Bottom {
+                continue;
+            }
+            let Some(&(block_idx, _, ref decl)) = candidates.get(&place) else {
+                continue;
+            };
+            let Some(Some(sources)) = incoming.get(&place) else {
+                continue;
+            };
+            let mut acc = Lattice::Top;
+            for &src in sources {
+                if src == place {
+                    continue;
+                }
+                let contrib = if let Some(&(src_block_idx, _, ref src_decl)) = candidates.get(&src)
+                {
+                    if !same_borrowed_contract(src_decl, decl) {
+                        Lattice::Bottom
+                    } else if cfg.strictly_dominates(src_block_idx, block_idx)
+                        && state.get(&src).copied() == Some(Lattice::Bottom)
+                    {
+                        Lattice::Candidate(src)
+                    } else if let Some(&p2) = pass2.get(&src) {
+                        p2
+                    } else {
+                        Lattice::Bottom
+                    }
+                } else {
+                    Lattice::Bottom
+                };
+                acc = acc.meet(contrib);
+                if acc == Lattice::Bottom {
+                    break;
+                }
+            }
+            if acc != cur {
+                pass2.insert(place, acc);
+                changed2 = true;
+            }
+        }
+    }
+
+    let roots = collect_structural_roots(function, contract, cfg);
+    let mut resolved: DenseIdMap<PlaceId, StructuralRoot> = DenseIdMap::new();
+    for (place, &(block_idx, _, ref decl)) in &candidates {
+        let root_place = match state.get(&place).copied().unwrap_or(Lattice::Bottom) {
+            Lattice::Candidate(r) => Some(r),
+            Lattice::Bottom => match pass2.get(&place).copied() {
+                Some(Lattice::Candidate(r)) => Some(r),
+                _ => None,
+            },
+            Lattice::Top => None,
+        };
+        let Some(root_place) = root_place else {
+            continue;
+        };
+        if root_place == place {
+            continue;
+        }
+        let Some(root) = roots.get(&root_place) else {
+            continue;
+        };
+        if !root.compatible_with(decl) {
+            continue;
+        }
+        let def_block = root.effective_def_block(cfg.entry_idx);
+        if !cfg.strictly_dominates(def_block, block_idx) {
+            continue;
+        }
+        resolved.insert(place, root.clone());
+    }
+    if resolved.is_empty() {
+        return;
+    }
+
+    // Never map to a place that is itself being eliminated.
+    let mut filtered_out = true;
+    while filtered_out {
+        filtered_out = false;
+        let to_drop: Vec<PlaceId> = resolved
+            .iter()
+            .filter(|(_, root)| resolved.contains_key(&root.place()))
+            .map(|(p, _)| p)
+            .collect();
+        for p in to_drop {
+            resolved.remove(&p);
+            filtered_out = true;
+        }
+    }
+
+    // Audit every occurrence of every candidate place across the entire function
+    // (including unreachable blocks) and fail closed on any unsupported use.
+    // Every `audit_*` helper rejects any referenced candidate in a block not
+    // dominated by its root (including unreachable blocks).
+    let mut rejected = DenseIdSet::new();
+    for (use_block_idx, block) in function.blocks.iter().enumerate() {
+        for instr in &block.instructions {
+            audit_instruction_places(
+                instr,
+                use_block_idx,
+                cfg,
+                &candidates,
+                &resolved,
+                &mut rejected,
+            );
+        }
+        audit_terminator_places(
+            &block.terminator,
+            use_block_idx,
+            cfg,
+            &candidates,
+            &resolved,
+            &mut rejected,
+        );
+    }
+
+    for p in rejected.iter() {
+        resolved.remove(&p);
+    }
+    if resolved.is_empty() {
+        return;
+    }
+
+    // Remove eliminated block parameters, renumber surviving positions, and record
+    // position updates so embedded copies of surviving `StructuralParameterDeclaration`s
+    // stay consistent with `structural_places` and `block.structural_parameters`.
+    let mut renumbered_positions: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
+    for (block_idx, block) in function.blocks.iter_mut().enumerate() {
+        if block_idx == cfg.entry_idx || block.structural_parameters.is_empty() {
+            continue;
+        }
+        if !block
+            .structural_parameters
+            .iter()
+            .any(|p| resolved.contains_key(&p.place))
+        {
+            continue;
+        }
+        let mut kept = Vec::with_capacity(block.structural_parameters.len());
+        for param in block.structural_parameters.iter() {
+            if resolved.contains_key(&param.place) {
+                continue;
+            }
+            let new_pos = kept.len() as u32;
+            let mut updated = param.clone();
+            if updated.position != new_pos {
+                updated.position = new_pos;
+                renumbered_positions.insert(updated.place, new_pos);
+            }
+            kept.push(updated);
+        }
+        block.structural_parameters = kept.into();
+    }
+
+    // Update `structural_places` in the function's structural contract.
+    if let Some(contract) = function.structural.as_mut() {
+        contract.structural_places.retain(|place_decl| {
+            !(matches!(place_decl.kind, StructuralPlaceKind::BlockParameter { .. })
+                && resolved.contains_key(&place_decl.id))
+        });
+        for place_decl in &mut contract.structural_places {
+            if let StructuralPlaceKind::BlockParameter { position, .. } = &mut place_decl.kind
+                && let Some(&new_pos) = renumbered_positions.get(&place_decl.id)
+            {
+                *position = new_pos;
+            }
+        }
+    }
+
+    // Rewrite every surviving block's instructions, terminators, and remaining edge bindings.
+    for block in &mut function.blocks {
+        for instr in &mut block.instructions {
+            rewrite_instruction_places(instr, &resolved, &renumbered_positions);
+        }
+        rewrite_terminator_places(&mut block.terminator, &resolved, &renumbered_positions);
+    }
+}
+
+fn audit_call_places(
+    call: &LegalizedScalarCall,
+    use_block_idx: usize,
+    cfg: &CfgDominance,
+    candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    rejected: &mut DenseIdSet<PlaceId>,
+) {
+    for origin in &call.descriptor_origins {
+        match origin {
+            LegalizedDescriptorOrigin::Argument { source, .. } => {
+                if resolved.contains_key(&source.place) {
+                    rejected.insert(source.place);
+                }
+            }
+            LegalizedDescriptorOrigin::Literal { place, .. } => {
+                if resolved.contains_key(place) {
+                    rejected.insert(*place);
+                }
+            }
+            LegalizedDescriptorOrigin::Opaque | LegalizedDescriptorOrigin::Empty => {}
+        }
+    }
+    if !call.access_bindings.is_empty() {
+        for arg in &call.arguments {
+            if let LegalizedScalarArgument::Structural {
+                semantic, target, ..
+            } = arg
+            {
+                if resolved.contains_key(&semantic.place) {
+                    rejected.insert(semantic.place);
+                }
+                if resolved.contains_key(&target.place) {
+                    rejected.insert(target.place);
+                }
+            }
+        }
+    }
+    for arg in &call.arguments {
+        let LegalizedScalarArgument::Structural {
+            semantic, target, ..
+        } = arg
+        else {
+            continue;
+        };
+        if resolved.contains_key(&semantic.place) || resolved.contains_key(&target.place) {
+            if semantic.place != target.place {
+                rejected.insert(semantic.place);
+                rejected.insert(target.place);
+                continue;
+            }
+            let place = semantic.place;
+            let Some(root) = resolved.get(&place) else {
+                continue;
+            };
+            let Some(&(_, param_block, ref param_decl)) = candidates.get(&place) else {
+                rejected.insert(place);
+                continue;
+            };
+            let ok = cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                && target.root_structural_type == param_decl.structural_type
+                && target.source
+                    == TargetStructuralArgumentSource::BlockParameter {
+                        block: param_block,
+                        place,
+                    };
+            if !ok {
+                rejected.insert(place);
+            }
+        }
+    }
+}
+
+fn audit_instruction_places(
+    instr: &LegalizedScalarInstruction,
+    use_block_idx: usize,
+    cfg: &CfgDominance,
+    candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    rejected: &mut DenseIdSet<PlaceId>,
+) {
+    let check_generic =
+        |place: PlaceId, allow_owned_home: bool, rejected: &mut DenseIdSet<PlaceId>| {
+            if let Some(root) = resolved.get(&place)
+                && (!cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                    || (!allow_owned_home && root.is_owned_home()))
+            {
+                rejected.insert(place);
+            }
+        };
+    let reject_if_candidate = |place: PlaceId, rejected: &mut DenseIdSet<PlaceId>| {
+        if resolved.contains_key(&place) {
+            rejected.insert(place);
+        }
+    };
+
+    match &instr.kind {
+        Kind::Call(call) => {
+            audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+        }
+        Kind::ByteSequenceRead { source, .. }
+        | Kind::ByteSequenceLength { source, .. }
+        | Kind::ByteSequenceWrite {
+            destination: source,
+            ..
+        }
+        | Kind::ByteSequenceSubslice { source, .. }
+        | Kind::ElementViewRead { source, .. }
+        | Kind::ElementViewLength { source, .. }
+        | Kind::ElementViewWrite {
+            destination: source,
+            ..
+        }
+        | Kind::ElementViewSubslice { source, .. }
+        | Kind::EstablishElementView { source, .. }
+        | Kind::ElementViewFixedArray { source, .. }
+        | Kind::StructuralByteSequenceFieldRead { source, .. }
+        | Kind::StructuralByteSequenceFieldLength { source, .. }
+        | Kind::StructuralByteSequenceFieldByteStore {
+            destination: source,
+            ..
+        }
+        | Kind::PackedIntegerUnary { source, .. }
+        | Kind::PackedFloatUnary { source, .. } => {
+            check_generic(source.place, false, rejected);
+        }
+        Kind::StructuralScalarFieldRead { source, .. } => {
+            check_generic(source.place, true, rejected);
+        }
+        Kind::PrimitiveScalarRead { source, .. }
+        | Kind::StructuralLeafCopy { source, .. }
+        | Kind::StructuralCaseMembership { source, .. } => {
+            check_generic(*source, true, rejected);
+        }
+        Kind::StructuralScalarFieldStore {
+            destination, path, ..
+        }
+        | Kind::WriteOnlyPrimitiveStore {
+            destination, path, ..
+        } => {
+            let place = destination.place();
+            if let Some(root) = resolved.get(&place) {
+                let is_view_descriptor = candidates
+                    .get(&place)
+                    .is_some_and(|(_, _, decl)| decl.access == StructuralAccess::Owned);
+                let dest_ok = match destination {
+                    StructuralScalarStoreDestination::Parameter(_) => true,
+                    StructuralScalarStoreDestination::OwnedBlockParameter { .. } => {
+                        is_view_descriptor && !path.is_empty()
+                    }
+                    StructuralScalarStoreDestination::OwnedResult { .. } => false,
+                };
+                let ok = cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                    && dest_ok
+                    && (!is_view_descriptor || !path.is_empty())
+                    && root.store_destination().is_some();
+                if !ok {
+                    rejected.insert(place);
+                }
+            }
+        }
+        Kind::StoreStructuralField {
+            destination,
+            path,
+            value,
+            ..
+        } => {
+            let place = destination.place();
+            if let Some(root) = resolved.get(&place) {
+                let is_view_descriptor = candidates
+                    .get(&place)
+                    .is_some_and(|(_, _, decl)| decl.access == StructuralAccess::Owned);
+                let dest_ok = match destination {
+                    StructuralScalarStoreDestination::Parameter(_) => true,
+                    StructuralScalarStoreDestination::OwnedBlockParameter { .. } => {
+                        is_view_descriptor && !path.is_empty()
+                    }
+                    StructuralScalarStoreDestination::OwnedResult { .. } => false,
+                };
+                let ok = cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                    && dest_ok
+                    && (!is_view_descriptor || !path.is_empty())
+                    && root.store_destination().is_some();
+                if !ok {
+                    rejected.insert(place);
+                }
+            }
+            reject_if_candidate(*value, rejected);
+        }
+        Kind::ByteSequencePredicate { operand, .. } => {
+            check_generic(operand.source(), false, rejected);
+        }
+        Kind::ByteSequenceEqual { left, right }
+        | Kind::EstablishByteSequenceConcatenation { left, right, .. } => {
+            check_generic(left.source(), false, rejected);
+            check_generic(right.source(), false, rejected);
+        }
+        Kind::ByteSequenceStore {
+            destination,
+            source,
+            ..
+        } => {
+            check_generic(*destination, false, rejected);
+            check_generic(*source, false, rejected);
+        }
+        Kind::StructuralByteSequenceFieldStore {
+            destination,
+            source,
+            ..
+        }
+        | Kind::StructuralByteViewFieldStore {
+            destination,
+            source,
+            ..
+        } => {
+            check_generic(destination.place, false, rejected);
+            check_generic(*source, false, rejected);
+        }
+        Kind::PackedIntegerBinary { left, right, .. }
+        | Kind::PackedFloatBinary { left, right, .. } => {
+            check_generic(left.place, false, rejected);
+            check_generic(right.place, false, rejected);
+        }
+        Kind::PackedFloatTernary { a, b, c, .. } => {
+            check_generic(a.place, false, rejected);
+            check_generic(b.place, false, rejected);
+            check_generic(c.place, false, rejected);
+        }
+        Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
+            for field in fields {
+                if let RecordFieldValue::Structural(arg) = &field.value {
+                    check_generic(arg.place, false, rejected);
+                }
+            }
+        }
+        Kind::EstablishStructuralArray { elements, .. } => {
+            for arg in elements {
+                check_generic(arg.place, false, rejected);
+            }
+        }
+        // Fail closed on any reference-graph, system, foreign, atomic, claim, or
+        // lifecycle instruction mentioning a candidate place.
+        Kind::InstallStaticInterrupt {
+            arguments, calls, ..
+        } => {
+            for arg in arguments {
+                reject_if_candidate(arg.place, rejected);
+            }
+            for call in calls {
+                for arg in &call.arguments {
+                    if let LegalizedScalarArgument::Structural {
+                        semantic, target, ..
+                    } = arg
+                    {
+                        reject_if_candidate(semantic.place, rejected);
+                        reject_if_candidate(target.place, rejected);
+                    }
+                }
+            }
+        }
+        Kind::StaticInterrupt { token, .. } => reject_if_candidate(token.place, rejected),
+        Kind::AccessLifecycle { operands, .. } => {
+            for arg in operands.arguments() {
+                reject_if_candidate(arg.place, rejected);
+            }
+        }
+        Kind::ReleaseActivationClaim { source, .. }
+        | Kind::SplitActivationClaim { source, .. }
+        | Kind::SplitRun { source, .. }
+        | Kind::EstablishAccessReference { source, .. }
+        | Kind::UpgradeMutability { source, .. }
+        | Kind::EstablishReference { source, .. }
+        | Kind::DecomposeStructuralValue { subject: source } => {
+            reject_if_candidate(source.place, rejected);
+        }
+        Kind::MergeActivationClaim { lower, upper, .. } => {
+            reject_if_candidate(lower.place, rejected);
+            reject_if_candidate(upper.place, rejected);
+        }
+        Kind::MergeRun { left, right, .. } => {
+            reject_if_candidate(left.place, rejected);
+            reject_if_candidate(right.place, rejected);
+        }
+        Kind::ObserveStorageLocation { source, .. }
+        | Kind::GlobalDescriptorTable { source, .. }
+        | Kind::ReleaseReference { source, .. }
+        | Kind::PrimitiveLocalStore {
+            destination: source,
+            ..
+        } => {
+            reject_if_candidate(*source, rejected);
+        }
+        Kind::ActivateTaskRegister {
+            gdt,
+            task_state,
+            scratch,
+            ..
+        } => {
+            reject_if_candidate(gdt.place, rejected);
+            reject_if_candidate(task_state.place, rejected);
+            reject_if_candidate(scratch.place, rejected);
+        }
+        Kind::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+            reject_if_candidate(gdt.place, rejected);
+            reject_if_candidate(scratch.place, rejected);
+        }
+        Kind::AccessorScalarAccess {
+            location, transfer, ..
+        } => {
+            reject_if_candidate(location.place, rejected);
+            if let target_vocabulary::storage::AccessorTransfer::Structural {
+                replacement: Some((arg, _)),
+                ..
+            } = transfer
+            {
+                reject_if_candidate(arg.place, rejected);
+            }
+        }
+        Kind::AtomicAccess { location, .. } => reject_if_candidate(location.place, rejected),
+        Kind::NormalizedForeignCall(call) => {
+            for arg in &call.structural_arguments {
+                reject_if_candidate(arg.place, rejected);
+            }
+        }
+        Kind::BoundarySettlement(settlement) => {
+            for arg in &settlement.arguments {
+                reject_if_candidate(arg.place, rejected);
+            }
+        }
+        Kind::EstablishActivationClaim { .. }
+        | Kind::EstablishNativeCodeLayout { .. }
+        | Kind::ProgramImageAddress { .. }
+        | Kind::MachineAddress { .. }
+        | Kind::ReadSegmentSelector { .. }
+        | Kind::ReadTaskRegister { .. }
+        | Kind::RegisterAccess { .. }
+        | Kind::PortWrite { .. }
+        | Kind::AtomicFence { .. }
+        | Kind::SelectMachine { .. }
+        | Kind::FloatResultPolicy { .. }
+        | Kind::IeeeFloatCompare { .. }
+        | Kind::IeeeFloatClassify { .. }
+        | Kind::NearestIeeeFloatArithmetic { .. }
+        | Kind::EstablishScalarArray { .. }
+        | Kind::EstablishZeroedStructural { .. }
+        | Kind::EstablishStructuralLocal { .. }
+        | Kind::BorrowAt { .. }
+        | Kind::EstablishPrimitiveLocal { .. }
+        | Kind::EstablishTrivialAffineLocal { .. }
+        | Kind::HostedReadByte { .. }
+        | Kind::HostedWriteByteI32 { .. }
+        | Kind::EstablishByteSequenceLiteral { .. }
+        | Kind::Constant(_)
+        | Kind::BooleanNot { .. }
+        | Kind::IntegerWiden { .. }
+        | Kind::ScalarRepresentationView { .. }
+        | Kind::IntegerExactCast { .. }
+        | Kind::SaturatingBinary { .. }
+        | Kind::TrappingBinary { .. }
+        | Kind::TrappingConvert { .. }
+        | Kind::WrappingRemainder { .. }
+        | Kind::WrappingDivide { .. }
+        | Kind::WrappingAdd { .. }
+        | Kind::WrappingSubtract { .. }
+        | Kind::WrappingMultiply { .. }
+        | Kind::WrappingShiftLeft { .. }
+        | Kind::WrappingShiftRight { .. }
+        | Kind::ExactShiftLeft { .. }
+        | Kind::ExactShiftRight { .. }
+        | Kind::ExactBinary { .. }
+        | Kind::BitwiseAnd { .. }
+        | Kind::BitwiseOr { .. }
+        | Kind::BitwiseXor { .. }
+        | Kind::BitwiseNot { .. }
+        | Kind::Compare { .. } => {}
+    }
+}
+
+fn audit_terminator_places(
+    terminator: &Terminator,
+    use_block_idx: usize,
+    cfg: &CfgDominance,
+    candidates: &DenseIdMap<PlaceId, (usize, BlockId, StructuralParameterDeclaration)>,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    rejected: &mut DenseIdSet<PlaceId>,
+) {
+    let audit_successor = |succ: &LegalizedScalarSuccessor, rejected: &mut DenseIdSet<PlaceId>| {
+        for (_, call) in &succ.cleanup_calls {
+            audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+        }
+        for binding in &succ.structural_bindings {
+            if !resolved.contains_key(&binding.semantic.parameter)
+                && let Some(root) = resolved.get(&binding.semantic.argument.place)
+                && !cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+            {
+                rejected.insert(binding.semantic.argument.place);
+            }
+        }
+    };
+    match terminator {
+        Terminator::Jump { successor, .. } => audit_successor(successor, rejected),
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => {
+            audit_successor(when_true, rejected);
+            audit_successor(when_false, rejected);
+        }
+        Terminator::StructuralCase { source, cases, .. } => {
+            let place = source.place();
+            if let Some(root) = resolved.get(&place) {
+                let ok = cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                    && matches!(source, LegalizedStructuralCaseSource::BlockParameter { .. })
+                    && root.case_source().is_some();
+                if !ok {
+                    rejected.insert(place);
+                }
+            }
+            for case in cases {
+                for action in &case.cleanup_actions {
+                    if resolved.contains_key(&action.place()) {
+                        rejected.insert(action.place());
+                    }
+                }
+                for (_, call) in &case.cleanup_calls {
+                    audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+                }
+                for binding in &case.structural_bindings {
+                    if !resolved.contains_key(&binding.semantic.parameter)
+                        && let Some(root) = resolved.get(&binding.semantic.argument.place)
+                        && !cfg.dominates(root.effective_def_block(cfg.entry_idx), use_block_idx)
+                    {
+                        rejected.insert(binding.semantic.argument.place);
+                    }
+                }
+            }
+        }
+        Terminator::InvokeNoNormal { call, .. } => {
+            audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+        }
+        Terminator::EliminateEmpty { source, .. } => {
+            if resolved.contains_key(source) {
+                rejected.insert(*source);
+            }
+        }
+        Terminator::ExternalCompletion {
+            structural_arguments,
+            ..
+        } => {
+            for arg in structural_arguments {
+                if resolved.contains_key(&arg.place) {
+                    rejected.insert(arg.place);
+                }
+            }
+        }
+        Terminator::Return(returned) => {
+            audit_return_places(&returned.value, resolved, rejected);
+        }
+        Terminator::ReturnCleanup { returned, calls } => {
+            audit_return_places(&returned.value, resolved, rejected);
+            for (_, call) in calls {
+                audit_call_places(call, use_block_idx, cfg, candidates, resolved, rejected);
+            }
+        }
+        Terminator::Crash { .. } => {}
+    }
+}
+
+fn audit_return_places(
+    value: &LegalizedScalarReturnValue,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    rejected: &mut DenseIdSet<PlaceId>,
+) {
+    match value {
+        LegalizedScalarReturnValue::SharedDescriptor { place }
+        | LegalizedScalarReturnValue::StructuralParameter { place } => {
+            if resolved.contains_key(place) {
+                rejected.insert(*place);
+            }
+        }
+        LegalizedScalarReturnValue::Structural { source } => {
+            if resolved.contains_key(&source.place()) {
+                rejected.insert(source.place());
+            }
+        }
+        LegalizedScalarReturnValue::Unit | LegalizedScalarReturnValue::Value { .. } => {}
+    }
+}
+
+fn rewrite_place(place: &mut PlaceId, resolved: &DenseIdMap<PlaceId, StructuralRoot>) {
+    if let Some(root) = resolved.get(place) {
+        *place = root.place();
+    }
+}
+
+fn rewrite_store_destination(
+    destination: &mut StructuralScalarStoreDestination,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    renumbered_positions: &DenseIdMap<PlaceId, u32>,
+) {
+    let place = destination.place();
+    if let Some(root) = resolved.get(&place)
+        && let Some(new_dest) = root.store_destination()
+    {
+        *destination = new_dest;
+        return;
+    }
+    match destination {
+        StructuralScalarStoreDestination::Parameter(decl)
+        | StructuralScalarStoreDestination::OwnedBlockParameter {
+            parameter: decl, ..
+        } => {
+            if let Some(&new_pos) = renumbered_positions.get(&decl.place) {
+                decl.position = new_pos;
+            }
+        }
+        StructuralScalarStoreDestination::OwnedResult { .. } => {}
+    }
+}
+
+fn rewrite_call_places(
+    call: &mut LegalizedScalarCall,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+) {
+    for arg in &mut call.arguments {
+        let LegalizedScalarArgument::Structural {
+            semantic, target, ..
+        } = arg
+        else {
+            continue;
+        };
+        if let Some(root) = resolved.get(&semantic.place) {
+            semantic.place = root.place();
+            target.place = root.place();
+            target.source = root.call_source();
+        }
+    }
+}
+
+fn rewrite_instruction_places(
+    instr: &mut LegalizedScalarInstruction,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    renumbered_positions: &DenseIdMap<PlaceId, u32>,
+) {
+    match &mut instr.kind {
+        Kind::Call(call) => rewrite_call_places(call, resolved),
+        Kind::ByteSequenceRead { source, .. }
+        | Kind::ByteSequenceLength { source, .. }
+        | Kind::ByteSequenceWrite {
+            destination: source,
+            ..
+        }
+        | Kind::ByteSequenceSubslice { source, .. }
+        | Kind::ElementViewRead { source, .. }
+        | Kind::ElementViewLength { source, .. }
+        | Kind::ElementViewWrite {
+            destination: source,
+            ..
+        }
+        | Kind::ElementViewSubslice { source, .. }
+        | Kind::EstablishElementView { source, .. }
+        | Kind::ElementViewFixedArray { source, .. }
+        | Kind::StructuralByteSequenceFieldRead { source, .. }
+        | Kind::StructuralByteSequenceFieldLength { source, .. }
+        | Kind::StructuralByteSequenceFieldByteStore {
+            destination: source,
+            ..
+        }
+        | Kind::StructuralScalarFieldRead { source, .. }
+        | Kind::PackedIntegerUnary { source, .. }
+        | Kind::PackedFloatUnary { source, .. } => {
+            rewrite_place(&mut source.place, resolved);
+        }
+        Kind::PrimitiveScalarRead { source, .. }
+        | Kind::StructuralLeafCopy { source, .. }
+        | Kind::StructuralCaseMembership { source, .. } => {
+            rewrite_place(source, resolved);
+        }
+        Kind::StructuralScalarFieldStore { destination, .. }
+        | Kind::WriteOnlyPrimitiveStore { destination, .. }
+        | Kind::StoreStructuralField { destination, .. } => {
+            rewrite_store_destination(destination, resolved, renumbered_positions);
+        }
+        Kind::ByteSequencePredicate { operand, .. } => {
+            rewrite_place(&mut operand.argument_mut().place, resolved);
+        }
+        Kind::ByteSequenceEqual { left, right }
+        | Kind::EstablishByteSequenceConcatenation { left, right, .. } => {
+            rewrite_place(&mut left.argument_mut().place, resolved);
+            rewrite_place(&mut right.argument_mut().place, resolved);
+        }
+        Kind::ByteSequenceStore {
+            destination,
+            source,
+            ..
+        } => {
+            rewrite_place(destination, resolved);
+            rewrite_place(source, resolved);
+        }
+        Kind::StructuralByteSequenceFieldStore {
+            destination,
+            source,
+            ..
+        }
+        | Kind::StructuralByteViewFieldStore {
+            destination,
+            source,
+            ..
+        } => {
+            rewrite_place(&mut destination.place, resolved);
+            rewrite_place(source, resolved);
+        }
+        Kind::PackedIntegerBinary { left, right, .. }
+        | Kind::PackedFloatBinary { left, right, .. } => {
+            rewrite_place(&mut left.place, resolved);
+            rewrite_place(&mut right.place, resolved);
+        }
+        Kind::PackedFloatTernary { a, b, c, .. } => {
+            rewrite_place(&mut a.place, resolved);
+            rewrite_place(&mut b.place, resolved);
+            rewrite_place(&mut c.place, resolved);
+        }
+        Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
+            for field in fields {
+                if let RecordFieldValue::Structural(arg) = &mut field.value {
+                    rewrite_place(&mut arg.place, resolved);
+                }
+            }
+        }
+        Kind::EstablishStructuralArray { elements, .. } => {
+            for arg in elements {
+                rewrite_place(&mut arg.place, resolved);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_case_source(
+    source: &mut LegalizedStructuralCaseSource,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    renumbered_positions: &DenseIdMap<PlaceId, u32>,
+) {
+    let place = source.place();
+    if let Some(root) = resolved.get(&place)
+        && let Some(new_source) = root.case_source()
+    {
+        *source = new_source;
+        return;
+    }
+    if let LegalizedStructuralCaseSource::BlockParameter { declaration, .. } = source
+        && let Some(&new_pos) = renumbered_positions.get(&declaration.place)
+    {
+        declaration.position = new_pos;
+    }
+}
+
+fn rewrite_structural_bindings(
+    bindings: &mut Vec<LegalizedStructuralBinding>,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+) {
+    bindings.retain(|binding| !resolved.contains_key(&binding.semantic.parameter));
+    for binding in bindings {
+        rewrite_place(&mut binding.semantic.argument.place, resolved);
+    }
+}
+
+fn rewrite_terminator_places(
+    terminator: &mut Terminator,
+    resolved: &DenseIdMap<PlaceId, StructuralRoot>,
+    renumbered_positions: &DenseIdMap<PlaceId, u32>,
+) {
+    let rewrite_successor = |succ: &mut LegalizedScalarSuccessor| {
+        for (_, call) in &mut succ.cleanup_calls {
+            rewrite_call_places(call, resolved);
+        }
+        rewrite_structural_bindings(&mut succ.structural_bindings, resolved);
+    };
+    match terminator {
+        Terminator::Jump { successor, .. } => rewrite_successor(successor),
+        Terminator::Conditional {
+            when_true,
+            when_false,
+            ..
+        } => {
+            rewrite_successor(when_true);
+            rewrite_successor(when_false);
+        }
+        Terminator::StructuralCase { source, cases, .. } => {
+            rewrite_case_source(source, resolved, renumbered_positions);
+            for case in cases {
+                for (_, call) in &mut case.cleanup_calls {
+                    rewrite_call_places(call, resolved);
+                }
+                rewrite_structural_bindings(&mut case.structural_bindings, resolved);
+            }
+        }
+        Terminator::InvokeNoNormal { call, .. } => rewrite_call_places(call, resolved),
+        Terminator::ReturnCleanup { returned, calls } => {
+            if let LegalizedScalarReturnValue::Structural { source } = &mut returned.value {
+                rewrite_case_source(source, resolved, renumbered_positions);
+            }
+            for (_, call) in calls {
+                rewrite_call_places(call, resolved);
+            }
+        }
+        Terminator::Return(returned) => {
+            if let LegalizedScalarReturnValue::Structural { source } = &mut returned.value {
+                rewrite_case_source(source, resolved, renumbered_positions);
+            }
+        }
+        Terminator::EliminateEmpty { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Crash { .. } => {}
+    }
+}
+
+// ============================================================================
+// Part 2: Invariant Scalar Block Parameters
+// ============================================================================
+
+fn eliminate_scalar(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) {
+    // Exclude any scalar block parameter bound by a StructuralCase payload.
+    let mut case_payload_params = DenseIdSet::new();
+    let mut has_case_predecessor = vec![false; function.blocks.len()];
+    for (pred_idx, block) in function.blocks.iter().enumerate() {
+        if !cfg.reachable[pred_idx] {
+            continue;
+        }
+        if let Terminator::StructuralCase { cases, .. } = &block.terminator {
+            for case in cases {
+                if let Some(target_idx) = function.block_index(case.target) {
+                    has_case_predecessor[target_idx] = true;
+                }
+                for payload in &case.payloads {
+                    case_payload_params.insert(payload.parameter.value);
+                }
+            }
+        }
+    }
+
+    // Record defining block and ClosedScalarType of every scalar value.
+    let mut value_defs: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
+    for param in &function.parameters {
+        value_defs.insert(param.value, (cfg.entry_idx, param.scalar_type));
+    }
+    let mut candidates: DenseIdMap<ValueId, (usize, ClosedScalarType)> = DenseIdMap::new();
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        if !cfg.reachable[block_idx] {
+            continue;
+        }
+        for param in &block.parameters {
+            value_defs.insert(param.value, (block_idx, param.scalar_type));
+            if block_idx != cfg.entry_idx
+                && !has_case_predecessor[block_idx]
+                && !case_payload_params.contains(&param.value)
+            {
+                candidates.insert(param.value, (block_idx, param.scalar_type));
+            }
+        }
+        for instr in &block.instructions {
+            if let Some(result) = &instr.result {
+                value_defs.insert(result.value, (block_idx, result.scalar_type));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+
+    // Collect reachable incoming bindings for each scalar candidate.
+    let mut incoming: DenseIdMap<ValueId, Option<Vec<ValueId>>> =
+        candidates.keys().map(|v| (v, Some(Vec::new()))).collect();
+
+    for (pred_idx, block) in function.blocks.iter().enumerate() {
+        if !cfg.reachable[pred_idx] {
+            continue;
+        }
+        let mut visit_edge = |succ: &LegalizedScalarSuccessor| {
+            let Some(target_idx) = function.block_index(succ.target) else {
+                return;
+            };
+            if target_idx == cfg.entry_idx || !cfg.reachable[target_idx] {
+                return;
+            }
+            for param in &function.blocks[target_idx].parameters {
+                let Some(entry) = incoming.get_mut(&param.value) else {
+                    continue;
+                };
+                let Some(list) = entry.as_mut() else {
+                    continue;
+                };
+                let mut found: Option<ValueId> = None;
+                let mut valid = true;
+                for binding in &succ.bindings {
+                    if binding.parameter != param.value {
+                        continue;
+                    }
+                    if found.is_some() {
+                        valid = false;
+                        break;
+                    }
+                    found = Some(binding.argument);
+                }
+                if valid && let Some(arg) = found {
+                    list.push(arg);
+                } else {
+                    *entry = None;
+                }
+            }
+        };
+        match &block.terminator {
+            Terminator::Jump { successor, .. } => visit_edge(successor),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                visit_edge(when_true);
+                visit_edge(when_false);
+            }
+            _ => {}
+        }
+    }
+
+    // Pass 1: monotone lattice to find invariant external roots.
+    let mut state: DenseIdMap<ValueId, Lattice<ValueId>> = DenseIdMap::new();
+    for (val, edges) in &incoming {
+        let init = match edges {
+            Some(list) if !list.is_empty() => Lattice::Top,
+            _ => Lattice::Bottom,
+        };
+        state.insert(val, init);
+    }
+
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (val, &(_, scalar_type)) in &candidates {
+            let cur = state.get(&val).copied().unwrap_or(Lattice::Bottom);
+            if cur == Lattice::Bottom {
+                continue;
+            }
+            let Some(Some(sources)) = incoming.get(&val) else {
+                continue;
+            };
+            let mut acc = Lattice::Top;
+            for &src in sources {
+                if src == val {
+                    continue;
+                }
+                let contrib = if let Some(&(_, src_ty)) = candidates.get(&src) {
+                    if src_ty == scalar_type {
+                        state.get(&src).copied().unwrap_or(Lattice::Bottom)
+                    } else {
+                        Lattice::Bottom
+                    }
+                } else {
+                    Lattice::Candidate(src)
+                };
+                acc = acc.meet(contrib);
+                if acc == Lattice::Bottom {
+                    break;
+                }
+            }
+            if acc != cur {
+                state.insert(val, acc);
+                changed = true;
+            }
+        }
+    }
+
+    // Pass 2: inner loops invariant over a strictly dominating outer block parameter.
+    let mut pass2: DenseIdMap<ValueId, Lattice<ValueId>> = DenseIdMap::new();
+    for (val, &st) in &state {
+        if st == Lattice::Bottom
+            && incoming
+                .get(&val)
+                .is_some_and(|edges| edges.as_ref().is_some_and(|l| !l.is_empty()))
+        {
+            pass2.insert(val, Lattice::Top);
+        }
+    }
+    let mut changed2 = true;
+    while changed2 {
+        changed2 = false;
+        let keys: Vec<ValueId> = pass2.keys().collect();
+        for val in keys {
+            let cur = pass2.get(&val).copied().unwrap_or(Lattice::Bottom);
+            if cur == Lattice::Bottom {
+                continue;
+            }
+            let Some(&(block_idx, scalar_type)) = candidates.get(&val) else {
+                continue;
+            };
+            let Some(Some(sources)) = incoming.get(&val) else {
+                continue;
+            };
+            let mut acc = Lattice::Top;
+            for &src in sources {
+                if src == val {
+                    continue;
+                }
+                let contrib = if let Some(&(src_block_idx, src_ty)) = candidates.get(&src) {
+                    if src_ty != scalar_type {
+                        Lattice::Bottom
+                    } else if cfg.strictly_dominates(src_block_idx, block_idx)
+                        && state.get(&src).copied() == Some(Lattice::Bottom)
+                    {
+                        Lattice::Candidate(src)
+                    } else if let Some(&p2) = pass2.get(&src) {
+                        p2
+                    } else {
+                        Lattice::Bottom
+                    }
+                } else {
+                    Lattice::Bottom
+                };
+                acc = acc.meet(contrib);
+                if acc == Lattice::Bottom {
+                    break;
+                }
+            }
+            if acc != cur {
+                pass2.insert(val, acc);
+                changed2 = true;
+            }
+        }
+    }
+
+    let mut resolved: DenseIdMap<ValueId, ValueId> = DenseIdMap::new();
+    for (val, &(block_idx, scalar_type)) in &candidates {
+        let root_val = match state.get(&val).copied().unwrap_or(Lattice::Bottom) {
+            Lattice::Candidate(r) => Some(r),
+            Lattice::Bottom => match pass2.get(&val).copied() {
+                Some(Lattice::Candidate(r)) => Some(r),
+                _ => None,
+            },
+            Lattice::Top => None,
+        };
+        let Some(root_val) = root_val else {
+            continue;
+        };
+        if root_val == val {
+            continue;
+        }
+        let Some(&(root_block_idx, root_type)) = value_defs.get(&root_val) else {
+            continue;
+        };
+        if root_type != scalar_type || !cfg.strictly_dominates(root_block_idx, block_idx) {
+            continue;
+        }
+        resolved.insert(val, root_val);
+    }
+    if resolved.is_empty() {
+        return;
+    }
+
+    // Never map to a value that is itself being eliminated.
+    let mut filtered_out = true;
+    while filtered_out {
+        filtered_out = false;
+        let to_drop: Vec<ValueId> = resolved
+            .iter()
+            .filter(|(_, root)| resolved.contains_key(root))
+            .map(|(v, _)| v)
+            .collect();
+        for v in to_drop {
+            resolved.remove(&v);
+            filtered_out = true;
+        }
+    }
+
+    // Fail closed if any candidate appears in an unsupported value position or in an
+    // unreachable/non-dominated block.
+    let mut rejected = DenseIdSet::new();
+    for (use_block_idx, block) in function.blocks.iter().enumerate() {
+        let check_dom = |v: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+            if let Some(&root) = resolved.get(&v)
+                && let Some(&(root_block_idx, _)) = value_defs.get(&root)
+                && !cfg.dominates(root_block_idx, use_block_idx)
+            {
+                rejected.insert(v);
+            }
+        };
+        for instr in &block.instructions {
+            instr.visit_scalar_operands(|v| check_dom(v, &mut rejected));
+            audit_unsupported_scalar_uses(instr, &resolved, &mut rejected);
+        }
+        audit_terminator_scalar_uses(
+            &block.terminator,
+            use_block_idx,
+            cfg,
+            &value_defs,
+            &resolved,
+            &mut rejected,
+        );
+    }
+    for v in rejected.iter() {
+        resolved.remove(&v);
+    }
+    if resolved.is_empty() {
+        return;
+    }
+
+    // Remove eliminated scalar block parameters and renumber remaining positions.
+    for (block_idx, block) in function.blocks.iter_mut().enumerate() {
+        if block_idx == cfg.entry_idx || block.parameters.is_empty() {
+            continue;
+        }
+        if !block
+            .parameters
+            .iter()
+            .any(|p| resolved.contains_key(&p.value))
+        {
+            continue;
+        }
+        block
+            .parameters
+            .retain(|p| !resolved.contains_key(&p.value));
+        for (pos, param) in block.parameters.iter_mut().enumerate() {
+            param.definition_site = ValueDefinitionSite::BlockParameter {
+                block: block.id,
+                position: pos as u32,
+            };
+        }
+    }
+
+    // Rewrite every scalar operand and remaining edge binding.
+    for block in &mut function.blocks {
+        rewrite_block_scalars(block, &resolved);
+    }
+}
+
+fn audit_call_unsupported_scalars(
+    call: &LegalizedScalarCall,
+    resolved: &DenseIdMap<ValueId, ValueId>,
+    rejected: &mut DenseIdSet<ValueId>,
+) {
+    for arg in &call.arguments {
+        if let LegalizedScalarArgument::Structural {
+            semantic,
+            target,
+            indices,
+        } = arg
+        {
+            for seg in semantic.path.iter().chain(&target.path) {
+                if let StructuralPathSegment::RuntimeIndex { index, .. } = seg
+                    && resolved.contains_key(index)
+                {
+                    rejected.insert(*index);
+                }
+            }
+            for idx in &target.indices {
+                let v = idx.operand.source_value();
+                if resolved.contains_key(&v) {
+                    rejected.insert(v);
+                }
+            }
+            for idx in indices {
+                if resolved.contains_key(&idx.operand.value) {
+                    rejected.insert(idx.operand.value);
+                }
+            }
+        }
+    }
+}
+
+fn audit_unsupported_scalar_uses(
+    instr: &LegalizedScalarInstruction,
+    resolved: &DenseIdMap<ValueId, ValueId>,
+    rejected: &mut DenseIdSet<ValueId>,
+) {
+    let reject = |v: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+        if resolved.contains_key(&v) {
+            rejected.insert(v);
+        }
+    };
+    let reject_path = |path: &[StructuralPathSegment], rejected: &mut DenseIdSet<ValueId>| {
+        for seg in path {
+            if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                reject(*index, rejected);
+            }
+        }
+    };
+    match &instr.kind {
+        Kind::Call(call) => audit_call_unsupported_scalars(call, resolved, rejected),
+        Kind::NormalizedForeignCall(call) => {
+            for arg in &call.scalar_arguments {
+                reject(arg.source.source_value(), rejected);
+            }
+            for idxs in &call.structural_indices {
+                for idx in idxs {
+                    reject(idx.operand.value, rejected);
+                }
+            }
+            for arg in &call.structural_arguments {
+                reject_path(&arg.path, rejected);
+            }
+        }
+        Kind::RegisterAccess { event, .. } => {
+            for &v in event.inputs() {
+                reject(v, rejected);
+            }
+        }
+        Kind::AtomicAccess {
+            location, event, ..
+        } => {
+            reject_path(&location.path, rejected);
+            for v in event.operands() {
+                reject(v, rejected);
+            }
+        }
+        Kind::InstallStaticInterrupt {
+            arguments,
+            indices,
+            calls,
+            ..
+        } => {
+            for arg in arguments {
+                reject_path(&arg.path, rejected);
+            }
+            for idx in indices.iter().flatten() {
+                reject(idx.operand.value, rejected);
+            }
+            for call in calls {
+                audit_call_unsupported_scalars(call, resolved, rejected);
+            }
+        }
+        Kind::StaticInterrupt { token, indices, .. } => {
+            reject_path(&token.path, rejected);
+            for idx in indices {
+                reject(idx.operand.value, rejected);
+            }
+        }
+        Kind::AccessLifecycle { indices, .. } => {
+            for idx in indices {
+                reject(idx.operand.value, rejected);
+            }
+        }
+        Kind::ActivateTaskRegister {
+            gdt,
+            task_state,
+            scratch,
+            indices,
+            ..
+        } => {
+            for arg in [gdt, task_state, scratch] {
+                reject_path(&arg.path, rejected);
+            }
+            for idx in indices.iter().flatten() {
+                reject(idx.operand.value, rejected);
+            }
+        }
+        Kind::ReloadSegmentDescriptors {
+            gdt,
+            scratch,
+            indices,
+            ..
+        } => {
+            for arg in [gdt, scratch] {
+                reject_path(&arg.path, rejected);
+            }
+            for idx in indices.iter().flatten() {
+                reject(idx.operand.value, rejected);
+            }
+        }
+        Kind::AccessorScalarAccess {
+            location,
+            indices,
+            transfer,
+            ..
+        } => {
+            reject_path(&location.path, rejected);
+            for idx in indices {
+                reject(idx.operand.value, rejected);
+            }
+            if let target_vocabulary::storage::AccessorTransfer::Structural {
+                replacement: Some((arg, sels)),
+                ..
+            } = transfer
+            {
+                reject_path(&arg.path, rejected);
+                for idx in sels {
+                    reject(idx.operand.value, rejected);
+                }
+            }
+        }
+        Kind::StructuralLeafCopy {
+            path: StructuralCopyPath::Ordinary(segs),
+            ..
+        } => {
+            reject_path(segs, rejected);
+        }
+        Kind::StructuralScalarFieldRead { source, .. }
+        | Kind::StructuralByteSequenceFieldStore {
+            destination: source,
+            ..
+        }
+        | Kind::StructuralByteSequenceFieldByteStore {
+            destination: source,
+            ..
+        }
+        | Kind::PackedIntegerUnary { source, .. }
+        | Kind::PackedFloatUnary { source, .. } => {
+            reject_path(&source.path, rejected);
+        }
+        Kind::PackedIntegerBinary { left, right, .. }
+        | Kind::PackedFloatBinary { left, right, .. } => {
+            reject_path(&left.path, rejected);
+            reject_path(&right.path, rejected);
+        }
+        Kind::PackedFloatTernary { a, b, c, .. } => {
+            reject_path(&a.path, rejected);
+            reject_path(&b.path, rejected);
+            reject_path(&c.path, rejected);
+        }
+        Kind::EstablishStructuralArray { elements, .. } => {
+            for arg in elements {
+                reject_path(&arg.path, rejected);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn audit_terminator_scalar_uses(
+    terminator: &Terminator,
+    use_block_idx: usize,
+    cfg: &CfgDominance,
+    value_defs: &DenseIdMap<ValueId, (usize, ClosedScalarType)>,
+    resolved: &DenseIdMap<ValueId, ValueId>,
+    rejected: &mut DenseIdSet<ValueId>,
+) {
+    let check_dom = |v: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+        if let Some(&root) = resolved.get(&v)
+            && let Some(&(root_block_idx, _)) = value_defs.get(&root)
+            && !cfg.dominates(root_block_idx, use_block_idx)
+        {
+            rejected.insert(v);
+        }
+    };
+    let reject = |v: ValueId, rejected: &mut DenseIdSet<ValueId>| {
+        if resolved.contains_key(&v) {
+            rejected.insert(v);
+        }
+    };
+    let audit_succ = |succ: &LegalizedScalarSuccessor, rejected: &mut DenseIdSet<ValueId>| {
+        for (_, call) in &succ.cleanup_calls {
+            audit_call_unsupported_scalars(call, resolved, rejected);
+            for arg in &call.arguments {
+                if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+                    check_dom(source.value, rejected);
+                }
+            }
+        }
+        for b in &succ.bindings {
+            if !resolved.contains_key(&b.parameter) {
+                check_dom(b.argument, rejected);
+            }
+        }
+        for sb in &succ.structural_bindings {
+            for seg in &sb.semantic.argument.path {
+                if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                    reject(*index, rejected);
+                }
+            }
+            for idx in &sb.indices {
+                reject(idx.operand.value, rejected);
+            }
+        }
+    };
+    match terminator {
+        Terminator::Jump { successor, .. } => audit_succ(successor, rejected),
+        Terminator::Conditional {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => {
+            check_dom(*condition, rejected);
+            audit_succ(when_true, rejected);
+            audit_succ(when_false, rejected);
+        }
+        Terminator::Return(returned) => {
+            if let LegalizedScalarReturnValue::Value { value, .. } = returned.value {
+                check_dom(value, rejected);
+            }
+        }
+        Terminator::ReturnCleanup { returned, calls } => {
+            if let LegalizedScalarReturnValue::Value { value, .. } = returned.value {
+                check_dom(value, rejected);
+            }
+            for (_, call) in calls {
+                audit_call_unsupported_scalars(call, resolved, rejected);
+                for arg in &call.arguments {
+                    if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+                        check_dom(source.value, rejected);
+                    }
+                }
+            }
+        }
+        Terminator::InvokeNoNormal { call, .. } => {
+            audit_call_unsupported_scalars(call, resolved, rejected);
+            if let Some(sel) = call.target.selector() {
+                check_dom(sel, rejected);
+            }
+            for arg in &call.arguments {
+                if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+                    check_dom(source.value, rejected);
+                }
+            }
+        }
+        Terminator::ExternalCompletion { arguments, .. } => {
+            for arg in arguments {
+                reject(arg.source.source_value(), rejected);
+            }
+        }
+        Terminator::EliminateEmpty { path, .. } => {
+            for seg in path {
+                if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                    reject(*index, rejected);
+                }
+            }
+        }
+        Terminator::StructuralCase {
+            path,
+            indices,
+            cases,
+            ..
+        } => {
+            for seg in path {
+                if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                    reject(*index, rejected);
+                }
+            }
+            for idx in indices {
+                reject(idx.operand.value, rejected);
+            }
+            for case in cases {
+                for (_, call) in &case.cleanup_calls {
+                    audit_call_unsupported_scalars(call, resolved, rejected);
+                    for arg in &call.arguments {
+                        if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+                            check_dom(source.value, rejected);
+                        }
+                    }
+                }
+                for sb in &case.structural_bindings {
+                    for seg in &sb.semantic.argument.path {
+                        if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                            reject(*index, rejected);
+                        }
+                    }
+                    for idx in &sb.indices {
+                        reject(idx.operand.value, rejected);
+                    }
+                }
+            }
+        }
+        Terminator::Crash { .. } => {}
+    }
+}
+
+fn remap_val(v: &mut ValueId, map: &DenseIdMap<ValueId, ValueId>) {
+    if let Some(&root) = map.get(v) {
+        *v = root;
+    }
+}
+
+fn remap_path_indices(path: &mut [StructuralPathSegment], map: &DenseIdMap<ValueId, ValueId>) {
+    for seg in path {
+        if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+            remap_val(index, map);
+        }
+    }
+}
+
+fn remap_runtime_indices(
+    indices: &mut [LegalizedRuntimeIndexOperand],
+    map: &DenseIdMap<ValueId, ValueId>,
+) {
+    for idx in indices {
+        remap_val(&mut idx.operand.value, map);
+    }
+}
+
+fn remap_call_scalars(call: &mut LegalizedScalarCall, map: &DenseIdMap<ValueId, ValueId>) {
+    if let target_vocabulary::NativeCallTarget::Callable { callee, .. } = &mut call.target {
+        remap_val(callee, map);
+    }
+    for arg in &mut call.arguments {
+        if let LegalizedScalarArgument::Scalar { source, .. } = arg {
+            remap_val(&mut source.value, map);
+        }
+    }
+}
+
+fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<ValueId, ValueId>) {
+    let mut map_fn = |v: ValueId| map.get(&v).copied().unwrap_or(v);
+    for instr in &mut block.instructions {
+        match &mut instr.kind {
+            Kind::EstablishActivationClaim { committed, .. }
+            | Kind::SplitActivationClaim {
+                committed_at: committed,
+                ..
+            }
+            | Kind::SplitRun { cut: committed, .. } => remap_val(committed, map),
+            Kind::EstablishByteSequenceConcatenation { left, right, .. } => {
+                left.remap_length(&mut map_fn);
+                right.remap_length(&mut map_fn);
+            }
+            Kind::EstablishScalarArray { elements, .. } => {
+                for v in elements {
+                    remap_val(v, map);
+                }
+            }
+            Kind::EstablishRecord { fields, .. } | Kind::EstablishCase { fields, .. } => {
+                for field in fields {
+                    match &mut field.value {
+                        RecordFieldValue::Scalar { value, .. }
+                        | RecordFieldValue::PendingScalar { value } => remap_val(value, map),
+                        RecordFieldValue::Structural(arg) => {
+                            remap_path_indices(&mut arg.path, map);
+                        }
+                        RecordFieldValue::Uninitialized => {}
+                    }
+                }
+            }
+            Kind::HostedWriteByteI32 { source, .. } => remap_val(source, map),
+            Kind::StructuralScalarFieldStore {
+                path,
+                value,
+                indices,
+                ..
+            }
+            | Kind::WriteOnlyPrimitiveStore {
+                path,
+                value,
+                indices,
+                ..
+            } => {
+                remap_path_indices(path, map);
+                remap_runtime_indices(indices, map);
+                remap_val(&mut value.value, map);
+            }
+            Kind::EstablishPrimitiveLocal { value, .. }
+            | Kind::PrimitiveLocalStore { value, .. } => remap_val(&mut value.value, map),
+            Kind::ByteSequenceLength {
+                source, indices, ..
+            }
+            | Kind::ElementViewLength {
+                source, indices, ..
+            }
+            | Kind::StructuralByteSequenceFieldLength {
+                source, indices, ..
+            }
+            | Kind::StructuralByteViewFieldStore {
+                destination: source,
+                indices,
+                ..
+            } => {
+                remap_path_indices(&mut source.path, map);
+                remap_runtime_indices(indices, map);
+            }
+            Kind::GlobalDescriptorTable { path, indices, .. }
+            | Kind::ObserveStorageLocation { path, indices, .. }
+            | Kind::PrimitiveScalarRead { path, indices, .. }
+            | Kind::StructuralCaseMembership { path, indices, .. }
+            | Kind::StoreStructuralField { path, indices, .. } => {
+                remap_path_indices(path, map);
+                remap_runtime_indices(indices, map);
+            }
+            Kind::StructuralLeafCopy { indices, .. } => remap_runtime_indices(indices, map),
+            Kind::ByteSequencePredicate { operand, .. } => operand.remap_length(&mut map_fn),
+            Kind::ByteSequenceEqual { left, right } => {
+                left.remap_length(&mut map_fn);
+                right.remap_length(&mut map_fn);
+            }
+            Kind::ByteSequenceSubslice {
+                source,
+                indices,
+                start,
+                end,
+                length,
+                ..
+            }
+            | Kind::ElementViewSubslice {
+                source,
+                indices,
+                start,
+                end,
+                length,
+                ..
+            } => {
+                remap_path_indices(&mut source.path, map);
+                remap_runtime_indices(indices, map);
+                remap_val(start, map);
+                remap_val(end, map);
+                remap_val(length, map);
+            }
+            Kind::ByteSequenceStore { length, .. }
+            | Kind::StructuralByteSequenceFieldStore { length, .. } => remap_val(length, map),
+            Kind::ByteSequenceWrite {
+                destination,
+                indices,
+                index,
+                value,
+                length,
+                ..
+            } => {
+                remap_path_indices(&mut destination.path, map);
+                remap_runtime_indices(indices, map);
+                remap_val(index, map);
+                remap_val(value, map);
+                remap_val(length, map);
+            }
+            Kind::StructuralByteSequenceFieldByteStore {
+                index,
+                value,
+                length,
+                ..
+            } => {
+                remap_val(index, map);
+                remap_val(value, map);
+                remap_val(length, map);
+            }
+            Kind::ElementViewWrite {
+                path,
+                destination,
+                indices,
+                index,
+                value,
+                length,
+                ..
+            } => {
+                remap_path_indices(path, map);
+                remap_path_indices(&mut destination.path, map);
+                remap_runtime_indices(indices, map);
+                remap_val(index, map);
+                remap_val(value, map);
+                remap_val(length, map);
+            }
+            Kind::ByteSequenceRead {
+                source,
+                indices,
+                index,
+                length,
+                ..
+            }
+            | Kind::StructuralByteSequenceFieldRead {
+                source,
+                indices,
+                index,
+                length,
+                ..
+            } => {
+                remap_path_indices(&mut source.path, map);
+                remap_runtime_indices(indices, map);
+                remap_val(index, map);
+                remap_val(length, map);
+            }
+            Kind::ElementViewRead {
+                source,
+                path,
+                indices,
+                index,
+                length,
+                ..
+            } => {
+                remap_path_indices(&mut source.path, map);
+                remap_path_indices(path, map);
+                remap_runtime_indices(indices, map);
+                remap_val(index, map);
+                remap_val(length, map);
+            }
+            Kind::BorrowAt { address, .. } => remap_val(address, map),
+            Kind::EstablishAccessReference {
+                source, indices, ..
+            }
+            | Kind::UpgradeMutability {
+                source, indices, ..
+            } => {
+                remap_path_indices(&mut source.path, map);
+                remap_runtime_indices(indices, map);
+            }
+            Kind::ElementViewFixedArray {
+                source,
+                indices,
+                length,
+                ..
+            } => {
+                remap_path_indices(&mut source.path, map);
+                remap_runtime_indices(indices, map);
+                remap_val(length, map);
+            }
+            Kind::EstablishReference {
+                source,
+                indices,
+                storage,
+                ..
+            } => {
+                remap_path_indices(&mut source.path, map);
+                remap_runtime_indices(indices, map);
+                if let Some(storage) = storage {
+                    remap_val(&mut storage.byte_offset, map);
+                }
+            }
+            Kind::EstablishElementView {
+                source,
+                indices,
+                region,
+                ..
+            } => {
+                remap_path_indices(&mut source.path, map);
+                remap_runtime_indices(indices, map);
+                match region {
+                    terminal_psi::ElementViewRegion::WholeCollection => {}
+                    terminal_psi::ElementViewRegion::WholeRepresentation {
+                        source_length, ..
+                    } => remap_val(source_length, map),
+                    terminal_psi::ElementViewRegion::RepresentationBytes { start, end, .. } => {
+                        remap_val(start, map);
+                        remap_val(end, map);
+                    }
+                }
+            }
+            Kind::AccessorScalarAccess { transfer, .. } => {
+                if let target_vocabulary::storage::AccessorTransfer::Scalar {
+                    replacement: Some(value),
+                } = transfer
+                {
+                    remap_val(value, map);
+                }
+            }
+            Kind::ActivateTaskRegister { selector, .. }
+            | Kind::ReloadSegmentDescriptors { selector, .. } => remap_val(selector, map),
+            Kind::BooleanNot { operand }
+            | Kind::IntegerWiden { operand, .. }
+            | Kind::BitwiseNot { operand }
+            | Kind::IntegerExactCast { operand, .. }
+            | Kind::ScalarRepresentationView { operand, .. }
+            | Kind::TrappingConvert { operand, .. } => remap_val(operand, map),
+            Kind::Call(call) => remap_call_scalars(call, map),
+            Kind::SaturatingBinary { left, right, .. }
+            | Kind::TrappingBinary { left, right, .. }
+            | Kind::ExactBinary { left, right, .. }
+            | Kind::WrappingRemainder { left, right, .. }
+            | Kind::WrappingDivide { left, right, .. }
+            | Kind::WrappingAdd { left, right }
+            | Kind::WrappingSubtract { left, right }
+            | Kind::WrappingMultiply { left, right }
+            | Kind::WrappingShiftLeft {
+                value: left,
+                count: right,
+            }
+            | Kind::WrappingShiftRight {
+                value: left,
+                count: right,
+            }
+            | Kind::ExactShiftLeft {
+                value: left,
+                count: right,
+                ..
+            }
+            | Kind::ExactShiftRight {
+                value: left,
+                count: right,
+                ..
+            }
+            | Kind::BitwiseAnd { left, right }
+            | Kind::BitwiseOr { left, right }
+            | Kind::BitwiseXor { left, right }
+            | Kind::Compare { left, right, .. }
+            | Kind::IeeeFloatCompare { left, right, .. } => {
+                remap_val(left, map);
+                remap_val(right, map);
+            }
+            Kind::IeeeFloatClassify { argument, .. } => remap_val(argument, map),
+            Kind::NearestIeeeFloatArithmetic { arguments, .. } => {
+                for arg in arguments {
+                    remap_val(arg, map);
+                }
+            }
+            Kind::FloatResultPolicy { policy, .. } => policy.map_operands(&mut map_fn),
+            Kind::InstallStaticInterrupt { .. }
+            | Kind::StaticInterrupt { .. }
+            | Kind::AccessLifecycle { .. }
+            | Kind::ReleaseActivationClaim { .. }
+            | Kind::MergeActivationClaim { .. }
+            | Kind::MergeRun { .. }
+            | Kind::EstablishNativeCodeLayout { .. }
+            | Kind::ProgramImageAddress { .. }
+            | Kind::MachineAddress { .. }
+            | Kind::ReadSegmentSelector { .. }
+            | Kind::ReadTaskRegister { .. }
+            | Kind::RegisterAccess { .. }
+            | Kind::PortWrite { .. }
+            | Kind::AtomicFence { .. }
+            | Kind::SelectMachine { .. }
+            | Kind::AtomicAccess { .. }
+            | Kind::PackedIntegerUnary { .. }
+            | Kind::PackedIntegerBinary { .. }
+            | Kind::PackedFloatUnary { .. }
+            | Kind::PackedFloatBinary { .. }
+            | Kind::PackedFloatTernary { .. }
+            | Kind::EstablishStructuralArray { .. }
+            | Kind::EstablishZeroedStructural { .. }
+            | Kind::EstablishStructuralLocal { .. }
+            | Kind::ReleaseReference { .. }
+            | Kind::StructuralScalarFieldRead { .. }
+            | Kind::DecomposeStructuralValue { .. }
+            | Kind::EstablishTrivialAffineLocal { .. }
+            | Kind::HostedReadByte { .. }
+            | Kind::EstablishByteSequenceLiteral { .. }
+            | Kind::Constant(_)
+            | Kind::BoundarySettlement(_)
+            | Kind::NormalizedForeignCall(_) => {}
+        }
+    }
+
+    let rewrite_succ = |succ: &mut LegalizedScalarSuccessor| {
+        for (_, call) in &mut succ.cleanup_calls {
+            remap_call_scalars(call, map);
+        }
+        succ.bindings.retain(|b| !map.contains_key(&b.parameter));
+        for b in &mut succ.bindings {
+            remap_val(&mut b.argument, map);
+        }
+    };
+    match &mut block.terminator {
+        Terminator::Jump { successor, .. } => rewrite_succ(successor),
+        Terminator::Conditional {
+            condition,
+            when_true,
+            when_false,
+            ..
+        } => {
+            remap_val(condition, map);
+            rewrite_succ(when_true);
+            rewrite_succ(when_false);
+        }
+        Terminator::Return(returned) => {
+            if let LegalizedScalarReturnValue::Value { value, .. } = &mut returned.value {
+                remap_val(value, map);
+            }
+        }
+        Terminator::ReturnCleanup { returned, calls } => {
+            if let LegalizedScalarReturnValue::Value { value, .. } = &mut returned.value {
+                remap_val(value, map);
+            }
+            for (_, call) in calls {
+                remap_call_scalars(call, map);
+            }
+        }
+        Terminator::InvokeNoNormal { call, .. } => remap_call_scalars(call, map),
+        Terminator::StructuralCase { cases, .. } => {
+            for case in cases {
+                for (_, call) in &mut case.cleanup_calls {
+                    remap_call_scalars(call, map);
+                }
+            }
+        }
+        Terminator::EliminateEmpty { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Crash { .. } => {}
+    }
+}
+
+#[cfg(test)]
+mod tests;
