@@ -146,10 +146,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,789,099 bytes with SHA-256
-`0716cc7c7053c55e8cb2416aacee3ea2d0db5b082b54b786ed96aa0c4fc31f4a`.
+The manifest materializes 1,789,858 bytes with SHA-256
+`2876babe0f5ed1fe2679b9ccbd48b267baeee53dd77428c6b98deea4e1dec4d8`.
 The manifest itself is 10,563 bytes, SHA-256
-`b67b31e4dd640719819587b818081d3f15e4fdf205673e506c12cbfbdf28f595`;
+`dff48248c854c87fc916e62c20f2154e47bb9cd43ff9dd34d3d422880c14a2bf`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -615,6 +615,11 @@ an element. See the [remaining slice capacity cases](../../../tests/bootstrap/in
 A `u64` count can also equal the length of a specific slice. A call checks
 that equality in both directions. Inside the callee, `index < count` then
 suffices to read the slice. See the [slice length equality cases](../../../tests/bootstrap/independent/slice_length_equality.py).
+The certificate scanner tests a cursor against a shared slice's length before
+passing the indexed byte to a predicate. That guard remains valid across calls
+when both the cursor and descriptor are immutable. Its saturating cursor advance
+also keeps a checked subtraction in a local and compares against that limit.
+[Scanner programs and refusal cases](../../../tests/fixtures/bootstrap/compiler_cases/guarded_slice_scans)
 Qualified `u32 in Trapping` supports addition, subtraction and multiplication;
 qualified `u64 in Trapping` supports addition and subtraction. Each selected
 core operator checks overflow or underflow and realizes an abnormal Alpha Trap.
