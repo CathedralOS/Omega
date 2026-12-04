@@ -3,7 +3,7 @@
 From the repository root, run with a built Omega CLI:
 
 ```text
-omega run samples/cli/algorithms/maze_flood/main.omg
+omega run samples/cli/algorithms/maze_flood/build.omg
 ```
 
 To compare the published native program with the interpreter, run
@@ -32,6 +32,11 @@ complete expected stdout, including banner, PASS line and closing prompt, is
 stderr for each engine. To check every distance and wall by breadth-first search,
 feed the captured stdout to the Omega checker from the repository root. It exits
 0 on success and reports malformed transcripts on stderr with exit 1.
+
+On a fresh checkout, run `omega packages update --project tests/support/maze_distances`
+to review the checker's bundled system dependency. If a review is pending,
+record your decisions in the indicated review file and run
+`omega packages update --resume --project tests/support/maze_distances`. Run the checker with the transcript on stdin.
 
 ```sh
 omega run tests/support/maze_distances/build.omg < captured-stdout.txt
