@@ -83,7 +83,8 @@ impl<'a> Storage<'a> {
                 self.observed_argument(b, concerns)?,
                 self.observed_argument(c, concerns)?,
             ]),
-            OperationKind::PackedIntegerUnary { source, .. } => {
+            OperationKind::PackedIntegerUnary { source, .. }
+            | OperationKind::PackedFloatUnary { source, .. } => {
                 Ok(vec![self.observed_argument(source, concerns)?])
             }
             // Predicate and equality reads keep each operand's exact field
@@ -288,6 +289,12 @@ impl<'a> Storage<'a> {
             changes.push(StorageEffect::Payload(
                 self.argument(destination, concerns)?,
             ));
+        }
+        if let OperationKind::ReleaseActivationClaim { source, .. } = &operation.kind {
+            // Releasing a claim returns its bytes to activation storage.
+            // Retained loans of those bytes must end first
+            // (resources/activation_storage.md, "Custody").
+            changes.push(StorageEffect::Payload(self.argument(source, concerns)?));
         }
         for argument in operation
             .kind

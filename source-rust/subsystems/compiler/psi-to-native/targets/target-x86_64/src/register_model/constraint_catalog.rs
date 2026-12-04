@@ -28,6 +28,7 @@ use crate::register_model::{
     X86_64_PACKED_CMPGT_I8X16, X86_64_PACKED_CMPGT_I8X16_REG, X86_64_PACKED_CMPGT_I16X8,
     X86_64_PACKED_CMPGT_I16X8_REG, X86_64_PACKED_COPY_128_REG, X86_64_PACKED_COPY_256_REG,
     X86_64_PACKED_DOT1_F32X8, X86_64_PACKED_DOT1_F32X64, X86_64_PACKED_DOT4_F32X1024X2048,
+    X86_64_PACKED_STEPUP_F32X64, X86_64_PACKED_SINCDOT2_F32X8,
     X86_64_PACKED_FMA_F32X4, X86_64_PACKED_FMA_F32X4_REG, X86_64_PACKED_FMA_F32X8_REG,
     X86_64_PACKED_FROM_GPR64_PAIR, X86_64_PACKED_FROM_GPR64_ZERO_EXTEND,
     X86_64_PACKED_HSUM_F32X8_TO_F32_REG, X86_64_PACKED_LOAD_32_ZERO_EXTEND,
@@ -1412,6 +1413,30 @@ pub fn x86_64_register_constraint_catalog(
             X86_64_PACKED_DOT4_F32X1024X2048,
             super::operand_lane(7, 4),
             sorted_units(
+                merged_units(
+                    xmm0_xmm1_xmm2.clone(),
+                    &["xmm3", "xmm4", "xmm5", "condition_flags"],
+                )
+                .into_iter()
+                .chain(super::ymm_high_units()),
+            ),
+        ),
+        (
+            X86_64_PACKED_STEPUP_F32X64,
+            super::operand_lane(7, 3),
+            sorted_units(
+                merged_units(
+                    xmm0_xmm1_xmm2.clone(),
+                    &["xmm3", "xmm4", "xmm5", "condition_flags"],
+                )
+                .into_iter()
+                .chain(super::ymm_high_units()),
+            ),
+        ),
+        (
+            X86_64_PACKED_SINCDOT2_F32X8,
+            super::operand_lane(6, 4),
+            sorted_units(
                 merged_units(xmm0_xmm1_xmm2, &["xmm3", "xmm4", "xmm5", "condition_flags"])
                     .into_iter()
                     .chain(super::ymm_high_units()),
@@ -1861,17 +1886,10 @@ pub fn x86_64_register_constraint_catalog(
         (
             X86_64_PACKED_FMA_F32X8_REG,
             vec![
-                allocatable(0, Access::UseDef, VECTOR256),
+                allocatable(0, Access::Use, VECTOR256),
                 allocatable(1, Access::Use, VECTOR256),
                 allocatable(2, Access::Use, VECTOR256),
-            ],
-        ),
-        (
-            X86_64_PACKED_HSUM_F32X8_TO_F32_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR256),
-                allocatable(1, Access::Def, VECTOR128),
-                super::early_clobber(allocatable(2, Access::Def, VECTOR128)),
+                allocatable(3, Access::Def, VECTOR256),
             ],
         ),
     ] {
@@ -1884,6 +1902,17 @@ pub fn x86_64_register_constraint_catalog(
             clobbers: Vec::new(),
         });
     }
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_PACKED_HSUM_F32X8_TO_F32_REG,
+        operands: vec![
+            allocatable(0, Access::Use, VECTOR256),
+            allocatable(1, Access::Def, VECTOR128),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: xmm0_xmm1.clone(),
+    });
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
         key: X86_64_VZEROUPPER,

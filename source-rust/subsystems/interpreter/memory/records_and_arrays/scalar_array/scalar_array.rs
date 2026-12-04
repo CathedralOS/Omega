@@ -612,7 +612,9 @@ impl TerminalExecution<'_> {
         &mut self,
         operation: &terminal_psi::Operation,
     ) -> Result<(), TerminalInterpretError> {
-        use semantic_vocabulary::{PackedFloatBinaryOperation, PackedFloatTernaryOperation};
+        use semantic_vocabulary::{
+            PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedFloatUnaryOperation,
+        };
         use terminal_psi::OperationKind;
         use terminal_semantics::PackedFloatRole;
         let result = operation.result.structural().ok_or(malformed())?;
@@ -649,7 +651,37 @@ impl TerminalExecution<'_> {
                                 PackedFloatBinaryOperation::AddF32x4 => l[i] + r[i],
                                 PackedFloatBinaryOperation::SubF32x4 => l[i] - r[i],
                                 PackedFloatBinaryOperation::MulF32x4 => l[i] * r[i],
-                                PackedFloatBinaryOperation::Dot1F32x8 => unreachable!(),
+                                _ => unreachable!(),
+                            });
+                        }
+                        out
+                    }
+                    PackedFloatBinaryOperation::AddF32x8
+                    | PackedFloatBinaryOperation::SubF32x8
+                    | PackedFloatBinaryOperation::MulF32x8 => {
+                        let l = self.packed_input_f32_vec(left, 8, |ty| {
+                            terminal_semantics::packed_float_binary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        let r = self.packed_input_f32_vec(right, 8, |ty| {
+                            terminal_semantics::packed_float_binary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::SecondInput,
+                            )
+                        })?;
+                        let mut out = Vec::with_capacity(8);
+                        for i in 0..8 {
+                            out.push(match op {
+                                PackedFloatBinaryOperation::AddF32x8 => l[i] + r[i],
+                                PackedFloatBinaryOperation::SubF32x8 => l[i] - r[i],
+                                PackedFloatBinaryOperation::MulF32x8 => l[i] * r[i],
+                                _ => unreachable!(),
                             });
                         }
                         out
@@ -678,6 +710,80 @@ impl TerminalExecution<'_> {
                         let s = [p[0] + p[4], p[1] + p[5], p[2] + p[6], p[3] + p[7]];
                         vec![(s[0] + s[1]) + (s[2] + s[3])]
                     }
+                    PackedFloatBinaryOperation::StepUpF32x64 => {
+                        let refl = self.packed_input_f32_vec(left, 65, |ty| {
+                            terminal_semantics::packed_float_binary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        let order_u64 = self.packed_input_u64_vec(right, 1, |ty| {
+                            terminal_semantics::packed_float_binary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::SecondInput,
+                            )
+                        })?;
+                        let order = order_u64[0].min(64) as usize;
+                        let mut out_a = vec![0.0_f32; 65];
+                        out_a[0] = 1.0_f32;
+                        for m in 1..=order {
+                            let km = refl[m];
+                            let pairs = (m - 1) / 2;
+                            for j in 1..=pairs {
+                                let aj = out_a[j];
+                                let amj = out_a[m - j];
+                                out_a[j] = aj - km * amj;
+                                out_a[m - j] = amj - km * aj;
+                            }
+                            if m % 2 == 0 {
+                                let half = m / 2;
+                                out_a[half] = out_a[half] - km * out_a[half];
+                            }
+                            out_a[m] = km;
+                        }
+                        out_a
+                    }
+                }
+            }
+            OperationKind::PackedFloatUnary {
+                operation: op,
+                source,
+            } => {
+                terminal_semantics::packed_float_unary_operand_type(
+                    self.structural_types().values(),
+                    result.structural_type,
+                    *op,
+                    PackedFloatRole::Result,
+                )
+                .ok_or(malformed())?;
+                match op {
+                    PackedFloatUnaryOperation::SplatF32x8 => {
+                        let x = self.packed_input_f32_vec(source, 1, |ty| {
+                            terminal_semantics::packed_float_unary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        vec![x[0]; 8]
+                    }
+                    PackedFloatUnaryOperation::HsumF32x8 => {
+                        let a = self.packed_input_f32_vec(source, 8, |ty| {
+                            terminal_semantics::packed_float_unary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        let s = [a[0] + a[4], a[1] + a[5], a[2] + a[6], a[3] + a[7]];
+                        vec![(s[0] + s[1]) + (s[2] + s[3])]
+                    }
                 }
             }
             OperationKind::PackedFloatTernary {
@@ -701,6 +807,37 @@ impl TerminalExecution<'_> {
                         let mut out = Vec::with_capacity(4);
                         for i in 0..4 {
                             out.push(va[i].mul_add(vb[i], vc[i]));
+                        }
+                        out
+                    }
+                    PackedFloatTernaryOperation::FmaF32x8 => {
+                        let vacc = self.packed_input_f32_vec(a, 8, |ty| {
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        let va = self.packed_input_f32_vec(b, 8, |ty| {
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::SecondInput,
+                            )
+                        })?;
+                        let vb = self.packed_input_f32_vec(c, 8, |ty| {
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::ThirdInput,
+                            )
+                        })?;
+                        let mut out = Vec::with_capacity(8);
+                        for i in 0..8 {
+                            out.push(va[i].mul_add(vb[i], vacc[i]));
                         }
                         out
                     }
@@ -753,6 +890,45 @@ impl TerminalExecution<'_> {
                             sum[3] + sum[7],
                         ];
                         vec![(h[0] + h[1]) + (h[2] + h[3])]
+                    }
+                    PackedFloatTernaryOperation::SincDot2F32x8 => {
+                        let buf = self.packed_input_f32_vec(a, 4096, |ty| {
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        let sinc = self.packed_input_f32_vec(b, 2056, |ty| {
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::SecondInput,
+                            )
+                        })?;
+                        let idx = self.packed_input_u64_vec(c, 1, |ty| {
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::ThirdInput,
+                            )
+                        })?;
+                        let raw_base = (idx[0] & 0xFFFF_FFFF) as usize;
+                        let base = raw_base.clamp(4, 4092);
+                        let pi = ((idx[0] >> 32) & 0xFF) as usize;
+                        let b8: [f32; 8] = std::array::from_fn(|k| buf[base + 3 - k]);
+                        let row_sum = |row_off: usize| -> f32 {
+                            let p: [f32; 8] = std::array::from_fn(|k| sinc[row_off + k] * b8[k]);
+                            let q0 = p[0] + p[4];
+                            let q1 = p[1] + p[5];
+                            let q2 = p[2] + p[6];
+                            let q3 = p[3] + p[7];
+                            (q0 + q1) + (q2 + q3)
+                        };
+                        vec![row_sum(pi * 8), row_sum(pi * 8 + 8)]
                     }
                     PackedFloatTernaryOperation::Dot4F32x1024x2048 => {
                         let va = self.packed_input_f32_vec(a, 1024, |ty| {

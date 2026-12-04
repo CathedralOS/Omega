@@ -1,0 +1,95 @@
+use domain/model/model.omg;
+use domain/solver/solver.omg;
+use {omega}/language/core/process_authority.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
+invokes |console|::Console terminates?
+{
+    transition { _ -> leading(value, 10000 as + |numeric_policy|::Wrapping) }
+    machine leading(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
+        transition divisor > 1 && value < divisor {
+            true -> leading(value, divisor / 10),
+            _ -> digit(value, divisor)
+        }
+    }
+    machine digit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
+        transition divisor > 0 {
+            true -> emit_digit(value, divisor),
+            _ -> done()
+        }
+    }
+    machine emit_digit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) terminates? {
+        |console|::Console::write_byte((48 + value / divisor) as - |numeric_policy|::Wrapping);
+        transition divisor > 1 {
+            true -> digit(value % divisor, divisor / 10),
+            _ -> done()
+        }
+    }
+    machine done() { }
+}
+
+public machine emit(pedigree: @|model|::Pedigree, result: @|solver|::Inference) reaches |process_authority|::StandardOutput
+invokes |console|::Console terminates?
+{
+    |console|::Console::write("SOLUTIONS "); number(result.solutions); |console|::Console::write_line("");
+    |console|::Console::write("EVIDENCE "); number(result.mass); |console|::Console::write("/");
+    number(result.denominator); |console|::Console::write_line("");
+    transition result.mass > 0 {
+        true -> marginal(pedigree, result, 0 as + |numeric_policy|::Wrapping),
+        _ -> witness(pedigree, result, 0 as + |numeric_policy|::Wrapping)
+    }
+    machine marginal(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
+                   position: i32 in |numeric_policy|::Wrapping) terminates? {
+        transition position >= 0 && position < pedigree.count * 3 && position < 18 {
+            true -> probability(pedigree, result, position),
+            _ -> done()
+        }
+    }
+    machine probability(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
+                      position: i32 in |numeric_policy|::Wrapping) terminates? {
+        let weight: i32 in |numeric_policy|::Wrapping = result.marginals[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
+        transition weight > 0 {
+            true -> possible(pedigree, result, position, weight),
+            _ -> marginal(pedigree, result, position + 1)
+        }
+    }
+    machine possible(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
+                   position: i32 in |numeric_policy|::Wrapping, weight: i32 in |numeric_policy|::Wrapping) terminates? {
+        |console|::Console::write("POSSIBLE "); number(position / 3 + 1); |console|::Console::write(" ");
+        let genotype: i32 in |numeric_policy|::Wrapping = position % 3;
+        label(genotype);
+        |console|::Console::write(" "); number(weight); |console|::Console::write("/");
+        number(result.mass); |console|::Console::write_line("");
+        transition { _ -> marginal(pedigree, result, position + 1) }
+    }
+    machine witness(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
+                  person: i32 in |numeric_policy|::Wrapping) terminates? {
+        transition person >= 0 && person < pedigree.count && person < 6 {
+            true -> constraint(pedigree, result, person),
+            _ -> done()
+        }
+    }
+    machine constraint(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
+                     person: i32 in |numeric_policy|::Wrapping) terminates? {
+        let active: i32 = result.active[person as - |numeric_policy|::Wrapping];
+        transition active == 1 {
+            true -> retained(pedigree, result, person),
+            _ -> witness(pedigree, result, person + 1)
+        }
+    }
+    machine retained(pedigree: @|model|::Pedigree, result: @|solver|::Inference,
+                   person: i32 in |numeric_policy|::Wrapping) terminates? {
+        |console|::Console::write("CORE "); number(person + 1); |console|::Console::write_line("");
+        transition { _ -> witness(pedigree, result, person + 1) }
+    }
+    machine done() { }
+}
+
+machine label(genotype: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+    transition genotype { 0 -> aa(), 1 -> ab(), _ -> bb() }
+    machine aa() { |console|::Console::write("AA"); }
+    machine ab() { |console|::Console::write("AB"); }
+    machine bb() { |console|::Console::write("BB"); }
+}

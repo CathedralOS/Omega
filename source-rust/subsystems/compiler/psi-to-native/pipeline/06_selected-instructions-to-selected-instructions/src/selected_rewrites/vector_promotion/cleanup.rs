@@ -797,6 +797,13 @@ pub(super) fn merge_provenance_into(
     let mut work = source.work;
     work.extend(std::mem::take(&mut target.work));
     target.work = work;
+    if !source.edges.is_empty() {
+        let mut edges = source.edges;
+        edges.extend(std::mem::take(&mut target.edges));
+        edges.sort();
+        edges.dedup();
+        target.edges = edges;
+    }
 }
 
 pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstructionProvenance {
@@ -1141,6 +1148,22 @@ pub(super) fn eliminate_dead_local_stores_cfg(
 
     let mut any_removed = false;
     for b_idx in 0..n {
+        let can_transfer_to_term = !matches!(
+            function.blocks[b_idx].terminator,
+            SelectedTerminator::OperationInvokeNoNormal { .. }
+                | SelectedTerminator::OperationTrap { .. }
+        ) && !terminator_successors(&function.blocks[b_idx].terminator)
+            .iter()
+            .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
+        let can_transfer_edges_to_term = can_transfer_to_term
+            && matches!(
+                function.blocks[b_idx].origin,
+                SelectedBlockOrigin::EdgeTransfer { .. }
+            )
+            && matches!(
+                function.blocks[b_idx].terminator,
+                SelectedTerminator::Jump { .. }
+            );
         let insts = &mut function.blocks[b_idx].instructions;
         let mut live = live_out[b_idx].clone();
         let mut removed = vec![false; insts.len()];
@@ -1169,8 +1192,12 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                 let (base, sz) = slot_base[&s];
                 if off + width <= sz {
                     let slice = &mut live[base + off..base + off + width];
+                    let prov_ok = is_pure_provenance(&inst.provenance)
+                        || (can_transfer_to_term
+                            && inst.provenance.obligations.is_empty()
+                            && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term));
                     if !slice.iter().any(|&b| b)
-                        && is_pure_provenance(&inst.provenance)
+                        && prov_ok
                         && !protected_origin_insts.contains(&inst.id)
                     {
                         removed[idx] = true;
@@ -1183,12 +1210,24 @@ pub(super) fn eliminate_dead_local_stores_cfg(
 
         if removed.iter().any(|&r| r) {
             any_removed = true;
-            let mut idx = 0usize;
-            insts.retain(|_| {
-                let keep = !removed[idx];
-                idx += 1;
-                keep
-            });
+            let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
+            let mut keep = Vec::with_capacity(insts.len());
+            for (idx, inst) in std::mem::take(insts).into_iter().enumerate() {
+                if removed[idx] {
+                    if !is_pure_provenance(&inst.provenance) {
+                        transferred_provs.push(inst.provenance);
+                    }
+                } else {
+                    keep.push(inst);
+                }
+            }
+            *insts = keep;
+            if !transferred_provs.is_empty() {
+                let tp = term_prov_mut(&mut function.blocks[b_idx].terminator);
+                for p in transferred_provs {
+                    merge_provenance_into(tp, p);
+                }
+            }
         }
     }
     any_removed
@@ -1369,21 +1408,27 @@ pub(super) fn dce_and_copy_prop(
         protected_foreign_ops.sort_unstable();
         protected_foreign_ops.dedup();
 
-        // Propagate CopyI64 and CSE identical Load64/PackedLoad128 from immutable FrameAddress
-        // slots within each single block.
+        // Propagate CopyI64, CSE identical Load64/PackedLoad128/PackedLoad256, and forward
+        // same-block PackedStore256 -> PackedLoad256 on FrameAddress slots.
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
             let mut copy_map: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
-            let mut cached_loads: HashMap<(FrameStorageSlotId, u32, bool), VirtualRegisterId> =
+            let mut cached_loads: HashMap<(FrameStorageSlotId, u32, u8), VirtualRegisterId> =
                 HashMap::new();
             let mut cached_bva: HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId> =
                 HashMap::new();
             for inst in &block.instructions {
-                if matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                    && inst.operands.len() == 2
+                if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy256Reg
+                ) && inst.operands.len() == 2
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
                     && inst.operands[1].tied_to.is_none()
-                    && is_pure_scalar_provenance(&inst.provenance)
+                    && ((matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                        && is_pure_scalar_provenance(&inst.provenance))
+                        || (matches!(inst.kind, SelectedInstructionKind::PackedCopy256Reg)
+                            && inst.provenance.edges.is_empty()
+                            && inst.provenance.obligations.is_empty()))
                     && !inst
                         .provenance
                         .operations
@@ -1443,10 +1488,15 @@ pub(super) fn dce_and_copy_prop(
                         }
                     }
                 } else if let SelectedInstructionKind::Load64 { byte_offset }
-                | SelectedInstructionKind::PackedLoad128 { byte_offset } = inst.kind
+                | SelectedInstructionKind::PackedLoad128 { byte_offset }
+                | SelectedInstructionKind::PackedLoad256 { byte_offset } = inst.kind
                 {
-                    let is_vec128 =
-                        matches!(inst.kind, SelectedInstructionKind::PackedLoad128 { .. });
+                    let width: u8 = match inst.kind {
+                        SelectedInstructionKind::Load64 { .. } => 8,
+                        SelectedInstructionKind::PackedLoad128 { .. } => 16,
+                        SelectedInstructionKind::PackedLoad256 { .. } => 32,
+                        _ => unreachable!(),
+                    };
                     if inst.operands.len() == 2
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[1].fixed_view.is_none()
@@ -1458,7 +1508,7 @@ pub(super) fn dce_and_copy_prop(
                     {
                         let dst = inst.operands[1].virtual_register;
                         if !multi_def_vregs.contains(&dst) && !fixed_entry_vregs.contains(&dst) {
-                            let key = (slot, total_off, is_vec128);
+                            let key = (slot, total_off, width);
                             if let Some(&prev) = cached_loads.get(&key) {
                                 let root = copy_map.get(&prev).copied().unwrap_or(prev);
                                 if prev != dst
@@ -1474,6 +1524,29 @@ pub(super) fn dce_and_copy_prop(
                                 cached_loads.insert(key, dst);
                             }
                         }
+                    }
+                } else if let SelectedInstructionKind::PackedStore256 { byte_offset } = inst.kind {
+                    if let Some(&(slot, base_off)) = inst
+                        .operands
+                        .first()
+                        .and_then(|o| frame_slot_ptr.get(&o.virtual_register))
+                    {
+                        cached_loads.retain(|&(s, _, _), _| s != slot);
+                        if inst.operands.len() == 2
+                            && inst.operands[0].fixed_view.is_none()
+                            && inst.operands[1].fixed_view.is_none()
+                            && let Some(total_off) = base_off.checked_add(byte_offset)
+                        {
+                            let src = inst.operands[1].virtual_register;
+                            let root = copy_map.get(&src).copied().unwrap_or(src);
+                            if !multi_def_vregs.contains(&root)
+                                && !fixed_entry_vregs.contains(&root)
+                            {
+                                cached_loads.insert((slot, total_off, 32), root);
+                            }
+                        }
+                    } else {
+                        cached_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
                     }
                 } else if let SelectedInstructionKind::Store64 { slot, .. } = inst.kind {
                     cached_loads.retain(|&(s, _, _), _| s != slot);
@@ -1554,6 +1627,9 @@ pub(super) fn dce_and_copy_prop(
             ) && !terminator_successors(&block.terminator).iter().any(|s| {
                 matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. })
             });
+            let can_transfer_edges_to_term = can_transfer_to_term
+                && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. })
+                && matches!(block.terminator, SelectedTerminator::Jump { .. });
             let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
             let mut keep = Vec::with_capacity(orig_len);
             for inst in std::mem::take(&mut block.instructions) {
@@ -1601,12 +1677,20 @@ pub(super) fn dce_and_copy_prop(
                     }
                     None => {
                         if pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
-                            && is_pure_provenance(&inst.provenance)
                             && ((!inst.operands.is_empty()
                                 && frame_slot_ptr.contains_key(&inst.operands[0].virtual_register))
                                 || folded_ext_loads.contains(&inst.id))
                         {
-                            Some(false)
+                            if is_pure_provenance(&inst.provenance) {
+                                Some(false)
+                            } else if can_transfer_to_term
+                                && inst.provenance.obligations.is_empty()
+                                && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term)
+                            {
+                                Some(true)
+                            } else {
+                                None
+                            }
                         } else {
                             None
                         }

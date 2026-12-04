@@ -239,6 +239,7 @@ pub struct SelectedCallContract {
     pub call: target_vocabulary::LegalizedScalarCall,
     pub effect: EffectLink,
     pub ownership: Vec<OwnershipEvent>,
+    pub inlined_from_callee: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

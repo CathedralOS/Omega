@@ -298,7 +298,9 @@ pub fn validate_access_view_content(
 ) -> Result<(), &'static str> {
     fn scalar(value: semantic_vocabulary::ScalarType) -> Result<(), &'static str> {
         match value {
-            semantic_vocabulary::ScalarType::Integer(integer) if !integer.is_address() => Ok(()),
+            // Every bit pattern of an integer or inert `address` is a valid
+            // value (unlike `bool` or restricted/reference carriers).
+            semantic_vocabulary::ScalarType::Integer(_) => Ok(()),
             _ => Err("nonresident access View requires total scalar decoding evidence"),
         }
     }

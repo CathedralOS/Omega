@@ -210,11 +210,18 @@ fn element_read(lowered: &program::Lowered<'_>, path: &str) -> ValueId {
     };
     assert_eq!(returned(machine), scalar(operation));
     let tables = lowered.elaboration.tables.machines.get(machine.id).unwrap();
-    assert_eq!(
-        tables.obligations.get(obligation).unwrap().kind,
-        ObligationKind::OperationSafety {
-            site: ExecutionSite::Operation(operation.id)
-        }
+    let site = ExecutionSite::Operation(operation.id);
+    // The bound is either the read's own safety question or the first clause
+    // of the core collection contract formed at this read.
+    let owed = tables.obligations.get(obligation).unwrap().kind;
+    assert!(
+        match owed {
+            ObligationKind::OperationSafety { site: owed_site } => owed_site == site,
+            ObligationKind::CollectionRequirement { contract, clause } =>
+                clause == 0 && tables.collection_contracts.get(contract).unwrap().site == site,
+            _ => false,
+        },
+        "{owed:?}"
     );
     index
 }
@@ -271,8 +278,10 @@ machine view(items: @[u32], i: u64, j: u64) -> u32 requires i < items.length, j 
 #[test]
 fn an_operation_takes_the_policy_its_operator_chose() {
     let program = Program::of("machine exact(value: u8, other: u8) -> u8 { value + other }\n");
-    let [sum] = matching(&program, |_, _, node| {
-        matches!(node, ExpressionNode::Binary(_))
+    // The bundled core sources hold comparisons and `-` of their own; the
+    // program's only `+` is the sum.
+    let [sum] = matching(&program, |program, handle, node| {
+        matches!(node, ExpressionNode::Binary(_)) && program.written_expression(handle) == "+"
     })[..] else {
         panic!("one binary expression")
     };

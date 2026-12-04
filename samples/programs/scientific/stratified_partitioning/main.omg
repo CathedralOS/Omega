@@ -1,0 +1,60 @@
+use data/dataset/dataset.omg;
+use input/parser/parser.omg;
+use partition/allocation/allocation.omg;
+use partition/audit/audit.omg;
+use report/output/output.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+
+data Main {
+    tokens: |parser|::Tokens;
+    sample_data: |dataset|::Dataset;
+    allocation: |allocation|::Allocation;
+    audit: |audit|::Audit;
+}
+machine main(context: @mutable Main) crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    blocks? |parser|::tokens_read(@mutable context.tokens);
+    |dataset|::load(@mutable context.sample_data, @context.tokens);
+    transition context.sample_data.valid {
+        true -> solve(context),
+        _ -> invalid(context)
+    }
+    machine solve(context: @mutable Main) terminates? {
+        |allocation|::allocation_solve(@mutable context.allocation, @context.sample_data);
+        transition context.allocation.found {
+            true -> audit(context),
+            _ -> infeasible(context)
+        }
+    }
+    machine audit(context: @mutable Main) terminates? {
+        |audit|::check(@mutable context.audit, @context.sample_data, @context.allocation);
+        transition context.audit.valid {
+            true -> output(context),
+            _ -> corrupt(context)
+        }
+    }
+    machine corrupt(context: @mutable Main) {
+        |console|::Console::write_line("ERROR audit_failed");
+        |process_exit|::ProcessExit::exit_process(66);
+    }
+    machine output(context: @mutable Main) terminates? {
+        |output|::report(@context.sample_data, @context.allocation, @context.audit);
+        |console|::Console::write("leakage "); |output|::number(context.audit.leakage); |console|::Console::write_line("");
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine invalid(context: @mutable Main) {
+        |console|::Console::write_line("ERROR invalid_input");
+        |process_exit|::ProcessExit::exit_process(64);
+    }
+    machine infeasible(context: @mutable Main) {
+        |console|::Console::write_line("ERROR indivisible_single_group");
+        |process_exit|::ProcessExit::exit_process(65);
+    }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() crashes? Trap blocks? terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}

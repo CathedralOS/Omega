@@ -208,8 +208,7 @@ impl TypedTrees {
             if let types::TypeReferenceNode::Named { symbol, .. } =
                 self.type_reference_table.type_reference(*reference)
                 && let Some(definition) = self.data_definition_by_symbol(*symbol)
-                && (!definition.type_parameters.is_empty()
-                    || !definition.lifetime_parameters.is_empty())
+                && !definition.type_parameters.is_empty()
             {
                 return Err("closed requirement operand omits a nominal telescope");
             }

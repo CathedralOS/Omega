@@ -1,0 +1,6 @@
+// Expected rejection: zero width u<0> is rejected.
+machine keep<const N: u64>(x: u<N>) -> u<N> { x }
+machine main() {
+    let v: u<0> = 0;
+    _ = keep::<0>(v);
+}

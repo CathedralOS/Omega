@@ -763,19 +763,28 @@ impl TypedTrees {
                 [atom(Label::Kind, kind), argument],
             ));
         }
+        // A transparent refinement closes a second instance of the same
+        // requirement with a narrower contract, so its applications are
+        // part of the instance's identity.
+        let refinements = application
+            .trait_scope
+            .scope(self)
+            .and_then(|scope| scope.portable_refinement_identities(self))
+            .ok_or("a closed requirement identity lost its contract scope")?;
         // Closed requirement instances share a display name, so encode the
         // template, trait application, and local arguments instead.
-        Ok(compound(
-            CoordinateTag::ClosedRequirement,
-            [
-                atom(
-                    CoordinateTag::Template,
-                    &self.normalized_hermetic_symbol_identity(application.template)?,
-                ),
-                atom(CoordinateTag::TraitApplication, &outer),
-                compound(CoordinateTag::LocalArguments, arguments),
-            ],
-        ))
+        let mut parts = vec![
+            atom(
+                CoordinateTag::Template,
+                &self.normalized_hermetic_symbol_identity(application.template)?,
+            ),
+            atom(CoordinateTag::TraitApplication, &outer),
+            compound(CoordinateTag::LocalArguments, arguments),
+        ];
+        if !refinements.is_empty() {
+            parts.push(compound(CoordinateTag::Refinements, refinements));
+        }
+        Ok(compound(CoordinateTag::ClosedRequirement, parts))
     }
 
     pub fn normalized_type_identity(

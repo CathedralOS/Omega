@@ -126,6 +126,7 @@ pub(crate) fn caller_and_callee(
                     output: 1,
                 },
                 ownership: Vec::new(),
+                inlined_from_callee: false,
             }],
             normalized_foreign_calls: Vec::new(),
             memory_accesses: Vec::new(),
@@ -1771,4 +1772,326 @@ fn keeps_call_consumed_by_foreign_call_scalar_home() {
         expected_calls.as_slice(),
         "internal call whose scalar result feeds a foreign-call Home argument must stay un-inlined"
     );
+}
+
+#[test]
+fn inlines_non_leaf_callee_with_recursive_call_and_remaps_owner_and_outgoing_args() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller,
+        callee: wrapper_template,
+        caller_op,
+        ..
+    } = caller_and_callee(&environment);
+
+    let wrapper_machine = MachineId::new(2).unwrap();
+    let cold_machine = MachineId::new(3).unwrap();
+    let wrapper_op = OperationId::new(20).unwrap();
+    let cold_op = OperationId::new(30).unwrap();
+
+    // Build a self-recursive `cold` machine so it stays un-inlined (in_cycle == true).
+    let mut cold = caller.clone();
+    cold.machine = cold_machine;
+    {
+        let cold_c = Arc::make_mut(&mut cold.contracts);
+        cold_c.calls[0].owner = CallSiteOwner::Operation(cold_op);
+        cold_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+    }
+    cold.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    // Build `wrapper` (non-leaf): has an outgoing argument slot + a call to `cold`.
+    let mut wrapper = caller.clone();
+    wrapper.machine = wrapper_machine;
+    let wrapper_out_slot = selected_instructions::OutgoingArgumentSlotId {
+        invocation_site: semantic_vocabulary::InvocationSite::Operation(wrapper_op),
+        argument_index: 4,
+        role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+    };
+    {
+        let wrapper_c = Arc::make_mut(&mut wrapper.contracts);
+        wrapper_c.calls[0].owner = CallSiteOwner::Operation(wrapper_op);
+        wrapper_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+        wrapper_c
+            .outgoing_arguments
+            .push(selected_instructions::SelectedOutgoingArgumentSlot {
+                id: wrapper_out_slot,
+                byte_size: 8,
+                alignment: 8,
+                abi_stack_byte_offset: 32,
+            });
+    }
+    wrapper.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+    // Add a FrameAddress referencing `wrapper_out_slot` before the call.
+    let keys = environment.selected_keys();
+    let fa_row = environment.constraint(keys.frame_address.unwrap()).unwrap();
+    let gp_class = fa_row.operands[0].class;
+    let fa_vreg = VirtualRegisterId(wrapper.virtual_registers.len() as u32);
+    let fa_inst_id = SelectedInstructionId(99);
+    wrapper.virtual_registers.push(VirtualRegister {
+        id: fa_vreg,
+        scalar_type: i64_type(),
+        class: gp_class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: fa_inst_id,
+            operand: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    let fa_inst = crate::selected_rewrites::structural_rewrites::instruction_from_row(
+        fa_inst_id,
+        SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Outgoing(wrapper_out_slot),
+            byte_offset: 0,
+        },
+        &[fa_vreg],
+        SelectedInstructionProvenance::default(),
+        fa_row,
+    )
+    .unwrap();
+    wrapper.blocks[0].instructions.insert(0, fa_inst);
+    wrapper.memory_accesses.push(selected_instructions::SelectedMemoryAccess {
+        instruction: fa_inst_id,
+        origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(wrapper_op),
+        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+        role: selected_instructions::SelectedMemoryAccessRole::AddressOutgoing {
+            slot: wrapper_out_slot,
+        },
+        byte_offset: 0,
+        byte_count: 8,
+    });
+    selected_instructions::compaction::renumber_function(&mut wrapper);
+
+    // Caller calls `wrapper`.
+    {
+        let caller_c = Arc::make_mut(&mut caller.contracts);
+        caller_c.calls[0].call.target = NativeCallTarget::Machine(wrapper_machine);
+    }
+    caller.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(wrapper_machine),
+    };
+
+    let _ = wrapper_template;
+    let mut functions = vec![caller, wrapper, cold];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    // `wrapper` was inlined into `caller`, so `caller` now directly calls `cold`.
+    assert_eq!(functions[0].calls.len(), 1);
+    assert_eq!(
+        functions[0].calls[0].call.target,
+        NativeCallTarget::Machine(cold_machine)
+    );
+    assert_eq!(
+        functions[0].calls[0].owner,
+        CallSiteOwner::Operation(caller_op)
+    );
+    let call_inst_id = functions[0].calls[0].instruction;
+    assert!(functions[0].instructions().any(|inst| {
+        inst.id == call_inst_id
+            && inst.kind
+                == SelectedInstructionKind::CallScalar {
+                    target: SelectedCallTarget::Machine(cold_machine),
+                }
+    }));
+
+    // Outgoing argument slot, FrameAddress, and memory_accesses were remapped to `caller_op`.
+    let expected_slot = selected_instructions::OutgoingArgumentSlotId {
+        invocation_site: semantic_vocabulary::InvocationSite::Operation(caller_op),
+        argument_index: 4,
+        role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+    };
+    assert_eq!(functions[0].outgoing_arguments.len(), 1);
+    assert_eq!(functions[0].outgoing_arguments[0].id, expected_slot);
+    assert!(functions[0].instructions().any(|inst| {
+        inst.kind
+            == SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Outgoing(expected_slot),
+                byte_offset: 0,
+            }
+    }));
+    assert!(functions[0].memory_accesses.iter().any(|access| {
+        access.role
+            == selected_instructions::SelectedMemoryAccessRole::AddressOutgoing {
+                slot: expected_slot,
+            }
+    }));
+}
+
+#[test]
+fn refuses_non_leaf_callee_with_two_distinct_outgoing_argument_sites() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee { mut caller, .. } = caller_and_callee(&environment);
+
+    let wrapper_machine = MachineId::new(2).unwrap();
+    let cold_machine = MachineId::new(3).unwrap();
+    let wrapper_op_a = OperationId::new(20).unwrap();
+    let wrapper_op_b = OperationId::new(21).unwrap();
+    let cold_op = OperationId::new(30).unwrap();
+
+    let mut cold = caller.clone();
+    cold.machine = cold_machine;
+    {
+        let cold_c = Arc::make_mut(&mut cold.contracts);
+        cold_c.calls[0].owner = CallSiteOwner::Operation(cold_op);
+        cold_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+    }
+    cold.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    let mut wrapper = caller.clone();
+    wrapper.machine = wrapper_machine;
+    {
+        let wrapper_c = Arc::make_mut(&mut wrapper.contracts);
+        wrapper_c.calls[0].owner = CallSiteOwner::Operation(wrapper_op_a);
+        wrapper_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+        wrapper_c
+            .outgoing_arguments
+            .push(selected_instructions::SelectedOutgoingArgumentSlot {
+                id: selected_instructions::OutgoingArgumentSlotId {
+                    invocation_site: semantic_vocabulary::InvocationSite::Operation(wrapper_op_a),
+                    argument_index: 4,
+                    role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+                },
+                byte_size: 8,
+                alignment: 8,
+                abi_stack_byte_offset: 32,
+            });
+        wrapper_c
+            .outgoing_arguments
+            .push(selected_instructions::SelectedOutgoingArgumentSlot {
+                id: selected_instructions::OutgoingArgumentSlotId {
+                    invocation_site: semantic_vocabulary::InvocationSite::Operation(wrapper_op_b),
+                    argument_index: 4,
+                    role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+                },
+                byte_size: 8,
+                alignment: 8,
+                abi_stack_byte_offset: 32,
+            });
+    }
+    wrapper.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    {
+        let caller_c = Arc::make_mut(&mut caller.contracts);
+        caller_c.calls[0].call.target = NativeCallTarget::Machine(wrapper_machine);
+    }
+    caller.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(wrapper_machine),
+    };
+
+    let expected_calls = caller.calls.clone();
+    let mut functions = vec![caller, wrapper, cold];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert_eq!(functions[0].calls.as_slice(), expected_calls.as_slice());
+}
+
+#[test]
+fn inlines_non_leaf_callee_with_structural_argument_call_and_marks_cloned_contract() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee {
+        mut caller,
+        caller_op,
+        ..
+    } = caller_and_callee(&environment);
+
+    let wrapper_machine = MachineId::new(2).unwrap();
+    let cold_machine = MachineId::new(3).unwrap();
+    let wrapper_op = OperationId::new(20).unwrap();
+    let cold_op = OperationId::new(30).unwrap();
+
+    let mut cold = caller.clone();
+    cold.machine = cold_machine;
+    {
+        let cold_c = Arc::make_mut(&mut cold.contracts);
+        cold_c.calls[0].owner = CallSiteOwner::Operation(cold_op);
+        cold_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+    }
+    cold.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    let shape = calling_conventions::ValueShape::borrowed_reference(16, 8);
+    let placement = evaluate_call_plan(
+        CallingPolicy::MicrosoftX64,
+        &CallSignature {
+            parameters: vec![shape],
+            result: None,
+        },
+    )
+    .unwrap()
+    .parameters[0]
+        .clone();
+    let place = semantic_vocabulary::PlaceId::new(1).unwrap();
+    let structural_arg = target_vocabulary::LegalizedScalarArgument::Structural {
+        semantic: terminal_psi::StructuralArgument {
+            place,
+            path: Vec::new(),
+            access: terminal_psi::StructuralAccess::MutableBorrow,
+        },
+        target: target_vocabulary::TargetStructuralArgument {
+            opened_referent: None,
+            place,
+            access: terminal_psi::StructuralAccess::MutableBorrow,
+            path: Vec::new(),
+            root_structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            structural_type: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+            shape: placement.shape,
+            source_byte_offset: 0,
+            fixed_array_length: None,
+            element_stride: None,
+            indices: Vec::new(),
+            source: target_vocabulary::TargetStructuralArgumentSource::Placement(placement.clone()),
+            destination: placement,
+        },
+        indices: Vec::new(),
+    };
+
+    let mut wrapper = caller.clone();
+    wrapper.machine = wrapper_machine;
+    {
+        let wrapper_c = Arc::make_mut(&mut wrapper.contracts);
+        wrapper_c.calls[0].owner = CallSiteOwner::Operation(wrapper_op);
+        wrapper_c.calls[0].call.target = NativeCallTarget::Machine(cold_machine);
+        wrapper_c.calls[0].call.arguments.push(structural_arg);
+        assert!(wrapper_c.calls[0].call.structural_result.is_none());
+    }
+    wrapper.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(cold_machine),
+    };
+
+    {
+        let caller_c = Arc::make_mut(&mut caller.contracts);
+        caller_c.calls[0].call.target = NativeCallTarget::Machine(wrapper_machine);
+    }
+    caller.blocks[0].instructions[0].kind = SelectedInstructionKind::CallScalar {
+        target: SelectedCallTarget::Machine(wrapper_machine),
+    };
+
+    let mut functions = vec![caller, wrapper, cold];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+
+    // `wrapper` was inlined into `caller`, and the cloned call to `cold` carries `inlined_from_callee`.
+    assert_eq!(functions[0].calls.len(), 1);
+    assert_eq!(
+        functions[0].calls[0].call.target,
+        NativeCallTarget::Machine(cold_machine)
+    );
+    assert_eq!(
+        functions[0].calls[0].owner,
+        CallSiteOwner::Operation(caller_op)
+    );
+    assert!(functions[0].calls[0].inlined_from_callee);
 }

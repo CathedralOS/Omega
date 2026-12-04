@@ -1,1 +1,0 @@
-no direct product dependency named `ghost` supplies `main.omg`

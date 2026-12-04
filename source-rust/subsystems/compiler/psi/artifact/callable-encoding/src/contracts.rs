@@ -46,6 +46,7 @@ wire_record! {
         erased_proof_formals: ProofFormals,
         membership_requires: List<Membership>,
         membership_ensures: List<Membership>,
+        termination_premises: List<Membership>,
         requires: List<Proposition>,
         source_checked_requires: List<Proposition>,
         ensures: List<Clause>,

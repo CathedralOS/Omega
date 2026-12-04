@@ -1,5 +1,0 @@
-use {b}/main.omg as b;
-
-public machine va() -> i32 {
-    |b|::vb()
-}

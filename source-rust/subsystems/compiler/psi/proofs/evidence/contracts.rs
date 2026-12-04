@@ -82,6 +82,12 @@ pub struct MachineContract {
     pub erased_proof_formals: Vec<crate::ErasedProofFormal>,
     pub membership_requires: Vec<RuntimeDomainMembership>,
     pub membership_ensures: Vec<RuntimeDomainMembership>,
+    /// Progress-profile subjects this callable's termination promise depends
+    /// on (termination.md, "Opaque progress profiles"). They are not entry
+    /// preconditions: a caller that itself promises termination must cover
+    /// each one at the call with its own premise on that exact subject or an
+    /// issuer receipt. Empty for an unconditional promise.
+    pub termination_premises: Vec<RuntimeDomainMembership>,
     pub requires: Vec<Proposition>,
     pub source_checked_requires: Vec<Proposition>,
     pub ensures: Vec<ContractClause>,
@@ -169,6 +175,7 @@ impl MachineContract {
             requires: Vec::new(),
             membership_requires: Vec::new(),
             membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
             source_checked_requires: Vec::new(),
             ensures: Vec::new(),
             outcome_specific_ensures: Vec::new(),

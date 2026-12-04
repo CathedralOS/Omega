@@ -730,6 +730,129 @@ impl<'a> Prover<'a> {
     /// Chain a literal-bounded mathematical order with an existing mathematical
     /// order premise (for example, `1 <= embed(remaining)` and
     /// `embed(remaining) <= embed(addr)` prove `embed(one) <= embed(addr)`).
+    /// `left <= right` where a product summand of `right` bounds one summand
+    /// of `left` and the other summands agree by ring normalization: `acc + 2
+    /// * n <= acc + (n + 1) * n` translates `2 * n <= (n + 1) * n` by the
+    /// rest of `right`.
+    pub(in crate::proofs::prove) fn summand_product_order(
+        &mut self,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        let order = |low: &IntegerMathTerm, high: &IntegerMathTerm| {
+            Proposition::IntegerMathLessOrEqual(low.clone(), high.clone())
+        };
+        let sum = |first: &IntegerMathTerm, second: &IntegerMathTerm| {
+            IntegerMathTerm::Add(Box::new(first.clone()), Box::new(second.clone()))
+        };
+        let mut right_parts = Vec::new();
+        summands(right, &mut right_parts);
+        if right_parts.len() < 2 {
+            return None;
+        }
+        let mut left_parts = Vec::new();
+        summands(left, &mut left_parts);
+        for product in right_parts {
+            if !matches!(product, IntegerMathTerm::Multiply(..)) {
+                continue;
+            }
+            let rest =
+                IntegerMathTerm::Subtract(Box::new(right.clone()), Box::new(product.clone()));
+            for part in &left_parts {
+                // The regrouping must close before the product step is searched.
+                let Some(into) = self.closed(order(left, &sum(part, &rest))) else {
+                    continue;
+                };
+                let Some(out) = self.closed(order(&sum(product, &rest), right)) else {
+                    continue;
+                };
+                let Some(step) = self.bounded_product_order(&order(part, product)) else {
+                    continue;
+                };
+                return chain_math(chain_math(into, translate(step, rest.clone())?)?, out);
+            }
+        }
+        None
+    }
+
+    /// `left <= right` through an order premise `p <= q` whose `p` holds a
+    /// product and whose `q` is at most `right` by ring normalization: the
+    /// premise closes the chain once `left <= p` is proved, typically by a
+    /// product step such as `acc + 2 * n <= acc + (n + 1) * n`. The lower
+    /// half is searched once, without nesting another such step.
+    pub(in crate::proofs::prove) fn product_premise_order(
+        &mut self,
+        goal: &Proposition,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        if self.slack_search {
+            return None;
+        }
+        let order = |low: &IntegerMathTerm, high: &IntegerMathTerm| {
+            Proposition::IntegerMathLessOrEqual(low.clone(), high.clone())
+        };
+        let candidates: Vec<(usize, Proposition, IntegerMathTerm)> = self
+            .facts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, fact)| {
+                let premise = fact.proposition();
+                let lifted = match premise {
+                    Proposition::IntegerMathLessOrEqual(..) => premise.clone(),
+                    Proposition::LessOrEqual(..) => {
+                        proof_admission::lift_fixed_integer_relation(premise)?
+                    }
+                    _ => return None,
+                };
+                let Proposition::IntegerMathLessOrEqual(low, _) = &lifted else {
+                    return None;
+                };
+                let expanded = expand_exact(low);
+                (low != left && contains_product(&expanded)).then_some((index, lifted, expanded))
+            })
+            .collect();
+        for (index, lifted, expanded) in candidates {
+            let Proposition::IntegerMathLessOrEqual(low, high) = &lifted else {
+                continue;
+            };
+            let Some(closing) = self.closed(order(high, right)) else {
+                continue;
+            };
+            self.slack_search = true;
+            let first = self.prove_direct_subgoal(&order(left, &expanded));
+            self.slack_search = false;
+            let Ok(mut first) = first else {
+                continue;
+            };
+            if &expanded != low {
+                let Some(regrouped) = self
+                    .closed(order(&expanded, low))
+                    .and_then(|bridge| chain_math(first, bridge))
+                else {
+                    continue;
+                };
+                first = regrouped;
+            }
+            let premise = self.facts[index].proof(&self.facts);
+            let premise = if premise.conclusion == lifted {
+                premise
+            } else {
+                proof_admission::restate_integer_relation(
+                    lifted.clone(),
+                    premise,
+                    self.assumptions.len(),
+                )
+            };
+            if let Some(chained) = chain_math(chain_math(first, premise)?, closing)
+                && chained.conclusion == *goal
+            {
+                return Some(chained);
+            }
+        }
+        None
+    }
+
     pub(in crate::proofs::prove) fn mathematical_transitive_order(
         &mut self,
         goal: &Proposition,
@@ -956,5 +1079,52 @@ impl<'a> Prover<'a> {
                 endpoint: 1,
             },
         ))
+    }
+}
+
+/// `term` with each embedded exact add, subtract, or multiply read as its
+/// mathematical operation, which the closed relation identifies with the
+/// embedding: an exact operation exists only once representable.
+fn expand_exact(term: &IntegerMathTerm) -> IntegerMathTerm {
+    let IntegerMathTerm::Embed(scalar) = term else {
+        return term.clone();
+    };
+    let both = |left: &ScalarTerm, right: &ScalarTerm| {
+        Some((
+            expand_exact(&IntegerMathTerm::embed(left.clone())?),
+            expand_exact(&IntegerMathTerm::embed(right.clone())?),
+        ))
+    };
+    let expanded = match scalar.as_ref() {
+        ScalarTerm::ExactIntegerAdd { left, right, .. } => both(left, right)
+            .map(|(left, right)| IntegerMathTerm::Add(Box::new(left), Box::new(right))),
+        ScalarTerm::ExactIntegerSubtract { left, right, .. } => both(left, right)
+            .map(|(left, right)| IntegerMathTerm::Subtract(Box::new(left), Box::new(right))),
+        ScalarTerm::ExactIntegerMultiply { left, right, .. } => both(left, right)
+            .map(|(left, right)| IntegerMathTerm::Multiply(Box::new(left), Box::new(right))),
+        _ => None,
+    };
+    expanded.unwrap_or_else(|| term.clone())
+}
+
+/// The operands of the additions at the root of `term`, left to right.
+fn summands<'a>(term: &'a IntegerMathTerm, parts: &mut Vec<&'a IntegerMathTerm>) {
+    if let IntegerMathTerm::Add(first, second) = term {
+        summands(first, parts);
+        summands(second, parts);
+    } else {
+        parts.push(term);
+    }
+}
+
+/// Whether `term` multiplies anywhere, so an order premise over it may need a
+/// product step to reach.
+fn contains_product(term: &IntegerMathTerm) -> bool {
+    match term {
+        IntegerMathTerm::Multiply(..) => true,
+        IntegerMathTerm::Add(first, second) | IntegerMathTerm::Subtract(first, second) => {
+            contains_product(first) || contains_product(second)
+        }
+        _ => false,
     }
 }

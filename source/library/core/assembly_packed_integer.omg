@@ -347,3 +347,46 @@ reaches none
 public machine vdot4_f32_1024_2048<'a, 'b, 'p>(a: @'a [f32; 1024], b: @'b [f32; 2048], params: @'p [u64; 2]) -> [f32; 4]
 reaches none
 ;
+
+// IEEE-754 binary32 8-lane packed arithmetic.
+public machine add_f32x8<'left, 'right>(left: @'left [f32; 8], right: @'right [f32; 8]) -> [f32; 8]
+reaches none
+;
+
+public machine sub_f32x8<'left, 'right>(left: @'left [f32; 8], right: @'right [f32; 8]) -> [f32; 8]
+reaches none
+;
+
+public machine mul_f32x8<'left, 'right>(left: @'left [f32; 8], right: @'right [f32; 8]) -> [f32; 8]
+reaches none
+;
+
+// IEEE-754 binary32 8-lane fused multiply-add: a * b + acc with single rounding.
+public machine fma_f32x8<'acc, 'a, 'b>(acc: @'acc [f32; 8], a: @'a [f32; 8], b: @'b [f32; 8]) -> [f32; 8]
+reaches none
+;
+
+// Broadcast one binary32 lane to all eight lanes of [f32; 8].
+public machine splat_f32x8<'input>(source: @'input [f32; 1]) -> [f32; 8]
+reaches none
+;
+
+// Horizontal sum of eight binary32 lanes in exact tree order:
+// ((a[0] + a[4]) + (a[1] + a[5])) + ((a[2] + a[6]) + (a[3] + a[7])).
+public machine hsum_f32x8<'input>(source: @'input [f32; 8]) -> [f32; 1]
+reaches none
+;
+
+// Levinson-Durbin step-up from reflection coefficients refl[1..=min(order[0], 64)]
+// to LPC polynomial out[0..65] (out[0] = 1.0, separate mul/sub for bit-exactness).
+public machine vstepup_f32x64<'refl, 'order>(refl: @'refl [f32; 65], order: @'order [u64; 1]) -> [f32; 65]
+reaches none
+;
+
+// AVX2 8-tap windowed-sinc dual-row dot product from a 4096-sample ring buffer:
+// base = clamp(idx[0] & 0xFFFF_FFFF, 4, 4092), pi = (idx[0] >> 32) & 255;
+// b[k] = buf[base + 3 - k], p0[k] = sinc[pi*8 + k] * b[k], p1[k] = sinc[pi*8 + 8 + k] * b[k];
+// out[0..2] = exact tree sum ((p[0]+p[4])+(p[1]+p[5])) + ((p[2]+p[6])+(p[3]+p[7])).
+public machine vsincdot2_f32x8<'buf, 'sinc, 'idx>(buf: @'buf [f32; 4096], sinc: @'sinc [f32; 2056], idx: @'idx [u64; 1]) -> [f32; 2]
+reaches none
+;

@@ -9,6 +9,7 @@ use semantic_vocabulary::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use terminal_psi::TerminalAccessorKind as Kind;
 use terminal_psi::{
     ClaimTransfer, CompletionReceipt, EntryClaim, MachineContract, Operation, OperationKind as Op,
     RecordFieldValue, StructuralAccess, StructuralArgument, StructuralPathSegment as Path,
@@ -32,6 +33,9 @@ pub(super) struct ClaimsState {
     claims: Vec<Option<ClaimLocation>>,
     at_place: Vec<Vec<usize>>,
     live_count: usize,
+    /// Array fields vacated at a runtime index. Their claims retired with the
+    /// take; the store that closes the vacancy re-issues them.
+    windows: Vec<(PlaceId, Vec<Path>)>,
 }
 
 impl ClaimsState {
@@ -53,6 +57,7 @@ impl ClaimsState {
             claim_ids: claim_ids.into(),
             place_ids: place_ids.into(),
             live_count: 0,
+            windows: Vec::new(),
         })
     }
     pub(super) fn live(&self) -> impl Iterator<Item = &ClaimLocation> {
@@ -132,6 +137,14 @@ impl ClaimsState {
         if argument.access != StructuralAccess::Owned {
             return Ok(Vec::new());
         }
+        if self.at(argument.place).next().is_none()
+            && !self
+                .windows
+                .iter()
+                .any(|(window, _)| *window == argument.place)
+        {
+            return Ok(Vec::new());
+        }
         if argument
             .path
             .iter()
@@ -141,6 +154,7 @@ impl ClaimsState {
                 "owned claim transport requires an exact inline path",
             ));
         }
+        self.outside_windows(argument.place, &argument.path)?;
         if self
             .at(argument.place)
             .any(|claim| argument.path.starts_with(&claim.path) && argument.path != claim.path)
@@ -160,7 +174,24 @@ impl ClaimsState {
     pub(super) fn retire_assembly_disposed(&mut self, place: PlaceId) {
         let _ = self.take_at(place, |claim| claim.path.is_empty());
     }
+    /// The vacancy's index is a runtime value, so no element of its array has
+    /// a known claim until the same-index store closes it.
+    fn outside_windows(&self, place: PlaceId, path: &[Path]) -> Result<(), Error> {
+        if self.windows.iter().any(|(window, region)| {
+            *window == place && (region.starts_with(path) || path.starts_with(region))
+        }) {
+            return Err(Error::unsupported(
+                "an array with a runtime-indexed vacancy has no exact element claims until the same-index store refills it",
+            ));
+        }
+        Ok(())
+    }
     pub(super) fn require_empty_return(&self) -> Result<(), Error> {
+        if !self.windows.is_empty() {
+            return Err(Error::unsupported(
+                "a normal return leaves a runtime-indexed vacancy open",
+            ));
+        }
         if self.live_count != 0 {
             return Err(Error::unsupported(
                 "a normal return leaves an untransferred logical claim",
@@ -178,6 +209,7 @@ impl ClaimsState {
                 "claim transport duplicates a live identity",
             ));
         }
+        self.outside_windows(claim.place, &claim.path)?;
         let place = self
             .place_ids
             .binary_search(&claim.place)
@@ -515,6 +547,7 @@ fn prepare_loan_completions(
     cache: &mut Catalogues<'_>,
     mode: Mode,
     next: &mut u64,
+    published: &[&terminal_psi::LoanCompletion],
 ) -> Result<Vec<terminal_psi::LoanCompletion>, Error> {
     let mut requests = Vec::new();
     for operation in machine.operations() {
@@ -561,7 +594,7 @@ fn prepare_loan_completions(
         }
     }
     requests.sort_by(|left, right| (left.0, left.1, &left.2).cmp(&(right.0, right.1, &right.2)));
-    if mode == Mode::Verify && machine.loan_completions.len() != requests.len() {
+    if mode == Mode::Verify && published.len() != requests.len() {
         return Err(Error::malformed(
             "exclusive call has an inexact loan completion roster",
         ));
@@ -569,7 +602,7 @@ fn prepare_loan_completions(
     let mut completions = Vec::new();
     for (i, (operation, place, path, multiplicity, paths)) in requests.into_iter().enumerate() {
         let claims = if mode == Mode::Verify {
-            let row = &machine.loan_completions[i];
+            let row = published[i];
             if row.operation != operation
                 || row.place != place
                 || row.path != path
@@ -603,10 +636,20 @@ fn prepare_loan_completions(
     Ok(completions)
 }
 
+/// The array field a runtime-indexed stable transfer selects from.
+#[derive(Clone, Copy)]
+pub(super) struct IndexedField {
+    /// Length of the resident path through the array field itself.
+    pub(super) length: usize,
+    pub(super) structural_type: StructuralTypeId,
+    pub(super) multiplicity: terminal_psi::StructuralMultiplicity,
+}
+
 pub(super) enum FieldCustody<'a> {
     Local {
         resident: &'a StructuralArgument,
         incoming: bool,
+        indexed: Option<IndexedField>,
     },
     /// None means the incoming resident supplied the value to this activation.
     /// Some carries the exact local claims previously installed in this slot.
@@ -620,6 +663,11 @@ pub(super) struct Flow<'types> {
     mode: Mode,
     catalogues: Catalogues<'types>,
     fresh_results: Vec<OperationClaims>,
+    /// Publication: fresh names for each runtime-indexed stable store, by
+    /// path relative to its array field.
+    indexed_reserved: Vec<(OperationId, Vec<Binding>)>,
+    /// Verification: the completion rows of runtime-indexed stable transfers.
+    indexed_published: Vec<terminal_psi::LoanCompletion>,
     disposable_type_parameters: Vec<PlaceId>,
     disposable_type_parameter_types: Vec<StructuralTypeId>,
     pub plan: ClaimsPlan,
@@ -634,7 +682,7 @@ impl<'types> Flow<'types> {
         machine: &TerminalMachine,
         types: &'types [StructuralTypeDeclaration],
         mode: Mode,
-        transports_result: impl Fn(&Op) -> bool,
+        stable_field: impl Fn(&Op) -> Option<(Kind, Option<StructuralTypeId>)>,
     ) -> Result<(Self, ClaimsState), Error> {
         let mut contract = machine.contract.clone();
         let mut cache = Catalogues::new(types)?;
@@ -754,7 +802,9 @@ impl<'types> Flow<'types> {
                     | Op::CallMachine { .. }
                     | Op::BoundaryCall { .. }
             ) {
-                validate_binding_paths(expected, &rows, !transports_result(&operation.kind))?;
+                let transports_result = stable_field(&operation.kind)
+                    .is_some_and(|(kind, _)| matches!(kind, Kind::Take | Kind::Swap));
+                validate_binding_paths(expected, &rows, !transports_result)?;
             }
             fresh_results.push(OperationClaims {
                 operation: operation.id,
@@ -768,8 +818,47 @@ impl<'types> Flow<'types> {
         {
             return Err(Error::malformed("claim results repeat an operation"));
         }
+        // A runtime-indexed stable write or swap re-issues its whole array
+        // field's claims. Publication reserves those names for every such
+        // accessor; verification reads the rows the walk must reproduce.
+        let mut indexed_reserved = Vec::new();
+        let (indexed_published, call_published): (Vec<_>, Vec<_>) =
+            machine.loan_completions.iter().partition(|row| {
+                machine
+                    .operation(row.operation)
+                    .is_some_and(|operation| stable_field(&operation.kind).is_some())
+            });
+        if mode == Mode::Publish {
+            for operation in machine.operations() {
+                let Some((Kind::Write | Kind::Swap, Some(field))) = stable_field(&operation.kind)
+                else {
+                    continue;
+                };
+                let rows = cache
+                    .paths(field)?
+                    .iter()
+                    .map(|path| {
+                        Ok(Binding {
+                            claim: fresh(&mut next)?,
+                            path: path.clone(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Error>>()?;
+                if !rows.is_empty() {
+                    indexed_reserved.push((operation.id, rows));
+                }
+            }
+        }
+        let indexed_published = indexed_published.into_iter().cloned().collect::<Vec<_>>();
+        for claim in indexed_published.iter().flat_map(|row| &row.claims) {
+            if !assigned.insert(claim.claim) {
+                return Err(Error::malformed(
+                    "an indexed completion repeats a claim identity",
+                ));
+            }
+        }
         let loan_completions =
-            prepare_loan_completions(machine, types, &mut cache, mode, &mut next)?;
+            prepare_loan_completions(machine, types, &mut cache, mode, &mut next, &call_published)?;
         if mode == Mode::Verify && !loan_completions.is_empty() {
             // A handback creates caller-local names, even when the callee
             // restores the same tag. Transport operations reuse names and
@@ -828,7 +917,13 @@ impl<'types> Flow<'types> {
             .chain(
                 loan_completions
                     .iter()
+                    .chain(&indexed_published)
                     .flat_map(|row| row.claims.iter().map(|binding| binding.claim)),
+            )
+            .chain(
+                indexed_reserved
+                    .iter()
+                    .flat_map(|(_, rows)| rows.iter().map(|binding| binding.claim)),
             )
             .collect();
         let mut state = ClaimsState::new(machine, claim_ids)?;
@@ -906,6 +1001,8 @@ impl<'types> Flow<'types> {
                 mode,
                 catalogues: cache,
                 fresh_results,
+                indexed_reserved,
+                indexed_published,
                 disposable_type_parameters,
                 disposable_type_parameter_types,
                 plan: ClaimsPlan {
@@ -976,9 +1073,16 @@ impl<'types> Flow<'types> {
         mut backing: FieldCustody<'_>,
         settled: bool,
     ) -> Result<(), Error> {
-        use terminal_psi::TerminalAccessorKind as Kind;
         let site = InvocationSite::Operation(operation.id);
         self.snapshot(site, state, settled);
+        if let FieldCustody::Local {
+            resident,
+            incoming: false,
+            indexed: Some(field),
+        } = &backing
+        {
+            return self.indexed_placed(state, operation, kind, resident, *field, settled);
+        }
         if matches!(kind, Kind::Take | Kind::Swap)
             && let Some(result) = operation.result.as_structural()
         {
@@ -986,6 +1090,7 @@ impl<'types> Flow<'types> {
                 FieldCustody::Local {
                     resident,
                     incoming: false,
+                    ..
                 } => {
                     if state.at(resident.place).next().is_some() {
                         Self::relocate(state, resident, result.place, &[])?;
@@ -1054,6 +1159,7 @@ impl<'types> Flow<'types> {
                 } else if let FieldCustody::Local {
                     resident,
                     incoming: false,
+                    ..
                 } = &backing
                 {
                     let place = resident.place;
@@ -1091,6 +1197,232 @@ impl<'types> Flow<'types> {
         }
         self.record_result(operation, state)
     }
+    /// A runtime index selects an element of a local array field, but claim
+    /// paths name only fixed elements, so the checker cannot say which claim
+    /// leaves. Take and swap retire every claim of the array field and give
+    /// the displaced value fresh names. A take leaves the array without
+    /// claims until a store at the same index refills it; that store, and a
+    /// swap, re-issue fresh names for the whole field. The availability walk
+    /// has already proved that the store fills the vacancy the take opened.
+    /// Each transfer publishes the re-issue as a completion of the array
+    /// field, which the interpreter applies after the transfer.
+    fn indexed_placed(
+        &mut self,
+        state: &mut ClaimsState,
+        operation: &Operation,
+        kind: Kind,
+        resident: &StructuralArgument,
+        field: IndexedField,
+        settled: bool,
+    ) -> Result<(), Error> {
+        let place = resident.place;
+        let region = resident.path.get(..field.length).ok_or(Error::malformed(
+            "indexed stable transfer lost its array field",
+        ))?;
+        if region
+            .iter()
+            .any(|part| !matches!(part, Path::Field(_) | Path::Case(_) | Path::FixedIndex(_)))
+        {
+            return Err(Error::unsupported(
+                "a runtime-indexed stable transfer needs an exact inline array field",
+            ));
+        }
+        let mut expected = self
+            .catalogues
+            .paths(field.structural_type)?
+            .iter()
+            .map(|relative| [region, relative].concat())
+            .collect::<Vec<_>>();
+        expected.sort();
+        let open = state
+            .windows
+            .iter()
+            .position(|(window, path)| *window == place && path == region);
+        if !expected.is_empty() {
+            if field.multiplicity == terminal_psi::StructuralMultiplicity::Affine {
+                // An affine completion would schedule the whole field for
+                // disposal while one of its elements is absent.
+                return Err(Error::unsupported(
+                    "a runtime-indexed stable transfer cannot re-issue claims of an affine array",
+                ));
+            }
+            match kind {
+                Kind::Take | Kind::Swap => {
+                    if open.is_some() {
+                        return Err(Error::unsupported(
+                            "a runtime-indexed vacancy is already open in this array",
+                        ));
+                    }
+                    if state.at(place).any(|claim| {
+                        region.starts_with(&claim.path) && claim.path.len() < region.len()
+                    }) {
+                        return Err(Error::unsupported(
+                            "a runtime-indexed transfer would split an intrinsic logical claim",
+                        ));
+                    }
+                    let mut held = state
+                        .at(place)
+                        .filter(|claim| claim.path.starts_with(region))
+                        .map(|claim| claim.path.clone())
+                        .collect::<Vec<_>>();
+                    held.sort();
+                    if held != expected {
+                        return Err(Error::unsupported(
+                            "a runtime-indexed transfer needs every element of its array to hold its claims",
+                        ));
+                    }
+                    state.take_at(place, |claim| claim.path.starts_with(region));
+                    let result = operation.result.as_structural().ok_or(Error::malformed(
+                        "stable take or swap has no structural result",
+                    ))?;
+                    let bindings = self.fresh_result(operation.id).unwrap_or_default().to_vec();
+                    validate_bindings(self.catalogues.paths(result.structural_type)?, &bindings)?;
+                    for binding in bindings {
+                        state.put(ClaimLocation {
+                            identity: binding.claim,
+                            place: result.place,
+                            path: binding.path,
+                        })?;
+                    }
+                }
+                Kind::Write => {
+                    let Some(open) = open else {
+                        return Err(Error::unsupported(
+                            "a runtime-indexed store of a claimed element needs the vacancy a take opened at the same index",
+                        ));
+                    };
+                    state.windows.remove(open);
+                }
+                Kind::Read => {
+                    return Err(Error::malformed(
+                        "a stable read cannot copy a claimed element",
+                    ));
+                }
+            }
+        }
+        let mut receipts = Vec::new();
+        for (ordinal, replacement) in terminal_psi::call_structural_arguments(&operation.kind)
+            .iter()
+            .enumerate()
+            .skip(1)
+        {
+            // The replacement joins the array; the re-issue below names it.
+            for claim in state.take(replacement)? {
+                receipts.push(CompletionReceipt {
+                    claim: claim.identity,
+                    argument_index: u32::try_from(ordinal)
+                        .map_err(|_| Error::malformed("stable operand ordinal overflows"))?,
+                    path: claim.path,
+                });
+            }
+        }
+        receipts.sort_by_key(|row| row.claim);
+        let Op::BoundaryCall {
+            completion_receipts,
+            ..
+        } = &operation.kind
+        else {
+            return Err(Error::malformed("stable accessor requires a boundary call"));
+        };
+        if self.mode == Mode::Verify && completion_receipts != &receipts {
+            return Err(Error::malformed(
+                "stable completion receipts differ from exact replacement custody",
+            ));
+        }
+        if !expected.is_empty() {
+            let completion = self.indexed_completion(operation.id, kind, place, region, field)?;
+            if kind == Kind::Take {
+                state.windows.push((place, region.to_vec()));
+                state.windows.sort();
+            }
+            for binding in &completion.claims {
+                state.put(ClaimLocation {
+                    identity: binding.claim,
+                    place,
+                    path: binding.path.clone(),
+                })?;
+            }
+            if settled {
+                let rows = &mut self.plan.loan_completions;
+                let key = |row: &terminal_psi::LoanCompletion| {
+                    (row.operation, row.place, row.path.clone())
+                };
+                if let Err(position) = rows.binary_search_by_key(&key(&completion), key) {
+                    rows.insert(position, completion);
+                }
+            }
+        }
+        if settled {
+            self.plan
+                .completion_receipts
+                .insert(InvocationSite::Operation(operation.id), receipts);
+        }
+        self.record_result(operation, state)
+    }
+    /// The completion row that re-issues an indexed array field's claims:
+    /// none after a take, fresh names for every element after a store.
+    fn indexed_completion(
+        &mut self,
+        operation: OperationId,
+        kind: Kind,
+        place: PlaceId,
+        region: &[Path],
+        field: IndexedField,
+    ) -> Result<terminal_psi::LoanCompletion, Error> {
+        let expected = self
+            .catalogues
+            .paths(field.structural_type)?
+            .iter()
+            .map(|relative| [region, relative].concat())
+            .collect::<Vec<_>>();
+        let claims = if self.mode == Mode::Verify {
+            let row = crate::exactly_one::exactly_one(self.indexed_published.iter(), |row| {
+                row.operation == operation
+            })
+            .ok_or(Error::malformed(
+                "a runtime-indexed stable transfer has no exact array completion",
+            ))?;
+            if row.place != place || row.path != region || row.multiplicity != field.multiplicity {
+                return Err(Error::malformed(
+                    "an indexed completion differs from the stable transfer's array field",
+                ));
+            }
+            if kind == Kind::Take {
+                if !row.claims.is_empty() {
+                    return Err(Error::malformed(
+                        "a runtime-indexed take re-issues claims into its vacancy",
+                    ));
+                }
+            } else {
+                validate_bindings(&expected, &row.claims)?;
+            }
+            row.claims.clone()
+        } else if kind == Kind::Take {
+            Vec::new()
+        } else {
+            let (_, rows) = self
+                .indexed_reserved
+                .iter()
+                .find(|(reserved, _)| *reserved == operation)
+                .ok_or(Error::malformed(
+                    "a runtime-indexed stable store has no reserved claim names",
+                ))?;
+            rows.iter()
+                .map(|binding| Binding {
+                    claim: binding.claim,
+                    path: [region, binding.path.as_slice()].concat(),
+                })
+                .collect()
+        };
+        Ok(terminal_psi::LoanCompletion {
+            operation,
+            place,
+            path: region.to_vec(),
+            multiplicity: field.multiplicity,
+            claims,
+        })
+    }
+    #[cfg(test)]
     pub fn operation(
         &mut self,
         state: &mut ClaimsState,
@@ -1100,6 +1432,43 @@ impl<'types> Flow<'types> {
         window: Option<&(PlaceId, Vec<Path>)>,
         settled: bool,
     ) -> Result<(), Error> {
+        self.operation_with_indices(state, operation, types, roots, window, settled, |_| None)
+    }
+
+    pub fn operation_with_indices(
+        &mut self,
+        state: &mut ClaimsState,
+        operation: &Operation,
+        types: &[StructuralTypeDeclaration],
+        roots: &[Option<super::Root>],
+        window: Option<&(PlaceId, Vec<Path>)>,
+        settled: bool,
+        mut fixed_index: impl FnMut(semantic_vocabulary::ValueId) -> Option<u64>,
+    ) -> Result<(), Error> {
+        let mut resolve_path = |path: &[Path]| -> Vec<Path> {
+            path.iter()
+                .map(|part| match part {
+                    Path::RuntimeIndex { index, .. } => fixed_index(*index)
+                        .map(Path::FixedIndex)
+                        .unwrap_or_else(|| part.clone()),
+                    other => other.clone(),
+                })
+                .collect()
+        };
+        let mut resolve_argument = |argument: &StructuralArgument| -> StructuralArgument {
+            if !argument
+                .path
+                .iter()
+                .any(|part| matches!(part, Path::RuntimeIndex { .. }))
+            {
+                return argument.clone();
+            }
+            StructuralArgument {
+                place: argument.place,
+                path: resolve_path(&argument.path),
+                access: argument.access,
+            }
+        };
         let root = |place: PlaceId| {
             roots
                 .get(super::index(place.get())?)
@@ -1122,7 +1491,8 @@ impl<'types> Flow<'types> {
         // Releasing an activation claim consumes exactly the one claim its
         // owned descriptor holds (resources/activation_storage.md, "Custody").
         if let Op::ReleaseActivationClaim { source, claim } = &operation.kind {
-            let taken = state.take(source)?;
+            let source = resolve_argument(source);
+            let taken = state.take(&source)?;
             let [released] = taken.as_slice() else {
                 return Err(Error::malformed(
                     "activation release must consume exactly one claim",
@@ -1174,11 +1544,12 @@ impl<'types> Flow<'types> {
         if is_call {
             self.snapshot(site, state, settled);
             let held = state.live().cloned().collect::<Vec<_>>();
-            let mut transfers = Vec::new();
-            for (ordinal, argument) in terminal_psi::call_structural_arguments(&operation.kind)
+            let call_arguments = terminal_psi::call_structural_arguments(&operation.kind)
                 .iter()
-                .enumerate()
-            {
+                .map(&mut resolve_argument)
+                .collect::<Vec<_>>();
+            let mut transfers = Vec::new();
+            for (ordinal, argument) in call_arguments.iter().enumerate() {
                 for claim in state.take(argument)? {
                     transfers.push(ClaimTransfer {
                         claim: claim.identity,
@@ -1190,7 +1561,7 @@ impl<'types> Flow<'types> {
             }
             transfers.sort_by_key(|row| row.claim);
             crate::owned_structure::validate_claim_transfers(
-                terminal_psi::call_structural_arguments(&operation.kind),
+                &call_arguments,
                 held.iter()
                     .map(|claim| (claim.identity, claim.place, claim.path.as_slice())),
                 transfers
@@ -1294,7 +1665,8 @@ impl<'types> Flow<'types> {
                 }
                 Op::MoveStructuralValue { source } | Op::TransformContent { source, .. } => {
                     if let Some(result) = operation.result.as_structural() {
-                        Self::relocate(state, source, result.place, &[])?;
+                        let source = resolve_argument(source);
+                        Self::relocate(state, &source, result.place, &[])?;
                     }
                 }
                 Op::MoveStructuralField {
@@ -1333,7 +1705,12 @@ impl<'types> Flow<'types> {
                         return self.record_result(operation, state);
                     }
                     if state.at(source).next().is_some() {
-                        let selected = super::field_path(types, root_type(source)?, path, *field)?;
+                        let selected = resolve_path(&super::field_path(
+                            types,
+                            root_type(source)?,
+                            path,
+                            *field,
+                        )?);
                         Self::relocate(
                             state,
                             &StructuralArgument {
@@ -1353,6 +1730,7 @@ impl<'types> Flow<'types> {
                     value,
                     ..
                 } => {
+                    let value = resolve_argument(value);
                     let carried = state.at(value.place).next().is_some();
                     let (destination, path) = match backing(*destination, path, window) {
                         Some(found) => found,
@@ -1366,13 +1744,17 @@ impl<'types> Flow<'types> {
                     if lent_input(destination)? {
                         // The checked store restores the caller's storage. Its
                         // replacement claims leave this activation with it.
-                        state.take(value)?;
+                        state.take(&value)?;
                         return Ok(());
                     }
                     if carried {
-                        let selected =
-                            super::field_path(types, root_type(destination)?, path, *field)?;
-                        Self::relocate(state, value, destination, &selected)?;
+                        let selected = resolve_path(&super::field_path(
+                            types,
+                            root_type(destination)?,
+                            path,
+                            *field,
+                        )?);
+                        Self::relocate(state, &value, destination, &selected)?;
                     }
                 }
                 Op::EstablishRecord { fields } | Op::EstablishStructuralCase { fields, .. } => {
@@ -1401,7 +1783,8 @@ impl<'types> Flow<'types> {
                                 Vec::with_capacity(1 + usize::from(namespace.is_some()));
                             prefix.extend(namespace.map(Path::Case));
                             prefix.push(Path::Field(member.identity));
-                            Self::relocate(state, argument, result.place, &prefix)?;
+                            let argument = resolve_argument(argument);
+                            Self::relocate(state, &argument, result.place, &prefix)?;
                         }
                         if members.next().is_some() {
                             return Err(Error::malformed(
@@ -1428,9 +1811,10 @@ impl<'types> Flow<'types> {
                 Op::EstablishStructuralArray { elements } => {
                     if let Some(result) = operation.result.as_structural() {
                         for (index, argument) in elements.iter().enumerate() {
+                            let argument = resolve_argument(argument);
                             Self::relocate(
                                 state,
-                                argument,
+                                &argument,
                                 result.place,
                                 &[Path::FixedIndex(u64::try_from(index).map_err(|_| {
                                     Error::malformed("claim array index overflows")
@@ -1739,6 +2123,15 @@ impl<'types> Flow<'types> {
     }
     pub fn finish(mut self, machine: &TerminalMachine) -> Result<ClaimsPlan, Error> {
         self.verify_catalogues(machine)?;
+        if self
+            .indexed_published
+            .iter()
+            .any(|row| !self.plan.loan_completions.contains(row))
+        {
+            return Err(Error::malformed(
+                "an indexed completion has no runtime-indexed stable transfer",
+            ));
+        }
         Ok(self.plan)
     }
     fn verify_catalogues(&mut self, machine: &TerminalMachine) -> Result<(), Error> {

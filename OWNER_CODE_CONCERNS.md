@@ -96,3 +96,10 @@ framework or a list of unimplemented features.
 - Cost: Every clause feature must be made to work twice, and the keyword reader lags. The repair is to rewrite the transparent declarations as `let` and delete `named_proposition`'s formula arm with its stage 04 copier; quotient relations and trait arguments that name a proposition need the `let` path first.
 - Reported: 2026-12-04, Claude Code, while making the named-proposition probes check.
 
+### A literal contract argument that is decidably false is reported as undecided
+- Category: 6
+- Where: source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/src/proofs/prove/ordering/comparison.rs:69
+- Saw: calling `nonnegative_tolerance(-1)` (requires `value >= 0`) refuses with "cannot prove requires contract for call nonnegative_tolerance from main: -1 >= 0 ... (no proof found from the facts available here: the bounds do not decide the comparison)"; `positive_radius(-1)` reports `-1 >= 1 && -1 <= 100` the same way. Both comparisons are false from the literals alone. Reproduces on d4f0760e433be, after #8279. A data literal does the same: `site_service_regions/invalid` builds a `ServiceQuota` whose `requires` clause is false and gets "cannot prove requires clause 1 of a data type ... local `quota`" with the same bounds note. Samples: `samples/cli/scientific/dimensional_stack_audit/controls/invalid_contract`, `samples/cli/scientific/invalid_operating_envelope_intended`, `samples/cli/scientific/invalid_regularized_deconvolution`, `samples/cli/scientific/site_service_regions/invalid`.
+- Cost: the refusal tells the author to add a fact when the call is simply wrong; the negative twins that pin "the instantiated fact is structurally false" fail.
+- Reported: 2026-12-03, Claude Code (Windows worker), while gating scientific d-z samples on windows_x86_64
+

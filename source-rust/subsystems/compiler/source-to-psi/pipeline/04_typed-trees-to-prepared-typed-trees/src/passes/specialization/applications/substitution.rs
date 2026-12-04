@@ -1247,3 +1247,165 @@ pub(super) fn substitute_arguments(
     }
     Ok(())
 }
+
+/// A call the generic template could not select, because an operand had the
+/// type of a bound parameter, is selected in the copy once that type is
+/// closed: `to_bits(result)` in `infinity<T>` at `T = f32` names the `f32`
+/// overload. Only plain operands whose types the copied header states (its
+/// formals and its reserved `result`) are read, and only a unique
+/// non-generic family member whose formals have exactly those types is
+/// taken. Any other call stays as typing left it.
+pub(super) fn select_closed_overloads(
+    program: &mut TypedTrees,
+    expression_start: usize,
+    template_symbol: SymbolHandle,
+    machine_symbol: SymbolHandle,
+) -> Served<()> {
+    use symbols::SymbolKind;
+    let Some(machine) = program.machine_by_symbol(machine_symbol) else {
+        return Ok(());
+    };
+    let Some(state) = program.machine_states(machine).first() else {
+        return Ok(());
+    };
+    let result_type = state.return_type;
+    let formals = program
+        .state_parameters(state)
+        .iter()
+        .map(|formal| (formal.symbol, formal.type_reference))
+        .collect::<Vec<_>>();
+    let operand_type = |program: &TypedTrees, operand: ExpressionHandle| {
+        let ExpressionNode::Name(path) = program.expression_table.expression(operand) else {
+            return None;
+        };
+        if path.members.count() != 1 || path.static_application.is_valid() {
+            return None;
+        }
+        if path.reserved_result_of.is_valid() {
+            return Some(result_type);
+        }
+        formals
+            .iter()
+            .find(|(symbol, _)| *symbol == path.symbol)
+            .map(|(_, type_reference)| *type_reference)
+    };
+    let pending = program
+        .expression_table
+        .iter_expressions_from(expression_start)
+        .filter_map(|(handle, node)| match node {
+            ExpressionNode::Call(call)
+                if !call.target_symbol.is_valid()
+                    && !call.receiver.is_valid()
+                    && call.runtime_call.is_none()
+                    && call.machine_arguments.is_empty()
+                    && call.evidence_arguments.is_empty()
+                    && !call.target.as_str().contains("::") =>
+            {
+                Some(handle)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for handle in pending {
+        let ExpressionNode::Call(call) = program.expression_table.expression(handle) else {
+            continue;
+        };
+        let arguments = program
+            .expression_table
+            .expression_handles(call.arguments)
+            .to_vec();
+        let Some(actuals) = arguments
+            .iter()
+            .map(|argument| {
+                operand_type(program, *argument)
+                    .map(|actual| program.normalized_type_identity(actual))
+                    .filter(|identity| identity.is_valid())
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        // The same visible family typing searched: lexical declarations
+        // first, then the source file's top-level declarations.
+        let mut candidates = program.symbols.lexical_declaration_candidates(
+            template_symbol,
+            call.target.as_str(),
+            &[SymbolKind::Machine],
+        );
+        if candidates.is_empty() {
+            candidates = program.symbols.top_level_candidates_from_source(
+                call.target.as_str(),
+                &[SymbolKind::Machine],
+                program.expression_table.source_span(handle),
+            );
+        }
+        let mut selected = None;
+        let mut ambiguous = false;
+        for candidate in candidates {
+            let Some(machine) = program.machine_by_symbol(candidate) else {
+                continue;
+            };
+            if !program.machine_type_parameters(machine).is_empty()
+                || machine.has_data_owner()
+                || program.symbols.get(candidate).declaration_owner.is_valid()
+            {
+                continue;
+            }
+            let Some(state) = program.machine_states(machine).first() else {
+                continue;
+            };
+            let parameters = program.state_parameters(state);
+            if parameters.len() != actuals.len()
+                || !parameters.iter().zip(&actuals).all(|(formal, actual)| {
+                    program.normalized_type_identity(formal.type_reference) == *actual
+                })
+            {
+                continue;
+            }
+            ambiguous |= selected.replace(candidate).is_some();
+        }
+        if ambiguous {
+            continue;
+        }
+        let Some(target) = selected else {
+            continue;
+        };
+        // The template's late-bound selection is shared by every
+        // specialization, and each copy selects its own member here, where
+        // its operand types close. The copy records that choice as its own
+        // resolved occurrence at the same source coordinate.
+        let shared = call.authored_call_selection;
+        let own = match shared {
+            Some(shared) => {
+                let row = *program
+                    .authored_declaration_selections()
+                    .get(shared)
+                    .ok_or(Stop::Defect("a copied call lost its authored selection"))?;
+                if !matches!(
+                    row.target(),
+                    source_declarations::declaration_selection::AuthoredDeclarationSelectionTarget::LateBound(_)
+                ) {
+                    continue;
+                }
+                let own = program
+                    .record_resolved_authored_declaration_selection_once(
+                        row.source_span(),
+                        row.exposure(),
+                        row.kind(),
+                        target,
+                    )
+                    .map_err(|_| Stop::Defect("a copied call cannot record its own selection"))?;
+                program
+                    .expression_table
+                    .replace_authored_selection_occurrence(handle, shared, own);
+                Some(own)
+            }
+            None => None,
+        };
+        if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle) {
+            call.target_symbol = target;
+            call.authored_call_selection = own;
+        }
+    }
+    Ok(())
+}

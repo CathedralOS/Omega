@@ -1,0 +1,114 @@
+use codec/decoder/decoder.omg;
+use codec/field/field.omg;
+use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Expected exit: 0
+// Empty input exits normally; frozen nonempty streams and status-3 limits are in data/.
+
+data Main { input: [u8; 8]; }
+// Protocol: Eab LF or Dabcd LF. Digits 0..4 are F5 symbols; '_' is an erasure.
+// One bounded line is consumed per record, at most 2000 records. Oversized
+// lines stop with status 3 rather than interpreting their tail as a new frame.
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+    transition { _ -> blocks? next(main, 0) }
+    machine next(main: @mutable Main, records: i32) blocks? terminates? {
+        transition records < 2000 {
+            true -> blocks? read(main, records),
+            false -> limit(main)
+        }
+    }
+    machine read(main: @mutable Main, records: i32)
+    requires records >= 0 && records < 2000
+    blocks?
+    terminates?
+    {
+        let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.input[..]);
+        transition observed {
+            |console|::LineReadResult::LineComplete { count } -> blocks? dispatch(main, records + 1, count),
+            |console|::LineReadResult::EndOfInput { count } -> end(main, count),
+            _ -> limit(main)
+        }
+    }
+    machine dispatch(main: @mutable Main, records: i32, count: u64) blocks? terminates? {
+        transition {
+            count == 4 && main.input[0] == 69 && main.input[3] == 10 -> blocks? encoding(main, records),
+            count == 6 && main.input[0] == 68 && main.input[5] == 10 -> blocks? decoding(main, records),
+            _ -> blocks? malformed(main, records)
+        }
+    }
+    machine encoding(main: @mutable Main, records: i32) blocks? terminates? {
+        let first: i32 in |numeric_policy|::Wrapping = symbol(main.input[1]);
+        let second: i32 in |numeric_policy|::Wrapping = symbol(main.input[2]);
+        transition first < 5 && second < 5 {
+            true -> blocks? encoded(main, records, |field|::encode(first, second)),
+            false -> blocks? malformed(main, records)
+        }
+    }
+    machine encoded(main: @mutable Main, records: i32, frame: |field|::Frame) blocks? terminates? {
+        |console|::Console::write("C ");
+        digit(main, frame.first); digit(main, frame.second); digit(main, frame.third); digit(main, frame.fourth);
+        |console|::Console::write_line("");
+        transition { _ -> blocks? next(main, records) }
+    }
+    machine decoding(main: @mutable Main, records: i32) blocks? terminates? {
+        let frame: |field|::Frame = |field|::Frame { first: symbol(main.input[1]), second: symbol(main.input[2]),
+            third: symbol(main.input[3]), fourth: symbol(main.input[4]) };
+        transition frame.first <= 5 && frame.second <= 5 && frame.third <= 5 && frame.fourth <= 5 {
+            true -> blocks? recovering(main, records, frame),
+            false -> blocks? malformed(main, records)
+        }
+    }
+    machine recovering(main: @mutable Main, records: i32, frame: |field|::Frame) blocks? terminates? {
+        let result: |decoder|::Recovery = |decoder|::recover(@frame);
+        transition { _ -> blocks? decoded(main, records, frame, result) }
+    }
+    machine decoded(main: @mutable Main, records: i32, frame: |field|::Frame, result: |decoder|::Recovery) blocks? terminates? {
+        transition result.matches == 1 {
+            true -> blocks? recovered(main, records, frame, result),
+            false -> blocks? unrecoverable(main, records, frame)
+        }
+    }
+    machine recovered(main: @mutable Main, records: i32, frame: |field|::Frame, result: |decoder|::Recovery) blocks? terminates? {
+        let code: |field|::Frame = |field|::encode(result.intercept, result.slope);
+        |console|::Console::write("R "); digit(main, result.intercept); digit(main, result.slope);
+        |console|::Console::write(" L ");
+        digit(main, |field|::location(frame.first, code.first)); digit(main, |field|::location(frame.second, code.second));
+        digit(main, |field|::location(frame.third, code.third)); digit(main, |field|::location(frame.fourth, code.fourth));
+        syndromes(main, @frame);
+        transition { _ -> blocks? next(main, records) }
+    }
+    machine unrecoverable(main: @mutable Main, records: i32, frame: |field|::Frame) blocks? terminates? {
+        |console|::Console::write("U"); syndromes(main, @frame);
+        transition { _ -> blocks? next(main, records) }
+    }
+    machine malformed(main: @mutable Main, records: i32) blocks? terminates? {
+        |console|::Console::write_line("M");
+        transition { _ -> blocks? next(main, records) }
+    }
+    machine end(main: @mutable Main, count: u64) {
+        transition count == 0 { true -> done(main), false -> truncated(main) }
+    }
+    machine truncated(main: @mutable Main) { |console|::Console::write_line("M"); |process_exit|::ProcessExit::exit_process(0); }
+    machine done(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(0); }
+    machine limit(main: @mutable Main) { |console|::Console::write_line("LIMIT"); |process_exit|::ProcessExit::exit_process(3); }
+}
+machine symbol(byte: u8) -> i32 in |numeric_policy|::Wrapping {
+    transition { byte >= 48 && byte <= 52 -> ((|numeric_conversion|::widen_u8_to_i32(byte) as i32 + |numeric_policy|::Wrapping) - 48),
+        byte == 95 -> 5 as + |numeric_policy|::Wrapping, _ -> 6 as + |numeric_policy|::Wrapping }
+}
+machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
+    |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping);
+}
+machine syndromes(main: @mutable Main, frame: @|field|::Frame) reaches |process_authority|::StandardOutput {
+    |console|::Console::write(" S "); digit(main, |field|::syndrome_first(frame)); digit(main, |field|::syndrome_second(frame));
+    |console|::Console::write_line("");
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}

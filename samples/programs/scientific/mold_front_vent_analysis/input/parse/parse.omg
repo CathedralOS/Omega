@@ -1,0 +1,105 @@
+use model/fill/fill.omg;
+use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+// Fixed grammar: WWWW GGGG VVVV BB, with hex masks and decimal cell budget.
+// The input reader passes only its initialized prefix. No number accepts a
+// sign, junk suffix, overflowing digit sequence, or implicit default.
+machine hexadecimal(byte: u8) -> i32 in |numeric_policy|::Wrapping {
+    let value: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_u8_to_i32(byte) as i32 + |numeric_policy|::Wrapping;
+    transition {
+        value >= 48 && value <= 57 -> (value - 48),
+        value >= 65 && value <= 70 -> (value - 55),
+        value >= 97 && value <= 102 -> (value - 87),
+        _ -> (0 - 1) as + |numeric_policy|::Wrapping
+    }
+}
+
+machine parse_hex(text: @[u8], start: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+    transition { _ -> digit(text, start, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+    machine digit(text: @[u8], position: i32 in |numeric_policy|::Wrapping,
+                count: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+        transition count < 4 {
+            true -> bounds(text, position, count, value),
+            _ -> (value)
+        }
+    }
+    machine bounds(text: @[u8], position: i32 in |numeric_policy|::Wrapping,
+                 count: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+        transition position >= 0 && (position as - |numeric_policy|::Wrapping) < text.length {
+            true -> read(text, position, count, value),
+            _ -> (0 - 1) as + |numeric_policy|::Wrapping
+        }
+    }
+    machine read(text: @[u8], position: i32 in |numeric_policy|::Wrapping,
+               count: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping terminates? {
+        let number: i32 in |numeric_policy|::Wrapping = hexadecimal(text[position as - |numeric_policy|::Wrapping]);
+        transition number >= 0 {
+            true -> digit(text, position + 1, count + 1, value * 16 + number),
+            _ -> (0 - 1)
+        }
+    }
+}
+
+public machine parse_input(text: @[u8], cavity: @mutable |fill|::Cavity) -> bool terminates? {
+    transition text.length >= 17 && text.length <= 19 {
+        true -> ending(text, cavity),
+        _ -> false
+    }
+    machine ending(text: @[u8], cavity: @mutable |fill|::Cavity) -> bool
+    requires text.length >= 17 terminates?
+    {
+        transition text.length {
+            17 -> separators(text, cavity),
+            18 -> newline(text, cavity),
+            19 -> carriage(text, cavity),
+            _ -> false
+        }
+    }
+    machine newline(text: @[u8], cavity: @mutable |fill|::Cavity) -> bool
+    requires text.length >= 18 terminates?
+    {
+        transition text[17] == 10 {
+            true -> separators(text, cavity),
+            _ -> false
+        }
+    }
+    machine carriage(text: @[u8], cavity: @mutable |fill|::Cavity) -> bool
+    requires text.length >= 19 terminates?
+    {
+        transition text[17] == 13 && text[18] == 10 {
+            true -> separators(text, cavity),
+            _ -> false
+        }
+    }
+    machine separators(text: @[u8], cavity: @mutable |fill|::Cavity) -> bool
+    requires text.length >= 17 terminates?
+    {
+        transition text[4] == 32 && text[9] == 32 && text[14] == 32 {
+            true -> numbers(text, cavity),
+            _ -> false
+        }
+    }
+    machine numbers(text: @[u8], cavity: @mutable |fill|::Cavity) -> bool
+    requires text.length >= 17 terminates?
+    {
+        let walls: i32 in |numeric_policy|::Wrapping = parse_hex(text, 0 as + |numeric_policy|::Wrapping);
+        let gates: i32 in |numeric_policy|::Wrapping = parse_hex(text, 5 as + |numeric_policy|::Wrapping);
+        let vents: i32 in |numeric_policy|::Wrapping = parse_hex(text, 10 as + |numeric_policy|::Wrapping);
+        let tens: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_u8_to_i32(text[15]) as i32 + |numeric_policy|::Wrapping;
+        let ones: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_u8_to_i32(text[16]) as i32 + |numeric_policy|::Wrapping;
+        transition walls >= 0 && gates >= 0 && vents >= 0
+            && tens >= 48 && tens <= 57 && ones >= 48 && ones <= 57 {
+            true -> store(cavity, walls, gates, vents, (tens - 48) * 10 + ones - 48),
+            _ -> false
+        }
+    }
+    machine store(cavity: @mutable |fill|::Cavity, walls: i32 in |numeric_policy|::Wrapping, gates: i32 in |numeric_policy|::Wrapping,
+                vents: i32 in |numeric_policy|::Wrapping, budget: i32 in |numeric_policy|::Wrapping) -> bool {
+        cavity.walls = walls;
+        cavity.gates = gates;
+        cavity.vents = vents;
+        cavity.budget = budget;
+        |fill|::valid(cavity)
+    }
+}

@@ -1,0 +1,150 @@
+use domain/model/model.omg;
+use io/report/report.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+// Expected exit: 0
+// Expected output contains: ecological_rarefaction
+// Input: S, S nonnegative counts, Q, Q depths; one bounded line and EOF.
+data Main {
+    line: [u8; 256];
+    tokens: [u64 in |numeric_policy|::Wrapping; 30];
+    community: |model|::Community;
+}
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+    let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.line[..]);
+    transition result {
+        |console|::LineReadResult::LineComplete { count } -> blocks? eof(main, count),
+        |console|::LineReadResult::EndOfInput { count } -> parse(main, count, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
+        _ -> invalid(main)
+    }
+    machine eof(main: @mutable Main, count: u64) blocks? terminates? {
+        let result: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition result { |console|::ByteRead::Eof -> parse(main, count, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping), _ -> invalid(main) }
+    }
+    machine parse(main: @mutable Main, count: u64, position: u64 in |numeric_policy|::Wrapping,
+                token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition position < count && position < 256 {
+            true -> character(main, count, position, token, value, digits),
+            false -> finish(main, token, value, digits)
+        }
+    }
+    machine character(main: @mutable Main, count: u64, position: u64 in |numeric_policy|::Wrapping,
+                    token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping)
+    requires position < 256 terminates? {
+        let byte: u8 = main.line[position as - |numeric_policy|::Wrapping];
+        transition byte >= 48 && byte <= 57 {
+            true -> digit(main, count, position, token, value, digits, byte),
+            false -> separator(main, count, position, token, value, digits, byte)
+        }
+    }
+    machine digit(main: @mutable Main, count: u64, position: u64 in |numeric_policy|::Wrapping,
+                token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping, byte: u8) terminates? {
+        transition digits < 2 {
+            true -> parse(main, count, position+1, token, value*10+(byte as u64 + |numeric_policy|::Wrapping)-48, digits+1),
+            false -> invalid(main)
+        }
+    }
+    machine separator(main: @mutable Main, count: u64, position: u64 in |numeric_policy|::Wrapping,
+                    token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping, byte: u8) terminates? {
+        transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
+            true -> delimiter(main, count, position, token, value, digits),
+            false -> invalid(main)
+        }
+    }
+    machine delimiter(main: @mutable Main, count: u64, position: u64 in |numeric_policy|::Wrapping,
+                    token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition digits > 0 {
+            true -> store(main, count, position, token, value),
+            false -> parse(main, count, position+1, token, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
+        }
+    }
+    machine store(main: @mutable Main, count: u64, position: u64 in |numeric_policy|::Wrapping,
+                token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition token < 30 { true -> store_token(main, count, position, token, value), false -> invalid(main) }
+    }
+    machine store_token(main: @mutable Main, count: u64, position: u64 in |numeric_policy|::Wrapping,
+                      token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping)
+    requires token < 30 terminates? {
+        main.tokens[token as - |numeric_policy|::Wrapping] = value;
+        transition { _ -> parse(main, count, position+1, token+1, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+    }
+    machine finish(main: @mutable Main, token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping, digits: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition digits > 0 { true -> final_token(main, token, value), false -> header(main, token) }
+    }
+    machine final_token(main: @mutable Main, token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition token < 30 { true -> final_store(main, token, value), false -> invalid(main) }
+    }
+    machine final_store(main: @mutable Main, token: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping)
+    requires token < 30 terminates? {
+        main.tokens[token as - |numeric_policy|::Wrapping] = value;
+        transition { _ -> header(main, token+1) }
+    }
+    machine header(main: @mutable Main, token_count: u64 in |numeric_policy|::Wrapping) terminates? {
+        main.community.species = main.tokens[0];
+        transition token_count >= 3 && main.community.species >= 1 && main.community.species <= 12 {
+            true -> query_count(main, token_count),
+            false -> invalid(main)
+        }
+    }
+    machine query_count(main: @mutable Main, token_count: u64 in |numeric_policy|::Wrapping) terminates? {
+        let index: u64 in |numeric_policy|::Wrapping = main.community.species+1;
+        transition index < 30 {
+            true -> query_header(main, token_count, index),
+            false -> invalid(main)
+        }
+    }
+    machine query_header(main: @mutable Main, token_count: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping)
+    requires index < 30 terminates? {
+        main.community.queries = main.tokens[index as - |numeric_policy|::Wrapping];
+        transition main.community.queries <= 16 && token_count == index+1+main.community.queries {
+            true -> counts(main, 0 as + |numeric_policy|::Wrapping),
+            false -> invalid(main)
+        }
+    }
+    machine counts(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition index < main.community.species && index < 12 && index+1 < 30 {
+            true -> count(main, index),
+            false -> total(main)
+        }
+    }
+    machine count(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping)
+    requires index < 12 && index+1 < 30 terminates? {
+        let value: u64 in |numeric_policy|::Wrapping = main.tokens[(index+1) as - |numeric_policy|::Wrapping];
+        main.community.counts[index as - |numeric_policy|::Wrapping] = value;
+        main.community.total = main.community.total+value;
+        transition main.community.total <= 32 { true -> counts(main, index+1), false -> invalid(main) }
+    }
+    machine total(main: @mutable Main) terminates? {
+        transition main.community.total >= 1 { true -> depths(main, 0 as + |numeric_policy|::Wrapping), false -> invalid(main) }
+    }
+    machine depths(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping) terminates? {
+        let token: u64 in |numeric_policy|::Wrapping = main.community.species+2+index;
+        transition index < main.community.queries {
+            true -> depth_bound(main, index, token),
+            false -> calculate(main)
+        }
+    }
+    machine depth_bound(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping, token: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition index < 16 && token < 30 { true -> depth(main, index, token), false -> invalid(main) }
+    }
+    machine depth(main: @mutable Main, index: u64 in |numeric_policy|::Wrapping, token: u64 in |numeric_policy|::Wrapping)
+    requires index < 16 && token < 30 terminates? {
+        let value: u64 in |numeric_policy|::Wrapping = main.tokens[token as - |numeric_policy|::Wrapping];
+        main.community.depths[index as - |numeric_policy|::Wrapping] = value;
+        transition value <= main.community.total { true -> depths(main, index+1), false -> invalid(main) }
+    }
+    machine calculate(main: @mutable Main) terminates? {
+        |model|::analyze(@mutable main.community);
+        |report|::report(@main.community);
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine invalid(main: @mutable Main) { |console|::Console::write_line("ERROR invalid_input"); |process_exit|::ProcessExit::exit_process(64); }
+}
+
+// The entry owns ordinary local state; selection supplies no context.
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput blocks? terminates? {
+    let mutable entry_storage: Main;
+    blocks? main(@mutable entry_storage);
+}

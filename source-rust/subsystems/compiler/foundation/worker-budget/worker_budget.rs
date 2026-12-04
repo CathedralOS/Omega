@@ -9,7 +9,10 @@
     and runs the invocation inside it; every stage that wants parallelism asks
     the budget it is already running on, so nested work (a native job that
     parses) reuses the same workers through Rayon work stealing instead of
-    starting another pool. Workers use ordinary operating-system thread stacks.
+    starting another pool. Workers get an 8 MiB stack, the size of an ordinary
+    main thread on Linux and macOS, instead of Rayon's 2 MiB default. The proof
+    search sizes its nesting limit to fit it (`SEARCH_DEPTH_LIMIT` in the
+    lowered-form checker); nothing relies on a larger reservation.
 
     Source and native compilation share the invocation's worker budget.
 */
@@ -19,6 +22,10 @@
 thread_local! {
     static ON_BUDGET_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// Stack reserved for each compiler worker. The lowered-form checker's
+/// nesting limit is sized against it.
+pub const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The invocation's fixed set of compiler workers.
 pub struct ExecutionBudget {
@@ -40,6 +47,7 @@ impl ExecutionBudget {
     fn build(builder: rayon::ThreadPoolBuilder) -> Result<Self, rayon::ThreadPoolBuildError> {
         builder
             .thread_name(|index| format!("omega-worker-{index}"))
+            .stack_size(WORKER_STACK_BYTES)
             .start_handler(|_| ON_BUDGET_WORKER.set(true))
             .build()
             .map(|pool| Self { pool })
@@ -118,6 +126,25 @@ mod tests {
             name.as_deref()
                 .is_some_and(|name| name.starts_with("omega-worker-"))
         }));
+    }
+
+    // The checker's search depth limit assumes more than Rayon's 2 MiB
+    // default; recursing through 6 MiB must fit on every budget worker.
+    #[test]
+    fn budget_workers_hold_the_checker_stack() {
+        fn descend(depth: usize) -> usize {
+            let frame = std::hint::black_box([depth as u8; 64 * 1024]);
+            if depth == 0 {
+                return usize::from(frame[0]);
+            }
+            descend(depth - 1) + usize::from(frame[frame.len() - 1])
+        }
+        let budget = ExecutionBudget::with_workers(1).unwrap();
+        assert_eq!(budget.run(|| descend(96)), (0..=96).map(|d| d % 256).sum());
+        assert_eq!(
+            within_budget(|| descend(96)),
+            (0..=96).map(|d| d % 256).sum()
+        );
     }
 
     #[test]

@@ -1,2 +1,0 @@
-use main.omg as authored;
-public machine value() -> i32 { |authored|::seed() }

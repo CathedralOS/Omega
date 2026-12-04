@@ -190,6 +190,7 @@ impl Analysis<'_> {
             &path[field_position..],
         );
         let selected = self.affine_path(place, &path)?;
+        let selected = self.resolve_affine_indices(&selected);
         match accessor.kind {
             Kind::Read => {
                 if value.is_some_and(|value| !value.is_copyable()) {
@@ -225,7 +226,8 @@ impl Analysis<'_> {
                     self.read(state, place, &selected, site)?;
                     return Ok(true);
                 };
-                let mut rel = Self::relation_fn(&mut self.index_relations, self.body, block);
+                let mut rel =
+                    Self::relation_fn(&mut self.index_relations, self.body, self.module, block);
                 if !region.base || region.contains_partition_with(&selected, &mut rel) {
                     return Err(Error::unsupported(
                         "stable write cannot reconstruct an ended owner",
@@ -272,6 +274,27 @@ impl Analysis<'_> {
             }
         }
         if let Some(flow) = &mut self.claim_flow {
+            // Claim paths name fixed elements only. A runtime index makes the
+            // whole array field the unit of claim custody.
+            let indexed = path[field_position + 1..]
+                .iter()
+                .any(|step| matches!(step, StructuralPathSegment::RuntimeIndex { .. }))
+                .then(|| {
+                    crate::runtime_structural_path_tip(
+                        self.types.iter(),
+                        root_type,
+                        &path[..=field_position],
+                    )
+                    .map(|array| claims::IndexedField {
+                        length: field_position + 1,
+                        structural_type: array.id,
+                        multiplicity: array.multiplicity,
+                    })
+                    .ok_or(Error::malformed(
+                        "indexed stable field has no declared array type",
+                    ))
+                })
+                .transpose()?;
             flow.placed(
                 &mut state.claims,
                 operation,
@@ -283,6 +306,7 @@ impl Analysis<'_> {
                         access: StructuralAccess::Owned,
                     },
                     incoming,
+                    indexed,
                 },
                 settled,
             )?;

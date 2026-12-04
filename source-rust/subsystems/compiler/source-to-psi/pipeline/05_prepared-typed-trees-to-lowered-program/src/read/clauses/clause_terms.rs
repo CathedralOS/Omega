@@ -38,6 +38,9 @@ use crate::{SourceOrigin, Unserved, reject};
 pub(in crate::read) enum ClauseUse<'a> {
     /// A value of the written carrier, recorded in the clause's value table.
     Operand(ValueType, &'a mut Vec<ClauseValue>),
+    /// An abstract application's value at the carrier its declaration
+    /// returns, recorded in the clause's value table.
+    InferredOperand(&'a mut Vec<ClauseValue>),
     Proposition,
     ProofRelevantType,
     /// A carrier value. An anonymous literal lands in the given carrier.

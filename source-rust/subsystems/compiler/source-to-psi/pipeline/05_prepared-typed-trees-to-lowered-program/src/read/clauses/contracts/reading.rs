@@ -484,6 +484,62 @@ impl Program<'_> {
         ))
     }
 
+    /// `call in S::C` over an abstract call, such as a binder's
+    /// `Encode::try_from(value)`: the call's value is a term of the clause
+    /// table, and the test of its case is a Boolean of that term, stated
+    /// true. Both sides of a citation name the same test, so a law's case
+    /// guarantee reaches its caller.
+    fn computed_case_test(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        subject: ExpressionHandle,
+        case: SymbolHandle,
+    ) -> Checked<Proposition> {
+        use semantic_vocabulary::{ClauseCarrier, ClauseOperand, ClauseValue, ScalarType};
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        let mut values = Vec::new();
+        let tested = self
+            .clause_term(id, scope, subject, ClauseUse::InferredOperand(&mut values))?
+            .operand(id)?;
+        let ClauseCarrier::Structural(record) = values[tested as usize].carrier else {
+            return Err(unserved("case test of something that is not a sum"));
+        };
+        let position = self
+            .source(id, record)?
+            .cases
+            .iter()
+            .position(|(known, _)| *known == case)
+            .ok_or_else(|| unserved("case of another type than its subject's"))?;
+        let case = self
+            .data_type(id, record)?
+            .cases()
+            .get(position)
+            .map(|known| known.id)
+            .ok_or_else(|| unserved("case test lost its case"))?;
+        let boolean = ClauseCarrier::Scalar(ScalarType::Boolean);
+        let left =
+            u32::try_from(values.len()).map_err(|_| unserved("clause term table overflow"))?;
+        values.push(ClauseValue {
+            carrier: boolean,
+            operand: ClauseOperand::CaseTest {
+                case,
+                subject: tested,
+            },
+        });
+        values.push(ClauseValue {
+            carrier: boolean,
+            operand: ClauseOperand::Scalar(ScalarTerm::Boolean(true)),
+        });
+        Ok(Proposition::DeclarationIdentity(
+            semantic_vocabulary::ClauseIdentity {
+                values,
+                left,
+                right: left + 1,
+            },
+        ))
+    }
+
     pub(super) fn read_clause(
         &mut self,
         id: MachineId,
@@ -687,7 +743,55 @@ impl Program<'_> {
                     Proposition::Falsehood
                 });
             }
+            // A call of a vouched member is the value its body computes, so
+            // its case is the case each of its arms builds.
+            if let Some((tested, arms)) =
+                self.unfolded_operand_arms(id, scope, binary.left, None)?
+            {
+                let Some(sum) = self.opened(id, Some(tested), Access::Read)? else {
+                    return unserved("case test of something that is not a sum");
+                };
+                if operator == BinaryOperator::Equal {
+                    self.require_intrinsic_tag_equality(id, sum)?;
+                }
+                let position = self.case_position(id, sum, case)?;
+                let case = self.data_type(id, sum.record())?.cases()[position].id;
+                let mut alternatives = Vec::with_capacity(arms.len());
+                for (mut parts, values, root) in arms {
+                    parts.push(match &values[root as usize].operand {
+                        semantic_vocabulary::ClauseOperand::Construction {
+                            case: Some(built),
+                            ..
+                        } => {
+                            if *built == case {
+                                Proposition::Truth
+                            } else {
+                                Proposition::Falsehood
+                            }
+                        }
+                        semantic_vocabulary::ClauseOperand::Input(subject) => {
+                            Proposition::StructuralCaseMembership {
+                                subject: subject.clone(),
+                                case,
+                            }
+                        }
+                        _ => return unserved("case test of a computed value with no case"),
+                    });
+                    alternatives.push(canonical::conjunction(parts, id)?);
+                }
+                return canonical::disjunction(alternatives, id);
+            }
             let Some((root, path, tested)) = self.projected(id, scope, binary.left)? else {
+                // An abstract call's result has no place: its case is a
+                // Boolean of the value, stated true.
+                if operator == BinaryOperator::CaseMembership
+                    && matches!(
+                        typed.expression_table.expression(binary.left),
+                        ExpressionNode::Call(_)
+                    )
+                {
+                    return self.computed_case_test(id, scope, binary.left, case);
+                }
                 return unserved("case test of something that is not a sum");
             };
             let Some(sum) = self.opened(id, Some(tested), Access::Read)? else {

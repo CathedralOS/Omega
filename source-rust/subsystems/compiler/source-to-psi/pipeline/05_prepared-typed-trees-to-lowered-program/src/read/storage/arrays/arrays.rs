@@ -387,8 +387,19 @@ impl Program<'_> {
                 })?,
         };
         self.collection_range_selection(machine, target, backing)?;
+        let exclusive_element_view = matches!(
+            self.data_type(machine, backing)?.shape,
+            StorageShape::ElementView {
+                access: Some(StructuralAccess::MutableBorrow),
+                ..
+            }
+        );
         let crossed = self.reference_place_access(machine, slots, &base, written_access)?;
-        if !byte_view && !crossed && written_access == ReferenceAccess::Mutable {
+        if !byte_view
+            && !exclusive_element_view
+            && !crossed
+            && written_access == ReferenceAccess::Mutable
+        {
             // References already cap access; direct array locals must also be
             // mutable here.
             let slot = crate::read::storage_path::root_slot(machine, &base, &self.captures)?
@@ -528,6 +539,119 @@ impl Program<'_> {
             }));
         }
         Ok(Err(base))
+    }
+
+    /// Lowers `@items[start..end] as @T` over a fixed array with literal
+    /// bounds into one shared loan of `items` whose reference starts at
+    /// `start` and covers the window's elements. Psi judges that the window's
+    /// bytes, offset and alignment fit `T` (recasts.md, "Slices and
+    /// fixed-array references": "Both directions preserve storage, lifetime,
+    /// and access"). Returns `None` for other recasts, including fixed-array
+    /// targets, which `view_fixed_array` owns.
+    pub(in crate::read) fn window_recast(
+        &mut self,
+        machine: MachineId,
+        slots: &[Slot],
+        cast: &crate::source_state::expression::TableCastExpression,
+        expected: ValueType,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        use language_core::ReferenceAccess;
+        let unavailable = |detail| refuse_at(machine, Unserved::Expression(detail));
+        let Some(borrow) = self.typed.expression_table.borrow_expression(cast.value) else {
+            return Ok(None);
+        };
+        let Some(indexed) = self.typed.expression_table.indexed_node(borrow.target) else {
+            return Ok(None);
+        };
+        let Some(range) = self.typed.expression_table.range_node(indexed.index) else {
+            return Ok(None);
+        };
+        let Some((ValueType::Record(target, _, _), _)) =
+            self.reference_referent(machine, expected)?
+        else {
+            return Ok(None);
+        };
+        if matches!(
+            self.data_type(machine, target)?.shape,
+            StorageShape::FixedArray { .. }
+        ) {
+            return Ok(None);
+        }
+        let mut base = self.place(machine, slots, indexed.collection, None, Access::Borrow)?;
+        if let Some((referent, _)) = self.reference_referent(
+            machine,
+            base.result
+                .ok_or_else(|| unavailable("window recast without backing storage"))?,
+        )? {
+            base = Expression {
+                call_context: None,
+                source: base.source,
+                kind: ExpressionKind::Referent(Box::new(base)),
+                result: Some(referent),
+            };
+        }
+        let Some(backing @ ValueType::Record(array, _, _)) = base.result else {
+            return Ok(None);
+        };
+        let StorageShape::FixedArray { length, .. } = self.data_type(machine, array)?.shape else {
+            return Ok(None);
+        };
+        self.complete_executable_range(machine, borrow.target, indexed.collection, &base)?;
+        self.collection_range_selection(machine, borrow.target, array)?;
+        if borrow.access != ReferenceAccess::Shared {
+            return Err(unavailable(
+                "exclusive window recast without establishment and handback evidence",
+            ));
+        }
+        let Some(length) = length.literal() else {
+            return Err(unavailable("window recast of a symbolic extent"));
+        };
+        if !range.start.is_valid() || !range.end.is_valid() {
+            return Err(unavailable("window recast without both literal bounds"));
+        }
+        let count = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
+        ));
+        let bound = |reader: &mut Self, handle: ExpressionHandle| -> Checked<u64> {
+            match reader.expression(machine, slots, handle, Some(count))?.kind {
+                ExpressionKind::Integer(semantic_vocabulary::IntegerValue::Unsigned(value)) => {
+                    u64::try_from(value)
+                        .map_err(|_| unavailable("window recast whose bounds exceed u64"))
+                }
+                _ => Err(unavailable("window recast whose bounds are not literal")),
+            }
+        };
+        let start = bound(self, range.start)?;
+        let end = bound(self, range.end)?;
+        let end = if range.end_inclusive {
+            end.checked_add(1)
+                .ok_or_else(|| unavailable("window recast whose end overflows"))?
+        } else {
+            end
+        };
+        if start > end || end > length {
+            return Err(crate::reject(
+                machine,
+                source,
+                format!("the window `{start}..{end}` is not inside the array's {length} elements"),
+            ));
+        }
+        self.authorized(machine, backing, Access::Read)?;
+        self.representation_read_authorized(machine, &base)?;
+        let value = Expression {
+            call_context: None,
+            kind: ExpressionKind::Borrow {
+                access: ReferenceAccess::Shared,
+                place: Box::new(base),
+                home: None,
+                window: Some((start, end)),
+            },
+            result: None,
+            source,
+        };
+        self.finish_reference_value(machine, slots, value, expected, source)
+            .map(Some)
     }
 
     /// Lowers `window as @[T; N]` and `@items[a..b] as @[T; N]` into a

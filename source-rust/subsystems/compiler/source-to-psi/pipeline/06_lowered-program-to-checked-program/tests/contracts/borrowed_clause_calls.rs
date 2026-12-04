@@ -527,3 +527,71 @@ machine caller(value: f32) -> u8 requires pauses(value) == pauses(value) { 0u8 }
     );
     assert_eq!(refused.at, "pauses(value)", "{refused:?}");
 }
+
+#[test]
+fn guarded_crash_clause_call_twin() {
+    let source = |divisor: &str| {
+        format!(
+            "const DIVISOR: u64 = {divisor};
+machine divide(numerator: u64, denominator: u64) -> u64
+crashes? Trap denominator == 0u64
+{{
+    transition denominator == 0u64 {{
+        true -> bad(),
+        false -> (numerator / denominator)
+    }}
+    machine bad() -> u64 crashes? Trap {{ crash Trap; }}
+}}
+machine limit() -> u64
+crashes? Trap DIVISOR == 0u64
+{{
+    divide(7u64, DIVISOR)
+}}
+machine bounded(value: u64) -> u64
+requires value <= limit()
+ensures result <= limit()
+{{ value }}
+machine main() -> u64 {{
+    let value: u64 = bounded(7u64);
+    7u64 - value
+}}
+"
+        )
+    };
+    accepted(&source("1u64"));
+
+    let refused = Program::try_of(&[("product/main.omg", &source("0u64"))])
+        .err()
+        .expect("a guarded crash whose guard holds has no value denotation in a clause");
+    assert_eq!(refused.stage, "lowering", "{refused:?}");
+    assert!(
+        refused
+            .message
+            .contains("has no observation-free, reach-free, crash-free value denotation"),
+        "{refused:?}"
+    );
+
+    let symbolic = "machine divide(numerator: u64, denominator: u64) -> u64
+crashes? Trap denominator == 0u64
+{
+    transition denominator == 0u64 {
+        true -> bad(),
+        false -> (numerator / denominator)
+    }
+    machine bad() -> u64 crashes? Trap { crash Trap; }
+}
+machine bounded(value: u64, d: u64) -> u64
+requires value <= divide(7u64, d)
+{ value }
+";
+    let refused = Program::try_of(&[("product/main.omg", symbolic)])
+        .err()
+        .expect("a guarded crash with an unproved symbolic guard must reject in a clause");
+    assert_eq!(refused.stage, "lowering", "{refused:?}");
+    assert!(
+        refused
+            .message
+            .contains("has no observation-free, reach-free, crash-free value denotation"),
+        "{refused:?}"
+    );
+}

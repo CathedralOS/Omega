@@ -64,6 +64,18 @@ The [quotient regression](../../../tests/fixtures/bootstrap/compiler_cases/math_
 constructs all twenty quotient declarations. It checks that each has a type and
 that exactly the seven axiom declarations omit a body.
 
+Calls and arrays in static type arguments retain their ordinary expression
+nodes. For example, a domain's access plan can name an array of reflected
+operations. The type application records the expression handle, so later
+checking can inspect the selected operations and their source sites.
+[Static arguments](parser/type_operands.epsilon)
+
+Transparent trait refinements retain their base type, inherited operation selectors,
+postconditions and authored operational bounds. An omitted bound inherits the
+base contract. The construction compiler reports incomplete coverage when it
+must check a refinement as conformance evidence.
+[Transparent refinements](../../../wiki/spec/language/conformances.md#transparent-refinements)
+
 Boundary traits and their operations retain separate static parameter ranges.
 Each applied reach operand keeps its own type arguments. The native bootstrap
 services accept monomorphic identities. [Service specialization controls](../../../tests/fixtures/bootstrap/compiler_cases/applied_service_reach)
@@ -165,6 +177,12 @@ empty activated core default. It checks the application role, the authored
 six supported targets. Local Build helpers receive the caller's mutable Build
 handle. Every helper body is checked. Only executed calls contribute a
 selection, and each target retains its own provider. The file's own imports resolve each designated Product operand.
+During Build lookup, Product machine headers retain their parameters, return
+types and source spans. Free machine bodies occupy one brace-delimited span.
+Provider implementations retain the bodies used to check their forwarding
+contracts. Product compilation checks the deferred bodies before publication.
+[Build designators](../../../wiki/spec/build/declarations.md)
+
 An incomplete activation stops before code publication. A completed pure
 application compiles from its resolved entry declaration. The selected
 terminal provider remains separate from the runtime's process-domain grant.
@@ -180,15 +198,15 @@ deployment and checks the full status alongside the Linux seed observation.
 [Standalone test](../../../tests/bootstrap/independent/process_domain.py)
 
 A standalone deployment can also supply the distinct package roots of a
-verified immutable Git snapshot. The covered application registers one Product
-dependency by importing `{omega}/build/dependency.omg` and calling
+verified immutable Git snapshot. The application registers direct Product dependencies by importing `{omega}/build/dependency.omg` and calling
 `Build::dependency(builder, |dependency|::from_source(Source::Path { location: "…" }))`.
-The canonical location is relative to the application's root. Its target must
-own the supplied dependency package, default alias and source bytes. The
-dependency's own Build selects a `BuildProduct::Package` and can select its provider. The
-remaining package supplies the trusted core default. Build-only dependencies,
-additional graph edges and overlapping package selections require further
-coverage. To prepare this embedding, pass the snapshot, immutable commit,
+Each executed registration must match a distinct captured package by its
+canonical path relative to the application. The capture supplies the default
+alias and source bytes. Every registered package runs its own Build, selects
+a `BuildProduct::Package`, and may select providers for its targets. Conflicting
+selections for the same service and target refuse the deployment. A captured
+core package supplies its empty default Build. Transitive dependency registration and per-edge service grants still
+need implementation. To prepare this embedding, pass the snapshot, immutable commit,
 request, output path and package roots in ordinal order to the origin verifier
 with `--embedding FILE`. The hosted command uses `omega` on `PATH` to build
 its version-two source-row reader. Use `--omega PATH` to choose the compiler
@@ -204,10 +222,10 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The manifest materializes 1,855,451 bytes with SHA-256
-`236c8a993fad13af9d932f288b5de0a0129a3213838c369d415ef2d047d72457`.
-The manifest itself is 12,130 bytes, SHA-256
-`d3258d743f2c685b7d4181158551d3374e787b4e1e8a96813e41137d92436c99`;
+The manifest materializes 1,913,570 bytes with SHA-256
+`4020a7cf6b31d80f797efe75c9abb9f4dbdcb575b9a64013b7a3aa1ba42cec7b`.
+The manifest itself is 12,486 bytes, SHA-256
+`dad96c2b027d16cb79630ce96866b9590c084828c664bcd05799e0e5a6f47020`;
 `tools/bootstrap/omega/compiler_env.sh` checks both identities against every
 materialization. The source-closure verifier checks the resulting packed bytes.
 A digest binds source custody; it does not prove compiler correctness.
@@ -352,6 +370,21 @@ private records. Every supplied declaration is checked, including unused
 units and bodies. Run `python3 tests/bootstrap/independent/directory_names.py CONSTRUCTOR`
 to check file selection, visibility, path validation and rejection of retired
 imports. Successful cases execute the emitted Alpha tape.
+
+The constructor checks each direct Product dependency's reach ceiling at the
+calls reachable from the selected entry. The Build reflects boundary services
+with `Build::service` and supplies a shared view of those identities to
+`|dependency|::add`. Omitting the view admits an empty set. Reflection
+currently accepts monomorphic services. The Product checker expands their
+boundary ancestors and checks each package crossing independently.
+[Dependency reach](construction/dependency_reach.epsilon)
+
+The ground Build evaluator resolves immutable locals within the declaring machine.
+A source value can pass through a dependency description before registration.
+Evaluating the registration publishes one edge even when its result is discarded.
+A path selects an invocation-supplied package root. A bundled name selects the
+invocation's designated bundled package by identity.
+[Build value evaluation](construction/dependencies.epsilon)
 
 The construction application is [construct_omega.epsilon](../construct_omega.epsilon).
 It reads package, direct-alias and unit rows followed by a shared 8 MiB arena
@@ -1383,6 +1416,13 @@ retains optional `const`, leading `mutable`, and shared/mutable/write-only
 binding-reference forms. Omega writes these as `@T`, `@mutable T` and
 `@write T`. Borrow expressions use the same `@` marker. Binary `&`
 computes bitwise AND.
+Record fields, sum cases and the fields of each case payload have independent
+schema-number scopes. The parser retains each authored u64 identity, including
+`#0`, and checks duplicates and mixed numbering within its scope. The first
+declared case remains the zero representation regardless of its schema number.
+Retirement declarations still report incomplete bootstrap coverage.
+[Case identity](../../../wiki/spec/language/data_and_literals.md#construction-and-case-identity)
+
 Machine parameters retain `name: Type`. The parser rejects the retired `self` receiver. Parameter types, data
 fields, case-payload fields, and immediate machine return types share one engine
 for bare named/Self/Unit, outer references, unqualified domains, inclusive
@@ -1428,7 +1468,13 @@ through to the integer bitwise lane. Once formed, an unparenthesized membership
 may continue only into comparison, equality, or logical tiers; grouping is
 required before a tighter operator can apply to its Boolean result.
 Parentheses delimit reduction frames and preserve their exact transient source
-extent without manufacturing a group syntax node. Recursive logical `!`,
+extent without manufacturing a group syntax node. A call on a parenthesized
+value, such as `(input.at)(input.state, n)` in core's Cauchy library, retains
+the callee expression and its ordered argument range. Construction needs
+callable type checking and indirect dispatch before it can emit that call.
+[Machine values](../../../wiki/spec/language/machine_values.md)
+
+Recursive logical `!`,
 fixed-width integer complement `~`, and arithmetic negation `-` prefixes wrap
 a completed operand from the admitted primary, group, and cast slice before
 that value enters the binary frame; borrow/reference and other contextual

@@ -1,0 +1,96 @@
+use domain/model/model.omg;
+use {omega}/language/core/process_authority.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine decimal(value: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
+    transition { _ -> scale(value, 1 as + |numeric_policy|::Wrapping) }
+    machine scale(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition divisor <= value/10 {
+            true -> scale(value, divisor*10),
+            false -> emit(value, divisor)
+        }
+    }
+    machine emit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition divisor > 0 { true -> digit(value, divisor), false -> done() }
+    }
+    machine digit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping)
+    requires divisor > 0 terminates? {
+        |console|::Console::write_byte((value/divisor%10+48) as - |numeric_policy|::Wrapping as i32);
+        transition { _ -> emit(value%divisor, divisor/10) }
+    }
+    machine done() {}
+}
+machine field(name: @[u8], value: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput terminates? {
+    |console|::Console::write(name);
+    decimal(value);
+    |console|::Console::write_line("");
+}
+public machine report(community: @|model|::Community) reaches |process_authority|::StandardOutput
+invokes |console|::Console terminates?
+{
+    |console|::Console::write_line("ecological_rarefaction");
+    field("species=", community.species);
+    field("individuals=", community.total);
+    transition { _ -> query(community, 0 as + |numeric_policy|::Wrapping) }
+    machine query(community: @|model|::Community, index: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition index < community.queries && index < 16 {
+            true -> start(community, index),
+            false -> done()
+        }
+    }
+    machine start(community: @|model|::Community, index: u64 in |numeric_policy|::Wrapping)
+    requires index < 16 terminates? {
+        let depth: u64 in |numeric_policy|::Wrapping = community.depths[index as - |numeric_policy|::Wrapping];
+        let denominator: u64 in |numeric_policy|::Wrapping = |model|::choose(community.total, depth);
+        field("depth=", depth);
+        field("denominator=", denominator);
+        transition { _ -> bin(community, index, depth, denominator, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
+    }
+    machine bin(community: @|model|::Community,
+               index: u64 in |numeric_policy|::Wrapping, depth: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping,
+               richness: u64 in |numeric_policy|::Wrapping, first: u64 in |numeric_policy|::Wrapping, second: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition richness <= community.species && richness < 13 && depth < 33 {
+            true -> value(community, index, depth, denominator, richness, first, second),
+            false -> moments(community, index, denominator, first, second)
+        }
+    }
+    machine value(community: @|model|::Community,
+                 index: u64 in |numeric_policy|::Wrapping, depth: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping,
+                 richness: u64 in |numeric_policy|::Wrapping, first: u64 in |numeric_policy|::Wrapping, second: u64 in |numeric_policy|::Wrapping)
+    requires richness < 13 && depth < 33 terminates? {
+        let weight: u64 in |numeric_policy|::Wrapping = community.weights[depth as - |numeric_policy|::Wrapping][richness as - |numeric_policy|::Wrapping];
+        |console|::Console::write("bin=");
+        decimal(richness);
+        |console|::Console::write(" numerator=");
+        decimal(weight);
+        |console|::Console::write_line("");
+        transition { _ -> bin(community, index, depth, denominator, richness+1,
+                              first+richness*weight, second+richness*richness*weight) }
+    }
+    machine moments(community: @|model|::Community,
+                   index: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping,
+                   first: u64 in |numeric_policy|::Wrapping, second: u64 in |numeric_policy|::Wrapping) terminates? {
+        transition denominator > 0 {
+            true -> centered(community, index, denominator, first, second),
+            false -> done()
+        }
+    }
+    machine centered(community: @|model|::Community,
+                    index: u64 in |numeric_policy|::Wrapping, denominator: u64 in |numeric_policy|::Wrapping,
+                    first: u64 in |numeric_policy|::Wrapping, second: u64 in |numeric_policy|::Wrapping)
+    requires denominator > 0 terminates? {
+        // floor(E) centers before squaring. E[((R-center)^2) as - |numeric_policy|::Wrapping] <= 37,
+        // so products fit u64 even when an uncentered second moment does not.
+        // choose(32,16)^2 * 37 < 2^64; the residual mean is less than 1.
+        let center: u64 in |numeric_policy|::Wrapping = first/denominator;
+        let centered_second: u64 in |numeric_policy|::Wrapping = second+center*center*denominator-2*center*first;
+        let residual: u64 in |numeric_policy|::Wrapping = first-center*denominator;
+        let variance: u64 in |numeric_policy|::Wrapping = centered_second*denominator-residual*residual;
+        field("expectation_numerator=", first);
+        field("expectation_denominator=", denominator);
+        field("variance_numerator=", variance);
+        field("variance_denominator=", denominator*denominator);
+        transition { _ -> query(community, index+1) }
+    }
+    machine done() {}
+}

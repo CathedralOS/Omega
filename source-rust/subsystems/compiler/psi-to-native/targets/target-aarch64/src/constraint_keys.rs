@@ -128,6 +128,8 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_dot1_f32x8: Some(crate::AARCH64_PACKED_DOT1_F32X8),
             packed_dot1_f32x64: Some(crate::AARCH64_PACKED_DOT1_F32X64),
             packed_dot4_f32x1024x2048: Some(crate::AARCH64_PACKED_DOT4_F32X1024X2048),
+            packed_stepup_f32x64: Some(crate::AARCH64_PACKED_STEPUP_F32X64),
+            packed_sincdot2_f32x8: Some(crate::AARCH64_PACKED_SINCDOT2_F32X8),
             packed_abs_diff_i16x8: Some(crate::AARCH64_PACKED_ABS_DIFF_I16X8),
             packed_mul_i16x8: Some(crate::AARCH64_PACKED_MUL_I16X8),
             packed_tbl_u8x16: Some(crate::AARCH64_PACKED_TBL_U8X16),

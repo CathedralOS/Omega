@@ -86,6 +86,7 @@ pub(crate) fn prepare(
     // Named widths remain for resolution in their lexical scope.
     constant_selection.install_integer_types(integer_widths::normalize(&mut syntax)?);
     generic_data::domain_heads::normalize(&mut syntax, &constant_selection)?;
+    generic_data::normalize_machine_domain_heads(&mut syntax, &constant_selection);
     generic_data::fold_closed_scalar_initializers(&mut syntax, &constant_selection)?;
     let integer_types = integer_widths::normalize(&mut syntax)?;
     let new_integer_types = !integer_types.is_empty();
