@@ -103,4 +103,8 @@ aggregate parameters keep their independent storage homes. Calls and state trans
 forward an immutable parameter's existing value. Later arguments still see
 effects in source order, and a retained view keeps its backing alive.
 [Forwarding and trap controls](../../../tests/bootstrap/independent/epsilon/forwarded_arguments.epsilon)
+
+On the forwarding control the stored module shrank from 17,504 to 15,384
+bytes. The seed evaluator and both compiled versions preserve output produced
+before a later argument traps.
 [Storage and live-view tests](../../../tests/bootstrap/independent/epsilon/storage_main.epsilon)
