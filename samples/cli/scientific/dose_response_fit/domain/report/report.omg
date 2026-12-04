@@ -43,7 +43,7 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
         bytes[position as - |numeric_policy|::Wrapping] = |numeric_conversion|::narrow_i32_to_u8_trapping(digit);
         transition { _ -> digits(bytes, remaining / 10, position - 1) }
     }
-    machine emit(bytes: @[u8; 21]) { |console|::Console::write_line(bytes); }
+    machine emit(bytes: @[u8; 21]) { |console|::Console::write_line(@bytes[..]); }
 }
 public machine report(observations: @|model|::Observations, fit: @|model|::Fit) reaches |process_authority|::StandardOutput
 invokes |console|::Console

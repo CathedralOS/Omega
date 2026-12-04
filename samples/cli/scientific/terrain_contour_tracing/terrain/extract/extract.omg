@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 use terrain/model/model.omg;
 machine append_segment(graph: @mutable |model|::Contours, cell: u64, first: u64, second: u64) {
     transition graph.count < 8 && first < 12 && second < 12 {
