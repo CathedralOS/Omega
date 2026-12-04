@@ -5,12 +5,9 @@ A project declares its direct dependencies in ordinary Omega source. Running
 is the root or a dependency, so a consumer can build a board package without
 knowing which libraries the board uses to configure itself.
 
-This page specifies the source-based replacement for the
-[version 4 project lock](locks.md). The Rust driver follows authored successor
-entries and forwards explicitly registered package bindings, while install and
-update still use the lock workflow. The
-[binding and admission rules](#binding-identity-and-admission) govern the
-staged workflow.
+The Build driver follows authored successor entries and forwards explicitly
+registered package bindings under the
+[binding and admission rules](#binding-identity-and-admission).
 
 ## Packages available to the initial Build
 
@@ -115,9 +112,7 @@ incoming binding in that earlier stage.
 The driver consumes frozen package inputs and their identities; source-specific
 resolution lives in libraries. The bundled Git library resolves references,
 verifies the commit and tree, and returns an immutable source view under the
-[resolver custody rules](resolver_security.md). The package manager and Build
-tooling share it, while the Rust implementation may keep its existing Git
-backend during migration.
+[resolver custody rules](resolver_security.md). The package manager and Build tooling share it.
 
 A conventional Git declaration describes a request: a normal build uses the
 literal commit, which fixes its verified tree even across independent
@@ -206,8 +201,7 @@ To add a dependency, pick the consuming stage, alias, and intended use, then
 add the dependency and its reach ceiling there. To update one, find that
 declaration, verify the candidate, and replace its revision; if control flow or
 repeated sites make the target ambiguous, present the candidate sites and
-proposed edit for the author to choose. Version 4 install and update commands
-belong to the lock workflow.
+proposed edit for the author to choose.
 
 The audit tool shows candidate reach by running normal compiler checks on the
 resolved tree in the consuming context, or the author can simply edit the pin
@@ -245,7 +239,7 @@ Selecting an output authorizes the driver to publish it, and filesystem calls
 inside Build use its admitted backing.
 
 The receiver decides whether to load native code and sets any policy for its
-physical authority or external premises. Staged builds need no replacement lock
+physical authority or external premises. Staged builds need no lock
 approval for plugins, while loading and entering native code keep the
 [Unsafe reach rules](../resources/native_borrows.md#build-admission-and-diagnostics).
 A receiver requesting

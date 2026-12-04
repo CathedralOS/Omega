@@ -1,7 +1,6 @@
 # Invocation contracts and live facts
 
-These rules define source-language obligations, not a list of patterns
-recognized by the Rust compiler.
+These rules define source-language contract and live-fact obligations.
 [Mathematical proof contracts](../proofs/contracts.md) define theorem meaning,
 assumptions, bundles, and evidence;
 [Terminal fact validity](../terminal-psi/fact_validity.md) governs which
@@ -9,13 +8,10 @@ premises emitted obligations may use.
 
 ## Requirement clauses
 
-Named decision: `requires-clause-unification`, settled 2026-10-28.
-
-`where` is retired from Omega syntax. `requires` introduces predicates on data
-declarations, named domains, generic declarations, and machines, as well as
-structural or nominal static-callable requirements. Assembly blocks place their
-contract clauses directly after `asm` with no grouping keyword. There is no
-compatibility spelling or second proof system for `where`.
+`requires` introduces predicates on data declarations, named domains, generic
+declarations, and machines, as well as structural or nominal static-callable
+requirements. Assembly blocks place their contract clauses directly after `asm`
+with no grouping keyword.
 
 Each declaration sets the subject, scope, and checking boundary:
 
@@ -46,7 +42,7 @@ originating contracts. `const Step: machine` may instead
 [infer its exact type](generics.md#inferred-callable-parameter-types); neither
 form guesses a contract from a call site's shape.
 
-Assembly drops the grouping keyword rather than replacing it with `requires`:
+Assembly uses no grouping keyword before its clauses:
 `asm requires ready ...` states one entry requirement, and
 `asm clobbers none { ... }` needs no predicate clause. Body-level `requires`,
 `ensures`, and `clobbers` keep their checking boundaries. Nested `asm machine`
@@ -56,8 +52,6 @@ callable machine's postcondition still holds at normal completion. No assertion
 becomes an admission or overrides the instruction catalog.
 
 ## Machine header delimiters
-
-Named decision: `machine-clause-delimiters`, confirmed 2026-10-30.
 
 Machine header clauses never take trailing semicolons. This applies to
 `requires`, `ensures`, `reaches`, `invokes`, `suspends` / `suspends?`,
@@ -152,8 +146,6 @@ are not recurring loop invariants.
 
 ## Contract inputs and working values
 
-Named decision: `mutable-parameter-contract-name`, settled 2026-11-13.
-
 Contract parameter names refer to immutable logical inputs, while executable
 parameter bindings hold local working values initialized from those inputs. In
 `requires`, `ensures`, and declared crash-route guards, a by-value parameter
@@ -192,7 +184,6 @@ never replace them.
 
 ## Local call summaries
 
-Named decision: `callee-result-body-summary`, settled 2026-11-11.
 An exact checked call within the same fingerprinted verification unit may use
 both the callee's written contract and checked body-derived result and state
 facts. A written `ensures` sets a minimum guarantee without discarding stronger
@@ -250,7 +241,6 @@ induction rather than assuming a proposed summary around a cycle.
 
 ## Private entry inference
 
-Named decision: `nested-helper-caller-facts`, settled 2026-11-11.
 A private checked helper that omits `requires` may infer routine safety
 preconditions — for example, a helper computing `n - 1` on `u32` can infer
 `n > 0` in its local summary. Every ordinary, terminal, and recursive arrival
@@ -275,10 +265,9 @@ the body regardless of what inference observes.
 Routine local inference tracks constants, copied-value relations, simple
 arithmetic relations and bounds, branch and case facts, and facts preserved
 across provably disjoint writes. Exact local helper calls carry these facts
-through checked summaries so extracting a helper does not lose them. The
-[delivery cases](../../drafts/designs/local_inference_and_contracts.md#acceptance)
-pin the required baseline; this is not general discovery of arbitrary
-contracts, recursive invariants, or termination measures.
+through checked summaries so extracting a helper does not lose them. This
+bounded baseline is not general discovery of arbitrary contracts, recursive
+invariants, or termination measures.
 
 Where local inference cannot supply a fact, write a contract or proof. Existing
 proof-work and `Incomplete` rules handle bounded or unsupported cases. The
@@ -286,8 +275,6 @@ checker never assumes missing facts, inserts runtime guards, or invents
 domains, permissions, ownership authority, or arithmetic policies.
 
 ## Unreachable branches
-
-Named decision: `scoped-contradiction-elimination`, settled 2026-11-03.
 
 A checked contradiction among valid premises proves an arrival impossible and
 closes obligations on that path by constructive
@@ -310,8 +297,6 @@ code, and emitting a warning are separate steps, and proof soundness depends on
 neither pruning nor warnings.
 
 ## Statements after a call that never returns
-
-Named decision: `code-after-no-return-call`, settled 2026-11-13.
 
 When checked call evidence excludes normal return, the call has no normal
 successor. Executable statements following it on that path are unreachable, not
@@ -365,8 +350,6 @@ completion construct is added; core
 declaration.
 
 ### Published no-return
-
-Named decision: `published-no-return`, ratified 2026-11-13.
 
 Callers in another verification unit learn that a call never returns normally
 only from its published contract, in one of two ways:
@@ -491,8 +474,6 @@ grant loans, allow moves, or discharge linear claims.
 
 ### Restoring a saved scalar value
 
-Named decision: `restored-scalar-value-facts`, ratified 2026-11-02.
-
 Reading an integer from a valid ordinary place captures its value. Overwriting
 that place invalidates facts about the storage, not about the saved copy.
 Writing the saved value back creates a new equality between the place's current
@@ -511,7 +492,7 @@ inferred zero or initialization.
 carry the same distinction into lowered proofs.
 
 Analysis may bound its value and storage tracking and conservatively drop a
-relation, requiring fresh evidence afterward. This decision neither demands an
+relation, requiring fresh evidence afterward. This rule neither demands an
 unbounded write history nor allows discarding a proved relation solely because
 an earlier write preceded the restoration.
 

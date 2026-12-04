@@ -7,7 +7,6 @@ blocking, and crashes are independent contract axes. Authority lives in
 
 ## Declarations
 
-Named decision: `question-mark-operational-modality`, settled 2026-11-30.
 Every boolean operational axis uses one 3-state modality across all
 declarations (private bodies, exports, traits, generics, and foreign bindings):
 **omission** is the safe default, **`?`** relaxes it to *might*, and the **bare
@@ -27,7 +26,7 @@ keyword** asserts *guaranteed / must*.
 | `terminates?` | May fail to terminate (opts out of the uniform termination default). |
 
 Omission always means never suspends, never blocks, never crashes, and
-terminates. `crashes none` and bare `terminates` are retired.
+terminates; there is no `crashes none` or bare `terminates` clause.
 
 Boundary traits provide service identities for `reaches`; declaring or calling
 one does not implicitly add its own name. Calling a boundary requirement adds
@@ -41,12 +40,11 @@ may reach a scheduler without suspending, and mutating through ordinary borrows
 adds no service identity (its access and write frame follow
 [structural access](../terminal-psi/structural_access.md)).
 
-Named decision: `optional-reach-ceilings`, ratified 2026-10-22. Any checked
-body—private helpers, exported library APIs, named implementation members, and
-application entries—may omit `reaches`, even when calling a boundary operation
-directly. The compiler infers its reach from every checked call and pinned
-requirement contract. `main` has no special exemption because no checked body
-needs an annotation.
+Any checked body—private helpers, exported library APIs, named implementation
+members, and application entries—may omit `reaches`, even when calling a
+boundary operation directly. The compiler infers its reach from every checked
+call and pinned requirement contract. `main` has no special exemption because
+no checked body needs an annotation.
 
 An authored `reaches` clause sets an upper bound, not exact equality and not an
 additive contribution: the body's complete derived reach must fit the
@@ -109,14 +107,10 @@ records the declared ceiling and derived reach separately. Manifest admission
 and `Build::audit_service` read those checked records regardless of whether the
 body was annotated.
 
-Mandatory direct-call annotations and additive checked-body rows are retired,
-not an alternate mode.
-
 ### Boundary services with parameters
 
-Named decision: `applied-boundary-service-reach`, ratified 2026-11-14. Each
-application of a parameterized boundary trait is its own service identity, and
-a reach row names that application using normal generic argument and scope
+Each application of a parameterized boundary trait is its own service identity,
+and a reach row names that application using normal generic argument and scope
 rules (like `Id` bound by `Sensor` below). Published generic contracts keep
 symbolic arguments and substitute them at application:
 
@@ -163,8 +157,7 @@ closure.
 
 ### Deferred requirement reach
 
-Named decision: `deferred-callback-reach`, ratified 2026-11-07. Omitting
-`reaches` on a bodyless non-boundary requirement defers to the selected
+Omitting `reaches` on a bodyless non-boundary requirement defers to the selected
 implementation's published reach, leaving a row dependency on the generic until
 selection. This applies to structural machine requirements, nominal machine
 requirements, and members called through conformance evidence binders.
@@ -187,10 +180,9 @@ inherited constraints.
 
 ### Open callable contracts
 
-The `open-callable-contracts` decision subsumes `explicit-callable-reach` for
-service reach; [`question-mark-operational-modality`](#declarations) sets the
-operational defaults for callable types, trait members, and machine-shaped
-logical hypotheses.
+Callable types, trait members, and machine-shaped logical hypotheses use the
+following defaults for omitted clauses (matching the
+[operational modality rules](#declarations)):
 
 | Omitted clause | Meaning in a callable contract |
 | --- | --- |
@@ -421,8 +413,6 @@ and every checked helper along a path propagates its obligations.
 
 ### Known dynamic selections
 
-Named decision: `known-dynamic-contract-narrowing`, ratified 2026-11-02.
-
 When checking proves which machine a callable value holds, calls through it use
 that machine's retained checked operational contract instead of the callable
 type's wider bound—so a known in-memory reader adds neither filesystem reach
@@ -520,8 +510,6 @@ evaluation obligation.
 
 ### Static binder contract dependencies
 
-Named decision: `static-binder-contract-dependencies`, ratified 2026-11-07.
-
 A checked generic's published contract is a function of its static callback
 binders' published contracts. The checker verifies the body once under the
 requirements' bounds, derives a normalized dependency term per axis from the
@@ -566,15 +554,12 @@ and its published identity may change. `requires` clauses keep their authored
 checks, and callback result guarantees reach wrapper callers only through
 authored [callback result relations](#callback-result-relations).
 
-The reach and operational sections are rows of this table and keep their
-decision names; crash routes compose in [guarded crashes](#guarded-crashes),
-and termination premises in
+Reach and operational dependencies are detailed in the surrounding sections;
+crash routes compose in [guarded crashes](#guarded-crashes), and termination
+premises compose in
 [published guarantees](termination.md#published-guarantees-and-private-witnesses).
 
 ### Callback result relations
-
-Named decision: `callback-result-relations`, ratified 2026-11-08 (the
-postcondition row of the table above).
 
 Each static callback binder carries a proof-only result relation: the selected
 callback's published normal-return guarantee, bounded by the binder's
@@ -599,7 +584,7 @@ calling the machine.
 Applications substitute the selected callback's published relation, so stronger
 selections give specialized wrappers stronger guarantees and contract edits
 propagate through normal dependencies. Shared mathematical relations remain
-available for independently authored specs. Initial scope covers immutable
+available for independently authored specs. Result relations cover immutable
 arguments and normal returns (mutable arguments follow normal storage-version
 and invalidation rules), and no derived relation is exported unauthored.
 
@@ -629,10 +614,6 @@ ordinary [witness machinery](../proofs/mathematical_bindings.md#witnesses-existe
 with no existential syntax.
 
 ### Static callback operational dependencies
-
-Named decision: `static-callback-operational-dependencies`, ratified 2026-11-06
-(the suspension and blocking row of
-[static binder contract dependencies](#static-binder-contract-dependencies)).
 
 A checked generic calling a nominal or structural static callback publishes
 suspension and blocking dependencies separately from reach. Each axis is a
@@ -735,8 +716,6 @@ never creates its capability.
 
 ## Direct synchronous invocation
 
-Named decision: `invokes-entry-ceiling`, ratified 2026-11-10.
-
 `invokes` bounds synchronous re-entry: before the machine returns, control may
 reach the named callback or inbound entry through any chain of calls. It keeps
 the inbound edges transitive reach ignores, without listing services a provider
@@ -805,12 +784,11 @@ omission is the claim accepted by
 [foreign admission](../build/foreign_bindings.md#operational-coherence);
 unknown native behavior is never an empty claim.
 
-Named decision: `applied-provider-cycle-selection`, settled 2026-11-12. Source
-checking validates each implementation body against its types, ownership,
+Source checking validates each implementation body against its types, ownership,
 preconditions, effects, and guarantees (with generic bodies checked for every
 admitted application) and records calls to requirements as edges to those
-requirements—never to every eligible implementation. This replaces the old rule
-rejecting cycles that only a hypothetical future Build could wire, for both
+requirements—never to every eligible implementation. Cycle checking applies to
+actual selected wirings rather than hypothetical Build combinations, for both
 generic and nongeneric providers.
 
 Composition resolves each provider dependency through the provider actually
@@ -867,8 +845,7 @@ suspends? blocks? may_do_either();
 ```
 
 Call-site markers share the plural spelling and 3-state lattice of machine
-headers (`Never = { no }`, `Must = { yes }`, `May = { no, yes }`); singular
-`suspend` and `block` call-site markers are retired.
+headers (`Never = { no }`, `Must = { yes }`, `May = { no, yes }`).
 
 * **Omitted** (`f()`) requires the callee's specialized envelope to be `Never`.
 * **`suspends?` / `blocks?`** (`May`) covers `Never`, `May`, and `Must`
@@ -886,7 +863,6 @@ are independent (`blocks` / `blocks?` never replaces `suspends` / `suspends?`
 or vice versa), and combined markers must appear as `suspends[?] blocks[?]`—
 duplicate or reversed markers reject.
 
-Named decision: `conservative-call-acknowledgements`, ratified 2026-11-06.
 Checking and lowering keep authored markers separate from the checked envelope:
 effects, loans, invariant-window crossings, context admission, and continuation
 creation follow the envelope, not extra markers. Generic bodies must still
@@ -953,11 +929,11 @@ Each `crashes?` or `crashes` clause names one cause (`Trap` or `Abort`) with
 alternative route guards (an empty list means `true`). `crashes? Cause` allows
 crashing via `Cause` or returning normally; bare `crashes Cause` guarantees
 every admitted path crashes via `Cause` with no normal return (such as `trap()`
-or `abort()`). Omission always means no crash routes (`crashes none` is
-retired). Guards are total proof expressions—trapping runtime math cannot run
-inside a guard to create a route. Fixed integers and addresses use
-proof-integer embedding, floats use `FloatMeaning`, and the body operation
-creates the crash site under its compiler-defined semantics.
+or `abort()`). Omission always means no crash routes. Guards are total proof
+expressions—trapping runtime math cannot run inside a guard to create a route.
+Fixed integers and addresses use proof-integer embedding, floats use
+`FloatMeaning`, and the body operation creates the crash site under its
+compiler-defined semantics.
 
 For every derived site guard `D`, same-cause published guards `C_i` must prove
 `D implies OR_i(C_i)`. Across calls, substitute actuals, conjoin current path

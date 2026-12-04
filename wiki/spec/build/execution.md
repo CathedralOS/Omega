@@ -59,7 +59,7 @@ The compiler checks handwritten and generated Product files together under the s
 
 For an interpreted successor, the parent can designate any directory it holds as the [successor package root](declarations.md#successor-package-and-directories); a confined disk directory suffices.
 
-The `product-source-view` decision (2026-11-22) retires `Build::include_source`, per-file source registration, and appending generated units to an earlier compiler checkpoint. Product checking may reuse valid prior work whenever checking the same frozen inputs yields the same result.
+Product checking may reuse valid prior work whenever checking the same frozen inputs yields the same result.
 
 ## Dependency handoff
 

@@ -1,11 +1,10 @@
 # Project locks
 
-**Version 4 workflow.** The [staged package input contract](staged_inputs.md)
-moves revision selection into ordinary source and removes implicit lock
-discovery from the source-based Build path. This page specifies the existing
-lock's duties during migration. The staged workflow instead derives bindings
-from the [selections for this build](staged_inputs.md#binding-identity-and-admission)
-and takes Build grants from the invocation.
+This page specifies the project lock's duties in the lock-based workflow. The
+[staged package input contract](staged_inputs.md) instead keeps revision
+selection in ordinary Build source, derives bindings from the
+[selections for this build](staged_inputs.md#binding-identity-and-admission),
+and takes Build grants from the invocation without lock discovery.
 
 A lock records retained project intent, not a certificate of package safety.
 [Acceptance](acceptance.md) owns review and decision authority, and
@@ -53,13 +52,11 @@ grant inferred from a package name. Purpose, checked target, and build
 execution profile are exact occurrence coordinates; root, dependency, Product,
 and Build acceptance are never interchangeable.
 
-Historical version 4 locks could record an assumed binding between two
-different requirement contracts. Current provider selection requires the chosen
-implementation or a checked adapter to satisfy the caller-facing contract;
-remove existing assumed-binding rows when migrating. See
-[provider contracts and migration](../resources/native_borrows.md#provider-contracts-and-migration).
+Provider selection requires the chosen implementation or a checked adapter to
+satisfy the caller-facing contract; the lock carries no assumed-binding rows
+between incompatible contracts.
 
-Version 4 restricted-build rows bind the exact package and permission meaning,
+Restricted-build rows bind the exact package and permission meaning,
 operation, logical resource scope, bounds, and applicable context. They record
 the consuming project's explicit acceptance, never authority from a
 dependency's lock. Fresh checked contracts reconstruct direct and transitive
@@ -91,7 +88,7 @@ declarations. Each scope draws authority only from its own declared edges. See
 
 The lock uses bounded, deterministic, diffable text with explicit outer and
 acceptance schema versions, loadable without an old checkout or compiler run.
-The outer format is version 4, and every occurrence carries its accepted
+Every occurrence carries its accepted
 compilation inputs. Compilation, review, and update all require current source
 graph, acceptance, and decision formats. To replace an obsolete lock, archive
 it and review current declarations as a fresh project before publication.
@@ -99,8 +96,7 @@ Unknown formats or unrecoverable baseline meaning reject with recovery
 guidance; they never degrade into empty acceptance or an inferred migration.
 Cache paths, proof certificates, native artifacts, replay transcripts, audit
 receipts, and compiler-private handles do not belong in the lock. The
-[lock codec](../../../source-rust/subsystems/package-manager/lockfile/README.md)
-owns the exact framing and resource limits.
+lock codec owns the exact framing and resource limits.
 
 Projects normally commit the lock and trust whoever lands it. Loading checks
 format, graph consistency, and acquired content against pins, not whether the
@@ -133,7 +129,7 @@ content at the recorded pin when allowed; offline absence leaves the graph
 unchanged. Select a recorded target before fetching so a missing target section
 fails without network access.
 
-Under the owner ruling of 2026-10-03, ordinary compilation checks every
+Ordinary compilation checks every
 accepted occurrence's source identity and compiler input identity against the
 lock—including the local root, with no exception for local edits. On a match,
 it consumes the occurrence's accepted bindings without package-review discovery

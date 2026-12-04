@@ -27,14 +27,13 @@ selection never grants ambient authority.
 
 ## Runtime providers and call authority
 
-Named decision: `sealed-runtime-providers`, settled 2026-11-12. Task runtimes
-are ordinary selected packages over the owned-activation boundary. The compiler
-owns activation lowering, preservation, plan checking, and checked control
-transfer; runtime packages own allocation, queues, scheduling, capacity, and
-lifecycle bookkeeping. Core recognition of `TaskRuntime::start`/`try_start` and
-a generated activation plan never prove that an executor exists or implements
-those duties. Providers must not rely on private compiler frame layouts or raw
-continuation addresses to invoke admitted activation ops.
+Task runtimes are ordinary selected packages over the owned-activation boundary.
+The compiler owns activation lowering, preservation, plan checking, and checked
+control transfer; runtime packages own allocation, queues, scheduling, capacity,
+and lifecycle bookkeeping. Core recognition of `TaskRuntime::start`/`try_start`
+and a generated activation plan never prove that an executor exists or
+implements those duties. Providers must not rely on private compiler frame
+layouts or raw continuation addresses to invoke admitted activation ops.
 
 `start` and `try_start` take an explicit runtime-authority value or borrow
 before job arguments. Its checked qualification and provenance authorize that
@@ -73,10 +72,7 @@ Root profiles may default to a shipped reference provider without requiring one
 universal runtime. Configurations unable to realize demanded task behavior
 reject explicitly instead of substituting a no-op. Authored providers need
 checked bodies or admitted native bindings; only exact compiler primitives keep
-sealed custody. Retiring fake compiler-backing claims is independent of shipping
-missing providers—neither blocks the other, and refusal-only or plan-only tests
-never finish executable task delivery. See
-[runtime/provider acceptance](../../drafts/designs/runtime_provider_authority.md#acceptance).
+sealed custody.
 
 ## Three owners
 
@@ -105,12 +101,11 @@ artifact, not a representation-identical cast.
 
 ### Storage plans
 
-Named decision: `activation-storage-plans`, settled 2026-11-10. An activation is
-an unfinished machine invocation with unique execution custody. Suspension
-preserves incomplete calls, control state, live values, claims, loans, pending
-ops, and cleanup obligations without returning a result or committing a return
-edge. How that state is stored is a checked storage plan, separate from
-suspension semantics.
+An activation is an unfinished machine invocation with unique execution custody.
+Suspension preserves incomplete calls, control state, live values, claims,
+loans, pending ops, and cleanup obligations without returning a result or
+committing a return edge. How that state is stored is a checked storage plan,
+separate from suspension semantics.
 
 Every plan provides and proves three parts:
 
@@ -340,10 +335,8 @@ request.
 
 ## Owned activations and typed replies
 
-Named decision: `owned-activations`, settled 2026-11-09
-([design draft](../../drafts/designs/owned_activations.md)). Source code can
-hold unique execution custody over an activation as a linear claim, letting
-libraries build generators, schedulers, and tasks on top.
+Source code can hold unique execution custody over an activation as a linear
+claim, letting libraries build generators, schedulers, and tasks on top.
 [Storage plans](#storage-plans), `suspends`, `blocks`, and call-site markers
 keep their meanings—there is no `yield` keyword, yielding clause, or
 generator-colored machine.
@@ -391,11 +384,9 @@ owned or copied items, with two independent extensions: suspension leases (which
 lend paused local storage to consumers while blocking acknowledgement while
 reborrows live) and pause-protocol contracts (naming the protocol and scoped
 endpoint through which a machine may park, publishable or inferable from held
-endpoints, enabling per-step progress). Until pause-protocol contracts land,
-manual generator interfaces keep an other-pending-work outcome and general
-`next` may suspend. Core holds compiler-backed activation declarations plus
-basic rendezvous/generator libraries; executors, pools, and host wait adapters
-live in packages.
+endpoints, enabling per-step progress). Core holds compiler-backed activation
+declarations plus basic rendezvous/generator libraries; executors, pools, and
+host wait adapters live in packages.
 
 ## Library and foreign providers
 
@@ -406,10 +397,9 @@ frames. Completion can write provider-held outcomes directly without a mailbox.
 Mailbox storage and endpoints may have distinct owners, and closure or task
 death must keep a surviving owner for every undelivered linear payload.
 
-The shared wait-substrate direction is a small word/value wait plus
-wake-one/wake-many boundary so libraries can build completion, locks, barriers,
-queues, and I/O waits where targets support it—an engineering direction, not
-license to merge distinct host mechanisms under false guarantees. Wake need not
+A shared word/value wait plus wake-one/wake-many boundary lets libraries build
+completion, locks, barriers, queues, and I/O waits where targets support it
+without merging distinct host mechanisms under false guarantees. Wake need not
 park; wait's suspension/blocking and
 [positive progress](../language/termination.md#opaque-progress-profiles) stay
 independent explicit premises.

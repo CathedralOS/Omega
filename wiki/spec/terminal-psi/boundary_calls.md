@@ -16,7 +16,7 @@ A mutable byte-view parameter lends the exact writable range the caller selects.
 
 A bounded-field replacement carrier does not authorize resizing through an ordinary slice or satisfy the `read_line` contract. Whole-field stores specified separately keep their explicit destination and immutable source under [structural access](structural_access.md).
 
-Boundary calls name exact trait requirements. The retired standalone top-level boundary-requirement kind is not a second canonical operation identity; migrate its package-qualified operations to boundary traits while preserving the trait application, requirement, static telescope, signature, contract, and visibility. A bodyless implementation, bounded effect row, or provider selection cannot synthesize a requirement identity.
+Boundary calls name exact boundary-trait requirements, preserving the trait application, requirement, static telescope, signature, contract, and visibility. A bodyless implementation, bounded effect row, or provider selection cannot synthesize a requirement identity.
 
 Executable trait requirements record their owning service application as a declaration field for provider selection and audit. Invoking the requirement contributes its declared reach after substitution and normalization, regardless of the selected provider's body. Invoking it does not also contribute the owning service application ([effects](../language/effects.md#boundary-services-with-parameters)). Consumers must not recover this link by parsing callable names or reopening checked source. Non-trait requirements carry no owning service, and keeping a non-executable borrow-contract row does not introduce an invocation.
 
@@ -64,7 +64,7 @@ A boundary call inside an expression uses the same ordered operands and caller-l
 
 ## Provider contract checking
 
-Keep the selected requirement and its checked conformance, and reject any legacy assumed relationship even when a version 4 receipt is present. Carry the exact reach of [native borrow operations](../resources/native_borrows.md) through wrappers and provider dispatch. Interpreted execution rejects native address-to-borrow calls before touching storage.
+Keep the selected requirement and its checked conformance; never admit an assumed relationship without verified conformance evidence. Carry the exact reach of [native borrow operations](../resources/native_borrows.md) through wrappers and provider dispatch. Interpreted execution rejects native address-to-borrow calls before touching storage.
 
 ## Host result validation
 
@@ -84,7 +84,7 @@ Installation checks that the selected concrete operation row fits inside the bou
 
 The verifier reconstructs reachable fixed boundary rows, primitive service uses, and exact installation dependencies from executable operations. That closure must equal the root declaration: missing, padded, stale, or unused rows reject. A primitive service use does not vanish just because the same service also appears in an abstract row's bound.
 
-Each boundary declaration records its authored owner kind: machine, trait signature, or legacy operator. Missing a nominal attachment does not make an operator a trait call. That kind participates in canonical identity. Because machine declarations cover both token-bearing machines and top-level requirements, this classification does not replace closed-application or physical-child custody.
+Each boundary declaration records its authored owner kind: machine, trait signature, or operator. Missing a nominal attachment does not make an operator a trait call. That kind participates in canonical identity. Because machine declarations cover both token-bearing machines and top-level requirements, this classification does not replace closed-application or physical-child custody.
 
 An explicit context parameter keeps its exact record type, access, and multiplicity. A boundary call keeps the exact closed requirement application selected by source and the matching static provider-slot demand, whether the call is a statement or an expression operand. It gains no implicit `self` value or declaration-attachment authority. Ordinary callees keep their own direct requirements and receive contexts explicitly; their signatures do not construct storage. Generated native entry provisioning must establish and lend that context under the selected [entry shape](../build/entry_roots.md#entry-shape-and-arrival-bridge); an erased field's zero-payload layout proves no authority, and a carrier-qualified machine name provides neither a parameter nor permission to provision one.
 

@@ -26,7 +26,7 @@ public FirmwarePolicy satisfies CallingPolicy {
 }
 ```
 
-`make_firmware_plan` is an ordinary package helper, or the member may build the plan inline. Neither uses a reference-row assignment; both follow [inline conformance members](../language/conformances.md#declaration-and-selection). Accepting a plan validates only the calling description—not an opaque provider's claims or execution authority.
+`make_firmware_plan` is an ordinary package helper, or the member may build the plan inline. Both follow [inline conformance members](../language/conformances.md#declaration-and-selection). Accepting a plan validates only the calling description—not an opaque provider's claims or execution authority.
 
 Omega source owns foreign ABI rules: classifying values, placing arguments/results, reserving stack, and choosing entry control. Bundled platform policies live in the [system library](declarations.md#library-responsibilities-and-names). Any package can define a convention in Omega from the same primitives without registering an ABI name. The evaluated plan is the sole source of foreign ABI rules for that call; the compiler checks it against signature and target, then emits calls and entries.
 
@@ -51,7 +51,7 @@ One native-parameter identity space holds passed semantic parameters and private
 
 ### Table dispatch argument accounting
 
-Under `native-table-field-binding`, a calling plan classifies the parameter chosen by its [function-table binding](foreign_bindings.md#function-table-bindings) as dispatch-only or passed normally. A dispatch-only parameter stays a semantic argument and checked read source, but takes no native slot. A passed table serves both lookup and native arguments; a separate receiver is passed normally.
+A calling plan classifies the parameter chosen by its [function-table binding](foreign_bindings.md#function-table-bindings) as dispatch-only or passed normally. A dispatch-only parameter stays a semantic argument and checked read source, but takes no native slot. A passed table serves both lookup and native arguments; a separate receiver is passed normally.
 
 Normalize this mapping before placing registers, stack slots, or aggregate pieces, keeping parameter identities, roles, native origins, and selected field in the plan application. The binding adds no second policy and cannot alter the mapping. Missing, duplicate, wrong-requirement, or incompatible mappings reject; a native binding without table lookup cannot leave a dispatch-only parameter unaccounted for.
 
@@ -92,7 +92,7 @@ ABI identity is the canonical evaluated promise—not policy source, constructio
 
 Physical-plan identity is weaker than application identity, which adds the requirement, ordered nominal parameter map, callback materializations, and opaque representation applications. Swapping identically shaped parameters breaks application identity even when register placement is unchanged.
 
-[Provider selection](provider_selection.md) picks checked implementations or derives native backing from package-local Build bindings. `Build::bind_native::<Requirement>(builder, target, locator)` keeps the requirement's full signature and calling-policy application with no source `via` clause or forwarding stub, inferring literal byte lengths. Locators, syscall numbers, and target labels never pick a policy; the compiler checks locators against the evaluated plan. `Syscall` needs compatible `SupervisorCall` entry control (rejecting syscall bindings on ordinary Omega calls), and `DllImport` needs compatible `CallReturn`.
+[Provider selection](provider_selection.md) picks checked implementations or derives native backing from package-local Build bindings. `Build::bind_native::<Requirement>(builder, target, locator)` keeps the requirement's full signature and calling-policy application with no forwarding stub, inferring literal byte lengths. Locators, syscall numbers, and target labels never pick a policy; the compiler checks locators against the evaluated plan. `Syscall` needs compatible `SupervisorCall` entry control (rejecting syscall bindings on ordinary Omega calls), and `DllImport` needs compatible `CallReturn`.
 
 A descendant boundary trait may own an inherited requirement's schema while the row keeps the declaring requirement's identity.
 
