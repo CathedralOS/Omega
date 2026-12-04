@@ -553,33 +553,6 @@ impl TypedTrees {
         self.const_declaration_by_symbol(path.symbol)
     }
 
-    pub fn const_declaration_by_symbol(
-        &self,
-        symbol: symbols::SymbolHandle,
-    ) -> Option<&crate::source_state::constant::ConstDeclaration> {
-        self.const_declarations()
-            .iter()
-            .find(|declaration| declaration.symbol == symbol)
-    }
-
-    pub fn const_declaration_for_evaluation_entry(
-        &self,
-        entry: symbols::SymbolHandle,
-    ) -> Option<&crate::source_state::constant::ConstDeclaration> {
-        if !entry.is_valid() {
-            return None;
-        }
-        self.const_declarations().iter().find(|declaration| {
-            self.tables.machines.is_valid(declaration.evaluation_entry)
-                && self
-                    .tables
-                    .machines
-                    .get(declaration.evaluation_entry)
-                    .symbol
-                    == entry
-        })
-    }
-
     pub fn expression_const_declaration(
         &self,
         expression: crate::source_state::expression::ExpressionHandle,

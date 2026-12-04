@@ -1,7 +1,7 @@
 use crate::source_state::declared_bindings::{BindingScope, StateDeclarationIndex};
 use crate::source_state::machine_declarations::MachinePositionIndex;
 use crate::source_state::type_parameters::TypeParameterIndex;
-use crate::source_state::{data, machine};
+use crate::source_state::{constant::ConstDeclaration, data, machine};
 use arena::{Handle, HandleSpan, OwnedIndex};
 use symbols::SymbolHandle;
 
@@ -561,6 +561,74 @@ pub(crate) mod tests {
             kind,
             ..TypeParameter::default()
         }
+    }
+
+    #[test]
+    fn constant_lookup_follows_its_roster_and_the_current_entry_machine() {
+        use crate::source_state::{constant::ConstDeclaration, machine::Machine};
+
+        let symbol = SymbolHandle::from_parts(21, 1);
+        let entry = SymbolHandle::from_parts(22, 1);
+        let replacement = SymbolHandle::from_parts(23, 1);
+        let mut program = TypedTrees::default();
+        let machine = program.tables.machines.insert(Machine {
+            symbol: entry,
+            ..Default::default()
+        });
+        let mut roster = arena::HandleSpan::empty();
+        for is_public in [false, true] {
+            program.tables.const_declarations.append_to_span(
+                &mut roster,
+                ConstDeclaration {
+                    symbol,
+                    evaluation_entry: machine,
+                    is_public,
+                    ..Default::default()
+                },
+            );
+        }
+        program.roots.const_declarations = roster;
+        assert!(
+            !program
+                .const_declaration_by_symbol(symbol)
+                .unwrap()
+                .is_public
+        );
+        assert!(
+            !program
+                .const_declaration_for_evaluation_entry(entry)
+                .unwrap()
+                .is_public
+        );
+
+        let mut fork = program.clone();
+        fork.tables
+            .const_declarations
+            .get_mut(roster.handle_at(0))
+            .symbol = replacement;
+        fork.tables.machines.get_mut(machine).symbol = replacement;
+        assert!(fork.const_declaration_by_symbol(symbol).unwrap().is_public);
+        assert!(fork.const_declaration_for_evaluation_entry(entry).is_none());
+        assert_eq!(
+            fork.const_declaration_for_evaluation_entry(replacement)
+                .unwrap()
+                .symbol,
+            replacement
+        );
+        assert_eq!(
+            program
+                .const_declaration_for_evaluation_entry(entry)
+                .unwrap()
+                .symbol,
+            symbol
+        );
+
+        fork.roots.const_declarations = arena::HandleSpan::empty();
+        assert!(fork.const_declaration_by_symbol(replacement).is_none());
+        assert!(
+            fork.const_declaration_for_evaluation_entry(replacement)
+                .is_none()
+        );
     }
 
     /// The call-target index is keyed on every input it reads, so a warmed index
@@ -1154,6 +1222,8 @@ pub struct DomainCandidateIndex {
 
 #[derive(Clone, Default, record_storage::Record)]
 pub struct DeclarationIndexes {
+    constants_by_symbol: OwnedIndex<SymbolRows<usize>, (u64, HandleSpan<ConstDeclaration>)>,
+    constants_by_entry: OwnedIndex<SymbolRows<usize>, (u64, HandleSpan<ConstDeclaration>, u64)>,
     states: OwnedIndex<StatePositionIndex, (u64, u64, HandleSpan<machine::Machine>)>,
     pub(crate) state_declarations: OwnedIndex<StateDeclarationIndex, BindingScope>,
     data_members: OwnedIndex<DataMemberIndex, DataMemberScope>,
@@ -1485,6 +1555,58 @@ impl crate::source_state::TypedTrees {
 
     pub fn data_definition_positions_for_name(&self, name: &str) -> Vec<u32> {
         self.with_data_definition_index(|index| index.positions_for_name(name).to_vec())
+    }
+
+    pub fn const_declaration_by_symbol(&self, symbol: SymbolHandle) -> Option<&ConstDeclaration> {
+        let roots = self.roots.const_declarations;
+        let position = self.declaration_indexes.constants_by_symbol.with(
+            (self.tables.const_declarations.revision(), roots),
+            || {
+                SymbolRows::new(
+                    self.const_declarations()
+                        .iter()
+                        .enumerate()
+                        .map(|(position, declaration)| (declaration.symbol, position))
+                        .collect(),
+                )
+            },
+            |rows| rows.first(symbol).copied(),
+        )?;
+        self.const_declarations().get(position)
+    }
+
+    pub fn const_declaration_for_evaluation_entry(
+        &self,
+        entry: SymbolHandle,
+    ) -> Option<&ConstDeclaration> {
+        if !entry.is_valid() {
+            return None;
+        }
+        let roots = self.roots.const_declarations;
+        // Replacing a machine can change the symbol named by an existing entry handle.
+        let position = self.declaration_indexes.constants_by_entry.with(
+            (
+                self.tables.const_declarations.revision(),
+                roots,
+                self.tables.machines.revision(),
+            ),
+            || {
+                SymbolRows::new(
+                    self.const_declarations()
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(position, declaration)| {
+                            self.tables
+                                .machines
+                                .try_get(declaration.evaluation_entry)
+                                .map(|machine| (machine.symbol, position))
+                        })
+                        .collect(),
+                )
+            },
+            |rows| rows.first(entry).copied(),
+        )?;
+        self.const_declarations().get(position)
     }
 
     pub fn domain_position_by_symbol(&self, symbol: SymbolHandle) -> Option<usize> {
